@@ -315,7 +315,7 @@ _R_CHEAT_TAB = ("one admin_actions audit row per read of one game or one player 
                 "own short transaction; no game, queue, lease or player state; the handler requires "
                 "the admin signature (ADMIN_SIGNED class: the gate refuses nothing)")
 for _p in ("/api/v1/admin/cheat-tab/game", "/api/v1/admin/cheat-tab/player",
-           "/api/v1/admin/cheat-tab/findings"):
+           "/api/v1/admin/cheat-tab/findings", "/api/v1/admin/cheat-tab/play"):
     WRITE_REVIEWED[_p] = (frozenset({"CP_AUDIT_SQL", "audit_write"}), _R_CHEAT_TAB)
 _R_PORTAL = ("the portal token's first-use address binding (_portal_auth), written only for "
              "a presented portal token; PORTAL: the gate refuses nothing")
@@ -376,6 +376,7 @@ ADMIN_SIGNED: frozenset = frozenset({
     "/api/v1/admin/cheat-tab/players",
     "/api/v1/admin/cheat-tab/player",
     "/api/v1/admin/cheat-tab/game",
+    "/api/v1/admin/cheat-tab/play",
 })
 
 # Routes that already require the translation portal token (X-Portal-Token,

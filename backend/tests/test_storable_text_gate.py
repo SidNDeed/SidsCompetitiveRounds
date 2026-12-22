@@ -1097,7 +1097,7 @@ def test_real_what_reads_a_path_or_a_query_by_hand_is_known_and_holds_it():
             refuses()
         assert ex.value.status_code == 400
     tab = main._admin_cheat_tab._ct_cp
-    assert set(tab.CP_ARGS) == {"game", "player", "findings"}
+    assert set(tab.CP_ARGS) == {"game", "player", "play", "findings"}
     for read, args in tab.CP_ARGS.items():
         for name, parse in args:
             with pytest.raises(HTTPException) as ex:

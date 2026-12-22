@@ -6629,7 +6629,7 @@ app.include_router(title_ladders.router)
 # after replica_write_gate below.
 import admin_evidence as _admin_evidence
 app.include_router(_admin_evidence.router)
-import admin_cheat_tab as _admin_cheat_tab; app.include_router(_admin_cheat_tab.cheat_tab_router)  # noqa: E702 (the mod's Cheats tab: six admin-signed reads; one line keeps main.py's line keys)
+import admin_cheat_tab as _admin_cheat_tab; app.include_router(_admin_cheat_tab.cheat_tab_router)  # noqa: E702 (the mod's Cheats tab: seven admin-signed reads; one line keeps main.py's line keys)
 
 # ── Version gate ───────────────────────────────────────────────
 # Clients send X-Mod-Version on every request. If the version is below
@@ -28272,7 +28272,7 @@ async def admin_modlog(request: Request,
     text), since and until (ISO 8601), sort (time, action, actor), dir (asc,
     desc), limit (1 to 100, default 50), after (a row's `key`: the rows after
     that row in this sort and direction; 422 for a key this read did not make
-    for them), include_reads (the evidence report's read rows, left out
+    for them), include_reads (the rows of modlog.READ_ACTIONS, left out
     unless 1). There is no position paging.
     Answer: total (the records that match the filters, over all pages),
     counts_by_action [{action, label, count}] (count: the ACTIONS of that
@@ -94275,7 +94275,7 @@ _STORABLE_TEXT_BUILD = 1
 
 
 # Release-train verification plumbing, not a design mechanism: the build
-# marker of the mod's Cheats tab (admin_cheat_tab.py): six admin-signed reads
+# marker of the mod's Cheats tab (admin_cheat_tab.py): seven admin-signed reads
 # under /api/v1/admin/cheat-tab/. Build identity only. A code constant, equal
 # on both boxes by construction, probed by the release train and read by
 # nothing else (#306). Reported on /health as `cheat_tab_build`; absent before

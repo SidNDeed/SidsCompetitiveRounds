@@ -673,7 +673,7 @@ _SETS = '        sets.append("present_at = CAST(:now AS timestamptz)")\n'
 _PC_RETURN = '    return _PC_PRINT_FACE_SELECT.replace(frag, cols, 1) + _pc_motion_servable_joins("s")\n'
 _PC_PLACES = ["main._pc_bot_face_row:37524", "main._pc_motion_atlas_job:39494", "main.pc_face_motion_atlas:39572",
               "main.pc_face_motion_read:39538"]
-_FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:324"
+_FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:341"
 _ASM_PLACE = "main._asm_census_write:68970"
 _AUDIT_PLACE = "main._run_service_policy_audit:82706"
 

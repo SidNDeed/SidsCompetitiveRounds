@@ -27,6 +27,7 @@ import json
 import pytest
 
 import admin_cheat_page as cp
+import admin_cheat_play as pl
 import admin_cheat_tab as tab
 import database
 import main
@@ -47,6 +48,8 @@ READS = {
     "player": ("/api/v1/admin/cheat-tab/player", "cheat_tab_player", "steam_id",
                {"steam_id": STEAM_T, "days": "30"}),
     "game": ("/api/v1/admin/cheat-tab/game", "cheat_tab_game", "match_id", {"match_id": GAME_T}),
+    "play": ("/api/v1/admin/cheat-tab/play", "cheat_tab_play", "steam_id",
+             {"steam_id": STEAM_T, "days": "30"}),
 }
 NAMES = list(READS)
 REAL_PLAYERS = cp.build_players          # the one build function that parses its own query
@@ -107,7 +110,7 @@ def door(monkeypatch):
     monkeypatch.setattr(main, "_is_banned", banned)
     monkeypatch.setitem(main.app.dependency_overrides, database.get_db, _get_db)
     for read in NAMES:
-        monkeypatch.setattr(cp, "build_" + read, recorder(read))
+        monkeypatch.setattr(pl if read == "play" else cp, "build_" + read, recorder(read))
     return db, built
 
 
@@ -161,6 +164,14 @@ def test_the_builder_gets_the_arguments_the_page_read_parses_from_the_same_query
         assert a[2] == ADMIN                    # the actor handed to the builder: the verified admin
 
 
+def test_the_play_builder_gets_the_arguments_the_player_read_parses(door):
+    db, built = door
+    st, body, _r = _call("play")
+    assert st == 200, body
+    (_n, a, _k, _ins), = built
+    assert a[1] == _page_args("player", READS["play"][3]) == {"id": STEAM_T, "days": 30}
+
+
 def test_the_window_reads_parse_their_query_as_the_page_does(door):
     db, built = door
     assert _call("cheats")[0] == 200 and built[-1][1][1] == 30
@@ -172,7 +183,7 @@ def test_the_window_reads_parse_their_query_as_the_page_does(door):
     assert (st, body["detail"]) == (400, "bad_argument (days)")
 
 
-@pytest.mark.parametrize("read", ["overview", "cheats", "findings", "players", "player"])
+@pytest.mark.parametrize("read", ["overview", "cheats", "findings", "players", "player", "play"])
 def test_rt_1_a_window_is_1_7_or_30_days_on_every_read_that_takes_one(door, monkeypatch, read):
     db, built = door
     for days in ("1", "7", "30"):
@@ -263,7 +274,7 @@ def test_a_steam_id_off_the_roster_is_403_with_its_own_valid_signature(door, rea
     assert _refused(db, built, st, body, "Not an admin") == []
 
 
-@pytest.mark.parametrize("read", ["player", "game", "findings"])
+@pytest.mark.parametrize("read", ["player", "game", "findings", "play"])
 def test_a_target_read_writes_one_audit_row_by_the_admin_before_the_build(door, read):
     db, built = door
     st, body, _r = _call(read, **({"player": STEAM_T} if read == "findings" else {}))

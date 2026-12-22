@@ -680,6 +680,8 @@ COMPOSED = {
     # the CTEs base and map, compared only in joins (base.b = map.base) inside the Cheats tab's count
     # statement; no select list returns it, so it never leaves the database.
     ('admin_cheat_page.py', 'sql', 'sitting'): 'an internal cache, limit or room key, never shown',
+    # admin_cheat_page.py head_windows: the overview's one line per window, sent to a signed admin only
+    ('admin_cheat_page.py', 'line', 'checked'): 'an admin, portal or evidence surface, not a player label',
     ('main.py', 'sql', 'Edition'):
         'pc_editions.name, which no route selects; never sent to the client',
     ('main.py', 'sql', 'begins Edition'): 'a Discord message or admin alert, not a client surface',

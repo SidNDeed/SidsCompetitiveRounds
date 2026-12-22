@@ -1,0 +1,776 @@
+"""PAGE-2, no database: our own test builds beside the open findings, the head's numbers, the sentence about earlier
+rule sets, the cap of a sitting check's games, the measures table, and the work that runs off the event loop.
+
+The stand-in session is lane A's (test_admin_cheat_page_fix_a), with the statements of own_builds.py answered from
+made-up seat records. Rules, build ids, players and levels are MADE UP. The same reads on PostgreSQL:
+test_admin_cheat_page_own_db.py."""
+import asyncio
+import collections
+import datetime as dt
+import hashlib
+import hmac
+import json
+import threading
+
+import pytest
+
+import admin_cheat_page as cp
+import admin_cheat_play as pl
+import admin_cheat_tab as tab
+import cp_active
+import own_builds as ob
+import test_admin_cheat_page_fix_a as fa
+
+A1, A2 = "1000000000009501", "1000000000009502"            # A1: on the admin roster in every case
+OURS, OTHER, RELEASED = "a" * 64, "b" * 64, "c" * 64       # made-up build ids
+BUILD, PLAIN = "r0ab00001", "r0ab00002"
+NOW = fa.ENDED + dt.timedelta(hours=1)
+
+
+def _build_rule(rid=BUILD, when="ic.seat.build_registered"):
+    return fa._Rule(id=rid, when=fa._cmp(when, "eq", 0), show=[("seat", fa._m("ic.seat.index"))])
+
+
+def _plain_rule(rid=PLAIN):
+    return fa._ix_rule("seat", rid=rid)
+
+
+def _mid(n):
+    return "1b2c3d4e-0000-4000-8000-%012d" % n
+
+
+def _finding(fid, rule_id, game, details=None, **over):
+    """Finding `fid` of the made-up game number `game`, whose stable key and room are its own."""
+    return fa._row(rule_id, details or {"items": [{"seat": 0, "n": 1}]}, id=fid,
+                   dk="identity k%d|%s|%s" % (game, fa.PA, fa.PB), match_id=_mid(game), room="room%d" % game,
+                   s1=A1, s2=A2, **over)
+
+
+def _rec(game, seat, sha, registered=False, on_roster=False):
+    return {"k": "k%d" % game, "room": "room%d" % game, "seat": seat, "sha": sha, "registered": registered,
+            "on_roster": on_roster}
+
+
+class _World(fa._World):
+    """Lane A's world with seat records and the table own_test_builds; every finding statement that names :own
+    leaves those ids out, as its text says."""
+
+    def __init__(self, findings=(), seats=(), listed=(), table=True, **kw):
+        super().__init__(findings=findings, **kw)
+        self.seats, self.listed, self.table, self.sent = list(seats), set(listed), table, []
+
+    def answer(self, sql, p):
+        self.sent.append((sql, p))
+        if sql == ob.OB_TABLE_SQL:
+            return [{"t": self.table}]
+        if sql == ob.ob_scan_sql(cp.WINDOW_GAME):
+            return sorted((f for f in self.findings if f["rule_id"] in p["rules"] and f["ended_at"] >= p["since"]),
+                          key=lambda f: -f["id"])[:p["lim"]]
+        if sql == ob.OB_FINDING_SQL:
+            return [f for f in self.findings if f["id"] == p["id"] and f["rules_rev"] == p["rev"]]
+        if sql == ob.OB_RECORDS_SQL:
+            assert all({lo, hi} == {fa.PA, fa.PB} for lo, hi in zip(p["los"], p["his"]))
+            return [dict(r, fid=fid) for fid, k, room in zip(p["fids"], p["keys"], p["rooms"])
+                    for r in self.seats if (r["k"], r["room"]) == (k, room)]
+        if sql == ob.OB_LISTED_SQL:
+            return [{"sha": s} for s in p["shas"] if s in self.listed]
+        if sql == ob.OB_ADD_SQL:
+            new = [s for s in p["shas"] if s not in self.listed]
+            self.listed |= set(new)
+            return [{"sha": s} for s in new]
+        if sql == ob.OB_REMOVE_SQL:
+            gone = [s for s in p["shas"] if s in self.listed]
+            self.listed -= set(gone)
+            return [{"sha": s} for s in gone]
+        if sql == cp.RULE_STATS_SQL:
+            return self._stats(p)
+        if sql == cp.RULE_DAILY_SQL:
+            out = {}
+            for f in self.findings:
+                key = (f["rule_id"], f["ended_at"].date())
+                r = out.setdefault(key, {"rule_id": key[0], "day": key[1], "n": 0, "n_own": 0})
+                r["n_own" if f["id"] in p["own"] else "n"] += 1
+            return list(out.values())
+        if sql == cp.CHEATS_NAMED_SQL:
+            return [f for f in self.findings if f["rule_id"] in p["rules"]]
+        if sql == cp.DAYS_SQL:
+            return [{"day": NOW.date(), "games": 9, "j_all": 8, "findings": len(self.findings)}]
+        if sql == cp.HISTORY_SQL:
+            return [{"n": 412, "revs": 3, "n_loaded": len(self.findings)}]
+        if "NOT (f.id = ANY(CAST(:own AS bigint[])))" in sql:
+            kept, self.findings = self.findings, [f for f in self.findings if f["id"] not in p["own"]]
+            try:
+                return super().answer(sql, p)
+            finally:
+                self.findings = kept
+        return super().answer(sql, p)
+
+    def _stats(self, p):
+        cheat = dict(zip(p["dcrids"], p["dccheats"]))
+        out = {}
+        for f in self.findings:
+            for kind, k in (("rule", f["rule_id"]), ("cheat", cheat.get(f["rule_id"], "unlabelled"))):
+                r = out.setdefault((kind, k), {"kind": kind, "k": k, "n": 0, "games": 0, "players": 2, "n_in": 0,
+                                               "last_at": fa.ENDED, "n_own": 0, "open": set()})
+                r["n"] += 1
+                if f["id"] in p["own"]:
+                    r["n_own"] += 1
+                else:
+                    r["open"].add(f["match_id"])
+        return [dict(r, games_open=len(r["open"])) for r in out.values()]
+
+    def ran(self, sql):
+        return [p for s, p in self.sent if s == sql]
+
+
+@pytest.fixture
+def loaded(monkeypatch):
+    def use(*rules):
+        cp_active.use(monkeypatch, lambda: ("loaded", fa._RS(list(rules)), None))
+    return use
+
+
+def _three_games(**kw):
+    """Game 1: our build on an admin's account, the opponent on a released one. Game 2: the same build on another
+    account, against a build nobody listed (the last record). Game 1 also has a finding of another check, and game 3 a
+    build nobody listed."""
+    return _World(
+        findings=[_finding(1, BUILD, 1), _finding(2, PLAIN, 1), _finding(3, BUILD, 2), _finding(4, BUILD, 3)],
+        seats=[_rec(1, fa.PA, OURS, on_roster=True), _rec(1, fa.PB, RELEASED, registered=True),
+               _rec(2, fa.PA, OURS), _rec(3, fa.PA, OTHER, on_roster=True), _rec(2, fa.PB, OTHER)],
+        listed=[OURS], **kw)
+
+
+# -- which finding is about our own test build -------------------------------------------------------------------
+
+@pytest.mark.parametrize("recs,state", [
+    ([_rec(1, "A", OURS, on_roster=True)], "own"),
+    ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", RELEASED, registered=True)], "own"),
+    ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OURS, on_roster=True)], "own"),
+    ([_rec(1, "A", OURS)], "own"),                                                           # on every account
+    ([_rec(1, "A", OURS), _rec(1, "B", RELEASED, registered=True)], "own"),
+    ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OURS)], "own"),
+    ([_rec(1, "A", OURS), _rec(1, "B", OTHER, on_roster=True)], "listed"),
+    ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OTHER)], "listed"),                   # a second build
+    ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", None)], "listed"),
+    ([_rec(1, "A", OTHER, on_roster=True)], "unlisted"),
+    ([_rec(1, "A", None, on_roster=True)], "unknown"),
+    ([], "unknown"),
+])
+def test_the_state_of_a_finding_from_its_games_records(recs, state):
+    assert ob.ob_state_of(recs, {OURS}) == state
+
+
+def test_the_words_of_the_states():
+    assert [ob.ob_block(s)["words"] for s in ("own", "listed", "unlisted", "unknown")] == \
+        ["our own test build", "one of our unreleased test builds", None, None]
+
+
+def test_only_an_unregistered_build_of_an_admins_account_can_be_marked():
+    recs = [_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OTHER)]
+    assert ob.ob_markable(recs) == [OURS]
+    assert ob.ob_markable([_rec(1, "A", RELEASED, registered=True, on_roster=True)]) == []
+    assert ob.ob_markable([_rec(1, "A", None, on_roster=True)]) == []
+
+
+def test_a_check_on_unreleased_builds_is_known_by_what_its_test_reads():
+    both = ("any", [fa._cmp("ic.seat.build_registered", "eq", 0), fa._cmp("ic.seat.gdig_not_ok")])
+    beside = ("all", [fa._cmp("seat.build_registered", "eq", 0), fa._cmp("seat.build_version", "ne", 0)])
+    assert cp.is_build_rule(_build_rule()) and cp.is_build_rule(_build_rule(when="seat.build_registered"))
+    assert cp.is_build_rule(fa._Rule(id=BUILD, scope="game", when=beside))
+    assert not cp.is_build_rule(fa._Rule(id=BUILD, when=both))                # it is about more than the build
+    assert not cp.is_build_rule(_build_rule(when="ic.seat.build_source"))     # it does not ask whether it is registered
+    assert not cp.is_build_rule(_plain_rule()) and not cp.is_build_rule(None)
+    assert not cp.is_build_rule(fa._sitting())
+
+
+# -- /findings ---------------------------------------------------------------------------------------------------
+
+def _findings(world, **q):
+    return fa._run(cp.build_findings(fa._DB(world), fa._Req(**q), now=NOW))
+
+
+def test_the_list_leaves_our_own_builds_out_and_says_how_many(loaded):
+    loaded(_build_rule(), _plain_rule())
+    body = _findings(_three_games())
+    assert sorted(it["id"] for it in body["items"]) == [2, 3, 4]
+    assert body["own_builds"] == {"ready": True, "checks": 1, "findings": 1, "partial": False, "shown": False,
+                                  "words": "1 finding from our own test builds is not in this list."}
+    build = {it["id"]: it["build"] for it in body["items"]}
+    assert build[2] is None                                                   # another finding of the same game
+    assert build[3] == {"state": "listed", "words": "one of our unreleased test builds", "can_mark": False,
+                        "can_unmark": True}
+    assert build[4] == {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False}
+    assert OURS not in json.dumps(body, default=str) and OTHER not in json.dumps(body, default=str)
+
+
+def test_a_marked_build_is_left_out_on_an_account_that_is_no_admins(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    world.seats.pop()                                             # game 2 without the build nobody listed
+    body = _findings(world)
+    assert sorted(it["id"] for it in body["items"]) == [2, 4] and body["own_builds"]["findings"] == 2
+    it = {i["id"]: i for i in _findings(world, own_builds="1")["items"]}[3]
+    assert it["build"] == {"state": "own", "words": "our own test build", "can_mark": False, "can_unmark": True}
+
+
+def test_the_filter_shows_them_with_their_words_and_their_own_time_and_reason(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    body = _findings(world, own_builds="1")
+    it = {i["id"]: i for i in body["items"]}
+    assert set(it) == {1, 2, 3, 4} and world.ran(cp.FINDINGS_SQL)[0]["own"] == []
+    assert (it[1]["build"]["state"], it[1]["build"]["words"]) == ("own", "our own test build")
+    assert body["own_builds"]["shown"] is True and body["own_builds"]["findings"] == 1
+    assert body["own_builds"]["words"] == "1 finding from our own test builds is part of this list."
+    assert it[1]["found_at"] == cp._ae._iso(fa.ENDED) and it[1]["check"]["rule_id"] == BUILD and it[1]["sentence"]
+
+
+@pytest.mark.parametrize("q,n", [({}, 1), ({"rule": BUILD}, 1), ({"rule": PLAIN}, 0), ({"flags_only": "1"}, 0),
+                                 ({"cheat": "aimbot"}, 0), ({"cheat": "unlabelled"}, 1)])
+def test_the_count_beside_the_list_takes_the_requests_other_filters(loaded, q, n):
+    loaded(_build_rule(), _plain_rule())
+    assert _findings(_three_games(), **q)["own_builds"]["findings"] == n
+
+
+@pytest.mark.parametrize("raw", ["2", "x", "-1"])
+def test_another_value_of_the_filter_is_400(loaded, raw):
+    loaded(_build_rule())
+    world = _three_games()
+    with pytest.raises(cp._CpHTTPException) as e:
+        _findings(world, own_builds=raw)
+    assert (e.value.status_code, e.value.detail) == (400, "bad_argument (own_builds)") and world.sent == []
+
+
+def test_before_the_table_every_finding_is_open(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games(table=False)
+    body = _findings(world)
+    assert {i["id"] for i in body["items"]} == {1, 2, 3, 4}
+    assert body["own_builds"] == {"ready": False, "checks": 1, "findings": 0, "partial": False, "shown": False,
+                                  "words": None}
+    assert not world.ran(ob.OB_LISTED_SQL)
+    assert {i["build"]["can_mark"] for i in body["items"] if i["build"]} == {False}
+
+
+def test_with_no_check_on_builds_no_statement_about_them_is_sent(loaded):
+    loaded(_plain_rule())
+    world = _World(findings=[_finding(2, PLAIN, 1)], listed=[OURS])
+    body = _findings(world)
+    assert body["own_builds"] == {"ready": None, "checks": 0, "findings": 0, "partial": False, "shown": False,
+                                  "words": None}
+    assert not [s for s, _p in world.sent if "own_test_builds" in s or s == ob.OB_RECORDS_SQL]
+
+
+def test_a_look_cut_at_its_bound_says_so(loaded, monkeypatch):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 2)
+    assert _findings(_three_games())["own_builds"]["partial"] is True
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 3)
+    assert _findings(_three_games())["own_builds"]["partial"] is False
+
+
+# -- the counts ----------------------------------------------------------------------------------------------------
+
+def _cheats(world, days=7):
+    return fa._run(cp.build_cheats(fa._DB(world), days, now=NOW))
+
+
+def test_the_cheat_list_counts_them_beside_the_open_findings(loaded):
+    loaded(_build_rule(), _plain_rule())
+    body = _cheats(_three_games())
+    (c,) = [c for c in body["cheats"] if c["key"] == "unlabelled"]
+    assert (c["findings"], c["open_findings"], c["own_build_findings"], c["open_games"]) == (4, 3, 1, 3)
+    d = {x["rule_id"]: x for x in c["checks"]}
+    assert (d[BUILD]["times_fired"], d[BUILD]["open_findings"], d[BUILD]["own_build_findings"]) == (3, 2, 1)
+    assert (d[PLAIN]["open_findings"], d[PLAIN]["own_build_findings"], d[PLAIN]["games_cut"]) == (1, 0, False)
+    assert body["own_builds"]["words"] == "1 finding is from our own test builds; the open counts leave it out."
+    assert (body["sitting_checks_cut"], body["games_judged_all"]) == (0, 0)
+
+
+def _days_of(world, days=7):
+    """(the answer over `days` days, the check on builds' `daily` and `daily_own`): 30 days, the oldest first."""
+    body = _cheats(world, days)
+    (d,) = [x for c in body["cheats"] for x in c["checks"] if x["rule_id"] == BUILD]
+    assert len(d["daily"]) == len(d["daily_own"]) == 30
+    return body, d["daily"], d["daily_own"]
+
+
+def _older(world, *fids):
+    for f in world.findings:
+        if f["id"] in fids:
+            f["ended_at"] = fa.ENDED - dt.timedelta(days=20)
+    return world
+
+
+def test_a_marked_build_leaves_the_days_that_are_older_than_the_window_too(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _older(_three_games(), 1, 4)                          # 20 days ago: our build's finding and an open one
+    body, daily, own = _days_of(world)
+    assert (daily[9], own[9], daily[29], own[29]) == (1, 1, 1, 0) and (sum(daily), sum(own)) == (2, 1)
+    assert body["own_builds"] == {"ready": True, "checks": 1, "findings": 0, "partial": False, "words": None}
+    assert body["daily_own_partial"] is False and len(world.ran(ob.ob_scan_sql(cp.WINDOW_GAME))) == 1
+    assert world.ran(cp.RULE_STATS_SQL)[0]["own"] == []           # the window's counts take the window's findings
+
+
+def test_days_that_were_cut_say_so_and_leave_the_window_whole(loaded, monkeypatch):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 1)
+    body, daily, own = _days_of(_older(_three_games(), 3, 4))     # two older games, judged after the window's one
+    assert body["daily_own_partial"] is True
+    assert (body["own_builds"]["findings"], body["own_builds"]["partial"]) == (1, False)
+    # the days take the 30 days' own look, which held one finding, the newest judged (an open one)
+    assert (daily[29], own[29], daily[9], own[9]) == (1, 0, 2, 0)
+
+
+@pytest.mark.parametrize("scan", [1, 2, 3])
+def test_the_days_of_a_check_are_the_same_whatever_window_is_asked_for(loaded, monkeypatch, scan):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", scan)
+    got = [_days_of(_older(_three_games(), 3, 4), days) for days in (1, 7, 30)]
+    assert [g[1:] for g in got] == [got[2][1:]] * 3
+    assert {g[0]["daily_own_partial"] for g in got} == {scan < 3}
+    # the window's own count stays the window's: our finding stands inside every window
+    assert [g[0]["own_builds"]["findings"] for g in got] == [1, 1, int(scan == 3)]
+
+
+class _PlayWorld(_World):
+    def answer(self, sql, p):
+        if sql == cp.PLAYER_GAMES_SQL:
+            self.sent.append((sql, p))
+            return [{"lane": "games", "n": 9}, {"lane": "all", "n": self.judged}]
+        if "array_agg(x.id" in sql:
+            return [{"ids": [_mid(i) for i in range(4)]}]
+        return super().answer(sql, p)
+
+
+def _by_day(rules, judged=8):
+    world = _three_games()
+    world.__class__, world.judged = _PlayWorld, judged
+    rs = fa._RS(list(rules)) if rules else None
+    return fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded" if rules else "absent", rs, NOW))
+
+
+@pytest.mark.parametrize("scan,partial,findings", [(1, True, 1), (2, True, 1), (3, False, 2)])
+def test_the_play_reads_days_say_when_the_look_for_our_own_builds_was_cut(loaded, monkeypatch, scan, partial, findings):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", scan)
+    f = _by_day([_build_rule()])
+    assert (f["own_builds_partial"], f["partial"], f["findings"]) == (partial, partial, findings)
+
+
+def test_a_cut_look_alone_makes_the_days_a_part(loaded, monkeypatch):
+    """Three own findings, a look of two: one finding is left for the days, and no other cut would say so."""
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 2)
+    world = _World(findings=[_finding(i, BUILD, i) for i in (3, 2, 1)], seats=[_rec(i, fa.PA, OURS) for i in (1, 2, 3)],
+                   listed=[OURS])
+    world.__class__, world.judged = _PlayWorld, 8
+    f = fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded", fa._RS([_build_rule()]), NOW))
+    assert (f["findings"], f["own_builds_partial"], f["partial"]) == (1, True, True)
+
+
+@pytest.mark.parametrize("scan,state,reason,findings,partial", [
+    (1, "missing", "findings_cut", None, True), (2, "none", None, 0, False)])
+def test_no_finding_counted_beside_findings_left_out_is_missing_and_not_zero(loaded, monkeypatch, scan, state, reason,
+                                                                             findings, partial):
+    """Two findings of a check that is not loaded: with a read of one, the other may be of any check."""
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", scan)
+    world = _World(findings=[_finding(5, PLAIN, 1), _finding(4, PLAIN, 2)])
+    world.__class__, world.judged = _PlayWorld, 8
+    f = fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded", fa._RS([_build_rule()]), NOW))
+    assert (f["state"], f["reason"], f["findings"], f["partial"]) == (state, reason, findings, partial)
+    assert (f["games_judged"], f["checks"], f["own_builds_partial"]) == (8, [], False)
+
+
+@pytest.mark.parametrize("cap,cut", [(3, 1), (4, 0)])
+@pytest.mark.parametrize("judged,state,reason", [(8, "ok", None), (0, "missing", "not_judged")])
+def test_the_play_reads_days_say_which_sitting_checks_games_were_cut(loaded, monkeypatch, cap, cut, judged, state, reason):
+    rules = [_plain_rule(), fa._Rule(id="r0b0b0b0b", scope="sitting", sitting=cp_active.sit_spec())]
+    loaded(*rules)
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_GAMES", cap)
+    f = _by_day(rules, judged)
+    assert (f["state"], f["reason"], f["sitting_checks_cut"]) == (state, reason, cut)
+
+
+def test_the_days_have_one_shape_whatever_their_state(loaded):
+    loaded(_plain_rule())
+    ok, unjudged, none = _by_day([_plain_rule()]), _by_day([_plain_rule()], 0), _by_day([])
+    assert set(ok) == set(unjudged) == set(none) and none["reason"] == "rules_absent"
+    assert [(none[k], unjudged[k]) for k in ("own_builds_partial", "sitting_checks_cut")] == [(False, False), (0, 0)]
+
+
+def test_a_players_checks_beyond_those_listed_are_counted(loaded, monkeypatch):
+    ids = ["r0ab0001%d" % i for i in range(3)]
+    loaded(*[_build_rule(i) for i in ids])
+    monkeypatch.setattr(cp, "BY_CHECK_MAX", 2)
+    world = _named_world(False)
+    world.findings = [fa._row(rid, {"items": [{"seat": 0}]}, id=9 - n, s1=A1, s2=A2) for n, rid in enumerate(ids)]
+    body = fa._run(cp.build_players(fa._DB(world), fa._Req(), now=NOW))
+    assert [(p["steam_id"], len(p["by_check"]), p["by_check_total"]) for p in body["players"]
+            if p["by_check_total"]] == [(A1, 2, 3)]
+
+
+@pytest.mark.parametrize("kw", [dict(table=False), dict(unmarked=True)])
+def test_the_days_without_a_marked_build_hold_every_finding(loaded, kw):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games(table=kw.get("table", True))
+    if kw.get("unmarked"):
+        world.listed = set()
+    body, daily, own = _days_of(world)
+    assert (daily, own, body["daily_own_partial"]) == ([0] * 29 + [3], [0] * 30, False)
+
+
+def _named_world(own):
+    """One game whose finding names its first player by the identity records."""
+    return _World(findings=[fa._row(BUILD, {"items": [{"seat": 0}]}, id=9, s1=A1, s2=A2)], records=fa._recs_ab(),
+                  games=[fa.GAME_AB], listed=[OURS] if own else [],
+                  seats=[{"k": fa.KEY, "room": fa.ROOM, "seat": fa.PA, "sha": OURS, "registered": False,
+                          "on_roster": True}])
+
+
+@pytest.mark.parametrize("own,named", [(False, 1), (True, 0)])
+def test_the_named_players_are_those_of_open_findings(loaded, own, named):
+    loaded(_build_rule())
+    (c,) = [c for c in _cheats(_named_world(own))["cheats"] if c["key"] == "unlabelled"]
+    (d,) = c["checks"]
+    assert (c["players_named"], d["players_named"], d["players_marked"]) == (named, named, 1)
+    assert (c["players_named_partial"], d["players_named_partial"]) == (False, False)
+
+
+def test_the_count_fields_of_a_game_note_are_null(loaded):
+    note = _plain_rule()
+    note.effect = "note"
+    loaded(note)
+    (d,) = [x for c in _cheats(_World())["cheats"] for x in c["checks"]]
+    assert [d[k] for k in ("open_findings", "open_games", "own_build_findings", "players_named",
+                           "players_named_partial", "daily", "daily_own")] == [None] * 7
+
+
+def test_the_players_list_and_the_player_view_leave_them_out(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    body = fa._run(cp.build_players(fa._DB(world), fa._Req(), now=NOW))
+    assert {p["steam_id"]: p["findings"] for p in body["players"]} == {A1: 3, A2: 3}
+    assert body["own_builds"]["words"] == "1 finding from our own test builds is not counted here."
+    assert world.ran(cp.PLAYERS_SQL)[0]["own"] == [1]
+    one = fa._run(cp.build_player(fa._DB(world), fa._Req(id=A1), A1, now=NOW))
+    assert {i["id"] for i in one["findings"]} == {2, 3, 4} and one["findings_total"] == 3
+    assert one["own_builds"]["findings"] == 1 and world.ran(cp.PLAYER_FINDINGS_TOTAL_SQL)[0]["own"] == [1]
+    assert world.ran(ob.ob_scan_sql(cp.WINDOW_GAME))[-1]["pid"] == fa.PA
+
+
+def test_a_game_shows_everything_with_its_words(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _World(findings=[_finding(1, BUILD, 1), _finding(2, PLAIN, 1)], listed=[OURS],
+                   seats=[_rec(1, fa.PA, OURS, on_roster=True)])
+    body = fa._run(cp.build_game(fa._DB(world), fa._Req(match_id=fa.MID), A1, now=NOW))
+    assert {i["id"]: (i["build"] or {}).get("state") for i in body["both"]} == {1: "own", 2: None}
+
+
+# -- the overview ----------------------------------------------------------------------------------------------------
+
+def test_the_head_splits_the_findings(loaded):
+    loaded(_build_rule(), _plain_rule())
+    body = fa._run(cp.build_overview(fa._DB(_three_games()), now=NOW))
+    assert body["head"]["7"] == {"days": 7, "games_checked": 8, "findings": 4, "own_build_findings": 1,
+                                 "open_findings": 3, "line": "Last 7 days: 8 games checked, 4 findings, 1 of them "
+                                                             "from our own test builds."}
+    assert body["days"][0]["own_build_findings"] == 1 and body["days"][0]["findings"] == 4
+    assert body["findings_in_window"] == 4                          # what the released tab reads is as it was
+    assert body["history"] == {"findings": 412, "rule_sets": 3,
+                               "words": "412 findings of 3 earlier rule sets are not counted on this page."}
+
+
+def test_each_window_of_the_head_sums_its_own_days():
+    rows = [{"games_judged_all": 1, "findings": 1, "own_build_findings": 0}] * 30
+    rows[3] = {"games_judged_all": 10, "findings": 5, "own_build_findings": 5}
+    head = cp.head_windows(rows)
+    assert {k: (v["games_checked"], v["findings"], v["open_findings"]) for k, v in head.items()} == \
+        {"1": (1, 1, 1), "7": (16, 11, 6), "30": (39, 34, 29)}
+    assert head["1"]["line"] == "Today (UTC): 1 game checked, 1 finding."
+
+
+@pytest.mark.parametrize("n,sets,loaded_,words", [
+    (0, 0, True, None), (1, 1, True, "1 finding of 1 earlier rule set is not counted on this page."),
+    (5, 2, False, "5 findings of 2 rule sets are not counted on this page: no rule set is loaded.")])
+def test_the_sentence_about_earlier_rule_sets_has_its_number_or_is_not_sent(n, sets, loaded_, words):
+    assert cp.history_words(n, sets, loaded_) == words
+
+
+# -- the bounds and the speed --------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("games,kept,cut", [(3, 3, set()), (4, 3, {"r0b0b0b0b"})])
+def test_a_sitting_checks_games_are_capped_and_the_cut_is_said(monkeypatch, games, kept, cut):
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_GAMES", 3)
+    rule = fa._Rule(id="r0b0b0b0b", scope="sitting", sitting=cp_active.sit_spec())
+    sent = []
+
+    async def rows(db, sql, binds=None):
+        sent.append(sql)
+        return [{"ids": [_mid(i) for i in range(games)]}]
+    monkeypatch.setattr(cp, "_cp_rows", rows)
+    got = set()
+    out = fa._run(cp.sitting_base(None, {rule.id: rule}, NOW, NOW, cut=got))
+    assert (len(out["rjm"]), got) == (kept, cut) and out["rjm"] == [_mid(i) for i in range(kept)]
+    assert sent[0].count("ORDER BY m.ended_at DESC, m.id LIMIT 4") == 1
+
+
+def _walk(name):
+    """measure_info as a walk of the whole list: the form it had."""
+    if name in cp.SIDE_WORDS:
+        return cp.SIDE_WORDS[name], cp.SIDE_UNITS.get(name, "count")
+    best = None
+    for prefix, words, unit in cp.MEASURES:
+        if name == prefix:
+            return words, unit
+        if name.startswith(prefix) and (best is None or len(prefix) > len(best[0])):
+            best = (prefix, words, unit)
+    return (best[1], best[2]) if best else (None, None)
+
+
+def test_the_measures_table_answers_as_a_walk_of_the_list():
+    import review_measures as rm
+    names = {p for p, _w, _u in cp.MEASURES} | set(rm.REGISTRY) | set(cp.SIDE_WORDS)
+    names |= {n + x for n in list(names) for x in ("z", ".z")} | {n[:-1] for n in names if n} | {"", "made.up"}
+    assert len(names) > 1000
+    wrong = [n for n in names if cp.measure_info(n) != _walk(n)]
+    assert wrong == []
+
+
+def test_the_labels_are_read_once_a_request(loaded):
+    loaded(_build_rule(), _plain_rule())
+    for build in (lambda db: cp.build_cheats(db, 7, now=NOW),
+                  lambda db: cp.build_player(db, fa._Req(id=A1), A1, now=NOW)):
+        world = _three_games()
+        fa._run(build(fa._DB(world)))
+        assert len(world.ran(cp.RULE_CHEAT_TABLE_SQL)) == 1
+
+
+def test_words_are_made_for_the_shown_findings_only_and_the_counts_read_all(loaded, monkeypatch):
+    loaded(_plain_rule())
+    monkeypatch.setitem(cp.BOUNDS, "PLAYER_FINDINGS", 2)
+    made, real = [], cp.finding_item
+    monkeypatch.setattr(cp, "finding_item", lambda row, *a, **k: made.append(row["id"]) or real(row, *a, **k))
+    world = _World(findings=[_finding(i, PLAIN, i) for i in (5, 4, 3, 2, 1)])
+    body = fa._run(cp.build_player(fa._DB(world), fa._Req(id=A1), A1, now=NOW))
+    assert made == [5, 4] and [i["id"] for i in body["findings"]] == [5, 4]
+    assert body["games_unnamed"] == 5 and body["findings_capped"] is True
+    assert sum(c["findings"] for c in body["by_cheat"]) == 5
+    made.clear()
+    _cheats(world)
+    assert made == []
+
+
+@pytest.mark.parametrize("details", [{"items": [{"seat": 0, "n": 2}]}, "not json", {"items": []},
+                                     {"items": [{"seat": 0, "plugins": [fa.X]}, {"seat": 1, "plugins": [fa.Y]}]}])
+def test_the_facts_of_a_finding_equal_its_items_own_fields(details):
+    rule = fa._plug_rule()
+    row = fa._row(rule.id, details)
+    orders = {501: [fa.PA, fa.PB]}
+    it = cp.finding_item(row, {rule.id: rule}, None, orders=orders, declared={rule.id: "aimbot"})
+    got = cp.finding_facts(row, {rule.id: rule}, orders=orders, declared={rule.id: "aimbot"})
+    assert got == {"id": it["id"], "about_state": it["about_state"], "players": it["players"], "game": it["game"],
+                   "plugin": it["plugin"], "check": {k: it["check"][k] for k in ("rule_id", "cheat")}}
+
+
+READS = {"overview": ("plugin_rows", lambda db: cp.build_overview(db, now=NOW)),
+         "cheats": ("finding_facts", lambda db: cp.build_cheats(db, 7, now=NOW)),
+         "findings": ("finding_item", lambda db: cp.build_findings(db, fa._Req(), now=NOW)),
+         "player": ("finding_facts", lambda db: cp.build_player(db, fa._Req(id=A1), A1, now=NOW)),
+         "player-items": ("finding_item", lambda db: cp.build_player(db, fa._Req(id=A1), A1, now=NOW)),
+         "players": ("about_of", lambda db: cp.build_players(db, fa._Req(), now=NOW)),
+         "game": ("finding_item", lambda db: cp.build_game(db, fa._Req(match_id=fa.MID), A1, now=NOW))}
+
+
+@pytest.mark.parametrize("read", sorted(READS))
+def test_another_request_is_answered_while_a_large_read_is_worked_on(loaded, monkeypatch, read):
+    """The read's work over its rows stops at its first finding until the other request has been answered. On the
+    event loop the other request could not run, the wait would end by its limit, and `answered` would be False."""
+    name, build = READS[read]
+    loaded(_plain_rule(), fa._plug_rule())
+    started, other, answered = threading.Event(), threading.Event(), []
+    real = getattr(cp, name)
+
+    def held(*a, **k):
+        if not started.is_set():
+            started.set()
+            answered.append(other.wait(3))
+        return real(*a, **k)
+    monkeypatch.setattr(cp, name, held)
+    names = {"items": [{"seat": 0, "plugins": [fa.X]}]}
+    world = _World(findings=[_finding(i, "r0f0f0f0f", i, names) for i in range(40, 0, -1)])
+
+    async def second():
+        while not started.is_set():
+            await asyncio.sleep(0.001)
+        other.set()
+
+    async def both():
+        await asyncio.wait_for(asyncio.gather(build(fa._DB(world)), second()), 30)
+    fa._run(both())
+    assert answered == [True]
+
+
+def test_the_answers_encoding_leaves_the_loop_free(monkeypatch):
+    seen = []
+    real = tab._ct_encoded
+    monkeypatch.setattr(tab, "_ct_encoded", lambda body: seen.append(threading.get_ident()) or real(body))
+    r = fa._run(tab._ct_answer(object(), {"made_up": 1}))
+    assert r.body == b'{"made_up":1}' and seen and seen != [threading.get_ident()]
+
+
+# -- the action: "this is our own test build", and the way back ----------------------------------------------------
+
+SECRET = "made-up-tab-secret"
+PATH = "/api/v1/admin/cheat-tab/own-build"
+
+
+class _ActionDb(fa._DB):
+    """The stand-in session of the action: what it wrote and how its transaction ended."""
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.info, self.logged = {}, []
+
+    async def execute(self, clause, params=None):
+        if "INSERT INTO admin_actions" in str(clause):
+            self.log.append("LOG ROW")
+            self.logged.append(params)
+            return fa._Res([])
+        if str(clause).startswith("SET LOCAL"):
+            return fa._Res([])
+        return await super().execute(clause, params)
+
+
+@pytest.fixture
+def door(monkeypatch, loaded):
+    import database
+    import main
+    loaded(_build_rule(), _plain_rule())
+
+    async def roster(d, sid):
+        return sid == A1
+
+    async def banned(d, sid):
+        return None
+    monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", SECRET)
+    monkeypatch.setattr(main, "_is_admin_roster", roster)
+    monkeypatch.setattr(main, "_is_banned", banned)
+    # the rate buckets are the process's own; each test starts with empty ones
+    monkeypatch.setattr(main, "_RL_BUCKETS", collections.defaultdict(collections.deque))
+    monkeypatch.setattr(main, "_RL_MOTION_LATCH", {})
+
+    def start(world):
+        db = _ActionDb(world)
+
+        async def _get_db():
+            yield db
+        monkeypatch.setitem(main.app.dependency_overrides, database.get_db, _get_db)
+        return db
+    return start
+
+
+def _press(finding_id="4", own="1", steam=A1, action="cheat_tab_own_build", target=None, **extra):
+    import httpx
+    import main
+    target = "%s:%s" % (finding_id, own) if target is None else target
+    sig = hmac.new(SECRET.encode(), f"admin:{steam}:{action}:{target}".encode(), hashlib.sha256).hexdigest()
+    q = dict(extra, finding_id=finding_id, own=own, admin_steam_id=steam, hmac_signature=sig)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+            return await c.post(PATH, params=q, headers={"X-Mod-Version": main.LATEST_MOD_VERSION})
+    return fa._run(go())
+
+
+def test_marking_a_finding_lists_its_admins_build_and_writes_one_log_row(door):
+    world = _three_games()
+    world.seats.append(_rec(3, fa.PB, "d" * 64))                 # the other account's build: never put on the list
+    db = door(world)
+    r = _press("4", "1", note="made-up note")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"status": "listed", "finding_id": 4, "own": 1,
+                        "build": {"state": "listed", "words": "one of our unreleased test builds",
+                                  "can_mark": False, "can_unmark": True}}
+    assert world.ran(ob.OB_ADD_SQL) == [{"shas": [OTHER], "note": "made-up note", "by": A1}]
+    assert db.log == ["LOG ROW", "COMMIT"] and r.headers.get("Cache-Control") == "no-store"
+    (row,) = db.logged
+    assert (row["a"], row["act"], row["aff"]) == (A1, "own_test_build", [])
+    assert json.loads(row["d"]) == {"op": "add", "finding": 4, "builds": 1}
+    for text in (r.text, json.dumps(row, default=str)):
+        assert OTHER not in text and "made-up note" not in text
+
+
+def test_pressing_again_changes_nothing_and_writes_no_row(door):
+    world = _three_games()
+    db = door(world)
+    r = _press("1", "1")
+    assert (r.status_code, r.json()["status"], r.json()["build"]["state"]) == (200, "already_listed", "own")
+    assert db.log == ["ROLLBACK"] and world.listed == {OURS}
+
+
+def test_the_way_back(door):
+    world = _three_games()
+    db = door(world)
+    r = _press("1", "0")
+    assert r.json() == {"status": "removed", "finding_id": 1, "own": 0,
+                        "build": {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False}}
+    assert world.listed == set() and db.log == ["LOG ROW", "COMMIT"]
+    assert json.loads(db.logged[0]["d"]) == {"op": "remove", "finding": 1, "builds": 1}
+    r = _press("1", "0")
+    assert r.json()["status"] == "not_listed" and db.log == ["LOG ROW", "COMMIT", "ROLLBACK"]
+
+
+@pytest.mark.parametrize("sent,status,detail", [
+    (dict(steam=A2), 403, "Not an admin"),
+    (dict(action="cheat_tab_findings"), 403, "Bad admin signature"),
+    (dict(target="4:0"), 403, "Bad admin signature"),                      # signed for the way back
+    (dict(target="3:1"), 403, "Bad admin signature"),                      # signed for another finding
+    (dict(finding_id="0"), 400, "bad_argument (finding_id)"),
+    (dict(finding_id="4x"), 400, "bad_argument (finding_id)"),
+    (dict(finding_id="9223372036854775808"), 400, "bad_argument (finding_id)"),
+    (dict(own="2"), 400, "bad_argument (own)"),
+    (dict(note="n" * 121), 400, "bad_argument (note)"),
+    (dict(note="a\nb"), 400, "bad_argument (note)"),
+    (dict(finding_id="77"), 404, "not_found"),
+    (dict(finding_id="2"), 409, "not_a_build_check"),
+    (dict(finding_id="3"), 409, "no_admin_build"),
+])
+def test_a_refused_press_changes_nothing(door, sent, status, detail):
+    world = _three_games()
+    db = door(world)
+    r = _press(**sent)
+    assert (r.status_code, r.json()["detail"]) == (status, detail), r.text
+    assert not world.ran(ob.OB_ADD_SQL) and not world.ran(ob.OB_REMOVE_SQL)
+    assert db.logged == [] and "COMMIT" not in db.log and r.headers.get("Cache-Control") == "no-store"
+    if status in (400, 403):
+        assert not world.ran(ob.OB_FINDING_SQL)
+
+
+def test_before_the_table_the_action_is_503(door):
+    world = _three_games(table=False)
+    db = door(world)
+    r = _press("4", "1")
+    assert (r.status_code, r.json()["detail"]) == (503, "own_builds_unavailable")
+    assert not world.ran(ob.OB_ADD_SQL) and db.logged == []
+
+
+def test_a_read_of_the_cheats_page_is_a_read_in_the_moderator_log():
+    import admin_overview
+    import modlog
+    for word, label, said in ((cp.CP_AUDIT_ACTION, "Cheats page read", "Read the Cheats page."),
+                              ("cheat_page_read", "Cheats web page read", "Read the Cheats web page.")):
+        assert word in modlog.READ_ACTIONS and modlog.label(word) == label
+        assert modlog._sentence(word, {"shape": "game", "match": "aaaaaaaaaaaa"}) == said
+        assert admin_overview.group_of(word) is None
+
+
+def test_the_moderator_log_says_it_in_words():
+    import modlog
+    assert modlog.ACTIONS["own_test_build"] == "Our own test build"
+    assert modlog._sentence("own_test_build", {"op": "add", "finding": 4}) == \
+        "Added a build to the list of our own test builds (finding 4)."
+    assert modlog._sentence("own_test_build", {"op": "remove", "finding": 4}) == \
+        "Removed a build from the list of our own test builds (finding 4)."
