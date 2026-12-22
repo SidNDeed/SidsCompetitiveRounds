@@ -1621,6 +1621,7 @@ FIX5_ENDS = [
     ('harmony-DanceEmotes.cs-Dance_GunAttack_Patch.Prefix-3-Gun.Attack', 'harmony:DanceEmotes.cs:Dance_GunAttack_Patch.Prefix#3(Gun.Attack)', 'DanceEmotes.cs:Prefix#3'),
     ('harmony-DanceEmotes.cs-Wobble_DancePatch.Postfix-1-PlayerWobblePosition.Update', 'harmony:DanceEmotes.cs:Wobble_DancePatch.Postfix#1(PlayerWobblePosition.Update)', 'DanceEmotes.cs:Postfix#1'),
     ('harmony-DanceEmotes.cs-Wobble_DancePatch.Prefix-1-PlayerWobblePosition.Update', 'harmony:DanceEmotes.cs:Wobble_DancePatch.Prefix#1(PlayerWobblePosition.Update)', 'DanceEmotes.cs:Prefix#1'),
+    ('harmony-FfaAssembly.cs-FfaAssembly_LoadGate_Patch.Postfix-2-MapManager.RPCA_LoadLevel', 'harmony:FfaAssembly.cs:FfaAssembly_LoadGate_Patch.Postfix#2(MapManager.RPCA_LoadLevel)', 'FfaAssembly.cs:Postfix#2'),
     ('harmony-FfaAssembly.cs-FfaAssembly_LoadGate_Patch.Prefix-MapManager.RPCA_LoadLevel', 'harmony:FfaAssembly.cs:FfaAssembly_LoadGate_Patch.Prefix(MapManager.RPCA_LoadLevel)', 'FfaAssembly.cs:Prefix'),
     ('harmony-FfaLateEntry.cs-FfaLate_CallInHold_Patch.Prefix-6-MapManager.RPCA_CallInNewMapAndMovePlayers', 'harmony:FfaLateEntry.cs:FfaLate_CallInHold_Patch.Prefix#6(MapManager.RPCA_CallInNewMapAndMovePlayers)', 'FfaLateEntry.cs:Prefix#6'),
     ('harmony-FfaLateEntry.cs-FfaLate_ForceQuarantine_Patch.Prefix-2-HealthHandler.RPCA_SendTakeForce', 'harmony:FfaLateEntry.cs:FfaLate_ForceQuarantine_Patch.Prefix#2(HealthHandler.RPCA_SendTakeForce)', 'FfaLateEntry.cs:Prefix#2'),
@@ -1648,6 +1649,7 @@ FIX5_ENDS = [
     ('harmony-FfaMode.cs-PlayerManager_GetOtherPlayer_Ffa_Patch.Prefix-7-PlayerManager.GetOtherPlayer', 'harmony:FfaMode.cs:PlayerManager_GetOtherPlayer_Ffa_Patch.Prefix#7(PlayerManager.GetOtherPlayer)', 'FfaMode.cs:Prefix#7'),
     ('harmony-FfaMode.cs-PlayerManager_PlayerDied_Ffa_Patch.Prefix-2-PlayerManager.PlayerDied', 'harmony:FfaMode.cs:PlayerManager_PlayerDied_Ffa_Patch.Prefix#2(PlayerManager.PlayerDied)', 'FfaMode.cs:Prefix#2'),
     ('harmony-FfaMode.cs-WeaponHandler_FfaSpawnGrace_Patch.Prefix-10-WeaponHandler.Attack', 'harmony:FfaMode.cs:WeaponHandler_FfaSpawnGrace_Patch.Prefix#10(WeaponHandler.Attack)', 'FfaMode.cs:Prefix#10'),
+    ('harmony-FfaNextCount.cs-FfaNextCount_Patch.Prefix-GM_ArmsRace.GameOverRematch', 'harmony:FfaNextCount.cs:FfaNextCount_Patch.Prefix(GM_ArmsRace.GameOverRematch)', 'FfaNextCount.cs:Prefix'),
     ('harmony-GameLocaleInjector.cs-GameLocaleOptionsInitPatch.Finalizer-OptionsData.InitializeLocalization', 'harmony:GameLocaleInjector.cs:GameLocaleOptionsInitPatch.Finalizer(OptionsData.InitializeLocalization)', 'GameLocaleInjector.cs:Finalizer'),
     ('harmony-GameLocaleInjector.cs-GameLocaleOptionsInitPatch.Postfix-OptionsData.InitializeLocalization', 'harmony:GameLocaleInjector.cs:GameLocaleOptionsInitPatch.Postfix(OptionsData.InitializeLocalization)', 'GameLocaleInjector.cs:Postfix'),
     ('harmony-Gate0TriggerWiringProbe.cs-Gate0TriggerWiringProbe.AfterStart', 'harmony:Gate0TriggerWiringProbe.cs:Gate0TriggerWiringProbe.AfterStart(?)', 'Gate0TriggerWiringProbe.cs:AfterStart'),
@@ -1919,7 +1921,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1142
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1144
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
