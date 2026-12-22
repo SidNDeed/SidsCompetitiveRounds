@@ -940,7 +940,10 @@ def relayed_items(rule, details) -> list:
     held = details.get("relayed")
     said = isinstance(held, list) and len(held) == len(items)
     seen = relayed(rule)
-    return [seen or (said and h is True) for h in (held if said else items)]
+    out = [seen for _it in items]
+    if said:
+        out = [True if h is True else seen for h in held]
+    return out
 
 
 def rows_answered(rs, rule, rows) -> list:
