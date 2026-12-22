@@ -94838,7 +94838,8 @@ _PLAYER_REPORTS_BUILD = 2
 # the queues, the lobby bets and the update floor). Build identity only. A
 # code constant, equal on both boxes by construction, probed by the release
 # train and read by nothing else (#306). Reported on /health as
-# `small_server_build`; absent before it. No live signal stands beside it:
+# `small_server_build`; absent before 1, and 2 with the speed batch (the FFA poll and its
+# clean-up, the assembly's limits, the 1v1 board's question). No live signal stands beside it:
 # every change of the batch needs a signed report, a stored room or a seat.
 # At the end of the file, so that no line key of this module moves.
-_SMALL_SERVER_BUILD = 1
+_SMALL_SERVER_BUILD = 2
