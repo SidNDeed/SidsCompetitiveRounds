@@ -344,10 +344,10 @@ namespace CompetitiveRounds
         private static void OnSecondDeparture(Photon.Realtime.Player p)
         {
             Plugin.Log.LogInfo(TAG + " second departure actor=" + (p != null ? p.ActorNumber.ToString(CultureInfo.InvariantCulture) : "?"));
-            // The master's end of the first drop may have arrived in this same
-            // frame: then that is what ended it, not this leave.
+            // The master's end of the first drop may have arrived before this
+            // leave: then that is what ended it, not this leave.
             bool told = false;
-            try { told = TeamHoldLoop.EndIfTold(); } catch { }
+            try { told = TeamHoldLoop.EndIfTold(true); } catch { }
             if (told) return;
             try { TeamHoldLoop.EndLocal(Time.unscaledTime, null, "second_departure"); } catch { }
         }
@@ -500,13 +500,29 @@ namespace CompetitiveRounds
 
         /// <summary>Ends this client's wait when the master told the end of
         /// its drop. Asked in every frame of a wait, and first of all when
-        /// another fighter leaves.</summary>
-        internal static bool EndIfTold()
+        /// another fighter leaves (<paramref name="departure"/>); which of the
+        /// two ends it is TeamHoldRules.ToldEndsNow.</summary>
+        internal static bool EndIfTold(bool departure = false)
         {
             var cut = TeamHold.Cut;
             if (cut == null || !_told.Ends(cut.G, cut.Slot)) return false;
+            if (!TeamHoldRules.ToldEndsNow(Fighters(), departure)) return false;
             TeamHold.Expire("not_held");
             return true;
+        }
+
+        /// <summary>The fighters in the room, this seat counted; 0 when the
+        /// list cannot be read.</summary>
+        private static int Fighters()
+        {
+            try
+            {
+                int n = 0;
+                foreach (var a in PhotonNetwork.PlayerList)
+                    if (a != null && !RoomActors.IsSpectatorReplicated(a)) n++;
+                return n;
+            }
+            catch { return 0; }
         }
 
         /// <summary>The boundary checkpoint this seat posts in every beat
@@ -790,7 +806,7 @@ namespace CompetitiveRounds
             // A writer that ended for its own reason (a refusal, no answer,
             // no signer) wrote x without a hold id, which no server read can
             // show; this client expires at once rather than at its ceiling,
-            // and the other seats as they receive that x (EndIfTold).
+            // and the other seats by that x (EndIfTold).
             var w = _writer;
             if (w != null && w.P == TeamHoldRules.Writer.Phase.Done && w.EndReason != null && TeamHold.Cut == cut)
                 TeamHold.Expire(w.EndReason);

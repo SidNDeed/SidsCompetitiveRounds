@@ -280,8 +280,8 @@ namespace CompetitiveRounds.Stage2Harness
             });
 
             // The end told without a hold id. The open is refused 0.2 s after
-            // the drop (held seats switched off): the master ends, and every
-            // other seat as it receives the x. The two values are the ones
+            // the drop (held seats switched off): the master ends, and the
+            // only other seat left as it receives the x. The two values are the ones
             // that v1.41.0 writes, and no server read shows the x.
             Add("t2_told_end", () =>
             {
@@ -294,6 +294,22 @@ namespace CompetitiveRounds.Stage2Harness
                 return All(Expect("values", string.Join(" ", rig.Th), ":1:0:g-7:p:0:0:2:0 :1:0:g-7:x:1:0:2:0"),
                            Expect("reason", rig.W.EndReason, "refused:switched_off"), Expect("master ends", rig.DoneAt, 0.2),
                            Expect("another seat ends", end, 0.2), Expect("no server read shows it", R.Verify(x, null), R.Verdict.Inert));
+            });
+            // With a third fighter in the room the told end waits for the next
+            // departure. The model: slot 1 is gone, the host leaves at 2.1 s,
+            // another seat leaves two seconds after its own end, and a seat on
+            // v1.41.0 ends at the first departure it sees and stands for two
+            // more seconds. A departure inside them is a new drop there.
+            Add("t2_told_third_fighter", () =>
+            {
+                double told = 0.15, host = 2.1;
+                double end = R.ToldEndsNow(3, false) ? told : (R.ToldEndsNow(3, true) ? host : 10);
+                double leaves = end + 2, oldEnd = Math.Min(host, leaves);
+                bool newDrop = Math.Max(host, leaves) < oldEnd + 2;
+                return All(Expect("a third fighter", R.ToldEndsNow(3, false), false), Expect("at the departure", R.ToldEndsNow(3, true), true),
+                           Expect("a new drop on v1.41.0", newDrop, false),
+                           Expect("two fighters", R.ToldEndsNow(2, false), true), Expect("alone", R.ToldEndsNow(1, false), true),
+                           Expect("no list", R.ToldEndsNow(0, false), false), Expect("no list, a departure", R.ToldEndsNow(0, true), true));
             });
             // The master's x of another slot or another game says nothing.
             Add("t2_told_other_drop", () =>
@@ -389,8 +405,9 @@ namespace CompetitiveRounds.Stage2Harness
                            Expect("no end here", R.EndRuns(null, null, null, "g-7:s", true), false));
             });
             // The glue asks the rules: the property event is noted with its
-            // sender, the told end is looked at in every frame of a wait and
-            // before a second departure is given as the reason; every end
+            // sender, the told end is looked at in every frame of a wait, with
+            // the number of fighters, and before a second departure is given
+            // as the reason, there as a departure; every end
             // leaves its mark, and a later departure meets it first.
             Add("t2_told_wired", () => Expect("wired", Stage2Replay.TeamHoldLoop.ToldEndWired, true));
             Add("t2_end_runs_wired", () => Expect("wired", Stage2Replay.TeamHoldLoop.EndRunsWired, true));

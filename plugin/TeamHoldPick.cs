@@ -120,8 +120,8 @@ namespace CompetitiveRounds
         /// and published as cr_toff. Rule s when the shared engine runs this
         /// game, rule p (its own roll over the deal's cards) when not. While
         /// the game has no id the pick is owed its record (Tick builds it when
-        /// the id arrives); a build that failed is tried again at the next
-        /// DoPick of the phase.</summary>
+        /// the id arrives); a build that failed, or a record that Photon did
+        /// not take, is tried again at the next DoPick of the phase.</summary>
         internal static void MasterRecord(int pickerId)
         {
             if (!PhotonNetwork.IsMasterClient || !Flagged()) return;
@@ -156,12 +156,11 @@ namespace CompetitiveRounds
                 if (cc != null) roll = () => { var o = cc.GetRandomCard(); return o != null ? o.name : null; };
                 return TeamHoldRules.BuildOff(g, phase, manifest, same, s => DealsOf(s) + 1, DeckOf, pool,
                                               same ? FfaCardSequence.SeqStateNow() : null, VanillaCardSequence.DealSize, roll, _spend);
-            }, _spend, out v);
+            }, _spend, out v, val => Off() == val || TeamHoldWriter.CasRoomProps(new Hashtable { { TeamHoldRules.KEY_TOFF, val } }, null, null));
             if (v == null) { Plugin.Log.LogInfo(TeamHold.TAG + " no record for phase " + key); return; }
             _build.Built(key);
             TeamHoldRules.AdoptOff(rec, _spend, null);
             NoteBase(rec);
-            if (Off() != v) TeamHoldWriter.CasRoomProps(new Hashtable { { TeamHoldRules.KEY_TOFF, v } }, null, null);
             Plugin.Log.LogInfo(TeamHold.TAG + " record phase " + key + " rule " + rec.Rule + " slots " + rec.Entries.Count.ToString(CultureInfo.InvariantCulture));
         }
 

@@ -133,6 +133,26 @@ namespace CompetitiveRounds.Stage2Harness
                            Expect("record", rec != null && v2 != null, true), Expect("ledger", string.Join(",", spend.Ledger), "A,B"),
                            Expect("done", b.Due("g-7:0"), false), Expect("next phase", b.Due("g-7:1"), true));
             });
+            // Photon did not take the record: nobody has it, so it is not a
+            // build either. The ledger is as it was and the next try sends it.
+            Add("t4_refused_send", () =>
+            {
+                var spend = new FfaReadmitRules.SpendState(); spend.Ledger.Add("A");
+                Func<FfaReadmitRules.FfaOfferRecord> build = () =>
+                {
+                    spend.Ledger.Add("B");
+                    var o = new FfaReadmitRules.FfaOfferRecord { Epoch = "g-7", Game = 0, Rule = 's' };
+                    var e = new FfaReadmitRules.OfferEntry { K = 1 }; e.Names.Add("C"); o.Entries[1] = e;
+                    return o;
+                };
+                string v1, v2, sent = null;
+                var none = R.TryMasterOff(null, "g-7", 0, build, spend, out v1, s => false);
+                string after = string.Join(",", spend.Ledger);
+                var rec = R.TryMasterOff(null, "g-7", 0, build, spend, out v2, s => { sent = s; return true; });
+                return All(Expect("no record", none == null && v1 == null, true), Expect("ledger after the refusal", after, "A"),
+                           Expect("record", rec != null && v2 != null, true), Expect("sent", sent, v2),
+                           Expect("ledger", string.Join(",", spend.Ledger), "A,B"));
+            });
             // The glue: the owner's wait asks the rule with the id of this
             // frame, the master marks a phase only after its value is there,
             // a frame of the pick builds an owed record, a failed request is

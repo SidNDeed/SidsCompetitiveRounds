@@ -485,6 +485,18 @@ namespace CompetitiveRounds
             }
         }
 
+        /// <summary>When the told end ends a seat's wait: at once with two
+        /// fighters left in the room, otherwise at the next departure. A seat
+        /// on v1.41.0 ends its wait only at a departure and then stands in the
+        /// room for two more seconds; a fighter who goes inside them is a new
+        /// drop there, with its own request and report. So with a third fighter
+        /// this seat goes when one on v1.41.0 goes. A list that could not be
+        /// read (0) counts as a third fighter.</summary>
+        internal static bool ToldEndsNow(int fighters, bool departure)
+        {
+            return departure || (fighters >= 1 && fighters <= 2);
+        }
+
         /// <summary>After the end of a drop every seat leaves on its own clock
         /// (the vanilla body waits two seconds), so a seat can see another one
         /// go while it still stands in the room. Such a departure of the same
@@ -1339,17 +1351,21 @@ namespace CompetitiveRounds
         }
 
         /// <summary>MasterOff with its room value; null when either is
-        /// missing. A build that gives no value leaves the ledger as it was,
-        /// so trying again in the same phase spends no card twice.</summary>
+        /// missing or <paramref name="send"/> did not take the value. All
+        /// three leave the ledger as it was, so trying again in the same phase
+        /// spends no card twice.</summary>
         internal static FfaReadmitRules.FfaOfferRecord TryMasterOff(string held, string g, int phase, Func<FfaReadmitRules.FfaOfferRecord> build,
-                                                                    FfaReadmitRules.SpendState spend, out string value)
+                                                                    FfaReadmitRules.SpendState spend, out string value,
+                                                                    Func<string, bool> send = null)
         {
             var before = new List<string>(spend.Ledger);
             value = null;
             try
             {
                 var rec = MasterOff(held, g, phase, build);
-                value = EncodeOff(rec);
+                string v = EncodeOff(rec);
+                if (v != null && send != null && !send(v)) v = null;
+                value = v;
                 return value != null ? rec : null;
             }
             finally

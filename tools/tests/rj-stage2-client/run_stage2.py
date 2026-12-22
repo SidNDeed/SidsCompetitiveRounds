@@ -168,6 +168,12 @@ MUTANTS = [
     ("M2.T10", "K2", "writer", [
         ("                if (EndRuns(p)) return true;\n", "")],
      "t2_end_runs_wired", "t2_told_end"),
+    ("M2.T11", "K2", "rules", [
+        ("return departure || (fighters >= 1 && fighters <= 2);", "return true;")],
+     "t2_told_third_fighter", "t2_told_end"),
+    ("M2.T12", "K2", "writer", [
+        ("            if (!TeamHoldRules.ToldEndsNow(Fighters(), departure)) return false;\n", "")],
+     "t2_told_wired", "t2_told_end"),
     # H1: production replay outcomes and their release/admission gates.
     ('M-H1f-route', "K3", "return", [('                else End("room_left", TeamHoldNet.ReturnEndReason(_route.S.ToString(), "room_left"));', '                else { }')], 't3_replay_route_left', 't3_replay_completed_exit'),
     ('M-H1a', "K3", 'writer', [(
@@ -254,6 +260,13 @@ MUTANTS = [
      "t4_pick_wired", "t4_id_open"),
     ("M4.T8", "K4", "writer", [
         ("CasRoomProp(TeamHoldRules.KEY_TGNO, TeamHoldRules.NoIdValue(RoomProp(TeamHoldRules.KEY_TGNO)), null);", "{ }")],
+     "t4_pick_wired", "t4_id_open"),
+    ("M4.T9", "K4", "rules", [
+        ("if (v != null && send != null && !send(v)) v = null;", "if (v != null && send != null) send(v);")],
+     "t4_refused_send", "t4_failed_build"),
+    ("M4.T10", "K4", "pick", [
+        ("}, _spend, out v, val => Off() == val || TeamHoldWriter.CasRoomProps(new Hashtable { { TeamHoldRules.KEY_TOFF, val } }, null, null));",
+         "}, _spend, out v);")],
      "t4_pick_wired", "t4_id_open"),
     # K5, S5
     ("M5.2", "K5", "rules", [
@@ -826,13 +839,14 @@ def told_end_wired(writer):
     """TeamHoldRules.ToldEnd is fed and asked where a wait is decided."""
     loop = writer[writer.index("internal static class TeamHoldLoop"):]
     event = extract_member(loop, "private static void OnEvent(EventData e)")
-    ask = extract_member(loop, "internal static bool EndIfTold()")
+    ask = extract_member(loop, "internal static bool EndIfTold(")
     tick = extract_member(loop, "internal static void Tick()")
     second = extract_member(writer, "private static void OnSecondDeparture(")
     return (in_order(event, "EventCode.PropertiesChanged) return;", "PhotonNetwork.MasterClient;", "_told.Note(th, e.Sender, master);")
-            and in_order(ask, "_told.Ends(cut.G, cut.Slot)", 'TeamHold.Expire("not_held");')
+            and in_order(ask, "_told.Ends(cut.G, cut.Slot)", "if (!TeamHoldRules.ToldEndsNow(Fighters(), departure)) return false;\n",
+                         'TeamHold.Expire("not_held");')
             and in_order(tick, "Hook();\n", "if (EndIfTold()) return;\n", "var v = _told.Judge(thRaw, k, _server);\n")
-            and in_order(second, "told = TeamHoldLoop.EndIfTold();", "if (told) return;\n", '"second_departure"'))
+            and in_order(second, "told = TeamHoldLoop.EndIfTold(true);", "if (told) return;\n", '"second_departure"'))
 
 
 def end_runs_wired(writer):
@@ -855,7 +869,7 @@ def pick_wired(pick, writer):
     wait = extract_member(pick, "internal static IEnumerator WaitRecord(")
     start = extract_member(writer, "internal static void OnGameStart()")
     return (in_order(record, "_build.NoId(pickerId, Time.unscaledTime); return; }", "if (!_build.Due(key)) return;\n",
-                     "TeamHoldRules.TryMasterOff(", "if (v == null)", "_build.Built(key);\n")
+                     "TeamHoldRules.TryMasterOff(", "_spend, out v, val => Off() == val || TeamHoldWriter.CasRoomProps(", "if (v == null)", "_build.Built(key);\n")
             and record.count("_build.Built(") == 1
             and in_order(tick, "int owed = !_build.Owing ? -1 : _build.Owed(", "if (owed >= 0) MasterRecord(owed);\n")
             and in_order(wait, "while (true)", "TeamHoldRules.GidStarted(", "TeamHoldRules.DealGoes(slot, have, NoId(), start, Time.unscaledTime)")
