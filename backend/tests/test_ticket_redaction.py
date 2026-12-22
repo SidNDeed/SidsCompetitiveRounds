@@ -1245,8 +1245,9 @@ def test_pg_legacy_row_admin_list_serves_the_marker(monkeypatch, tmp_path):
 
 def test_pg_legacy_row_discord_feed_serves_the_marker(monkeypatch, tmp_path):
     async def reader(env, rid):
-        reports = ok(await env.client.get("/api/v1/bug-reports/recent",
-                                          params={"unposted": "true"})).json()["reports"]
+        monkeypatch.setenv("API_SECRET_KEY", INTERNAL_KEY)
+        reports = ok(await env.client.get("/api/v1/bug-reports/recent", params={"unposted": "true"},
+                                          headers={"X-Internal-Key": INTERNAL_KEY})).json()["reports"]
         return [r for r in reports if r["id"] == rid]
 
     async def body():
@@ -1261,8 +1262,9 @@ def test_pg_legacy_row_discord_feed_serves_the_marker(monkeypatch, tmp_path):
 
 def test_pg_legacy_row_event_feed_redacts_before_the_140_character_cut(monkeypatch, tmp_path):
     async def reader(env, rid):
-        events = ok(await env.client.get("/api/v1/bug-reports/events/recent",
-                                         params={"unnotified": "true"})).json()["events"]
+        monkeypatch.setenv("API_SECRET_KEY", INTERNAL_KEY)
+        events = ok(await env.client.get("/api/v1/bug-reports/events/recent", params={"unnotified": "true"},
+                                         headers={"X-Internal-Key": INTERNAL_KEY})).json()["events"]
         return [e for e in events if e["bug_report_id"] == rid]
 
     async def body():
@@ -1453,8 +1455,10 @@ def test_pg_legacy_comment_is_served_redacted_on_the_bots_own_feed(monkeypatch, 
             rid, _ = await env.legacy_report(*legacy_texts()[1])
             hx, sent = _comment_with_ticket("legacy-feed-comment")
             eid = await env.legacy_event(rid, sent)
+            monkeypatch.setenv("API_SECRET_KEY", INTERNAL_KEY)
             events = ok(await env.client.get(
-                "/api/v1/bug-reports/events/recent?unnotified=true")).json()["events"]
+                "/api/v1/bug-reports/events/recent?unnotified=true",
+                headers={"X-Internal-Key": INTERNAL_KEY})).json()["events"]
             return hx, sent, [e for e in events if e["event_id"] == eid], await env.event_comments(rid)
 
     hx, sent, served, stored = run(body())

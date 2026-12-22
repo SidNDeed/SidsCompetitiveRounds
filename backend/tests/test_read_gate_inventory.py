@@ -19,6 +19,7 @@ scratch module and require it to report the planted defect.
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 import textwrap
 from pathlib import Path
@@ -449,6 +450,72 @@ def test_write_on_get_inventory(capsys):
         assert writers and reason.strip(), t
 
 
+# What each GET that writes requires. "session": the walk over names reaches
+# a player-session check from the handler; the walk can take a name for
+# another function's (SESSION_REVIEWED), so this is no proof that the route
+# refuses. "internal key": the handler itself calls _require_internal_key.
+# "nothing": it answers anyone, for the reason given. None of them says that
+# the check comes before the write.
+_SESSION = ("session", "")
+WRITE_ON_GET_REQUIRES: dict[str, tuple[str, str]] = {
+    "/api/v1/team/series/{series_id}/state": (
+        "nothing", "the four clients of an assembly poll it; what it cancels is decided by the "
+                   "series' own row and clock, not by who asks"),
+    "/api/v1/series/active": (
+        "nothing", "the open bet list; what it prunes is decided by the series' age, not by who asks"),
+    "/api/v1/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/team/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/ovt/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/ffa/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/ffa/readmit/offer": _SESSION,
+    "/api/v1/match/hold/mine": _SESSION,
+    "/api/v1/team/lobby/state": _SESSION,
+    "/api/v1/team/lobby/resolve": _SESSION,
+    "/api/v1/ovt/lobby/state": _SESSION,
+    "/api/v1/ovt/lobby/resolve": _SESSION,
+    "/api/v1/presence/ping": _SESSION,
+    "/api/v1/pc/packs/result": _SESSION,
+    "/api/v1/broadcast/target": _SESSION,
+    "/api/v1/music/ratings/mine": _SESSION,
+    "/api/v1/mail/inbox": _SESSION,
+    "/api/v1/mail/{message_id}": _SESSION,
+    "/api/v1/tournaments/players/{steam_id}/penalty": ("internal key", ""),
+    "/api/v1/pc/face/preview": _SESSION,
+}
+
+
+def check_write_on_get_requires(routes, table=None) -> list[str]:
+    """What is wrong with the table above: a route of the class it does not
+    name, one it names that is not of the class, a requirement the handler
+    does not show, and a "nothing" without a reason."""
+    table = WRITE_ON_GET_REQUIRES if table is None else table
+    by_path = {r.path: r for r in _get_routes(routes)}
+    problems = [f"{p} does not say what it requires" for p in sorted(set(read_gate.WRITE_ON_GET) - set(table))]
+    problems += [f"{p} is not WRITE_ON_GET" for p in sorted(set(table) - set(read_gate.WRITE_ON_GET))]
+    for p in sorted(set(table) & set(by_path)):
+        need, why = table[p]
+        key = M._binding_key(by_path[p].endpoint)
+        shown = {"session": lambda: bool(set(M._reached([key])) & SESSION_PRIMITIVES),
+                 "internal key": lambda: "_require_internal_key(" in M._segment(*key),
+                 "nothing": lambda: bool(why.strip())}[need]()
+        if not shown:
+            problems.append(f"{p} does not show: {need}")
+    return problems
+
+
+def test_each_get_that_writes_names_what_it_requires():
+    assert check_write_on_get_requires(main.app.routes) == []
+    # controls: a route left out, one that is not of the class, a requirement that is not there
+    active, board = "/api/v1/series/active", "/api/v1/leaderboard"
+    short = {p: v for p, v in WRITE_ON_GET_REQUIRES.items() if p != active}
+    assert check_write_on_get_requires(main.app.routes, short) == [f"{active} does not say what it requires"]
+    more = {**WRITE_ON_GET_REQUIRES, board: ("nothing", "control")}
+    assert check_write_on_get_requires(main.app.routes, more) == [f"{board} is not WRITE_ON_GET"]
+    for wrong in (("internal key", ""), ("nothing", " ")):
+        assert check_write_on_get_requires(main.app.routes, {**WRITE_ON_GET_REQUIRES, active: wrong}) == [
+            f"{active} does not show: {wrong[0]}"]
+
+
 def test_write_on_get_controls(tmp_path):
     # removing the required route from the class is reported
     smaller = {k: v for k, v in read_gate.WRITE_ON_GET.items()
@@ -515,6 +582,74 @@ def test_write_on_get_controls(tmp_path):
 ])
 def test_write_markers_shapes(source, expected):
     assert write_markers(source) == expected
+
+
+# -- reads that never write ---------------------------------------------------
+#
+# The boards, the histories, the card tables, the comparisons and the
+# achievement lists. An entry in WRITE_ON_GET or a new writer in WRITE_REVIEWED
+# does not clear one of these: a write belongs in another route.
+READS_ONLY = frozenset("/api/v1/" + t for t in (
+    "leaderboard", "ffa/leaderboard", "ovt/leaderboard", "team/leaderboard",
+    "records", "rank-tiers",
+    "cards", "cards/top-pickers", "cards/pickers-summary", "cards/leaders-summary",
+    "compare/nemesis", "compare/player-nemesis",
+    "achievements/definitions", "achievements/{steam_id}", "achievements/{key}/earners",
+    "players/{steam_id}/matches", "players/{steam_id}/matches/summary",
+    "players/{steam_id}/rating-history", "players/{steam_id}/ffa-history",
+    "players/{steam_id}/ovt-history", "players/{steam_id}/team-history",
+    "players/{steam_id}/similar", "players/{steam_id}/vs/{opponent_steam_id}/top-cards",
+    "team/players/{steam_id}/team-stats", "team/players/{steam_id}/team-matches",
+    "series/recent", "series/recent-multimode", "ffa/recent", "ovt/recent",
+    "team/all-series-paged", "team/series/recent"))
+# every GET under these is one of them
+READS_ONLY_FAMILIES = ("/api/v1/cards/", "/api/v1/compare/", "/api/v1/achievements/")
+# grants and revokes the podium titles in a session of its own, and only where
+# the api may write (test_the_podium_sync_writes_nothing_where_it_may_not)
+READS_ONLY_ALLOWED = frozenset({"_sync_podium_holders"})
+
+
+def check_reads_only(routes, flagged, wanted=READS_ONLY):
+    """What is wrong with the routes that may only read: gone, not listed, or
+    reaching a writer."""
+    paths = {r.path for r in _get_routes(routes)}
+    problems = [f"{p} is no GET route" for p in sorted(wanted - paths)]
+    problems += [f"{p} is not listed" for p in sorted(paths - wanted)
+                 if p.startswith(READS_ONLY_FAMILIES)]
+    for p in sorted(wanted & paths):
+        writers = set(flagged.get(p, ())) - READS_ONLY_ALLOWED
+        if writers:
+            problems.append(f"{p} reaches {sorted(writers)}")
+    return problems
+
+
+def test_reads_only():
+    _, flagged = check_write_on_get(main.app.routes)
+    assert check_reads_only(main.app.routes, flagged) == []
+    # controls: a route that writes, one that is gone, one that nobody listed
+    state = "/api/v1/team/series/{series_id}/state"
+    found = check_reads_only(main.app.routes, flagged, READS_ONLY | {state, "/api/v1/zz"})
+    assert found[0] == "/api/v1/zz is no GET route"
+    assert len(found) == 2 and found[1].startswith(state + " reaches [")
+    assert check_reads_only(main.app.routes, flagged, READS_ONLY - {"/api/v1/cards/top-pickers"}) == [
+        "/api/v1/cards/top-pickers is not listed"]
+
+
+@pytest.mark.parametrize("may_write", [False, True])
+def test_the_podium_sync_writes_nothing_where_it_may_not(monkeypatch, may_write):
+    import database
+    opened = []
+
+    class Stop(Exception):
+        pass
+
+    def session():
+        opened.append(1)
+        raise Stop()
+    monkeypatch.setattr(database, "async_session", session)
+    monkeypatch.setattr(main, "IS_REPLICA", not may_write)
+    asyncio.run(main._sync_podium_holders("title_podium", ["00000000-0000-0000-0000-000000000001"]))
+    assert opened == ([1] if may_write else [])
 
 
 # -- requirement 5: the design's 30 PLAYER templates, reconciled --------------

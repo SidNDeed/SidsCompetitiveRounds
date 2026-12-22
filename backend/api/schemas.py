@@ -56,6 +56,28 @@ class CardOfferEntry(BaseModel):
 END_STATS_MAX_LEN = 300
 
 
+# The longest game length a report can state, in seconds (one day).
+MATCH_LENGTH_MAX = 86400
+
+
+def _length_or_not_known(mode: str):
+    """The match_duration validator of the four report models. The client
+    measures the length with the PC's clock, which can be set during a game:
+    an integer below 0 or above MATCH_LENGTH_MAX becomes None ("not known")
+    before the field's own bound is asked, so the report is not refused for
+    it. Every other value goes on to the field unchanged. A length that is
+    wrong but inside the bounds is not seen here."""
+    def known(cls, v, info):
+        if type(v) is not int or 0 <= v <= MATCH_LENGTH_MAX:
+            return v
+        # a longer number is no length of any clock and may be an account's id
+        sent = v if abs(v) < 10 ** 10 else "a longer number"
+        print(f"[REPORT-LENGTH] {mode} room={info.data.get('photon_room_id')!r} "
+              f"sent={sent}: taken as not known")
+        return None
+    return field_validator("match_duration", mode="before")(known)
+
+
 class PlayerMatchData(BaseModel):
     """Data about one player in a match report."""
     steam_id: str = Field(..., max_length=20, examples=["76561198012345678"])
@@ -90,6 +112,7 @@ class MatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32, examples=["v1.1.2.a75ee335a"])
     region: str | None = Field(None, max_length=8, examples=["us"])
     match_duration: int | None = Field(None, ge=0, description="Duration in seconds")
+    _length = _length_or_not_known("1v1")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=128)
     is_ranked: bool = Field(False, description="Whether both players had ranked enabled")
@@ -2289,6 +2312,7 @@ class TeamMatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32)
     region: str | None = Field(None, max_length=8)
     match_duration: int | None = Field(None, ge=0)
+    _length = _length_or_not_known("2v2")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=128)
     is_ranked: bool = True
@@ -2389,6 +2413,7 @@ class OvtMatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32)
     region: str | None = Field(None, max_length=8)
     match_duration: int | None = Field(None, ge=0)
+    _length = _length_or_not_known("1v2")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=128)
     is_ranked: bool = False  # unscored at launch
@@ -2608,6 +2633,7 @@ class FfaMatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32)
     region: str | None = Field(None, max_length=8)
     match_duration: int | None = Field(None, ge=0)
+    _length = _length_or_not_known("ffa")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=160)
     is_ranked: bool = True

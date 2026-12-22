@@ -11072,9 +11072,9 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
                 "                  AND m.ended_at > NOW() - (:w || ' minutes')::interval)) "
                 "LIMIT 1"
             ), {"a": p1.id, "b": p2.id, "w": str(SERIES_REUSE_WINDOW_MIN)})).first()
-            # Evidence rule 2 — opponent's mod is presence-LIVE right now.
-            if _recent_series_evidence is not None or _presence_is_online(_opp_steam):
-                _via = "live series" if _recent_series_evidence is not None else "presence"
+            # Evidence rule 2 — opponent's mod is presence-LIVE right now, by memory or, soon after a start, by the stored stamp.
+            if _recent_series_evidence is not None or _presence_is_online(_opp_steam) or await _presence_stored_after_start(db, _opp_steam):
+                _via = "live series" if _recent_series_evidence is not None else "presence" if _presence_is_online(_opp_steam) else "stored presence"
                 print(f"[MATCH] upgraded to ranked via {_via}: both mod users ranked-enabled, "
                       f"client reported casual (race) (room={report.photon_room_id} "
                       f"reporter={report.reported_by_steam_id})")
@@ -24269,6 +24269,7 @@ async def report_casual_dc(
                       and len(_grid) <= 64):
         print(f"[DC] ignoring game_room_id {_grid!r}: does not name room {room_id!r}")
         _grid = ""
+    await _check_steam_session(request, reporter_steam_id, db)
     await _assert_no_service_subject(
         db, affected_steam_ids=[reporter_steam_id, leaver_steam_id])
     reporter = (await db.execute(select(Player).where(Player.steam_id == reporter_steam_id))).scalar_one_or_none()
@@ -24276,7 +24277,6 @@ async def report_casual_dc(
         raise HTTPException(status_code=404, detail="Player not found")
     if reporter.steam_id == leaver_steam_id:
         raise HTTPException(status_code=400, detail="Cannot report yourself")
-    await _check_steam_session(request, reporter_steam_id, db)
     # LEAVE-FREE-1 B7 (FLAG 3, the careful arm): a leave counts when the game
     # reached two points (pts >= 2 or rounds >= 1), then at any score. A
     # report with no score, or below the bar, answers 200 and writes nothing:
@@ -24628,9 +24628,9 @@ async def set_discord_username(
 
 
 @app.get("/api/v1/players/by-discord/{discord_id}", tags=["Discord"])
-async def get_player_by_discord(discord_id: str, db: AsyncSession = Depends(get_db)):
+async def get_player_by_discord(discord_id: str, x_internal_key: str | None = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db)):
     """Look up a player by their linked Discord ID."""
-    result = await db.execute(select(Player).where(Player.discord_id == discord_id))
+    _require_internal_key(x_internal_key); result = await db.execute(select(Player).where(Player.discord_id == discord_id))  # noqa: E702
     player = result.scalar_one_or_none()
     if not player:
         raise HTTPException(status_code=404, detail="No player linked to this Discord account")
@@ -51984,19 +51984,19 @@ async def list_bug_reports(
 async def recent_bug_report_events(
     seconds: int = Query(90, ge=10, le=600),
     unnotified: bool = Query(False),
-    db: AsyncSession = Depends(get_db),
+    x_internal_key: str | None = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db),
 ):
     """Bot-poll endpoint. Returns bug_report_events joined to bug_reports +
     the reporter's player row so the bot can DM the reporter without extra
     lookups. Includes status changes AND comments — bot decides which
     event_types to act on.
-
     unnotified=true (v1.29, bug #38): instead of a rolling time window,
     return events not yet acked via /internal/bug-reports/events/ack (up to
     7 days back). The old window approach dropped every event that landed
     while the bot was restarting/deploying — which is exactly when comment
     sweeps happen — so DMs looked 'inconsistent'. Ack-based delivery makes
     them at-least-once."""
+    _require_internal_key(x_internal_key)
     # kind = 'report' on BOTH arms, for the same reason recent_bug_reports
     # filters it -- and this one matters more. An automatic post-match log
     # upload (kind='auto', migration 336) is not a ticket the player filed:
@@ -52118,14 +52118,14 @@ async def ack_bug_report_posted(
 async def recent_bug_reports(
     seconds: int = Query(60, ge=10, le=600),
     unposted: bool = Query(False),
-    db: AsyncSession = Depends(get_db),
+    x_internal_key: str | None = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db),
 ):
     """Bot-poll endpoint. Returns reports filed in the last N seconds, minus
     logs/comments — only the metadata + description that's safe to post in
     a public-ish Discord channel.
-
     unposted=true (v1.29): ack-based variant — reports not yet posted to the
     feed channel (up to 7 days back), so a bot restart can't drop one."""
+    _require_internal_key(x_internal_key)
     if unposted:
         # kind = 'report' on BOTH arms. This is the feed the bot turns into
         # #bug-reports posts, and an automatic log upload is not something to
@@ -54591,7 +54591,7 @@ class _AdminAlertCreateReq(BaseModel):
 
 @app.post("/api/v1/admin/alerts", tags=["Alerts"])
 async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depends(get_db)):
-    global _alerts_rev
+    global _alerts_rev, _alerts_cache
     # Category from a closed Python set — never a Query enum (#188).
     if req.category not in ("outage", "issue", "update", "info"):
         raise HTTPException(400, "category must be outage|issue|update|info")
@@ -54605,9 +54605,9 @@ async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depen
     msg_hash = hashlib.sha256(msg.encode("utf-8")).hexdigest()[:16]
     await _require_admin(db, req.admin_steam_id, "alert_create",
                          f"{req.category}:{msg_hash}", req.hmac_signature)
-    admin_name = (await db.execute(text(
-        "SELECT display_name FROM players WHERE steam_id = :sid"
-    ), {"sid": req.admin_steam_id})).scalar() or "Admin"
+    again = await _alert_repeat(db, req.admin_steam_id, req.category, msg, msg_hash)
+    if again is not None: return {"status": "ok", "alert_id": again, "rev": _alerts_rev}  # noqa: E701
+    admin_name = (await db.execute(text("SELECT display_name FROM players WHERE steam_id = :sid"), {"sid": req.admin_steam_id})).scalar() or "Admin"
     exp_min = int(req.expires_minutes) if req.expires_minutes else 0
     row = (await db.execute(text("""
         INSERT INTO admin_alerts (admin_steam_id, admin_name, category, message, expires_at)
@@ -54637,7 +54637,7 @@ async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depen
     except Exception as ex:
         print(f"[ALERTS] channel-post queue failed (alert stands): {ex}")
     await db.commit()
-    _alerts_rev += 1
+    _alerts_rev, _alerts_cache = _alerts_rev + 1, None   # a load that fails leaves no old list behind
     await _alerts_load(db)
     return {"status": "ok", "alert_id": int(row), "rev": _alerts_rev}
 
@@ -54650,7 +54650,7 @@ class _AdminAlertRevokeReq(BaseModel):
 
 @app.post("/api/v1/admin/alerts/revoke", tags=["Alerts"])
 async def admin_alert_revoke(req: _AdminAlertRevokeReq, db: AsyncSession = Depends(get_db)):
-    global _alerts_rev
+    global _alerts_rev, _alerts_cache
     await _require_admin(db, req.admin_steam_id, "alert_revoke",
                          str(int(req.alert_id)), req.hmac_signature)
     res = await db.execute(text(
@@ -54662,7 +54662,7 @@ async def admin_alert_revoke(req: _AdminAlertRevokeReq, db: AsyncSession = Depen
     await _modlog_write(db, actor=req.admin_steam_id, action="alert_revoke",
                             details={"alert_id": int(req.alert_id)})
     await db.commit()
-    _alerts_rev += 1
+    _alerts_rev, _alerts_cache = _alerts_rev + 1, None   # as in admin_alert_create
     await _alerts_load(db)
     return {"status": "ok", "rev": _alerts_rev}
 
@@ -56623,9 +56623,9 @@ async def team_series_spawn_confirm(
           FROM team_series WHERE id = :sid
     """), {"sid": sid_uuid})).first()
     if series_roster:
-        await _assert_no_service_subject(
-            db, affected_player_ids=list(series_roster))
-
+        await _assert_no_service_subject(db, affected_player_ids=list(series_roster))
+        if pid not in series_roster:
+            raise HTTPException(403, "Not a member of that series")
     # Idempotent atomic update: only increment if this player hasn't already
     # been recorded. asyncpg + jsonb @> for membership.
     # asyncpg's parameter parser collides with PostgreSQL's `::` cast operator
@@ -58893,6 +58893,11 @@ async def team_series_continuation(req: _TeamContinuationReq, db: AsyncSession =
     steams = [req.t1a_steam, req.t1b_steam, req.t2a_steam, req.t2b_steam]
     if len(set(steams)) != 4:
         raise HTTPException(400, "Need four distinct players")
+    if req.reporter_steam_id not in steams:
+        raise HTTPException(403, "Reporter not part of the match")
+    numeric = [s for s in steams if s.isdigit()]
+    if numeric and req.reporter_steam_id != min(numeric, key=int):
+        raise HTTPException(403, "Reporter must be the lowest Steam ID")
     # Round-19 find 2: identity locks so the ban gate below is ordered
     # against ban issuance, not a point read. Through _identity_lock_many
     # since A1 r2: this is the OTHER funnel named in _team_quartet_lock's
@@ -58904,11 +58909,6 @@ async def team_series_continuation(req: _TeamContinuationReq, db: AsyncSession =
     for _cc_sid in steams:
         if (await _is_banned(db, _cc_sid)) is not None:
             raise HTTPException(409, "Continuation refused: a participant is banned")
-    if req.reporter_steam_id not in steams:
-        raise HTTPException(403, "Reporter not part of the match")
-    numeric = [s for s in steams if s.isdigit()]
-    if numeric and req.reporter_steam_id != min(numeric, key=int):
-        raise HTTPException(403, "Reporter must be the lowest Steam ID")
 
     rows = (await db.execute(
         select(Player.id, Player.steam_id).where(Player.steam_id.in_(steams))
@@ -73520,10 +73520,10 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     # replay carries a request.
     if _rdm_journal is None and _qapply is None:
         await _check_steam_session(request, report.reported_by_steam_id, db)
-        await _ffa_settle_due_windows_for_report(db, report.lobby_id)
     canonical_form = _verify_ffa_hmac(report)
-    if not canonical_form:
-        raise HTTPException(403, "Invalid FFA match signature")
+    if not canonical_form: raise HTTPException(403, "Invalid FFA match signature")  # noqa: E701
+    if _rdm_journal is None and _qapply is None:
+        await _ffa_settle_due_windows_for_report(db, report.lobby_id)
     # Bans part 2a (S4, BAN-R5): on both paths (a request, and a journaled
     # payload settled with none), a report whose reporter or any listed player
     # is actively banned is refused before anything is written.
@@ -94503,3 +94503,43 @@ _CHEAT_TAB_BUILD = 1
 # build before it, which has no such route.
 # At the end of the file, so that no line key of this module moves.
 _PLAYER_REPORTS_BUILD = 1
+
+
+async def _presence_stored_after_start(db: AsyncSession, steam_id: str | None) -> bool:
+    """submit_match's evidence rule 2 while this process is too young for its
+    own presence map to say "not running" (_in_match_evidence_trustworthy):
+    the stored stamp players.presence_seen_at answers, when it is no older
+    than PRESENCE_TTL_SEC, the map's own limit. False without a read once
+    the process is old enough for the map to answer. The stamp is written
+    for a ping with a verified session only, so an account without one gets
+    False here."""
+    if not steam_id or _in_match_evidence_trustworthy():
+        return False
+    row = (await db.execute(text(
+        "SELECT 1 FROM players WHERE steam_id = :sid AND deleted_at IS NULL"
+        "   AND presence_seen_at > clock_timestamp()"
+        "       - make_interval(secs => CAST(:age AS double precision))"
+    ), {"sid": steam_id,
+        "age": PRESENCE_TTL_SEC})).first()
+    return row is not None
+
+
+async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, message: str,
+                        msg_hash: str) -> int | None:
+    """admin_alert_create: the id of this admin's standing alert with the same
+    category and message from the last five minutes, or None. A transaction
+    lock on the three values comes first, so a second request at the same
+    time looks only after the first has committed or rolled back. Writes
+    nothing. The revision is seeded here when this process has not yet."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:k AS text), 0))"),
+                     {"k": f"alert_create:{admin_steam_id}:{category}:{msg_hash}"})
+    found = (await db.execute(text(
+        "SELECT id FROM admin_alerts"
+        " WHERE admin_steam_id = :sid AND category = :cat AND message = :msg"
+        "   AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+        "   AND created_at > clock_timestamp() - INTERVAL '5 minutes'"
+        " ORDER BY id DESC LIMIT 1"
+    ), {"sid": admin_steam_id, "cat": category, "msg": message})).scalar()
+    if found is not None and _alerts_cache is None:
+        await _alerts_load(db)
+    return None if found is None else int(found)
