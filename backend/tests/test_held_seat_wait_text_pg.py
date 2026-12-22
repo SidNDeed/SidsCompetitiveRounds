@@ -1421,7 +1421,10 @@ WORDS_409 = {
     'main.py:_pc_trade_gold_move': 1,
     'main.py:_pc_trade_propose_gold_gate': 1,
     'main.py:_qapply_gate': 3,
-    'main.py:_sev_refusal': 8,
+    # Two of the ten are submit_movement_evidence's: the refusal of the shared record check, which is never a
+    # 409, and the route's own refusals, whose one 409 is the store's `conflict` (another record is stored for
+    # this seat and game). Neither is a lease refusal, so neither goes into CENSUS.
+    'main.py:_sev_refusal': 10,
     'main.py:ffa_queue_join': 0,
     'main.py:ovt_queue_join': 0,
     'main.py:place_ffa_bet': 1,

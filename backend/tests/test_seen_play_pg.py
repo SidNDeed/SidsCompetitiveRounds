@@ -81,7 +81,8 @@ def test_the_migration_and_its_rollback_each_run_twice(lab):
             @contextlib.asynccontextmanager
             async def read_lock():
                 async with other.transaction():
-                    await other.fetch("SELECT * FROM matches")
+                    # what a read takes; a SELECT * kept by the driver would be refused once the columns are there
+                    await other.execute("LOCK TABLE matches IN ACCESS SHARE MODE")
                     yield
             async with read_lock():
                 with pytest.raises(pg.asyncpg.exceptions.LockNotAvailableError):

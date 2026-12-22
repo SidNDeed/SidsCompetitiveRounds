@@ -824,7 +824,7 @@ async def _seed_modes(live):
         await lh._insert(db, "ffa_lobbies", {"id": out.lobby, "status": "completed", "created_at": ended})
         await lh._insert(db, "ffa_matches", {
             "id": out.ffa, "lobby_id": out.lobby, "photon_room_id": "cdb_%s" % out.ffa, "player_count": 4, "is_ranked": True,
-            "ended_at": ended, "created_at": ended})
+            "game_number": 1, "ended_at": ended, "created_at": ended})
         for i in pid.values():
             await lh._insert(db, "ffa_match_players", {"match_id": out.ffa, "player_id": i})
         await db.commit()
@@ -1359,8 +1359,11 @@ def test_p_the_statement_time_limit_is_a_module_constant():
             and len(right.args) == 1 and isinstance(right.args[0], ast.Name)
             and right.args[0].id == "CP_STATEMENT_TIMEOUT_MS")
     assert [a.arg for a in fn.args.args] == ["db"]                    # no request reaches it
-    # the module's census of literal statements does not hold it (the comment above MODULE_STATEMENTS)
-    assert not any("statement_timeout" in s for s in module_statements().values())
+    # the module's census of literal statements does not hold it (the comment above MODULE_STATEMENTS). The one
+    # literal that names the setting is MODE_LIMIT_SQL, whose number is a bind value: what is left of CP_MODE_MS
+    # (_mode_apart) or the page's own limit (admin_cheat_team.tm_game), and nothing of the request
+    assert [n for n, s in module_statements().items() if "statement_timeout" in s] == ["MODE_LIMIT_SQL"]
+    assert cp.MODE_LIMIT_SQL == "SELECT set_config('statement_timeout', CAST(:ms AS text), true)"
 
 
 # -- the live column types (ORDER-5Z item D) --------------------------------------------------------
