@@ -54,5 +54,16 @@ namespace CompetitiveRounds
                 return was;
             }
         }
+
+        // ------------------------------------------------------------ sitting a point out
+
+        /// <summary>Whether LAG_OUT that began at a load still stands at a paired
+        /// call-in: only while that load is the last one this client finished.
+        /// A later load that had its count puts the client on a good map, so
+        /// the state ends there, in the same game or in the next.</summary>
+        internal static bool LagLoadStands(bool atLoad, int lagLoad, int lastLoad)
+        {
+            return atLoad && lagLoad == lastLoad;
+        }
     }
 }

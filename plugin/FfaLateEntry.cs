@@ -487,7 +487,10 @@ namespace CompetitiveRounds
             _latchMaster[Key(g, 0)] = MasterActor();
             if (_lagOut)
             {
-                // LAG_OUT outlasts a game's end: the new game is lagged too.
+                // LAG_OUT outlasts a game's end: this seat files no report of the
+                // new game. It plays it from the first call-in it pairs, unless
+                // the map loaded last has no count (FfaStartRules.LagLoadStands).
+                FfaAssembly.StartLine("lag_carried", "why=" + (_lagWhy ?? "timeout"));
                 LagGame = g;
                 _lagG = g;
                 _lagK = 0;
@@ -1041,7 +1044,7 @@ namespace CompetitiveRounds
                     AppliedChain = ChainAt(EpochApplied);
                     LastPairMaster = h.CallInMaster;
                     _pairedAny = true;
-                    if (_lagOut && FfaLateRules.LagOutEnds("callin", _lagAtLoad && _lagG == h.G && _lagK == h.K))
+                    if (_lagOut && FfaLateRules.LagOutEnds("callin", FfaStartRules.LagLoadStands(_lagAtLoad, _lagLoad, _loadSeq)))
                         LagOutEnd("callin");
                     AfterPair(r.Kind == FfaLateRules.PairKind.Apply ? "epoch" : "carry",
                               r.Kind == FfaLateRules.PairKind.CarryDown, h.G, h.K);
@@ -1250,6 +1253,7 @@ namespace CompetitiveRounds
         private static int _lagG, _lagK;
         private static float _lagRt;
         private static bool _lagAtLoad;
+        private static int _loadSeq, _lagLoad;   // the loads judged so far, the one the state began at
         private static string _lagWhy;
         private static string _lagPrinted;
 
@@ -1265,6 +1269,7 @@ namespace CompetitiveRounds
             _lagOut = true;
             _lagWhy = why;
             _lagAtLoad = atLoad;
+            _lagLoad = _loadSeq;
             _lagG = g;
             _lagK = k;
             LastPairMaster = -1;
@@ -1440,6 +1445,7 @@ namespace CompetitiveRounds
         /// LAG_OUT (why=scale) when there is no confirmed record.</summary>
         internal static int ConsumeLoadCount()
         {
+            _loadSeq++;
             int g = FfaMode.GameNumber, k = PointK;
             bool kKnown = !LateArmed || _snapK >= 0;
             var d = FfaLateRules.ScaleDecision(_scale, g, k, kKnown);
@@ -1461,6 +1467,7 @@ namespace CompetitiveRounds
         /// <summary>The ticket path's applied count (the master's own load).</summary>
         internal static void NoteAppliedScale(int count)
         {
+            _loadSeq++;
             AppliedScale = new FfaLateRules.ScaleRecord { Game = FfaMode.GameNumber, K = PointK, Count = count, From = OwnActor(), Confirmed = true };
         }
 

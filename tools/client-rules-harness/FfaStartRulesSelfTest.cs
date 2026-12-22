@@ -48,6 +48,9 @@ namespace CompetitiveRounds
             private readonly List<string> _loading = new List<string>();
             private readonly HashSet<string> _unloaded = new HashSet<string>();
             private int _handlers;
+            private int _loadSeq, _lagLoad, _point, _lagPoint;
+            private bool _lag, _atLoad;
+            internal bool Lagged { get { return _lag; } }
 
             internal void Arrive(string scene)
             {
@@ -85,6 +88,14 @@ namespace CompetitiveRounds
                 _handlers--;
                 if (_unloaded.Contains(Current)) return;   // the game's handler throws at the destroyed map
                 _unloaded.Add(Current);
+                _loadSeq++;
+                if (!CountHere)
+                {
+                    _lag = true;
+                    _atLoad = true;
+                    _lagLoad = _loadSeq;
+                    _lagPoint = _point;
+                }
                 CountHere = false;
                 Token = _level;
                 Current = _level = scene;
@@ -93,6 +104,10 @@ namespace CompetitiveRounds
             /// <summary>The master's call-in for a map, with a valid stamp.</summary>
             internal void CallIn(string scene)
             {
+                bool stands = Drops ? FfaStartRules.LagLoadStands(_atLoad, _lagLoad, _loadSeq) : _atLoad && _lagPoint == _point;
+                if (_lag && !stands) _lag = false;
+                Died = _lag;
+                _point++;
                 Placed = Current == scene && !_unloaded.Contains(scene);
             }
         }
@@ -133,6 +148,7 @@ namespace CompetitiveRounds
             Check(r, "control: 1.41.0 runs P after S", old.Ran.Count == 2 && old.Ran[1] == "P");
             old.CallIn("S");
             Check(r, "control: 1.41.0 leaves the seat unplaced at point 0", !old.Placed);
+            Check(r, "control: 1.41.0 lets it die there", old.Died);
             old.CountHere = true;
             old.Arrive("N1");
             old.Picture();
@@ -168,6 +184,23 @@ namespace CompetitiveRounds
             alone.Arrive("D", false, 50f, 2f, out gone);
             Check(r, "the same load again after its wait runs", !alone.Arrive("D", false, 51f, 2f, out gone) && alone.Arrive("D", false, 52f, 2f, out gone)
                                                                 && alone.Scene == null);
+
+            // Sitting out: a bad load, then a good one.
+            var slow = new Seat();
+            slow.Arrive("P");
+            slow.Picture(2.1f);
+            Check(r, "the prompt's load without a count: the seat sits out", slow.Lagged && slow.Current == "P");
+            slow.CountHere = true;
+            slow.Arrive("S");
+            slow.Picture();
+            slow.CallIn("S");
+            Check(r, "the new game's own load was good: it plays point 0", slow.Placed && !slow.Died);
+            var bad = new Seat();
+            bad.Arrive("S");
+            bad.Picture(2.1f);
+            bad.CallIn("S");
+            Check(r, "the load of this very point was the bad one: it sits the point out", bad.Died);
+            Check(r, "a state that did not begin at a load ends at a paired call-in", !FfaStartRules.LagLoadStands(false, 4, 4));
             return r;
         }
     }

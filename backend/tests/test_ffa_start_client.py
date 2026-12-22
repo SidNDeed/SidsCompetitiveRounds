@@ -71,10 +71,29 @@ def check_count_hold(src):
             + _need(_body(src, "private static void DropHeld("), "_count.Drop();"))
 
 
+def check_lag_end(src):
+    code = _code(src)
+    probs = _need(code, 'if (_lagOut && FfaLateRules.LagOutEnds("callin", FfaStartRules.LagLoadStands(_lagAtLoad, _lagLoad, _loadSeq)))')
+    probs += _need(_body(src, "internal static void LagOutStart("), "_lagLoad = _loadSeq;")
+    for judged in ("internal static int ConsumeLoadCount(", "internal static void NoteAppliedScale("):
+        probs += _need(_body(src, judged), "_loadSeq++;")
+    if code.count("_loadSeq++;") != 2:
+        probs.append("the load counter moves at other places too")
+    return probs
+
+
+def check_lag_carried_line(src):
+    body = _code(src)
+    i = body.index("internal static void OnGameStart()")
+    return _need(body[i:i + 1500], 'FfaAssembly.StartLine("lag_carried"')
+
+
 CHECKS = {
     "every_run_drops": (check_every_run_drops, "FfaAssembly.cs"),
     "token": (check_token, "FfaAssembly.cs"),
     "count_hold": (check_count_hold, "FfaAssembly.cs"),
+    "lag_end": (check_lag_end, "FfaLateEntry.cs"),
+    "lag_carried_line": (check_lag_carried_line, "FfaLateEntry.cs"),
 }
 
 MUTANTS = [
@@ -82,6 +101,9 @@ MUTANTS = [
     ("every_run_drops", "string was = _count.Drop();", "string was = _count.Scene;"),
     ("token", "if (mm.levels[i] == scene) mm.currentLevelID = i;", ""),
     ("count_hold", "if (s != null) LoadNow(s);", ""),
+    ("lag_end", "_lagLoad = _loadSeq;", ""),
+    ("lag_end", "FfaStartRules.LagLoadStands(_lagAtLoad, _lagLoad, _loadSeq)", "_lagAtLoad"),
+    ("lag_carried_line", 'FfaAssembly.StartLine("lag_carried"', 'NoLine("lag_carried"'),
 ]
 
 
