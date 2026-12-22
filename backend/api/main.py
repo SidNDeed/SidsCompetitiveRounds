@@ -8440,7 +8440,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8526,7 +8526,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -78496,18 +78496,18 @@ async def team_series_recent(minutes: int = Query(5, ge=1, le=60), db: AsyncSess
 # (ping_avg and the bullet and block counts). A counter not recorded is NULL
 # in its row (schemas.NotRecordedWhenInvalid). Main answers it as the integer
 # 0, and so does this route to every caller that has not said it reads a null
-# as "not recorded". A caller says so by its X-Mod-Version: the fold client
-# reads the five as nullable, and NOT_RECORDED_READER_VERSION is the release
-# that carries it, PROVISIONAL as INVITE_FLOOR_VERSION is: set it when that
-# release is numbered. An absent or unparsable version is below it
-# (_mod_version_at_least), and a caller below it gets main's 0.
-NOT_RECORDED_READER_VERSION = "1.42.0"
+# as "not recorded". A caller says so by one request header,
+# X-Reads-Not-Recorded: 1, sent once and with exactly that value. No header,
+# another value, or the header sent twice (whatever the two values are) is
+# not that statement, and the caller gets main's 0. The caller's
+# X-Mod-Version decides nothing here, so numbering a client release changes
+# no line of this file.
 
 
 def _reads_not_recorded(request) -> bool:
     """Whether the caller said it reads a null counter as "not recorded": its
-    X-Mod-Version is at or above NOT_RECORDED_READER_VERSION."""
-    return _mod_version_at_least(_request_mod_version(request), NOT_RECORDED_READER_VERSION)
+    request carries X-Reads-Not-Recorded once, with the value 1."""
+    return request is not None and request.headers.getlist("X-Reads-Not-Recorded") == ["1"]
 
 
 def _history_counter(value, reads_null: bool):
@@ -94283,3 +94283,16 @@ _STORABLE_TEXT_BUILD = 1
 # admin_steam_id that is not on the roster answers 403 "Not an admin" on this
 # build, 404 before it.
 _CHEAT_TAB_BUILD = 1
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of landing 2 (the player reports, player_reports.py, and the rest of
+# its batch). Build identity only. A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Reported on /health as `player_reports_build`; absent before it. The live
+# signal beside it: GET /api/v1/admin/player-reports?admin_steam_id=x with a
+# served X-Mod-Version answers 403 "Not an admin" on this build, before any
+# statement of the route (x is outside _MOD_TARGET_PATTERN), and 404 on the
+# build before it, which has no such route.
+# At the end of the file, so that no line key of this module moves.
+_PLAYER_REPORTS_BUILD = 1

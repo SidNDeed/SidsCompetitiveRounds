@@ -12,8 +12,8 @@ are held here:
   counters are never `value or 0` (a census over every dict literal of
   main.py that serves one of those keys). Since landing 2 fix R1 a counter
   not recorded is null only to a caller that says it reads "not recorded"
-  (its X-Mod-Version at or above main.NOT_RECORDED_READER_VERSION: the fold
-  client) and main's integer 0 to every other caller (main._history_counter);
+  (the request header X-Reads-Not-Recorded, once, with the value 1) and main's
+  integer 0 to every other caller, whatever its version (main._history_counter);
 * the fold client: the 2v2 and FFA parses read the five counters as nullable
   (RECORD_NONE), and the three rows that print a hit or block ratio print it
   only when both of its operands were recorded.
@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 
 import discord_bot as bot
 import main
@@ -207,11 +208,34 @@ class _HistoryDb:
         raise AssertionError("a statement this fake does not answer: " + sql[:60])
 
 
-class _Req:
-    """A request as the version gate leaves it (request.state.mod_version)."""
+READS = "X-Reads-Not-Recorded"      # written out here, never read from main
 
-    def __init__(self, version):
+# What a request carries under READS, one text per header line, and is not the
+# statement "I read null as not recorded". Each gets main's 0:
+NOT_THE_STATEMENT = {
+    "no header": (),
+    "0": ("0",),                    # it says the opposite
+    "true": ("true",),              # one spelling only: 1
+    "empty": ("",),
+    "spaces": (" 1 ",),             # the app compares the value it is handed, unstripped (see the wire test)
+    "01": ("01",),                  # the text 1, not the number
+    "joined": ("1, 1",),            # two lines that something on the way joined into one ...
+    "twice": ("1", "1"),            # ... get the same answer as the two lines unjoined
+    "1 then 0": ("1", "0"),         # two values that disagree say nothing, in either order
+    "0 then 1": ("0", "1"),
+}
+
+
+class _Req:
+    """A request as the version gate leaves it (request.state.mod_version),
+    with one READS header line for each text given."""
+
+    def __init__(self, *reads, version=None):
         self.state = types.SimpleNamespace(mod_version=version)
+        raw = [(READS.lower().encode(), v.encode()) for v in reads]
+        if version is not None:
+            raw.append((b"x-mod-version", version.encode()))
+        self.headers = Headers(raw=raw)
 
 
 def _history(monkeypatch, request):
@@ -229,32 +253,36 @@ def _counters(out):
     return {sid: {k: tele[k] for k in COUNTERS} for sid, tele in game["telemetry_by_player"].items()}
 
 
-def test_the_2v2_history_answers_0_to_a_caller_that_has_not_said_it_reads_not_recorded(monkeypatch):
-    """Landing 2 fix R1: a caller with no version, the released client's
-    version or one that does not parse gets main's integer 0 for a counter
-    that was not recorded; a recorded value, a recorded 0 included, is served
-    as it is."""
-    assert not main._mod_version_at_least("1.41.0", main.NOT_RECORDED_READER_VERSION), \
-        "the released client is below the floor"
-    for request in (None, _Req(None), _Req("1.41.0"), _Req("not-a-version")):
-        tele = _history(monkeypatch, request)
-        assert tele["sid-t1a"] == dict.fromkeys(COUNTERS, 0), request
-        assert all(type(v) is int for v in tele["sid-t1a"].values())
-        assert tele["sid-t1b"] == _RECORDED
-        assert tele["sid-t2a"] == dict(ping_avg=61, bullets_fired=30, bullets_hit=0,
-                                       blocks_activated=0, blocks_successful=0)
+def _expected(answer):
+    """The three players' counters when one not recorded is served as `answer`:
+    a recorded value, a recorded 0 included, is served as it is."""
+    return {"sid-t1a": dict.fromkeys(COUNTERS, answer), "sid-t1b": _RECORDED,
+            "sid-t2a": dict(ping_avg=61, bullets_fired=30, bullets_hit=answer,
+                            blocks_activated=answer, blocks_successful=answer)}
+
+
+@pytest.mark.parametrize("said", NOT_THE_STATEMENT)
+def test_the_2v2_history_answers_0_to_a_caller_that_has_not_said_it_reads_not_recorded(monkeypatch, said):
+    """Landing 2 fix R1: main's integer 0 for a counter that was not recorded,
+    to every request that does not carry READS once with the value 1. The
+    version decides nothing: none, the released client's, the next one's, a
+    high one and one that does not parse all get the same."""
+    for version in (None, "1.41.0", "1.42.0", "99.0.0", "not-a-version"):
+        tele = _history(monkeypatch, _Req(*NOT_THE_STATEMENT[said], version=version))
+        assert tele == _expected(0), version
+        assert all(type(v) is int for v in tele["sid-t1a"].values()), version
+
+
+def test_the_2v2_history_answers_0_to_a_call_without_a_request(monkeypatch):
+    """The route's `request` defaults to None: a call from code gets main's 0."""
+    assert _history(monkeypatch, None) == _expected(0)
 
 
 def test_the_2v2_history_answers_null_to_a_caller_that_reads_not_recorded(monkeypatch):
-    """The fold client says it reads a null counter as "not recorded" by its
-    X-Mod-Version at or above main.NOT_RECORDED_READER_VERSION, and gets null
-    where nothing was recorded; a recorded 0 stays 0."""
-    for version in (main.NOT_RECORDED_READER_VERSION, "99.0.0"):
-        tele = _history(monkeypatch, _Req(version))
-        assert tele["sid-t1a"] == dict.fromkeys(COUNTERS), version
-        assert tele["sid-t1b"] == _RECORDED
-        assert tele["sid-t2a"] == dict(ping_avg=61, bullets_fired=30, bullets_hit=None,
-                                       blocks_activated=None, blocks_successful=None)
+    """READS once with the value 1: null where nothing was recorded, and a
+    recorded 0 stays 0. Under every version, the released one and none too."""
+    for version in (None, "1.41.0", "99.0.0", "not-a-version"):
+        assert _history(monkeypatch, _Req("1", version=version)) == _expected(None), version
 
 
 class _CountedHistoryDb(_HistoryDb):
@@ -268,15 +296,21 @@ class _CountedHistoryDb(_HistoryDb):
         return await super().execute(stmt, params)
 
 
-def test_a_raw_version_header_decides_the_2v2_historys_answer_through_the_real_gate(monkeypatch):
+def test_the_raw_header_decides_the_2v2_historys_answer_through_the_real_gate(monkeypatch):
     """The same answers over the wire: the app as the server runs it, its
-    version gate and that gate's parser included, given only the header a
-    client sends. No header, an empty one and a text that is no version stop
-    at the gate and no statement of the route runs; the released client's
-    1.41.0 gets main's 0 for a counter that was not recorded; 1.42.0, the
-    release after it, gets null. A caller the gate passes without a version
-    (the internal key) gets main's 0. The versions are written out here: a
-    floor set to another release fails this case, which is then written anew."""
+    version gate included, given only the headers a client sends. READS opens
+    nothing: with no version, an empty one or a text that is no version the
+    request stops at the gate and no statement of the route runs. Behind the
+    gate READS alone decides: v1.41.0's request, which has no such header,
+    gets main's 0, and so does a high version without it; the value 1 gets
+    null from v1.41.0, from a high version and from a caller the gate passes
+    without a version (the internal key). The two answers alternate, so one
+    kept from the request before would show.
+
+    " 1 " reaches the app here with its spaces (the test transport hands the
+    value on as given) and gets 0. In HTTP the spaces around a value are not
+    part of it: a server or proxy that takes them off hands the app 1, and
+    that caller gets null."""
     async def _no_colors(db):
         return {}
     monkeypatch.setattr(main, "_rank_colors", _no_colors)
@@ -289,22 +323,25 @@ def test_a_raw_version_header_decides_the_2v2_historys_answer_through_the_real_g
         monkeypatch.setitem(main.app.dependency_overrides, main.get_db, _history_db)
         return client.get("/api/v1/team/all-series-paged", headers=headers), db.sent
 
-    def not_recorded(answer):
-        return {"sid-t1a": dict.fromkeys(COUNTERS, answer), "sid-t1b": _RECORDED,
-                "sid-t2a": dict(ping_avg=61, bullets_fired=30, bullets_hit=answer,
-                                blocks_activated=answer, blocks_successful=answer)}
+    released, high, internal = (("X-Mod-Version", "1.41.0"), ("X-Mod-Version", "99.0.0"),
+                                ("X-Internal-Key", K.INTERNAL_KEY))
     with K.gate_env(monkeypatch):
         client = TestClient(main.app, raise_server_exceptions=False)
-        for headers, current in (({}, None), ({"X-Mod-Version": ""}, None),
-                                 ({"X-Mod-Version": "not-a-version"}, "not-a-version")):
-            r, sent = get(headers)
+        for headers, current in (([], None), ([("X-Mod-Version", "")], None),
+                                 ([("X-Mod-Version", "not-a-version")], "not-a-version")):
+            r, sent = get(headers + [(READS, "1")])
             assert (r.status_code, r.json()["error"], r.json()["current"], sent) == (
                 426, "outdated", current, 0), (headers, r.text)
-        for headers, answer in (({"X-Mod-Version": "1.41.0"}, 0), ({"X-Mod-Version": "1.42.0"}, None),
-                                ({"X-Internal-Key": K.INTERNAL_KEY}, 0)):
+        asked = []
+        for who in (released, high, internal):
+            for name, values in NOT_THE_STATEMENT.items():
+                asked.append((name, [who] + [(READS, v) for v in values], 0))
+                asked.append(("1", [who, (READS, "1")], None))
+            asked.append(("lower case name", [who, (READS.lower(), "1")], None))
+        for name, headers, answer in asked:
             r, sent = get(headers)
-            assert r.status_code == 200 and sent > 0, (headers, r.text)
-            assert _counters(r.json()) == not_recorded(answer), headers
+            assert r.status_code == 200 and sent > 0, (name, headers, r.text)
+            assert _counters(r.json()) == _expected(answer), (name, headers)
 
 
 # ── the fold client ───────────────────────────────────────────────────────────
