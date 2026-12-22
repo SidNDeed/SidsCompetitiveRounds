@@ -2034,7 +2034,7 @@ def test_the_dc_report_is_retried_and_carries_the_room_it_was_observed_in():
     plug = _src("Plugin.cs")
     # Merged round 3 (RJ Stage 2 5a805a02, K1): the one call is ExecuteDcPlan's,
     # over the plan's fields.
-    assert "ApiClient.ReportTeamSeriesDc(plan.SeriesId, plan.MyId, plan.DcSteamId, plan.T1Points, plan.T2Points,\n                                                 plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);" in plug
+    assert "ApiClient.ReportTeamSeriesDc(plan.SeriesId, plan.MyId, plan.DcSteamId, plan.T1Points, plan.T2Points,\n                                                 plan.ObservedRoom, false, plan.FightersLeft);" in plug
     # and the room is captured at the OBSERVATION, before either arm can leave:
     # BuildDcPlan reads it in the leave frame, before the decision, into the
     # plan; both arms of ExecuteDcPlan send the plan's room and never read the
@@ -2046,7 +2046,7 @@ def test_the_dc_report_is_retried_and_carries_the_room_it_was_observed_in():
     ex = plug[plug.index("internal static void ExecuteDcPlan(DcPlan plan)"):]
     ex = ex[:ex.index("/// <summary>The 2v2 DC decision of a departure")]
     assert ex.index("DcReportSync.ArmFallback(") < ex.index("ApiClient.ReportTeamSeriesDc(")
-    assert ex.count("plan.ObservedRoom, plan.Survivors);") == 1 and ex.count("plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);") == 1
+    assert ex.count("plan.ObservedRoom, plan.Survivors);") == 1 and ex.count("plan.ObservedRoom, false, plan.FightersLeft);") == 1
     assert "CurrentRoom" not in ex
 
 

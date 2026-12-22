@@ -23,6 +23,10 @@ namespace CompetitiveRounds
             Check(r, -1, "");
             Check(r, 4, "");                // nobody has left
             Check(r, 10, "");
+            Check(r, SeatsLeft.Sure(3, 3), "&seats_left=3");
+            Check(r, SeatsLeft.Sure(3, 2), "");   // two fighters and a seat nobody can name
+            Check(r, SeatsLeft.Sure(2, 2), "&seats_left=2");
+            Check(r, SeatsLeft.Sure(0, 0), "");
             return r;
         }
 

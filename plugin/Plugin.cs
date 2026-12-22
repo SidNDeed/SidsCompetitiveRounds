@@ -5101,6 +5101,7 @@ namespace CompetitiveRounds
             internal bool Census;
             internal Photon.Realtime.Player Elected;
             internal List<Photon.Realtime.Player> Survivors;
+            internal int FightersLeft;   // for the report; 0: not sure
             internal readonly List<string> Logs = new List<string>();
         }
 
@@ -5129,7 +5130,7 @@ namespace CompetitiveRounds
                     // is read inside ApiClient.ReportTeamSeriesDc as the report is
                     // built, for a prompt report only, and logged there.
                     ApiClient.ReportTeamSeriesDc(plan.SeriesId, plan.MyId, plan.DcSteamId, plan.T1Points, plan.T2Points,
-                                                 plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);
+                                                 plan.ObservedRoom, false, plan.FightersLeft);
                     Plugin.Log.LogInfo($"[2v2-DC] reporter={plan.MyId} dc={plan.DcSteamId} series={plan.SeriesId} "
                         + $"pts={plan.T1Points}/{plan.T2Points} census={plan.Census} room={plan.ObservedRoom} (prompt)");
                     return;
@@ -5413,6 +5414,9 @@ namespace CompetitiveRounds
                 for (int i = 0; i < survivors.Count; i++)
                     census1.Add(new TeamHoldRules.DcSurvivor(SteamIdOf(survivors[i]), TeamIdOf(survivors[i]),
                                                              survivors[i].IsLocal, survivors[i].ActorNumber));
+                int readable = 0;
+                for (int i = 0; i < census1.Count; i++)
+                    if (census1[i].Sid >= 0 && census1[i].Team >= 0) readable++;
 
                 // The room is a fact of the OBSERVATION, not of the dispatch — read
                 // it HERE, before either arm can leave the room. A delayed or
@@ -5427,6 +5431,7 @@ namespace CompetitiveRounds
                 {
                     SeriesId = seriesId, MyId = myId, DcSteamId = dcSteamId, ObservedRoom = observedRoom,
                     Survivors = survivors,
+                    FightersLeft = SeatsLeft.Sure(survivors.Count, readable),
                 };
                 // The floor census is enumerated only when arm (1) is refused.
                 var d = TeamHoldRules.DecideDc(myVal, myTeam, dcTeam, SteamIdOf(p), roomWide, missingCap,

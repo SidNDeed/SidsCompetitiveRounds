@@ -13,7 +13,9 @@ FILES = ("ApiClient.cs", "Plugin.cs", "RoomActors.cs")
 
 SIGNED = 'ComputeHmacHex($"{reporterSteamId}:{seriesId}:{dcPlayerSteamId}:dc")'
 WORD = "                         SeatsLeft.Word(seatsLeft) +\n"
-PROMPT = "plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);"
+PROMPT = "plan.ObservedRoom, false, plan.FightersLeft);"
+READABLE = "if (census1[i].Sid >= 0 && census1[i].Team >= 0) readable++;"
+SURE = "FightersLeft = SeatsLeft.Sure(survivors.Count, readable),"
 WATCH = "ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true, _watchSeats);"
 
 
@@ -32,6 +34,8 @@ def _problems(t):
         probs.append("the signed part is not the old one")
     if plug.count(PROMPT) != 1:
         probs.append("the prompt report does not give the number")
+    if plug.count(READABLE) != 1 or plug.count(SURE) != 1 or plug.count("FightersLeft = ") != 1:
+        probs.append("a seat nobody can name is counted")
     if watch.count(WATCH) != 1:
         probs.append("the watching seat's report does not give the number")
     if watch.count("_watchSeats = fighterSeats.Count;") != 1:
@@ -48,6 +52,8 @@ def test_both_reports_say_how_many_were_left():
         ("ApiClient.cs", WORD, ""),
         ("ApiClient.cs", SIGNED, SIGNED.replace(':dc")', ':dc:{seatsLeft}")')),
         ("Plugin.cs", PROMPT, "plan.ObservedRoom, false);"),
+        ("Plugin.cs", SURE, "FightersLeft = survivors.Count,"),
+        ("Plugin.cs", READABLE, "readable++;"),
         ("RoomActors.cs", WATCH, WATCH.replace(", _watchSeats", "")),
         ("RoomActors.cs", "_watchSeats = fighterSeats.Count;", "_watchSeats = 3;"),
         ("RoomActors.cs", "_watchRoom = null; _watchSeats = 0;", "_watchRoom = null;"),
@@ -59,4 +65,4 @@ def test_both_reports_say_how_many_were_left():
 def test_the_word_runs_in_the_harness(harness_run):  # noqa: F811
     suites = _suites(harness_run)
     assert "seatsleft" in suites, "the SeatsLeft suite did not report"
-    assert suites["seatsleft"] == (7, 0, "PASS"), harness_run.stdout[-2000:]
+    assert suites["seatsleft"] == (11, 0, "PASS"), harness_run.stdout[-2000:]
