@@ -6,7 +6,10 @@
 -- ORDER: the api goes first. Deploy the previous api, which never names the
 -- tables, and then apply this file.
 --
--- What this loses: every stored team record.
+-- What this loses: every stored team record. The runtime_settings row
+-- team_evidence_accept stays, with its value: the previous api never reads it,
+-- but 440 keeps a standing row, so set it to '0' before 440 is applied again
+-- if the lane must land off.
 --
 -- FORM (lesson 1072): BEGIN, the four SET LOCAL lines of 440, the one DROP
 -- (IF EXISTS), COMMIT. A second run drops nothing.

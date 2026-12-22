@@ -1,8 +1,9 @@
 -- 440_team_evidence.sql
 --
 -- WHAT. Team-game evidence, server half (slice A1 of the cheat-cover lane):
--- two new tables, and no data. No existing table, column, constraint or row
--- is changed; the match tables and the 7-field match HMAC are untouched.
+-- two new tables, and one row of runtime_settings, the switch below. No
+-- existing table, column, constraint or row is changed; the match tables and
+-- the 7-field match HMAC are untouched.
 --
 --   team_evidence           one signed record per (kind, evidence key, seat),
 --                           the first one kept. A later record for the same
@@ -21,6 +22,9 @@
 --                           1..9 (slot 0 is the seat itself). other_player_id
 --                           is NULL when the Steam id names no player.
 --                           attached stays NULL until the attach.
+--   runtime_settings        team_evidence_accept = '0': the routes answer 503
+--                           and store nothing until an operator sets it to
+--                           '1'. A row that stands already is left as it is.
 --
 -- Player references take players.id's type, UUID. The account deletion a
 -- player asks for (main.delete_player_data) keeps the players row and clears
@@ -29,9 +33,10 @@
 -- keys: the seat's records go with it (ON DELETE CASCADE), and an other's slot
 -- stays with a NULL id (ON DELETE SET NULL).
 --
--- DEPLOY ORDER: THIS FILE FIRST, then the api. An api deployed first answers
--- 500 on the team-evidence routes until this file lands; no other route
--- reads these tables.
+-- DEPLOY ORDER: THIS FILE FIRST, then the api. An api deployed first reads
+-- the absent switch as off and answers 503 on the team-evidence routes; no
+-- other route reads these tables. Never set the switch to '1' before this
+-- file has landed.
 -- Re-runnable: IF NOT EXISTS throughout, and each key to players is added
 -- only when pg_constraint does not hold it yet; a second run changes nothing
 -- and takes no lock on players.
@@ -103,6 +108,10 @@ BEGIN
     -- A player's slot rows, for the key's SET NULL.
     CREATE INDEX IF NOT EXISTS ix_team_evidence_others_player
         ON team_evidence_others (other_player_id);
+
+    -- The switch lands off; a value an operator has set is kept.
+    INSERT INTO runtime_settings (key, value) VALUES ('team_evidence_accept', '0')
+        ON CONFLICT (key) DO NOTHING;
 
     -- The two keys to players, last (see LOCKS above).
     IF NOT EXISTS (SELECT 1 FROM pg_constraint

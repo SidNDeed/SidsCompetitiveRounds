@@ -8425,7 +8425,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8511,7 +8511,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -94038,3 +94038,13 @@ async def submit_team_movement_evidence(request: Request, db: AsyncSession = Dep
     """A movement record of a team game (_team_evidence_intake)."""
     seat, body, refused = await _tev_claimed_seat(request, "movement")
     return await _team_evidence_intake(request, db, "movement", seat, body, refused)
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the team-game evidence routes above. Build identity only. A code
+# constant, equal on both boxes by construction, probed by the release train
+# and read by nothing else (#306). Reported on /health as
+# `team_evidence_build`; absent before it. It says that the routes are in this
+# build, never that they store: that is the runtime switch
+# `team_evidence_accept`, which migration 440 seeds "0".
+_TEAM_EVIDENCE_BUILD = 1

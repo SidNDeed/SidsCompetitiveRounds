@@ -41,6 +41,7 @@ import team_evidence_fixtures as fx  # noqa: E402
 M440 = os.path.join(cf_pg.SQL_DIR, "440_team_evidence.sql")
 R440 = os.path.join(cf_pg.SQL_DIR, "rollback_440_team_evidence.sql")
 TABLES = ("team_evidence", "team_evidence_others")
+SWITCH_SQL = "SELECT value FROM runtime_settings WHERE key = 'team_evidence_accept'"
 
 
 def _read(path):
@@ -76,7 +77,12 @@ async def _build(c):
     assert present == 0, "a team-evidence table existed before 440's first apply"
     await c.conn.execute(_read(M440))
     first = await _fingerprint(c.conn)
+    seeded = await c.conn.fetchval(SWITCH_SQL)
+    # the lane is turned on, as an operator does it: the second apply must
+    # keep that, and the cases below run with it
+    await c.conn.execute("UPDATE runtime_settings SET value = '1' WHERE key = 'team_evidence_accept'")
     await c.conn.execute(_read(M440))
+    kept = await c.conn.fetchval(SWITCH_SQL)
     again = await _fingerprint(c.conn)
     await c.conn.execute(_read(R440))
     gone = await c.conn.fetchval(
@@ -84,7 +90,10 @@ async def _build(c):
         "AND tablename = ANY($1::text[])", list(TABLES))
     await c.conn.execute(_read(M440))
     back = await _fingerprint(c.conn)
-    return types.SimpleNamespace(first=first, again=again, gone=gone, back=back)
+    # whatever the snapshots say, the route cases need the switch on
+    await c.conn.execute("INSERT INTO runtime_settings (key, value) VALUES ('team_evidence_accept', '1') "
+                         "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+    return types.SimpleNamespace(first=first, again=again, gone=gone, back=back, seeded=seeded, kept=kept)
 
 
 @contextlib.asynccontextmanager
@@ -175,9 +184,16 @@ def test_migration_440_applies_twice_rolls_back_and_applies_again_identically(li
     assert {"team_evidence_seat_player_id_fkey", "team_evidence_others_other_player_id_fkey"} <= names
 
 
+def test_440_lands_the_switch_off_and_keeps_the_value_an_operator_set(live):
+    """After the first apply the row reads '0'; set to '1', it still reads
+    '1' after the second apply."""
+    assert te.SWITCH == "team_evidence_accept"
+    assert (live.snaps.seeded, live.snaps.kept) == ("0", "1")
+
+
 async def _440_stopped_before_commit():
     """Run 440 up to (not including) COMMIT in a throwaway schema with one
-    players row, then leave the runner idle as a stopped runner would. The
+    players row and an empty runtime_settings, then leave the runner idle as a stopped runner would. The
     runner's session defaults are unbounded first, so only the file's own
     SET LOCAL lines can end it. Returns the settings inside the runner's
     transaction, whether players was held right after the stop, the seconds
@@ -197,6 +213,7 @@ async def _440_stopped_before_commit():
         await runner.execute('SET search_path TO "%s"' % schema)
         await other.execute("CREATE TABLE players (id uuid PRIMARY KEY, n int NOT NULL DEFAULT 0)")
         await other.execute("INSERT INTO players (id) VALUES ('%s')" % pid)
+        await other.execute("CREATE TABLE runtime_settings (key varchar(64) PRIMARY KEY, value text NOT NULL)")
         for name in ("lock_timeout", "statement_timeout", "idle_in_transaction_session_timeout"):
             await runner.execute("SET %s = 0" % name)
         await runner.execute("SET synchronous_commit = on")
@@ -516,25 +533,33 @@ def test_440s_own_checks_refuse_the_1v2_words(live, column, bad, good):
     assert isinstance(refused, str) and "team_evidence_%s_check" % column in refused, refused
 
 
-def test_the_switch_off_answers_503_and_stores_nothing(live, signing):
+@pytest.mark.parametrize("value,stores", [(None, False), ("0", False), ("1", True), ("on", False)],
+                         ids=["absent", "0", "1", "another-word"])
+def test_the_routes_store_only_while_the_switch_reads_1(live, signing, value, stores):
+    """The accept switch absent, '0' (as 440 lands it), '1', and a word that
+    is neither. Off, a verified seat's record gets 503 with the word
+    `team_evidence_off` under `error`, a key no refusal of a record uses, and
+    no row is written."""
     seat, *others = _ids(8, 2)
     live.run(_players(live.sm, seat, *others))
     token = live.run(_session(live.sm, seat))
 
     async def _set(v):
         async with live.sm() as db:
-            await db.execute(text(
-                "INSERT INTO runtime_settings (key, value) VALUES (:k, :v) "
-                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"), {"k": te.SWITCH, "v": v})
+            await db.execute(text("DELETE FROM runtime_settings WHERE key = :k"), {"k": te.SWITCH})
+            if v is not None:
+                await db.execute(text("INSERT INTO runtime_settings (key, value) VALUES (:k, :v)"),
+                                 {"k": te.SWITCH, "v": v})
             await db.commit()
-    body = fx.body("movement", "ffa", fx.movement_record(1), seat=seat, others_=others,
-                   key="room_tev_k_000101")
-    live.run(_set("0"))
+    key = "room_tev_k%s_000101" % value
+    body = fx.body("movement", "ffa", fx.movement_record(1), seat=seat, others_=others, key=key)
+    live.run(_set(value))
     try:
-        assert live.run(_post(live.sm, "movement", body, token))[0] == 503
+        got = live.run(_post(live.sm, "movement", body, token))
     finally:
         live.run(_set("1"))
-    assert live.run(_post(live.sm, "movement", body, token)) == (200, {"status": "stored"})
+    assert got == ((200, {"status": "stored"}) if stores else (503, {"error": "team_evidence_off"}))
+    assert live.run(_scalar(live.sm, _count_key(key))) == (1 if stores else 0)
 
 
 def test_a_bad_signature_is_403_and_a_seat_in_others_is_422(live, signing):

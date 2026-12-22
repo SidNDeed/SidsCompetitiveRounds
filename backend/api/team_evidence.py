@@ -51,7 +51,6 @@ import seat_evidence as _tse
 
 TEAM_CONTRACT = "team-evidence-v1"
 SCHEMA = 1
-TEAM_BUILD = 1
 TEAM_SIGN_PREFIX = "team-evidence:v1:"
 TEAM_KINDS = ("seat", "card", "combat", "identity_clock", "movement")
 # The kinds whose routes store. A kind of TEAM_KINDS that is not named here is
@@ -141,12 +140,6 @@ def evc_kinds() -> dict:
     literals are its refusal fields."""
     me = _te_sys.modules[__name__]
     return {CENSUS_KIND[k]: (me, ROUTE_PATH[k], (_tse, _tcm, _tcbm, _tice)) for k in TEAM_KINDS}
-
-
-def health() -> dict:
-    """What says the lane works, and nothing that moves with a player's
-    records (contract 2.7)."""
-    return {"team_evidence": {"build": TEAM_BUILD}}
 
 
 # -- the one strict decode (both layers: the body and the record) -------------
@@ -734,10 +727,12 @@ def parse_team_record(env: dict) -> dict:
 # -- storage -----------------------------------------------------------------
 
 async def team_setting(db) -> str:
-    """The accept switch (contract 2.7): on unless set to anything but 1."""
+    """The accept switch. The routes store only while it reads "1": migration
+    440 seeds "0", and an absent row reads as "0" too, so a server whose
+    settings lack the row stores nothing."""
     row = (await db.execute(_te_text("SELECT value FROM runtime_settings WHERE key = :k"),
                             {"k": SWITCH})).first()
-    return "1" if row is None else str(row[0])
+    return "0" if row is None else str(row[0])
 
 
 SEAT_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(:k))"

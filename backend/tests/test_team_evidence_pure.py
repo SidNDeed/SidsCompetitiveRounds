@@ -1045,7 +1045,7 @@ def test_440s_keys_to_players_are_its_last_statements():
     assert re.findall(r"\$\w*\$", text) == ["$$", "$$"]
     assert not re.search(r"(?<![\w'])[eE]'", text)
     literals = _sql_literals(text)
-    assert len(literals) == 18, literals
+    assert len(literals) == 20, literals
     assert [s for s in literals if "--" in s] == [], literals
     assert _players_problems(text) == []
     # mutant: the seat's key written inline in its CREATE TABLE, as before
@@ -1098,8 +1098,36 @@ def test_every_statement_of_the_module_names_only_the_lanes_tables():
     assert not hasattr(te, "fill_key")
 
 
-def test_health_says_only_the_build():
-    assert te.health() == {"team_evidence": {"build": te.TEAM_BUILD}}
+MARK, CONST = "team_evidence_build", "_TEAM_EVIDENCE_BUILD"
+
+
+class _DownSession:
+    async def execute(self, *a, **k):
+        raise OSError("team_evidence_build: the database is down")
+
+    async def rollback(self):
+        pass
+
+
+def test_both_health_arms_carry_the_build_mark_and_the_schema_requires_it():
+    """/health says that the build has the team routes, with the database and
+    without it: the word the release train checks, a constant of main."""
+    import ast
+    import main
+    import schemas
+    with open(main.__file__, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    (health,) = [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "health_check"]
+    (tried,) = [n for n in ast.walk(health) if isinstance(n, ast.Try)]
+    arms = [[ast.unparse(k.value) for s in part for k in ast.walk(s) if isinstance(k, ast.keyword) and k.arg == MARK]
+            for part in (tried.body, tried.handlers)]
+    assert arms == [[CONST], [CONST]]
+    (binding,) = [n for n in tree.body if isinstance(n, ast.Assign) and [ast.unparse(t) for t in n.targets] == [CONST]]
+    assert ast.unparse(binding.value) == "1"
+    field = schemas.HealthResponse.model_fields.get(MARK)
+    assert field is not None and field.annotation is int and field.is_required(), field
+    answer = asyncio.run(main.health_check(db=_DownSession())).model_dump()
+    assert answer["status"] == "degraded" and answer[MARK] == 1
 
 
 def _module_bindings(tree):
