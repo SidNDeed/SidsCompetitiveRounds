@@ -1365,6 +1365,7 @@ hop	BroadcastMode.cs:TickJoining	32f7c4feed3eff16	BroadcastMode.cs:TickDirector	
 hop	BroadcastMode.cs:TickLease	2077674f67887c9d	BroadcastMode.cs:Step	ref>BroadcastMode.cs:Step
 hop	BroadcastMode.cs:TickLeaving	815fe1efc60359d1	BroadcastMode.cs:TickDirector	ref[case State.Leaving]>BroadcastMode.cs:TickDirector
 hop	BroadcastMode.cs:TickWatching	9d7823ec8d4ee13b	BroadcastMode.cs:TickDirector	ref[case State.Watching]>BroadcastMode.cs:TickDirector
+hop	BroadcastMode.cs:VerifyCancelClean	e79b7e01d7095b17	BroadcastMode.cs:TickCancelling	ref>BroadcastMode.cs:TickCancelling
 hop	BroadcastMode.cs:WriteStatusFile	026a058dc354867b	BroadcastMode.cs:TickLease	ref>BroadcastMode.cs:TickLease
 hop	CardDrawEvidence.cs:BootLine	30a6bd0d9aaedb7e	Plugin.cs:Awake#1	ref>Plugin.cs:Awake#1
 hop	CardDrawEvidence.cs:BuildPending	05a4d9ca58d4663a	CardDrawEvidence.cs:Tick	ref>CardDrawEvidence.cs:Tick
@@ -4582,6 +4583,10 @@ hop	CompetitiveUI.cs:ParsePairSeries	c2c0f8d159016896	CompetitiveUI.cs:PaintPair
 hop	CompetitiveUI.cs:PlayMatchFoundSound	112fb38e57fa07f5	ApiClient.cs:UpdateQueuePoll	delegate[Plugin.Instance.StartCoroutine(#0)/GetRequest(#1=>)/=>{}]>ApiClient.cs:UpdateQueuePoll
 hop	CompetitiveUI.cs:PlayMatchFoundSound	b97c32e4e324215c	CompetitiveUI.cs:DrawTournamentBanner	ref>CompetitiveUI.cs:DrawTournamentBanner
 hop	CompetitiveUI.cs:PlayMatchFoundSound	f24b93d38c8be6fb	ApiClient.cs:HandleResolveProbe	ref>ApiClient.cs:HandleResolveProbe
+hop	CompetitiveUI.cs:PublishChatMuteState	2bb1548aa8108972	NativeUI.SettingsDrive.cs:DriveT5d	delegate[DrvWithStubSeat(#2=>)]>NativeUI.SettingsDrive.cs:DriveT5d
+hop	CompetitiveUI.cs:PublishChatMuteState	2e94407d81f55a8b	CompetitiveUI.cs:SetChatOverlayMode	ref>CompetitiveUI.cs:SetChatOverlayMode
+hop	CompetitiveUI.cs:PublishChatMuteState	49b3625dc7d5694d	Plugin.cs:OnJoinedRoom	ref>Plugin.cs:OnJoinedRoom
+hop	CompetitiveUI.cs:PublishChatMuteState	d46e0c0778426852	CompetitiveUI.cs:Tick	ref>CompetitiveUI.cs:Tick
 hop	CompetitiveUI.cs:PumpBugFormBundle	f9fad98daf63c0a6	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	CompetitiveUI.cs:PumpLogViewerRead	89485f66d305a0ba	CompetitiveUI.cs:DrawLogViewerModal	ref>CompetitiveUI.cs:DrawLogViewerModal
 hop	CompetitiveUI.cs:QcEnsureStyles	22be4ff9f6e95cf2	CompetitiveUI.cs:DrawDanceWheel	ref>CompetitiveUI.cs:DrawDanceWheel
@@ -15778,6 +15783,8 @@ hop	GameStateWatcher.cs:IdentifyLocalPlayer	cedf9d935ddeceef	GameStateWatcher.cs
 hop	GameStateWatcher.cs:IdentifyLocalPlayer	efccb9d5c5639a47	GameStateWatcher.cs:Initialize	ref>GameStateWatcher.cs:Initialize
 hop	GameStateWatcher.cs:IncrementSessionRankedSeries	9f2d4a70c61532d7	ApiClient.cs:ReportMatch	delegate[Plugin.Instance.StartCoroutine(#0)/PostMatchReportWithRetry(#2=>)/=>{}]>ApiClient.cs:ReportMatch
 hop	GameStateWatcher.cs:Initialize	7374414ec7f75ebb	Plugin.cs:DoInitialize	ref>Plugin.cs:DoInitialize
+hop	GameStateWatcher.cs:IsInCompetitiveMatchForHud	e25eaa95595ff853	CompetitiveUI.cs:DrawFPS	ref>CompetitiveUI.cs:DrawFPS
+hop	GameStateWatcher.cs:IsInOnlinePhotonRoomNow	33d4f4b357748f38	GameStateWatcher.cs:TickRunInBackground	ref>GameStateWatcher.cs:TickRunInBackground
 hop	GameStateWatcher.cs:IsPlainOneVOneForHud	79464088132b8099	LagNotices.cs:SeatEligible	ref>LagNotices.cs:SeatEligible
 hop	GameStateWatcher.cs:IsPlainOneVOneForHud	8aa2fa276f45ec29	GameStateWatcher.cs:TryGetPeerRttFresh	ref>GameStateWatcher.cs:TryGetPeerRttFresh
 hop	GameStateWatcher.cs:LastPairFirst	88de74b7b79dc83a	GameStateWatcher.cs:PollOpponentFps	ref>GameStateWatcher.cs:PollOpponentFps
@@ -15826,6 +15833,10 @@ hop	GameStateWatcher.cs:PresentFighterIds	679f9d4e20243e15	GameStateWatcher.cs:G
 hop	GameStateWatcher.cs:RankedCodeRoom1v1InProgress	5a36f1de88307db8	GameStateWatcher.cs:TickSpectateAttest	ref>GameStateWatcher.cs:TickSpectateAttest
 hop	GameStateWatcher.cs:RankedCodeRoom1v1InProgress	96e7b18915752cfc	SpectatorSync.cs:ModeFromRoom	ref>SpectatorSync.cs:ModeFromRoom
 hop	GameStateWatcher.cs:ReadFighterCount	17f6577354e5d5f3	GameStateWatcher.cs:Emit	ref>GameStateWatcher.cs:Emit
+hop	GameStateWatcher.cs:ReadLiveScore	b2326a9d492ba1f8	GameStateWatcher.cs:TeamTokenForReport	ref[TeamGameNumber.Live.TokenFor(#3)]>GameStateWatcher.cs:TeamTokenForReport
+hop	GameStateWatcher.cs:ReadLiveScore	c0248deef376dc14	GameStateWatcher.cs:TickTeamToken	ref>GameStateWatcher.cs:TickTeamToken
+hop	GameStateWatcher.cs:ReadLiveScore	e7db1d091bbe24eb	GameStateWatcher.cs:MaybeSendLivePoints	ref[TeamGameNumber.Live.TokenFor(#3)]>GameStateWatcher.cs:MaybeSendLivePoints
+hop	GameStateWatcher.cs:ReadLiveScore	f32cbe819b05a160	GameStateWatcher.cs:OnMatchStarted	ref[TeamGameNumber.Live.OnGameStart(#2)]>GameStateWatcher.cs:OnMatchStarted
 hop	GameStateWatcher.cs:ReadSeats	086cdd7529241a54	GameStateWatcher.cs:Emit	ref>GameStateWatcher.cs:Emit
 hop	GameStateWatcher.cs:ReadTeamToken	08d66f999c3da43e	GameStateWatcher.cs:TryPublishTeamToken	ref>GameStateWatcher.cs:TryPublishTeamToken
 hop	GameStateWatcher.cs:ReadTeamToken	2765946edf3ff7b6	GameStateWatcher.cs:TeamTokenForReport	ref[TeamGameNumber.Live.TokenFor(#2)]>GameStateWatcher.cs:TeamTokenForReport
@@ -21803,6 +21814,7 @@ hop	IdentityClockCore.cs:Name	2ebd154373ccf081	field:PlayerCardsUI.cs:binderSort
 hop	IdentityClockCore.cs:Name	2ec8160b9ab3d0ba	PeerBuild.cs:Tick	delegate[&]>PeerBuild.cs:Tick
 hop	IdentityClockCore.cs:Name	2fc72fe884a4c9d4	NativeUI.SettingsDrive.cs:DrvStubSeatReady	delegate[&]>NativeUI.SettingsDrive.cs:DrvStubSeatReady
 hop	IdentityClockCore.cs:Name	2fcd74b7534fc420	PoisonLedgerCore.cs:Handle	delegate[&]>PoisonLedgerCore.cs:Handle
+hop	IdentityClockCore.cs:Name	3168dffe4fc01c35	VanillaFixes.cs:StageCapability#1	delegate[_refusals.InRoom(#0)/&]>VanillaFixes.cs:StageCapability#1
 hop	IdentityClockCore.cs:Name	31d1d80cbc627e4e	BinderSortRules.cs:Compare	delegate[string.Compare(#1)/&]>BinderSortRules.cs:Compare
 hop	IdentityClockCore.cs:Name	31e39e1a9d237d03	NativeUI.cs:EnsureWeightSelfTest	delegate[.LogWarning(#0)/&]>NativeUI.cs:EnsureWeightSelfTest
 hop	IdentityClockCore.cs:Name	31fdbc8b9f9cac13	VanillaFixes.cs:Finalizer#1	delegate[&]>VanillaFixes.cs:Finalizer#1
@@ -21855,6 +21867,7 @@ hop	IdentityClockCore.cs:Name	49e1a3a07a1eb66c	IdentityClockCore.cs:AsmName#1	de
 hop	IdentityClockCore.cs:Name	4aa40ba99da68a6f	FfaNumberingRules.cs:EdgeChecks	entry[aM.Add(#0)/Miss.Seat/&]>FfaNumberingRules.cs:EdgeChecks
 hop	IdentityClockCore.cs:Name	4d896834e2e195d0	SeatEvidenceCore.cs:Write	delegate[new ArgumentException(#0)/&]>SeatEvidenceCore.cs:Write
 hop	IdentityClockCore.cs:Name	4e1b88817877584b	FfaLateRules.cs:Run	delegate[&]>FfaLateRules.cs:Run
+hop	IdentityClockCore.cs:Name	4ecd6268cb92449a	VanillaFixes.cs:StageCapability#3	delegate[_refusals.InRoom(#0)/&]>VanillaFixes.cs:StageCapability#3
 hop	IdentityClockCore.cs:Name	4f068841a8224d43	FfaMapScale.cs:ReadPublishedCount	delegate[&]>FfaMapScale.cs:ReadPublishedCount
 hop	IdentityClockCore.cs:Name	4f27f96703563688	FfaNumberingRules.cs:StartChecks	delegate[gs.Add(#0)/&]>FfaNumberingRules.cs:StartChecks
 hop	IdentityClockCore.cs:Name	4fd8f5bab29d9e98	CardDrawEvidenceTestDealer.cs:Prefix	delegate[Plugin.Log.LogWarning(#0)/&]>CardDrawEvidenceTestDealer.cs:Prefix
@@ -21864,6 +21877,7 @@ hop	IdentityClockCore.cs:Name	4ffdddbf68c7befe	AutoLogUpload.cs:RunConsentSentin
 hop	IdentityClockCore.cs:Name	5045f2a2942f3305	NativeUI.cs:FillAdminFlagRow	delegate[&]>NativeUI.cs:FillAdminFlagRow
 hop	IdentityClockCore.cs:Name	5072ea5ddd299718	AutoLogUpload.cs:EnsureStartup	delegate[.LogWarning(#0)/&]>AutoLogUpload.cs:EnsureStartup
 hop	IdentityClockCore.cs:Name	50bf5cfcb1be1a3f	FfaMode.cs:LateSeedScores	delegate[&]>FfaMode.cs:LateSeedScores
+hop	IdentityClockCore.cs:Name	51f98acfdec87fe4	RoomActors.cs:StageCapability	delegate[_refusals.InRoom(#0)/&]>RoomActors.cs:StageCapability
 hop	IdentityClockCore.cs:Name	5293b5122c6d0d2e	CardDrawEvidence.cs:RoomName	delegate[&]>CardDrawEvidence.cs:RoomName
 hop	IdentityClockCore.cs:Name	52ae2037815855a2	FfaNumberingRules.cs:ReopenCheck	delegate[Fail(#0)/&]>FfaNumberingRules.cs:ReopenCheck
 hop	IdentityClockCore.cs:Name	5356dd5ea5a3dc00	DanceEmotes.cs:TryGetPreviewPose	delegate[&]>DanceEmotes.cs:TryGetPreviewPose
@@ -21910,6 +21924,7 @@ hop	IdentityClockCore.cs:Name	6ca082b02f591419	PortraitRender.cs:SetField	delega
 hop	IdentityClockCore.cs:Name	6ca894fae6c52f9e	GameStateWatcher.cs:SubmitTeamReport	delegate[ApiClient.ReportTeamMatch(#2)/&]>GameStateWatcher.cs:SubmitTeamReport
 hop	IdentityClockCore.cs:Name	6d470129852071ef	TeamHoldWriter.cs:CurrentRoom	delegate[&]>TeamHoldWriter.cs:CurrentRoom
 hop	IdentityClockCore.cs:Name	6d8505d935755dc0	GameStateWatcher.cs:TickSettle	delegate[Plugin.Log.LogWarning(#0)/&]>GameStateWatcher.cs:TickSettle
+hop	IdentityClockCore.cs:Name	6ed62c87cacd49d4	VanillaFixes.cs:StageCapability#2	delegate[_refusals.InRoom(#0)/&]>VanillaFixes.cs:StageCapability#2
 hop	IdentityClockCore.cs:Name	6ff01af621505583	FfaNumberingRules.cs:EdgeChecks	delegate[list.Add(#0)/&]>FfaNumberingRules.cs:EdgeChecks
 hop	IdentityClockCore.cs:Name	702820cadd9383d7	SpectatorSync.cs:BuildSnapshot	delegate[&]>SpectatorSync.cs:BuildSnapshot
 hop	IdentityClockCore.cs:Name	7028934bd0b06673	FfaNumberingRules.cs:LostChecks	delegate[_stalled.Contains(#0)/&]>FfaNumberingRules.cs:LostChecks
@@ -21985,6 +22000,7 @@ hop	IdentityClockCore.cs:Name	94f00b4f1447a0f9	GameStateWatcher.cs:DevGstatsSent
 hop	IdentityClockCore.cs:Name	9692806529bf878f	FfaNumberingRules.cs:HeldNow	delegate[AdvertValue(#0)/RoomKey(#0)/&]>FfaNumberingRules.cs:HeldNow
 hop	IdentityClockCore.cs:Name	96f0048437947cf0	IdentityClockCore.cs:FlushCaptures	delegate[warn(#0)/&]>IdentityClockCore.cs:FlushCaptures
 hop	IdentityClockCore.cs:Name	9708ce0deaba02eb	Plugin.cs:Prefix#3	delegate[Plugin.Log.LogWarning(#0)/&]>Plugin.cs:Prefix#3
+hop	IdentityClockCore.cs:Name	97359901d378f8ce	PoisonSync.cs:StageCapability	delegate[_refusals.InRoom(#0)/&]>PoisonSync.cs:StageCapability
 hop	IdentityClockCore.cs:Name	98ab9c27a5d4529c	FfaNumberingRules.cs:StartNew	delegate[&]>FfaNumberingRules.cs:StartNew
 hop	IdentityClockCore.cs:Name	991574c6f763baa4	PoisonSync.cs:PeerWouldForceBypass	delegate[&]>PoisonSync.cs:PeerWouldForceBypass
 hop	IdentityClockCore.cs:Name	99beaffcd38d7865	UnicodeFallback.cs:Install	delegate[&]>UnicodeFallback.cs:Install
@@ -22467,6 +22483,7 @@ hop	IdentityClockEvidence.cs:Proc	c70d4e78d63b8dd6	IdentityClockEvidence.cs:Cloc
 hop	IdentityClockEvidence.cs:Proc	e6825fe8b1ce94f0	IdentityClockEvidence.cs:BootCheck	ref>IdentityClockEvidence.cs:BootCheck
 hop	IdentityClockEvidence.cs:ReadAssemblies	900ff4638cd251c9	IdentityClockEvidence.cs:CheckRun	ref>IdentityClockEvidence.cs:CheckRun
 hop	IdentityClockEvidence.cs:ReadPatches	c68462c405874802	IdentityClockEvidence.cs:CheckRun	ref[I.Patches(#0)]>IdentityClockEvidence.cs:CheckRun
+hop	IdentityClockEvidence.cs:ReadPubFps	873321a4dc3e19ae	IdentityClockEvidence.cs:Slice	ref>IdentityClockEvidence.cs:Slice
 hop	IdentityClockEvidence.cs:RecordLine	65bfcbd7eb32af64	IdentityClockEvidence.cs:FlushOnQuit	delegate[I.FlushCaptures(#4)/&]>IdentityClockEvidence.cs:FlushOnQuit
 hop	IdentityClockEvidence.cs:RecordLine	eb8a2f8860c5c33b	IdentityClockEvidence.cs:BuildCaptures	ref[Plugin.Log.LogInfo(#0)]>IdentityClockEvidence.cs:BuildCaptures
 hop	IdentityClockEvidence.cs:RequestSurvey	27c8cd5988f7dd15	IdentityClockEvidence.cs:Slice	ref>IdentityClockEvidence.cs:Slice
@@ -23636,6 +23653,7 @@ hop	KeybindRules.cs:ToString	74ef2e924fb982bc	FfaMode.cs:FfaPickPhase	ref[WriteR
 hop	KeybindRules.cs:ToString	753db3ee19e22db7	PortraitRender.cs:Run	delegate[.Append(#0)/string.Join(#1)/salts.ConvertAll(#0=>)]>PortraitRender.cs:Run
 hop	KeybindRules.cs:ToString	755d24ca28b36378	PortraitRender.cs:Summary#4	ref>PortraitRender.cs:Summary#4
 hop	KeybindRules.cs:ToString	757e466ec0d8d934	TrailRenderer.cs:ReattachForActor	ref>TrailRenderer.cs:ReattachForActor
+hop	KeybindRules.cs:ToString	759f3facec078e36	StageRefusals.cs:Times	ref>StageRefusals.cs:Times
 hop	KeybindRules.cs:ToString	75ad9c0226e1f8cb	RosterCensus.cs:Num	ref>RosterCensus.cs:Num
 hop	KeybindRules.cs:ToString	75bfe40a486b8c16	PortraitRender.cs:ProductRun	ref>PortraitRender.cs:ProductRun
 hop	KeybindRules.cs:ToString	76b1683afa72bcea	DanceMotionCore.cs:Sha256Hex	ref>DanceMotionCore.cs:Sha256Hex
@@ -24129,6 +24147,7 @@ hop	KeybindRules.cs:ToString	ff9ef4f64357773c	MusicEngine.cs:TickPlayback	ref[En
 hop	KeybindRules.cs:ToString	ffb0be874a195783	TeamGameNumber.cs:MakeToken	ref>TeamGameNumber.cs:MakeToken
 hop	KeybindRules.cs:VerifyLive	0f5684d4afde8d36	KeybindRules.cs:Commit#2	ref>KeybindRules.cs:Commit#2
 hop	Keybinds.cs:Accept	86353364a719561e	Keybinds.cs:PollCapture	ref>Keybinds.cs:PollCapture
+hop	Keybinds.cs:ActionRead	431963b1ba954878	Keybinds.cs:ReadBoundSource#1	ref[case default]>Keybinds.cs:ReadBoundSource#1
 hop	Keybinds.cs:Actions	9311acb83cba2cbd	Keybinds.cs:CountSources	ref>Keybinds.cs:CountSources
 hop	Keybinds.cs:Actions	af1eaef03d4596f4	Keybinds.cs:StCases	ref>Keybinds.cs:StCases
 hop	Keybinds.cs:ApplyAction	1382e5130310a065	Keybinds.cs:ApplyGameBindings#2	ref>Keybinds.cs:ApplyGameBindings#2
@@ -24731,6 +24750,7 @@ hop	Keybinds.cs:ToString	77f7c46aa65270c3	NativeUI.SettingsDrive.cs:DrvOperand	r
 hop	Keybinds.cs:ToString	785864fd8e5b14d9	NativeUI.Settings.cs:SelfTestStatic	ref>NativeUI.Settings.cs:SelfTestStatic
 hop	Keybinds.cs:ToString	78c847074a1d2208	PortraitGrade.cs:Clean	ref>PortraitGrade.cs:Clean
 hop	Keybinds.cs:ToString	78ddbe32913ee635	MailClient.cs:Unquote	ref>MailClient.cs:Unquote
+hop	Keybinds.cs:ToString	790809f2e9c21736	StageRefusals.cs:Times	ref>StageRefusals.cs:Times
 hop	Keybinds.cs:ToString	79119514d762d93f	SpectatorTeardownProbe.cs:LogTotals	ref[.LogInfo(#0)]>SpectatorTeardownProbe.cs:LogTotals
 hop	Keybinds.cs:ToString	79215648bb17f7f6	DateFmt.cs:Short	ref[case default]>DateFmt.cs:Short
 hop	Keybinds.cs:ToString	793c22ee5141d203	NativeUI.SettingsDrive.cs:DrvScreenPrefs	ref[sb.Append(#0)]>NativeUI.SettingsDrive.cs:DrvScreenPrefs
@@ -26270,8 +26290,14 @@ hop	MusicStreamProbe.cs:PumpControls	5d81532c0a28851a	MusicStreamProbe.cs:PumpPl
 hop	MusicStreamProbe.cs:PumpPlayback	c23f9519236c78cc	MusicStreamProbe.cs:Tick	ref>MusicStreamProbe.cs:Tick
 hop	MusicStreamProbe.cs:PumpRequest	31a7a9b7b548e6ea	MusicStreamProbe.cs:Tick	ref>MusicStreamProbe.cs:Tick
 hop	MusicStreamProbe.cs:QuiesceTap	1709fcf1a05e18e2	MusicStreamProbe.cs:CloseObjects	ref>MusicStreamProbe.cs:CloseObjects
+hop	MusicStreamProbe.cs:RefusalNow	823dee40ee1a04a6	MusicStreamProbe.cs:PumpPlayback	ref>MusicStreamProbe.cs:PumpPlayback
+hop	MusicStreamProbe.cs:RefusalNow	a68baecef50dfa01	MusicStreamProbe.cs:BindAndPlay	ref>MusicStreamProbe.cs:BindAndPlay
+hop	MusicStreamProbe.cs:RefusalNow	bc53644ff632cc39	MusicStreamProbe.cs:PumpRequest	ref>MusicStreamProbe.cs:PumpRequest
 hop	MusicStreamProbe.cs:Release	aabf11746298e8bd	MusicStreamProbe.cs:CloseObjects	ref>MusicStreamProbe.cs:CloseObjects
 hop	MusicStreamProbe.cs:RetryReleases	161c9b174ed10f6e	MusicStreamProbe.cs:Tick	ref>MusicStreamProbe.cs:Tick
+hop	MusicStreamProbe.cs:SeatContext	06959e0ef5128088	MusicStreamProbe.cs:Start	ref>MusicStreamProbe.cs:Start
+hop	MusicStreamProbe.cs:SeatContext	321f3b7b91edde2c	MusicStreamProbe.cs:PumpPlayback	ref[MusicEngine.SafeLog(#1)]>MusicStreamProbe.cs:PumpPlayback
+hop	MusicStreamProbe.cs:SeatContext	e29ee64f3ffc4a7b	MusicStreamProbe.cs:RefusalNow	ref>MusicStreamProbe.cs:RefusalNow
 hop	MusicStreamProbe.cs:SilentRunIsScripted	e5f02117b6a7b077	MusicStreamProbe.cs:Stop	ref>MusicStreamProbe.cs:Stop
 hop	MusicStreamProbe.cs:Start	1bb5fc30bcd74652	MusicStreamProbe.cs:Tick	ref>MusicStreamProbe.cs:Tick
 hop	MusicStreamProbe.cs:StartBusy	8ed76a0d2b851a9a	MusicStreamProbe.cs:PumpPlayback	ref>MusicStreamProbe.cs:PumpPlayback
@@ -26673,6 +26699,17 @@ hop	NativeUI.SettingsDrive.cs:DrvBlockRows	c3ad515c9da7f5fb	NativeUI.SettingsDri
 hop	NativeUI.SettingsDrive.cs:DrvBloomState	5b28fafb97bbd88e	NativeUI.SettingsDrive.cs:DriveT5g	dispatch[case "visuals"]{visuals}>NativeUI.SettingsDrive.cs:DriveT5g
 hop	NativeUI.SettingsDrive.cs:DrvBloomState	940f48679e19240a	NativeUI.SettingsDrive.cs:DriveT5g	ref>NativeUI.SettingsDrive.cs:DriveT5g
 hop	NativeUI.SettingsDrive.cs:DrvBloomState	fdea181ffffd89b4	NativeUI.SettingsDrive.cs:DriveT5f	ref>NativeUI.SettingsDrive.cs:DriveT5f
+hop	NativeUI.SettingsDrive.cs:DrvCapture	0d621ee96e11c072	NativeUI.SettingsDrive.cs:DriveT5c	ref>NativeUI.SettingsDrive.cs:DriveT5c
+hop	NativeUI.SettingsDrive.cs:DrvCapture	300d002559e2014d	NativeUI.SettingsDrive.cs:DrvShootPicker	ref>NativeUI.SettingsDrive.cs:DrvShootPicker
+hop	NativeUI.SettingsDrive.cs:DrvCapture	3506443669cc78d5	NativeUI.SettingsDrive.cs:DriveW3c	ref>NativeUI.SettingsDrive.cs:DriveW3c
+hop	NativeUI.SettingsDrive.cs:DrvCapture	4a0da84491436ab0	NativeUI.SettingsDrive.cs:DriveW4	ref>NativeUI.SettingsDrive.cs:DriveW4
+hop	NativeUI.SettingsDrive.cs:DrvCapture	50de134ca6c35771	NativeUI.SettingsDrive.cs:DriveW5	ref>NativeUI.SettingsDrive.cs:DriveW5
+hop	NativeUI.SettingsDrive.cs:DrvCapture	5868f13884429df6	NativeUI.SettingsDrive.cs:DriveW3	ref>NativeUI.SettingsDrive.cs:DriveW3
+hop	NativeUI.SettingsDrive.cs:DrvCapture	5bbdedf9c9f99f1a	NativeUI.SettingsDrive.cs:DrvShootRow	ref>NativeUI.SettingsDrive.cs:DrvShootRow
+hop	NativeUI.SettingsDrive.cs:DrvCapture	67660595a1d0b41e	NativeUI.SettingsDrive.cs:DrvShootTabs	ref>NativeUI.SettingsDrive.cs:DrvShootTabs
+hop	NativeUI.SettingsDrive.cs:DrvCapture	82083da55caff1d9	NativeUI.SettingsDrive.cs:DriveW10	ref>NativeUI.SettingsDrive.cs:DriveW10
+hop	NativeUI.SettingsDrive.cs:DrvCapture	b3ff836699c9e592	NativeUI.SettingsDrive.cs:DriveW3b	ref>NativeUI.SettingsDrive.cs:DriveW3b
+hop	NativeUI.SettingsDrive.cs:DrvCapture	f231f9898ec6cff2	NativeUI.SettingsDrive.cs:DriveW6	ref>NativeUI.SettingsDrive.cs:DriveW6
 hop	NativeUI.SettingsDrive.cs:DrvCfgBound	345f7f1f4eded6df	NativeUI.SettingsDrive.cs:DrvPrimeBinds	ref>NativeUI.SettingsDrive.cs:DrvPrimeBinds
 hop	NativeUI.SettingsDrive.cs:DrvCfgBound	7e47f7dadf6bdca8	NativeUI.SettingsDrive.cs:DriveW2	ref>NativeUI.SettingsDrive.cs:DriveW2
 hop	NativeUI.SettingsDrive.cs:DrvCfgBound	b7fa0a31586c43a4	NativeUI.SettingsDrive.cs:DrvCfgRestored	ref>NativeUI.SettingsDrive.cs:DrvCfgRestored
@@ -28599,6 +28636,8 @@ hop	NetworkSeatTelemetry.cs:SamplePeerDeltas	6e114443d36d9c77	NetworkSeatTelemet
 hop	NetworkSeatTelemetry.cs:SamplePeerDeltas	8016f6ed64e996a3	NetworkSeatTelemetry.cs:CloseWindow	ref>NetworkSeatTelemetry.cs:CloseWindow
 hop	NetworkSeatTelemetry.cs:TickFrame	b8ed5ad8fe4d81ca	GameStateWatcher.cs:TickFrame	ref>GameStateWatcher.cs:TickFrame
 hop	OverlayIdleClose.cs:CloseIdle	7ac67dbd055474d2	OverlayIdleClose.cs:Tick	ref>OverlayIdleClose.cs:Tick
+hop	OverlayIdleClose.cs:InLiveOnlineRoom	7246ea0ee30a88ec	NativeUI.SettingsDrive.cs:DrvCapture	ref>NativeUI.SettingsDrive.cs:DrvCapture
+hop	OverlayIdleClose.cs:InLiveOnlineRoom	9409361e951949f4	OverlayIdleClose.cs:Tick	ref>OverlayIdleClose.cs:Tick
 hop	OverlayIdleClose.cs:Tick	57d0bee7785701d7	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	OverlayInputGate.cs:SweepDeadKeys	3d239630ba4d432e	OverlayInputGate.cs:Postfix	ref>OverlayInputGate.cs:Postfix
 hop	PcQuickShardRules.cs:AllLivePrints	e38ea30a1304a1c0	PcQuickShardRules.cs:DupesCases	ref>PcQuickShardRules.cs:DupesCases
@@ -31087,6 +31126,7 @@ hop	PcTradeRules.cs:TradeDigest	a14c868e1a07b59c	PcTradeRules.cs:SelfTest	ref>Pc
 hop	PcTradeRules.cs:TradeDigest	b9a7aaf0e2a07176	PcTradeRules.cs:SelfTest	ref[Check(#2)]>PcTradeRules.cs:SelfTest
 hop	PcTradeRules.cs:TradeItems	5da51308ae02192e	PcTradeRules.cs:SelfTest	ref>PcTradeRules.cs:SelfTest
 hop	PcTradeRules.cs:TradeItems	871b541ce9e6d1f8	PcTradeRules.cs:Digest	ref[TradeDigest(#0)]>PcTradeRules.cs:Digest
+hop	PeerBuild.cs:StageBuildProp	54acde8564249dbb	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	PeerBuild.cs:Tick	f674c3f563b7b019	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	PeerBuildCore.cs:KeyToken	1c30eaa7ead5a600	PeerBuildCore.cs:Line	ref[sb.Append(#0)]>PeerBuildCore.cs:Line
 hop	PeerBuildCore.cs:Line	a504b31a1e17bd20	PeerBuild.cs:Tick	ref[Plugin.Log.LogInfo(#0)]>PeerBuild.cs:Tick
@@ -35454,6 +35494,8 @@ hop	Plugin.cs:OnJoinedRankedRoom	73ed7dc272e75280	Plugin.cs:Update#1	ref[case Jo
 hop	Plugin.cs:OnPickPhaseObserved	7c01315e85bc2567	SpectatorSync.cs:PlayPointSequence	ref>SpectatorSync.cs:PlayPointSequence
 hop	Plugin.cs:OnPlayerLeftRoom	4736cf66d84ee524	TeamHoldExpiry.cs:VanillaLeave	ref>TeamHoldExpiry.cs:VanillaLeave
 hop	Plugin.cs:OnSpectatorSessionEnd	600c40ba44acdb8f	SpectatorSession.cs:EndSession	ref>SpectatorSession.cs:EndSession
+hop	Plugin.cs:OutOfPlayForIdle	6a245e127292c38f	Plugin.cs:WantDeepIdle	ref>Plugin.cs:WantDeepIdle
+hop	Plugin.cs:OutOfPlayForIdle	9844d0fec1c1591e	Plugin.cs:WantBroadcastIdle	ref>Plugin.cs:WantBroadcastIdle
 hop	Plugin.cs:PaintFlatBackdrop	269de237e59eae13	Plugin.cs:ApplyBackdropNow	ref>Plugin.cs:ApplyBackdropNow
 hop	Plugin.cs:PickNow	0d7cc45b0ac80e87	Plugin.cs:PublishLocal#2	ref>Plugin.cs:PublishLocal#2
 hop	Plugin.cs:PickNow	447d49acf72f5d09	Plugin.cs:ForShow	ref>Plugin.cs:ForShow
@@ -35618,6 +35660,7 @@ hop	Plugin.cs:TickTestAutoLogConsentSentinel	b1b9c5ab084eaaa4	Plugin.cs:Update#2
 hop	Plugin.cs:TickTestChatRevokeSentinel	c9051356e984b5bc	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestDance	62645f3d85e97abc	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestGstatsSentinel	46846c8bfad928c9	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
+hop	Plugin.cs:TickTestLever	26b0725b0b80c70f	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestOpenTab	0af7285ba4f62da3	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestPlayerCards	73261600ada2784c	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestPresetSlotSentinel	84ecd92c4fd78f7e	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
@@ -35625,13 +35668,16 @@ hop	Plugin.cs:TickTestPress	a0e58c78856d9893	Plugin.cs:TickTestOpenTab	ref>Plugi
 hop	Plugin.cs:TickTestQuickChatWheel	3a2abc489c5473fc	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestQuit	e9e73f0ebf4d1b19	Plugin.cs:TickTestOpenTab	ref>Plugin.cs:TickTestOpenTab
 hop	Plugin.cs:TickTestReporterElectionSentinel	8de2e54e198eb22c	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
+hop	Plugin.cs:TickTestRoomRules	2a34046186ea5de0	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestSessionReport	47b616e799f198d6	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestSilence	cbdd748ce132e109	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestTeamGameNumberSentinel	39f0bc1ef2dcccab	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TickTestWatchedSet	a07a7e32275cd4f0	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
+hop	Plugin.cs:TickUnfocusedFpsCap	61407f5ebb8339a4	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TintArtBackground	7b623bf24dc6ee70	Plugin.cs:ApplyPhysicalTintsForSku	ref>Plugin.cs:ApplyPhysicalTintsForSku
 hop	Plugin.cs:TintArtBackground	d8eaacde93b58559	Plugin.cs:ApplyBackdropNow	ref>Plugin.cs:ApplyBackdropNow
 hop	Plugin.cs:ToTitleCase	0668ac0c2417924c	Plugin.cs:GetCanonicalName	ref>Plugin.cs:GetCanonicalName
+hop	Plugin.cs:TryInject	485ebad6cb6d83f7	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
 hop	Plugin.cs:TryResolveTeamColors	14e4ec32d868f62e	Plugin.cs:RetintAfterChildrenSpawn	ref>Plugin.cs:RetintAfterChildrenSpawn
 hop	Plugin.cs:TryResolveTeamColors	26e49b286b74b5bc	Plugin.cs:EnsureTeamColors	ref>Plugin.cs:EnsureTeamColors
 hop	Plugin.cs:TrySendLocalFace	07204f6b92a82804	AvatarDefaults.cs:Apply	ref>AvatarDefaults.cs:Apply
@@ -35640,6 +35686,8 @@ hop	Plugin.cs:TrySendLocalFace	e8aedf5b7581f049	FfaMode.cs:ResyncLocalFace	ref>F
 hop	Plugin.cs:TrySendLocalFace	f1c05aaabd9e014a	Plugin.cs:Run	ref>Plugin.cs:Run
 hop	Plugin.cs:TwinkleLoop	8f8a64419d632639	Plugin.cs:EnsureTwinkleLoop	ref[host.StartCoroutine(#0)]>Plugin.cs:EnsureTwinkleLoop
 hop	Plugin.cs:VerifyAndRebake	126da2f331485c1a	Plugin.cs:Postfix#14	ref[Plugin.Instance.StartCoroutine(#0)]>Plugin.cs:Postfix#14
+hop	Plugin.cs:WantBroadcastIdle	4c411f2340226ddc	Plugin.cs:TickUnfocusedFpsCap	ref>Plugin.cs:TickUnfocusedFpsCap
+hop	Plugin.cs:WantDeepIdle	b12d25ab9e7e2204	Plugin.cs:TickUnfocusedFpsCap	ref>Plugin.cs:TickUnfocusedFpsCap
 hop	PoisonLedgerCore.cs:AcceptsAt	1bf007b3c7d1a2fc	PoisonSync.cs:AcceptNewV3	ref>PoisonSync.cs:AcceptNewV3
 hop	PoisonLedgerCore.cs:AckedPresent	8bbfb04f32ca668d	PoisonSync.cs:AuthoritativeDot	ref>PoisonSync.cs:AuthoritativeDot
 hop	PoisonLedgerCore.cs:Activate	167768123dae8c9b	PoisonSync.cs:V3Upkeep	ref[RaiseTo(#0)]>PoisonSync.cs:V3Upkeep
@@ -41522,6 +41570,7 @@ hop	PoisonLedgerCore.cs:ToString	daffacb525d0cc29	FpsFocusCore.cs:Encode	ref[sb.
 hop	PoisonLedgerCore.cs:ToString	db1e2b077cc98fa5	PlayerCardsUI.cs:NewNonce	ref>PlayerCardsUI.cs:NewNonce
 hop	PoisonLedgerCore.cs:ToString	db705541587bfb19	NativeUI.SettingsDrive.cs:DrvR	ref>NativeUI.SettingsDrive.cs:DrvR
 hop	PoisonLedgerCore.cs:ToString	dc430fc56a1896f9	ApiClient.cs:ComputeAdminHmacHex	ref>ApiClient.cs:ComputeAdminHmacHex
+hop	PoisonLedgerCore.cs:ToString	dc48b6dc051aa186	StageRefusals.cs:Times	ref>StageRefusals.cs:Times
 hop	PoisonLedgerCore.cs:ToString	dc72af131ca64d3f	MusicStreamProbe.cs:Mb	ref>MusicStreamProbe.cs:Mb
 hop	PoisonLedgerCore.cs:ToString	dcf50a6e00c945a6	MusicEngine.cs:AcquireVanillaCatalog	ref>MusicEngine.cs:AcquireVanillaCatalog
 hop	PoisonLedgerCore.cs:ToString	dcfeaa84fa06b2c8	PortraitRender.cs:LegsPlanted	ref>PortraitRender.cs:LegsPlanted
@@ -41774,6 +41823,7 @@ hop	PoisonSync.cs:SendSummary	858222bf73d3436c	PoisonSync.cs:CloseV3	ref>PoisonS
 hop	PoisonSync.cs:ShadowDot	3d77b5a8cac97ee8	PoisonSync.cs:Prefix#1	ref[__instance.StartCoroutine(#0)]>PoisonSync.cs:Prefix#1
 hop	PoisonSync.cs:ShooterArm	695d9dfb16745c4a	PoisonSync.cs:ArmEffect	ref>PoisonSync.cs:ArmEffect
 hop	PoisonSync.cs:StageCapability	204077477dec2ad7	PoisonSync.cs:Tick	ref>PoisonSync.cs:Tick
+hop	PoisonSync.cs:StageCapability	ada4a950461a6b2e	VanillaFixes.cs:BeforeJoin	ref>VanillaFixes.cs:BeforeJoin
 hop	PoisonSync.cs:StageCapability	b0080a6f252ed4a8	Plugin.cs:Awake#1	ref>Plugin.cs:Awake#1
 hop	PoisonSync.cs:StartClaim	abbe4b19fbc6fad0	PoisonSync.cs:OnClaim	delegate[_claims.Receive(#4=>)]>PoisonSync.cs:OnClaim
 hop	PoisonSync.cs:StartContained	324f8432b2fee675	PoisonSync.cs:ClaimContained	ref>PoisonSync.cs:ClaimContained
@@ -43312,6 +43362,8 @@ hop	RoomActors.cs:PresentNonSpectators	96532d01d9363930	FfaAssembly.cs:CensusBod
 hop	RoomActors.cs:PresentNonSpectators	d6405637bd463ad4	FfaMode.cs:RoomCount	ref>FfaMode.cs:RoomCount
 hop	RoomActors.cs:PresentNonSpectators	dbb1eae95e8888f5	FfaMode.cs:CheckRoundAfterLeave	ref>FfaMode.cs:CheckRoundAfterLeave
 hop	RoomActors.cs:PresentNonSpectators	f87b1393931be7b9	FfaLateEntry.cs:CheckPendingSnapshot	ref>FfaLateEntry.cs:CheckPendingSnapshot
+hop	RoomActors.cs:PublishOutcome	a8930970d6a66c81	ApiClient.cs:SendTeamSeriesDcReport	delegate[Plugin.Instance.StartCoroutine(#0)/PostRequestWithRetryAnswered(#2=>)/=>{}]>ApiClient.cs:SendTeamSeriesDcReport
+hop	RoomActors.cs:PublishOutcome	c51e3e3d678922aa	ApiClient.cs:ReportTeamSeriesDc	ref>ApiClient.cs:ReportTeamSeriesDc
 hop	RoomActors.cs:RawActorCensus	419c11cad6557882	RoomActors.cs:ReleaseLatchesTheRosterNowCovers	ref[RosterCensusRules.LatchesToRelease(#0)]>RoomActors.cs:ReleaseLatchesTheRosterNowCovers
 hop	RoomActors.cs:RawActorCensus	9756efe7320c17df	RoomActors.cs:RefreezeFighterRosterForGameFromRoom	ref>RoomActors.cs:RefreezeFighterRosterForGameFromRoom
 hop	RoomActors.cs:RecordRejected	098afca617fab860	Plugin.cs:OnPlayerEnteredRoom	ref>Plugin.cs:OnPlayerEnteredRoom
@@ -43344,7 +43396,10 @@ hop	RoomActors.cs:SpectatorCount	a6646ce8ff94049c	CompetitiveUI.cs:DrawSpectator
 hop	RoomActors.cs:Spectators	58f95d8bb0fd2f69	RoomActors.cs:SpectatorCount	ref>RoomActors.cs:SpectatorCount
 hop	RoomActors.cs:Spectators	dcaa00c061c82ec0	ApiClient.cs:SpectateValidateActors#2	ref>ApiClient.cs:SpectateValidateActors#2
 hop	RoomActors.cs:Spectators	f90adc595c3cb4dd	SpectatorSync.cs:MasterSweepUnvalidated	ref>SpectatorSync.cs:MasterSweepUnvalidated
+hop	RoomActors.cs:StageCapability	3be2d6bc69614728	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
+hop	RoomActors.cs:StageCapability	4f2f7f9158fb20b5	VanillaFixes.cs:BeforeJoin	ref>VanillaFixes.cs:BeforeJoin
 hop	RoomActors.cs:UnionFighterRoster	0a0ec5273a0fd402	RoomActors.cs:RefreezeFighterRosterForGame	ref>RoomActors.cs:RefreezeFighterRosterForGame
+hop	RoomRules.cs:DevLatchForTest	ca4e1bae2b588f8e	Plugin.cs:TickTestRoomRules	ref>Plugin.cs:TickTestRoomRules
 hop	RoomRules.cs:OnGameStart	0597f1ae9c17c023	GameStateWatcher.cs:OnFfaMatchStarted	ref>GameStateWatcher.cs:OnFfaMatchStarted
 hop	RoomRules.cs:OnGameStart	13fa845631ca6fc5	GameStateWatcher.cs:OnMatchStarted	ref>GameStateWatcher.cs:OnMatchStarted
 hop	RoomRules.cs:OnGameStart	3559aacd9ae573b3	SpectatorSync.cs:OnGameOverObserved	ref>SpectatorSync.cs:OnGameOverObserved
@@ -53463,12 +53518,14 @@ hop	SpectatorJoiner.cs:Fail	b393dcf26bde7929	SpectatorJoiner.cs:OnJoinRoomFailed
 hop	SpectatorJoiner.cs:OnJoinRoomFailed	56784e58c640a7f0	Plugin.cs:OnJoinRoomFailed	ref>Plugin.cs:OnJoinRoomFailed
 hop	SpectatorJoiner.cs:StartJoin	aba9017e601fffc9	ApiClient.cs:RequestSpectateGrantCore	delegate[PostRequest(#2=>)/=>{}]>ApiClient.cs:RequestSpectateGrantCore
 hop	SpectatorSession.cs:BeginSession	51e4edef19f54bd8	ApiClient.cs:RequestSpectateGrantCore	delegate[PostRequest(#2=>)/=>{}]>ApiClient.cs:RequestSpectateGrantCore
+hop	SpectatorSession.cs:ClearStagedProperties	b040b03b8f5229e0	SpectatorSession.cs:TickPendingClear	ref>SpectatorSession.cs:TickPendingClear
 hop	SpectatorSession.cs:EndSession	28ad55bc63ce7107	SpectatorJoiner.cs:StartJoin	ref>SpectatorJoiner.cs:StartJoin
 hop	SpectatorSession.cs:EndSession	32e8f856d605960c	SpectatorJoiner.cs:Fail	ref>SpectatorJoiner.cs:Fail
 hop	SpectatorSession.cs:EndSession	8ffec3bd966df969	Plugin.cs:OnLeftRoom	ref>Plugin.cs:OnLeftRoom
 hop	SpectatorSession.cs:EndSession	b36c10715e7eeecb	BroadcastMode.cs:RunCancelTeardown	ref>BroadcastMode.cs:RunCancelTeardown
 hop	SpectatorSession.cs:EndSession	d9fd80d0c5260639	SpectatorSync.cs:LeaveToMenu	ref>SpectatorSync.cs:LeaveToMenu
 hop	SpectatorSession.cs:EndSession	e9de2d370d135980	SpectatorSession.cs:TickPendingClear	ref>SpectatorSession.cs:TickPendingClear
+hop	SpectatorSession.cs:StagePreJoinProperties	c9fcc84d62ed4e30	SpectatorJoiner.cs:ConnectAndJoin	ref>SpectatorJoiner.cs:ConnectAndJoin
 hop	SpectatorSession.cs:TickPendingClear	c9ecfb390a9e3827	GameStateWatcher.cs:Poll	ref>GameStateWatcher.cs:Poll
 hop	SpectatorSession.cs:TickPendingClear	f7bcf8eb4a63a107	SpectatorSession.cs:EndSession	ref>SpectatorSession.cs:EndSession
 hop	SpectatorSync.cs:AllBodiesPresent	aa7bd76abc19dc08	SpectatorSync.cs:BoundaryAttempt	ref>SpectatorSync.cs:BoundaryAttempt
@@ -53559,6 +53616,230 @@ hop	SpectatorViewState.cs:TeamScoreText	27a461da5af8213d	SpectatorHud.cs:BuildTe
 hop	SpectatorViewState.cs:TeamScoreText	48e5ad7d3a2ed93f	SpectatorViewState.cs:ScoreLine	ref>SpectatorViewState.cs:ScoreLine
 hop	SpectatorViewState.cs:TeamScoreText	745e2a72b2f3fb71	SpectatorHud.cs:ComposeTerminalBarLine	ref>SpectatorHud.cs:ComposeTerminalBarLine
 hop	SpectatorViewState.cs:TeamScoreText	c16dc9ef6a67013e	SpectatorHud.cs:TeamScoreInline	ref[.Append(#0)]>SpectatorHud.cs:TeamScoreInline
+hop	StageRefusals.cs:InRoom	00f4387b174dff64	ApiClient.cs:TickLeaveRecovery	delegate[&]>ApiClient.cs:TickLeaveRecovery
+hop	StageRefusals.cs:InRoom	01ea9962ea174a2c	PoisonSync.cs:PeerWouldForceBypass	delegate[&]>PoisonSync.cs:PeerWouldForceBypass
+hop	StageRefusals.cs:InRoom	079555c6ba027387	ApiClient.cs:SpectateValidateActors#2	delegate[&]>ApiClient.cs:SpectateValidateActors#2
+hop	StageRefusals.cs:InRoom	092bd9b6b2cccacc	AvatarDefaults.cs:TickPortraits	delegate[&]>AvatarDefaults.cs:TickPortraits
+hop	StageRefusals.cs:InRoom	095259bd858e9b29	VanillaCardSequence.cs:EnsureSelfTest	delegate[&]>VanillaCardSequence.cs:EnsureSelfTest
+hop	StageRefusals.cs:InRoom	0a62674e3d0a7bd8	GameStateWatcher.cs:ResetMatchState	delegate[&]>GameStateWatcher.cs:ResetMatchState
+hop	StageRefusals.cs:InRoom	0c370fa671239c2c	GameStateWatcher.cs:BroadcastFps	delegate[&]>GameStateWatcher.cs:BroadcastFps
+hop	StageRefusals.cs:InRoom	0ccee8967abb5324	PoisonSync.cs:ScanRoster	delegate[&]>PoisonSync.cs:ScanRoster
+hop	StageRefusals.cs:InRoom	0ea1afb112c1ed6e	Plugin.cs:IsCompetitiveRoom	delegate[&]>Plugin.cs:IsCompetitiveRoom
+hop	StageRefusals.cs:InRoom	121b547d38a2d603	GameStateWatcher.cs:OnMatchStarted	delegate[&]>GameStateWatcher.cs:OnMatchStarted
+hop	StageRefusals.cs:InRoom	123001a80a153ca1	ApiClient.cs:PublishActiveSeries	delegate[&]>ApiClient.cs:PublishActiveSeries
+hop	StageRefusals.cs:InRoom	1560a98ad5711256	DanceEmotes.cs:Send	delegate[&]>DanceEmotes.cs:Send
+hop	StageRefusals.cs:InRoom	1713a70847ce8236	SpectatorSession.cs:TickPendingClear	delegate[&]>SpectatorSession.cs:TickPendingClear
+hop	StageRefusals.cs:InRoom	1bb125f83cf4020a	PoisonSync.cs:StageCapability	ref>PoisonSync.cs:StageCapability
+hop	StageRefusals.cs:InRoom	1c939de9a422ae8d	GameStateWatcher.cs:ReplicaAgeEstimateMs	delegate[&]>GameStateWatcher.cs:ReplicaAgeEstimateMs
+hop	StageRefusals.cs:InRoom	1df7ac292bfa719b	CardDrawEvidence.cs:GateRoom	delegate[&]>CardDrawEvidence.cs:GateRoom
+hop	StageRefusals.cs:InRoom	1e6305e8c649db88	FfaLateEntry.cs:Tick	delegate[&]>FfaLateEntry.cs:Tick
+hop	StageRefusals.cs:InRoom	1ed010d784b31da3	GameStateWatcher.cs:PollRoomState	delegate[&]>GameStateWatcher.cs:PollRoomState
+hop	StageRefusals.cs:InRoom	20ebb6e503f69ea9	Plugin.cs:Update#1	delegate[case JoinState.LeavingRoom/&]>Plugin.cs:Update#1
+hop	StageRefusals.cs:InRoom	220adb7938d1736f	ApiClient.cs:SeriesIdForThisRoom	delegate[&]>ApiClient.cs:SeriesIdForThisRoom
+hop	StageRefusals.cs:InRoom	22a9e2e5cecce262	GameStateWatcher.cs:TickSpectateAttest	delegate[&]>GameStateWatcher.cs:TickSpectateAttest
+hop	StageRefusals.cs:InRoom	233fb8bb49bcb7db	ApiClient.cs:ReportTeamSeriesDc	delegate[&]>ApiClient.cs:ReportTeamSeriesDc
+hop	StageRefusals.cs:InRoom	237906ddf8962900	CompetitiveUI.cs:DrawSpectatorRoster	delegate[&]>CompetitiveUI.cs:DrawSpectatorRoster
+hop	StageRefusals.cs:InRoom	249cbb7e94a17589	TeamHoldReturn.cs:End	delegate[&]>TeamHoldReturn.cs:End
+hop	StageRefusals.cs:InRoom	24bdecdfae239051	RegionPingSweep.cs:Tick	delegate[&]>RegionPingSweep.cs:Tick
+hop	StageRefusals.cs:InRoom	2895851e096f48b6	IdleShowcase.cs:Tick	delegate[&]>IdleShowcase.cs:Tick
+hop	StageRefusals.cs:InRoom	29142f81484f90df	ApiClient.cs:CheckOpponentRanked	delegate[Plugin.Instance.StartCoroutine(#0)/GetRequest(#1=>)/=>{}/&]>ApiClient.cs:CheckOpponentRanked
+hop	StageRefusals.cs:InRoom	299ac084760c8fbc	NetworkReplicaDiagnostics.cs:OnGameStarted	delegate[&]>NetworkReplicaDiagnostics.cs:OnGameStarted
+hop	StageRefusals.cs:InRoom	2ac00928d0a31052	NetworkSeatTelemetry.cs:CloseWindow	delegate[&]>NetworkSeatTelemetry.cs:CloseWindow
+hop	StageRefusals.cs:InRoom	2c64111ac70cd54d	IdentityClockEvidence.cs:ReadPubFps	delegate[&]>IdentityClockEvidence.cs:ReadPubFps
+hop	StageRefusals.cs:InRoom	2c99dbd8ccddf6a0	SpectatorSync.cs:MaintenanceLoop	delegate[&]>SpectatorSync.cs:MaintenanceLoop
+hop	StageRefusals.cs:InRoom	2cb85763959007a1	CompetitiveUI.cs:DrawDanceWheel	delegate[&]>CompetitiveUI.cs:DrawDanceWheel
+hop	StageRefusals.cs:InRoom	2cf41e7960d9f2d8	RegionPingSweep.cs:NoteCatalogReady	delegate[&]>RegionPingSweep.cs:NoteCatalogReady
+hop	StageRefusals.cs:InRoom	2db2ee0ebbe07aad	VanillaFixes.cs:ShouldApply#2	delegate[&]>VanillaFixes.cs:ShouldApply#2
+hop	StageRefusals.cs:InRoom	2db45ed00ffad8b8	RoomActors.cs:PresentNonSpectators	delegate[&]>RoomActors.cs:PresentNonSpectators
+hop	StageRefusals.cs:InRoom	2dc8fd1092f73cc2	VanillaFixes.cs:AnyGameScope	delegate[&]>VanillaFixes.cs:AnyGameScope
+hop	StageRefusals.cs:InRoom	2e11ca87d5e36c0d	AvatarDefaults.cs:DeferredRestoration	delegate[&]>AvatarDefaults.cs:DeferredRestoration
+hop	StageRefusals.cs:InRoom	2fd7c700208b3c04	RoomActors.cs:StageCapability	delegate[&]>RoomActors.cs:StageCapability
+hop	StageRefusals.cs:InRoom	303f17ce7e37233b	AvatarDefaultRules.cs:FacingOf	delegate[&]>AvatarDefaultRules.cs:FacingOf
+hop	StageRefusals.cs:InRoom	3316a99520d86482	GameStateWatcher.cs:OpponentHasMod	delegate[&]>GameStateWatcher.cs:OpponentHasMod
+hop	StageRefusals.cs:InRoom	33b2a19390920d5c	SpectatorSync.cs:HandleRequest	delegate[&]>SpectatorSync.cs:HandleRequest
+hop	StageRefusals.cs:InRoom	340c9317a097a9a0	NativeUI.cs:RefreshFfaTab	delegate[&]>NativeUI.cs:RefreshFfaTab
+hop	StageRefusals.cs:InRoom	3543dc1c9f3701bd	GameStateWatcher.cs:TickSettle	delegate[&]>GameStateWatcher.cs:TickSettle
+hop	StageRefusals.cs:InRoom	36d409368866da15	BroadcastMode.cs:CancelAcquisition	delegate[&]>BroadcastMode.cs:CancelAcquisition
+hop	StageRefusals.cs:InRoom	36e6036159118cc0	ApiClient.cs:DelayedFfaRoomJoin	delegate[&]>ApiClient.cs:DelayedFfaRoomJoin
+hop	StageRefusals.cs:InRoom	389781c5bd5c490d	TeamHoldReturn.cs:Tick	delegate[&]>TeamHoldReturn.cs:Tick
+hop	StageRefusals.cs:InRoom	38f1a43382d33493	GameStateWatcher.cs:PollRoomlessGameScene	delegate[&]>GameStateWatcher.cs:PollRoomlessGameScene
+hop	StageRefusals.cs:InRoom	3946ee9adf83267a	FfaAssembly.cs:ReadmitLobby	delegate[&]>FfaAssembly.cs:ReadmitLobby
+hop	StageRefusals.cs:InRoom	3b7905245e1d6216	SpectatorSession.cs:ClearStagedProperties	delegate[&]>SpectatorSession.cs:ClearStagedProperties
+hop	StageRefusals.cs:InRoom	3bbe135ff2680dcd	AvatarDefaultRules.cs:Evaluate	delegate[RestorationOwed(#1)/&]>AvatarDefaultRules.cs:Evaluate
+hop	StageRefusals.cs:InRoom	3be8bf19738e5732	BroadcastMode.cs:TickCancelling	delegate[&]>BroadcastMode.cs:TickCancelling
+hop	StageRefusals.cs:InRoom	3dc0ecc772529321	BroadcastMode.cs:OnJoinedRoomFence	delegate[&]>BroadcastMode.cs:OnJoinedRoomFence
+hop	StageRefusals.cs:InRoom	422d2b5060a07b76	RoomActors.cs:MasterIsSpectator	delegate[&]>RoomActors.cs:MasterIsSpectator
+hop	StageRefusals.cs:InRoom	42e9e2e325ca2df8	TeamColorIdentity.cs:PublishSeriesStamp	delegate[&]>TeamColorIdentity.cs:PublishSeriesStamp
+hop	StageRefusals.cs:InRoom	44482ff55469dae0	VanillaFixes.cs:ComputeDecision	delegate[&]>VanillaFixes.cs:ComputeDecision
+hop	StageRefusals.cs:InRoom	485828e69ee39717	Plugin.cs:BuildDcPlan	delegate[&]>Plugin.cs:BuildDcPlan
+hop	StageRefusals.cs:InRoom	48893bfb29a2b797	VanillaFixes.cs:BeforeDoDamage#1	delegate[&]>VanillaFixes.cs:BeforeDoDamage#1
+hop	StageRefusals.cs:InRoom	4a17c53f618e64ac	GameStateWatcher.cs:IsInOnlinePhotonRoomNow	delegate[&]>GameStateWatcher.cs:IsInOnlinePhotonRoomNow
+hop	StageRefusals.cs:InRoom	4d5ab8c72e2f8c52	BroadcastMode.cs:VerifyCancelClean	delegate[&]>BroadcastMode.cs:VerifyCancelClean
+hop	StageRefusals.cs:InRoom	4df5da0daeb2fcb6	OverlayIdleClose.cs:InLiveOnlineRoom	delegate[&]>OverlayIdleClose.cs:InLiveOnlineRoom
+hop	StageRefusals.cs:InRoom	535b9f7c10051e7f	TeamGameLifecycle.cs:InTeamRoom	delegate[&]>TeamGameLifecycle.cs:InTeamRoom
+hop	StageRefusals.cs:InRoom	55c89db99715124d	FfaReadmit.cs:Tick	delegate[&]>FfaReadmit.cs:Tick
+hop	StageRefusals.cs:InRoom	576a67278b3d0400	PortraitRender.cs:DevLeverBlocked	delegate[&]>PortraitRender.cs:DevLeverBlocked
+hop	StageRefusals.cs:InRoom	59c08974d4924201	TeamHoldReturn.cs:OfferFromPoll	delegate[&]>TeamHoldReturn.cs:OfferFromPoll
+hop	StageRefusals.cs:InRoom	5a65d690aaf4617c	NetworkReplicaDiagnostics.cs:Observe	delegate[&]>NetworkReplicaDiagnostics.cs:Observe
+hop	StageRefusals.cs:InRoom	5a92fd20cea668ee	GameStateWatcher.cs:PollMatchState	delegate[&]>GameStateWatcher.cs:PollMatchState
+hop	StageRefusals.cs:InRoom	5b0885038cd1e860	VanillaFixes.cs:Tick	delegate[&]>VanillaFixes.cs:Tick
+hop	StageRefusals.cs:InRoom	5c3537e18c56475e	GameStateWatcher.cs:ReadLiveScore	delegate[&]>GameStateWatcher.cs:ReadLiveScore
+hop	StageRefusals.cs:InRoom	5cd600500b449628	CompetitiveUI.cs:MutedPlayersLine	delegate[&]>CompetitiveUI.cs:MutedPlayersLine
+hop	StageRefusals.cs:InRoom	5fdd6ffd22004770	AutoLogUpload.cs:Tick	delegate[&]>AutoLogUpload.cs:Tick
+hop	StageRefusals.cs:InRoom	61a536458b43cccf	VanillaFixes.cs:StageCapability#1	ref>VanillaFixes.cs:StageCapability#1
+hop	StageRefusals.cs:InRoom	61ba9297459c5e18	VanillaFixes.cs:StageCapability#3	delegate[&]>VanillaFixes.cs:StageCapability#3
+hop	StageRefusals.cs:InRoom	6297e0659d4f18e1	Plugin.cs:TrySendLocalFace	delegate[&]>Plugin.cs:TrySendLocalFace
+hop	StageRefusals.cs:InRoom	635437b33451c15c	RoomActors.cs:ActiveFighters	delegate[&]>RoomActors.cs:ActiveFighters
+hop	StageRefusals.cs:InRoom	65e6cbf63e43e767	NativeUI.SettingsDrive.cs:DrvStubSeatReady	delegate[&]>NativeUI.SettingsDrive.cs:DrvStubSeatReady
+hop	StageRefusals.cs:InRoom	662e5ab01e22b10d	Plugin.cs:Postfix#15	delegate[&]>Plugin.cs:Postfix#15
+hop	StageRefusals.cs:InRoom	6b0ddaa7bce10b08	Plugin.cs:IsActive	delegate[&]>Plugin.cs:IsActive
+hop	StageRefusals.cs:InRoom	6b11640da552b241	Plugin.cs:IssueJoinOrCreate	delegate[&]>Plugin.cs:IssueJoinOrCreate
+hop	StageRefusals.cs:InRoom	6bef58ebd234da86	SpectatorSession.cs:BeginSession	delegate[&]>SpectatorSession.cs:BeginSession
+hop	StageRefusals.cs:InRoom	6d2b40d172eaf65a	SpectatorSession.cs:StagePreJoinProperties	delegate[&]>SpectatorSession.cs:StagePreJoinProperties
+hop	StageRefusals.cs:InRoom	6e80666c68416f21	FfaCardSequence.cs:DryRun	delegate[&]>FfaCardSequence.cs:DryRun
+hop	StageRefusals.cs:InRoom	6f433a4518c3bfd6	ApiClient.cs:FfaLobbyActionPreflight	delegate[&]>ApiClient.cs:FfaLobbyActionPreflight
+hop	StageRefusals.cs:InRoom	6fcc8198f93f9b85	ApiClient.cs:RetainIssuedPair	delegate[&]>ApiClient.cs:RetainIssuedPair
+hop	StageRefusals.cs:InRoom	70689a3c63416ebe	RoomActors.cs:Spectators	delegate[&]>RoomActors.cs:Spectators
+hop	StageRefusals.cs:InRoom	71354119fe8ac71c	RegionPingSweep.cs:TryStart	delegate[&]>RegionPingSweep.cs:TryStart
+hop	StageRefusals.cs:InRoom	7173deb94aad2d05	BroadcastMode.cs:TickLeaving	delegate[&]>BroadcastMode.cs:TickLeaving
+hop	StageRefusals.cs:InRoom	73ff24e932e22017	ApiClient.cs:SeriesIdForThisRoom	delegate[H2HRules.RoomSession.SeriesHere(#1)/&]>ApiClient.cs:SeriesIdForThisRoom
+hop	StageRefusals.cs:InRoom	754f43146f960b87	CompetitiveUI.cs:DrawQuickChat	delegate[&]>CompetitiveUI.cs:DrawQuickChat
+hop	StageRefusals.cs:InRoom	762325e12df3de46	SpectatorHud.cs:ConnectStatusLine	delegate[&]>SpectatorHud.cs:ConnectStatusLine
+hop	StageRefusals.cs:InRoom	766c520f5fb625c8	PoisonSync.cs:NoteRosterChange	delegate[&]>PoisonSync.cs:NoteRosterChange
+hop	StageRefusals.cs:InRoom	767781bb3d0cdd73	Plugin.cs:Update#1	delegate[case JoinState.Idle/&]>Plugin.cs:Update#1
+hop	StageRefusals.cs:InRoom	76f67bca303f11cd	GameStateWatcher.cs:EvaluateAchievements	delegate[&]>GameStateWatcher.cs:EvaluateAchievements
+hop	StageRefusals.cs:InRoom	79ae5faa2ca3f4e4	VanillaFixes.cs:StageCapability#3	ref>VanillaFixes.cs:StageCapability#3
+hop	StageRefusals.cs:InRoom	7ecac0b299e0104b	SpectatorSync.cs:LeaveToMenu	delegate[&]>SpectatorSync.cs:LeaveToMenu
+hop	StageRefusals.cs:InRoom	7f740a27fb443453	ApiClient.cs:FfaJoinQueue	delegate[&]>ApiClient.cs:FfaJoinQueue
+hop	StageRefusals.cs:InRoom	8206d0e48537f74e	NametagGlowRenderer.cs:ScanAndApply	delegate[&]>NametagGlowRenderer.cs:ScanAndApply
+hop	StageRefusals.cs:InRoom	83057897d1d62d1c	SpectatorSync.cs:MasterSweepUnvalidated	delegate[&]>SpectatorSync.cs:MasterSweepUnvalidated
+hop	StageRefusals.cs:InRoom	841245f749fd3a19	RoomActors.cs:StageCapability	ref>RoomActors.cs:StageCapability
+hop	StageRefusals.cs:InRoom	8586965c9cee5de1	ApiClient.cs:ActiveSeriesContradictedByRoom	delegate[H2HRules.RoomSession.ContradictedHere(#1)/&]>ApiClient.cs:ActiveSeriesContradictedByRoom
+hop	StageRefusals.cs:InRoom	868f31c3513177f3	TeamColorIdentity.cs:Tick	delegate[&]>TeamColorIdentity.cs:Tick
+hop	StageRefusals.cs:InRoom	86e794a5cccf897c	TeamHoldWriter.cs:CasRoomProps	delegate[&]>TeamHoldWriter.cs:CasRoomProps
+hop	StageRefusals.cs:InRoom	8869f155fd1acece	FfaReadmit.cs:Refusal	delegate[&]>FfaReadmit.cs:Refusal
+hop	StageRefusals.cs:InRoom	8d36bee92fd25e92	GameStateWatcher.cs:IsInCompetitiveMatchForHud	delegate[&]>GameStateWatcher.cs:IsInCompetitiveMatchForHud
+hop	StageRefusals.cs:InRoom	8dd90e3b7ccff009	ProximityVictimPatches.cs:GateState	delegate[&]>ProximityVictimPatches.cs:GateState
+hop	StageRefusals.cs:InRoom	8ef87f65c524bf41	Plugin.cs:PollAssemblyStateLoop	delegate[ApiClient.PollTeamSeriesStateAssemblyOnly(#1=>)/=>{}/&]>Plugin.cs:PollAssemblyStateLoop
+hop	StageRefusals.cs:InRoom	8fdb29f31fa442f0	RoomActors.cs:AnySpectatorPresent	delegate[&]>RoomActors.cs:AnySpectatorPresent
+hop	StageRefusals.cs:InRoom	913a25e841e3a107	PoisonSync.cs:V3On	delegate[&]>PoisonSync.cs:V3On
+hop	StageRefusals.cs:InRoom	9215e4ef8bec1290	GameStateWatcher.cs:RankedCodeRoom1v1InProgress	delegate[&]>GameStateWatcher.cs:RankedCodeRoom1v1InProgress
+hop	StageRefusals.cs:InRoom	93477af5a300e653	VanillaCardSequence.cs:InVanillaRoom	delegate[&]>VanillaCardSequence.cs:InVanillaRoom
+hop	StageRefusals.cs:InRoom	9428fba0e7867377	Plugin.cs:Prefix#14	delegate[&]>Plugin.cs:Prefix#14
+hop	StageRefusals.cs:InRoom	9464dd6845e9e4dd	VanillaFixes.cs:StageCapability#2	ref>VanillaFixes.cs:StageCapability#2
+hop	StageRefusals.cs:InRoom	94e3d490fa8e2950	EscLeaveRow.cs:ComputeContext	delegate[&]>EscLeaveRow.cs:ComputeContext
+hop	StageRefusals.cs:InRoom	958545e0f9b403ae	Plugin.cs:Postfix#4	delegate[&]>Plugin.cs:Postfix#4
+hop	StageRefusals.cs:InRoom	96a7381e0b06478c	VanillaFixes.cs:Postfix#1	delegate[&]>VanillaFixes.cs:Postfix#1
+hop	StageRefusals.cs:InRoom	97433d82fab623c1	Plugin.cs:Setup4PlayerCardBarsWhenReady	delegate[&]>Plugin.cs:Setup4PlayerCardBarsWhenReady
+hop	StageRefusals.cs:InRoom	97450746a8b5c6b4	Plugin.cs:RepeatedCompetitiveCosmeticReapply	delegate[&]>Plugin.cs:RepeatedCompetitiveCosmeticReapply
+hop	StageRefusals.cs:InRoom	9771e0d5431d097b	ApiClient.cs:UpdateOvtQueuePoll	delegate[Plugin.Instance.StartCoroutine(#0)/GetRequest(#1=>)/=>{}/&]>ApiClient.cs:UpdateOvtQueuePoll
+hop	StageRefusals.cs:InRoom	97cd8effb3987f9e	MusicStreamProbe.cs:OnRoomJoined	delegate[&]>MusicStreamProbe.cs:OnRoomJoined
+hop	StageRefusals.cs:InRoom	98b2234a66988e2b	ApiClient.cs:FfaEnrollResult	delegate[&]>ApiClient.cs:FfaEnrollResult
+hop	StageRefusals.cs:InRoom	9a774823a151a5be	TeamHoldReturn.cs:Replay	delegate[=>{}/&]>TeamHoldReturn.cs:Replay
+hop	StageRefusals.cs:InRoom	9aa6675a98ce1972	VanillaFixes.cs:BeforeJoin	delegate[&]>VanillaFixes.cs:BeforeJoin
+hop	StageRefusals.cs:InRoom	9b1426b26389fd47	QuickChat.cs:Send	delegate[&]>QuickChat.cs:Send
+hop	StageRefusals.cs:InRoom	9c4c3283a61d9d72	EscLeaveRow.cs:Request	delegate[&]>EscLeaveRow.cs:Request
+hop	StageRefusals.cs:InRoom	9cbeba73ba6df869	TeamColorIdentity.cs:TryBuildFromServerStamp	delegate[&]>TeamColorIdentity.cs:TryBuildFromServerStamp
+hop	StageRefusals.cs:InRoom	9f1939c47de387f7	CardDrawEvidence.cs:EnsureCensusDump	delegate[&]>CardDrawEvidence.cs:EnsureCensusDump
+hop	StageRefusals.cs:InRoom	a134b1c211b5d1e9	Plugin.cs:Update#1	delegate[case JoinState.WaitingForRoom/&]>Plugin.cs:Update#1
+hop	StageRefusals.cs:InRoom	a1f901a3d89516af	RoomActors.cs:OtherActiveFighterCount	delegate[&]>RoomActors.cs:OtherActiveFighterCount
+hop	StageRefusals.cs:InRoom	a293f247558419f9	PoisonSync.cs:Tick	delegate[&]>PoisonSync.cs:Tick
+hop	StageRefusals.cs:InRoom	a353263b14b6334f	PoisonSync.cs:NotePointBoundary	delegate[&]>PoisonSync.cs:NotePointBoundary
+hop	StageRefusals.cs:InRoom	a45490d804910e0a	NametagFontRenderer.cs:ScanAndApply	delegate[&]>NametagFontRenderer.cs:ScanAndApply
+hop	StageRefusals.cs:InRoom	a57006b313050d9f	PoisonSync.cs:NotePhoenixBoundary	delegate[&]>PoisonSync.cs:NotePhoenixBoundary
+hop	StageRefusals.cs:InRoom	a5b2e00987d51e56	Plugin.cs:Prefix#2	delegate[&]>Plugin.cs:Prefix#2
+hop	StageRefusals.cs:InRoom	aa1716573f387cdb	FfaMapScale.cs:MasterPublishCount	delegate[&]>FfaMapScale.cs:MasterPublishCount
+hop	StageRefusals.cs:InRoom	ab055e4d62f68e55	Plugin.cs:Postfix#3	delegate[&]>Plugin.cs:Postfix#3
+hop	StageRefusals.cs:InRoom	af6b26cc42e17fbd	VanillaFixes.cs:Prefix#5	delegate[&]>VanillaFixes.cs:Prefix#5
+hop	StageRefusals.cs:InRoom	b03ff0e57b4c5c24	Plugin.cs:TryInject	delegate[&]>Plugin.cs:TryInject
+hop	StageRefusals.cs:InRoom	b0802bd599277a30	TeamHoldReturn.cs:Discover	delegate[&]>TeamHoldReturn.cs:Discover
+hop	StageRefusals.cs:InRoom	b265e8f7a636c2bd	CombatEvidencePerf.cs:MenuFrame	delegate[&]>CombatEvidencePerf.cs:MenuFrame
+hop	StageRefusals.cs:InRoom	b2dfafcdd4f64a4e	FfaMode.cs:EngineActive	delegate[&]>FfaMode.cs:EngineActive
+hop	StageRefusals.cs:InRoom	b363ca3e0bdf2243	BroadcastMode.cs:FenceTick	delegate[&]>BroadcastMode.cs:FenceTick
+hop	StageRefusals.cs:InRoom	b55905b09cd30488	ApiClient.cs:TournamentHeartbeatLoop	delegate[&]>ApiClient.cs:TournamentHeartbeatLoop
+hop	StageRefusals.cs:InRoom	b61de6c02d19f382	Plugin.cs:PlayersNeeded	delegate[&]>Plugin.cs:PlayersNeeded
+hop	StageRefusals.cs:InRoom	b64c85c44fa70abe	ApiClient.cs:SendSeriesPreflight	delegate[Plugin.Instance.StartCoroutine(#0)/PostRequest(#2=>)/=>{}/&]>ApiClient.cs:SendSeriesPreflight
+hop	StageRefusals.cs:InRoom	b64f996c43fbb494	BroadcastMode.cs:TickJoining	delegate[&]>BroadcastMode.cs:TickJoining
+hop	StageRefusals.cs:InRoom	b6e6cdd7eed749f0	Plugin.cs:InTeamOrOvtRoom	delegate[&]>Plugin.cs:InTeamOrOvtRoom
+hop	StageRefusals.cs:InRoom	b74f4061152aae19	RoomActors.cs:ActiveFighterCount	delegate[&]>RoomActors.cs:ActiveFighterCount
+hop	StageRefusals.cs:InRoom	b83d2589fe151c06	RoomRules.cs:DevLatchForTest	delegate[&]>RoomRules.cs:DevLatchForTest
+hop	StageRefusals.cs:InRoom	bb76fe601e1a7f80	Plugin.cs:Postfix#8	delegate[&]>Plugin.cs:Postfix#8
+hop	StageRefusals.cs:InRoom	be5052b80b522a9e	GameStateWatcher.cs:SampleConnectionQuality	delegate[&]>GameStateWatcher.cs:SampleConnectionQuality
+hop	StageRefusals.cs:InRoom	bfb81df8a1f33521	VanillaFixes.cs:Prefix#6	delegate[&]>VanillaFixes.cs:Prefix#6
+hop	StageRefusals.cs:InRoom	c085ce5a2eed44d8	TeamHoldPatches.cs:SeatLogRoom	delegate[&]>TeamHoldPatches.cs:SeatLogRoom
+hop	StageRefusals.cs:InRoom	c16bc779caed45d2	GameStateWatcher.cs:TickRequeueMachine	delegate[case RqPhase.AwaitMenu/&]>GameStateWatcher.cs:TickRequeueMachine
+hop	StageRefusals.cs:InRoom	c1a64192175df5e2	CompetitiveUI.cs:DrawFPS	delegate[&]>CompetitiveUI.cs:DrawFPS
+hop	StageRefusals.cs:InRoom	c1dc169ff7e4da68	RoomActors.cs:PublishOutcome	delegate[&]>RoomActors.cs:PublishOutcome
+hop	StageRefusals.cs:InRoom	c201c9bb8f2ce913	Plugin.cs:Prefix#3	delegate[&]>Plugin.cs:Prefix#3
+hop	StageRefusals.cs:InRoom	c396cbb506d30e18	CompetitiveUI.cs:PublishChatMuteState	delegate[&]>CompetitiveUI.cs:PublishChatMuteState
+hop	StageRefusals.cs:InRoom	c39b6d2ad18958f4	Plugin.cs:Force2v2StartGameWhenReady	delegate[&]>Plugin.cs:Force2v2StartGameWhenReady
+hop	StageRefusals.cs:InRoom	c776701c8a791e7e	VanillaFixes.cs:StartWhenIdsLand	delegate[&]>VanillaFixes.cs:StartWhenIdsLand
+hop	StageRefusals.cs:InRoom	c91a62477686d659	Plugin.cs:Postfix#2	delegate[&]>Plugin.cs:Postfix#2
+hop	StageRefusals.cs:InRoom	c96ba65aad4a60ac	AvatarDefaultRules.cs:Census	delegate[&]>AvatarDefaultRules.cs:Census
+hop	StageRefusals.cs:InRoom	c988eb33682027cc	SpectatorJoiner.cs:ConnectAndJoin	delegate[&]>SpectatorJoiner.cs:ConnectAndJoin
+hop	StageRefusals.cs:InRoom	ca34388c70271d07	GameStateWatcher.cs:PollCardPicks	delegate[&]>GameStateWatcher.cs:PollCardPicks
+hop	StageRefusals.cs:InRoom	cd1a92beec3cac75	VanillaFixes.cs:Compute	delegate[&]>VanillaFixes.cs:Compute
+hop	StageRefusals.cs:InRoom	cd9ac768ba2350a9	GameStateWatcher.cs:TickRequeueMachine	delegate[case RqPhase.Queue/&]>GameStateWatcher.cs:TickRequeueMachine
+hop	StageRefusals.cs:InRoom	d01517d3764c597e	Plugin.cs:IsOvt	delegate[&]>Plugin.cs:IsOvt
+hop	StageRefusals.cs:InRoom	d2853384cedae81b	ApiClient.cs:SpectateCommitmentBlocked	delegate[&]>ApiClient.cs:SpectateCommitmentBlocked
+hop	StageRefusals.cs:InRoom	d2a7c04d34eb4e3d	TeamHoldFence.cs:Active	delegate[&]>TeamHoldFence.cs:Active
+hop	StageRefusals.cs:InRoom	d365adcd521523ed	TeamHoldReturn.cs:Tick	delegate[case TeamHoldRules.ReturnRoute.Stage.Join/&]>TeamHoldReturn.cs:Tick
+hop	StageRefusals.cs:InRoom	d5822a8d26cf2abd	GameStateWatcher.cs:CaptureEndStats	delegate[&]>GameStateWatcher.cs:CaptureEndStats
+hop	StageRefusals.cs:InRoom	d6608ff9368b6b5b	CompetitiveUI.cs:DrawTournamentBanner	delegate[&]>CompetitiveUI.cs:DrawTournamentBanner
+hop	StageRefusals.cs:InRoom	d7bec8d0bda36fb6	ApiClient.cs:UpdateFfaQueuePoll	delegate[Plugin.Instance.StartCoroutine(#0)/GetRequest(#1=>)/=>{}/&]>ApiClient.cs:UpdateFfaQueuePoll
+hop	StageRefusals.cs:InRoom	d9675b32c5625657	PeerBuild.cs:Tick	delegate[&]>PeerBuild.cs:Tick
+hop	StageRefusals.cs:InRoom	d9bba733005dc4e0	SpectatorSync.cs:HeartbeatLoop	delegate[&]>SpectatorSync.cs:HeartbeatLoop
+hop	StageRefusals.cs:InRoom	da74b73f808afe95	FfaLateEntry.cs:FenceTick	delegate[&]>FfaLateEntry.cs:FenceTick
+hop	StageRefusals.cs:InRoom	dad6779d40d65f8a	Plugin.cs:DescribeRoom	delegate[&]>Plugin.cs:DescribeRoom
+hop	StageRefusals.cs:InRoom	db7d07f84824b1c2	GameStateWatcher.cs:BroadcastGstatsImmediate	delegate[&]>GameStateWatcher.cs:BroadcastGstatsImmediate
+hop	StageRefusals.cs:InRoom	dbcd67b786d0a14a	Plugin.cs:TickTestLever	delegate[&]>Plugin.cs:TickTestLever
+hop	StageRefusals.cs:InRoom	dcee9e3766348a0b	ApiClient.cs:InCompetitiveRoomNow	delegate[&]>ApiClient.cs:InCompetitiveRoomNow
+hop	StageRefusals.cs:InRoom	de32e89be5084ab4	RegionCatalog.cs:TryStart	delegate[&]>RegionCatalog.cs:TryStart
+hop	StageRefusals.cs:InRoom	de8bafeebabdb2b7	Plugin.cs:OutOfPlayForIdle	delegate[&]>Plugin.cs:OutOfPlayForIdle
+hop	StageRefusals.cs:InRoom	deecaa233c2b4228	MusicStreamProbe.cs:SeatContext	delegate[&]>MusicStreamProbe.cs:SeatContext
+hop	StageRefusals.cs:InRoom	e0402feefe33e302	Plugin.cs:Auto2v2SpawnCoroutine	delegate[&]>Plugin.cs:Auto2v2SpawnCoroutine
+hop	StageRefusals.cs:InRoom	e207d7ace4243ba1	PoisonSync.cs:StageCapability	delegate[&]>PoisonSync.cs:StageCapability
+hop	StageRefusals.cs:InRoom	e26cc16dc880fba2	VanillaFixes.cs:CheckLocalNickname	delegate[&]>VanillaFixes.cs:CheckLocalNickname
+hop	StageRefusals.cs:InRoom	e3a206aaf80383c5	VanillaFixes.cs:StageCapability#2	delegate[&]>VanillaFixes.cs:StageCapability#2
+hop	StageRefusals.cs:InRoom	e3f3b40c85d1655b	ApiClient.cs:ActiveSeriesContradictedByRoom	delegate[&]>ApiClient.cs:ActiveSeriesContradictedByRoom
+hop	StageRefusals.cs:InRoom	e42b2acb10f897bd	VanillaFixes.cs:BeforeJoin	delegate[FfaMode.StageJoinNumbering(#2)/&]>VanillaFixes.cs:BeforeJoin
+hop	StageRefusals.cs:InRoom	e4ed309b6c5c0934	GameStateWatcher.cs:Emit	delegate[&]>GameStateWatcher.cs:Emit
+hop	StageRefusals.cs:InRoom	e861e4af1e4304ca	FfaAssembly.cs:Exit	delegate[&]>FfaAssembly.cs:Exit
+hop	StageRefusals.cs:InRoom	e89de341585b9e3c	H2HSummary.cs:Tick	delegate[&]>H2HSummary.cs:Tick
+hop	StageRefusals.cs:InRoom	e9af2a93c5ad60b4	FfaAssembly.cs:CurrentRoomName	delegate[&]>FfaAssembly.cs:CurrentRoomName
+hop	StageRefusals.cs:InRoom	e9ecf47bbac4a89e	ApiClient.cs:OvtJoinQueue	delegate[&]>ApiClient.cs:OvtJoinQueue
+hop	StageRefusals.cs:InRoom	eb48cf99d369992d	VanillaFixes.cs:StageCapability#1	delegate[&]>VanillaFixes.cs:StageCapability#1
+hop	StageRefusals.cs:InRoom	ebe48333a4bbe3ae	NativeUI.cs:RefreshOneVTwoTab	delegate[&]>NativeUI.cs:RefreshOneVTwoTab
+hop	StageRefusals.cs:InRoom	ec7a5b99bf2818ba	FfaLateEntry.cs:FenceMaster	delegate[&]>FfaLateEntry.cs:FenceMaster
+hop	StageRefusals.cs:InRoom	edef1113448d2ba0	TeamHoldWriter.cs:CurrentRoom	delegate[&]>TeamHoldWriter.cs:CurrentRoom
+hop	StageRefusals.cs:InRoom	f0d9a146910543d9	GameStateWatcher.cs:SeedFromHold	delegate[&]>GameStateWatcher.cs:SeedFromHold
+hop	StageRefusals.cs:InRoom	f2931791bbdd35f0	Plugin.cs:PollAssemblyStateLoop	delegate[&]>Plugin.cs:PollAssemblyStateLoop
+hop	StageRefusals.cs:InRoom	f2f311ff5f3acbb7	GameStateWatcher.cs:PollOpponentFps	delegate[&]>GameStateWatcher.cs:PollOpponentFps
+hop	StageRefusals.cs:InRoom	f386e39aeb385c69	AvatarDefaults.cs:ReadFacing	delegate[&]>AvatarDefaults.cs:ReadFacing
+hop	StageRefusals.cs:InRoom	f4bf262c22debe2b	Plugin.cs:Update#1	delegate[case JoinState.Connecting/&]>Plugin.cs:Update#1
+hop	StageRefusals.cs:InRoom	f7f029ce53cf50f1	VanillaFixes.cs:SyncRankedIntent	delegate[&]>VanillaFixes.cs:SyncRankedIntent
+hop	StageRefusals.cs:InRoom	fa6c2ef3b61cd7e7	Plugin.cs:IsFfa	delegate[&]>Plugin.cs:IsFfa
+hop	StageRefusals.cs:InRoom	fbeb3206e340c2b7	PeerBuild.cs:StageBuildProp	delegate[&]>PeerBuild.cs:StageBuildProp
+hop	StageRefusals.cs:InRoom	fc47d409bb859148	GameStateWatcher.cs:BroadcastCardPick	delegate[&]>GameStateWatcher.cs:BroadcastCardPick
+hop	StageRefusals.cs:InRoom	ff14d8415431e7df	PoisonSync.cs:CapableVictim	delegate[&]>PoisonSync.cs:CapableVictim
+hop	StageRefusals.cs:Left	13bdab6e4b889f2b	Keybinds.cs:StCases	delegate[OneEntry(#0)/&]>Keybinds.cs:StCases
+hop	StageRefusals.cs:Left	18da1cc08dd14766	VanillaFixes.cs:StageCapability#2	ref>VanillaFixes.cs:StageCapability#2
+hop	StageRefusals.cs:Left	2b633c6b2abd1f42	SettingsModel.cs:DispatchKey	delegate[case SettingsKey.Left/&]>SettingsModel.cs:DispatchKey
+hop	StageRefusals.cs:Left	6a95403f7e6771f4	NativeUI.SettingsDrive.cs:DriveT5a	entry[[1]/&]>NativeUI.SettingsDrive.cs:DriveT5a
+hop	StageRefusals.cs:Left	6b7a065413a036ca	VanillaFixes.cs:StageCapability#3	ref>VanillaFixes.cs:StageCapability#3
+hop	StageRefusals.cs:Left	8b7b2f7a598c69f9	VanillaFixes.cs:StageCapability#1	ref>VanillaFixes.cs:StageCapability#1
+hop	StageRefusals.cs:Left	93374a636b7c9aa0	Keybinds.cs:ApplyGameBindings#2	delegate[ApplyAction(#0)/&]>Keybinds.cs:ApplyGameBindings#2
+hop	StageRefusals.cs:Left	9ee1aa6831f8b39a	NativeUI.SettingsDrive.cs:DriveL3	delegate[DrvPress(#0)/&]>NativeUI.SettingsDrive.cs:DriveL3
+hop	StageRefusals.cs:Left	a8609e19a0f68e55	PoisonSync.cs:StageCapability	ref>PoisonSync.cs:StageCapability
+hop	StageRefusals.cs:Left	ab4baa70f791df0c	NativeUI.SettingsDrive.cs:DriveW6	delegate[&]>NativeUI.SettingsDrive.cs:DriveW6
+hop	StageRefusals.cs:Left	c0cc84b7f6f2bc1c	Keybinds.cs:VerifyAllLiveSets	delegate[VerifyAction(#0)/&]>Keybinds.cs:VerifyAllLiveSets
+hop	StageRefusals.cs:Left	c65f97b4e2ad2e40	RoomActors.cs:StageCapability	ref>RoomActors.cs:StageCapability
+hop	StageRefusals.cs:Left	d33269976c30846e	Keybinds.cs:ActionRead	delegate[case default/&]>Keybinds.cs:ActionRead
+hop	StageRefusals.cs:Left	dd56efecf33a7389	NativeUI.Settings.cs:SettingsReadKey	delegate[&]>NativeUI.Settings.cs:SettingsReadKey
+hop	StageRefusals.cs:Left	e01acf84dcb0961a	FfaMode.cs:FfaLocalPickUI	delegate[&]>FfaMode.cs:FfaLocalPickUI
+hop	StageRefusals.cs:Left	eb79bdcafa0c6e0f	Keybinds.cs:Actions	entry[[5]/&]>Keybinds.cs:Actions
+hop	StageRefusals.cs:Times	6af4fd417fd026e8	StageRefusals.cs:InRoom	ref>StageRefusals.cs:InRoom
+hop	StageRefusals.cs:Times	711cf5f98aa731cb	StageRefusals.cs:Left	ref>StageRefusals.cs:Left
 hop	StatusIndicatorGuard.cs:CaptureBaseline	875786b5e0ccca1b	StatusIndicatorGuard.cs:Prefix#2	ref>StatusIndicatorGuard.cs:Prefix#2
 hop	StatusIndicatorGuard.cs:CaptureBaseline	da6b4c5435a53118	StatusIndicatorGuard.cs:Prefix#3	ref>StatusIndicatorGuard.cs:Prefix#3
 hop	StatusIndicatorGuard.cs:DumpIndicatorOnce	f28b3f4c03db6b7f	StatusIndicatorGuard.cs:Postfix#2	ref>StatusIndicatorGuard.cs:Postfix#2
@@ -53698,6 +53979,8 @@ hop	TeamColorIdentity.cs:TryGet	f35eaa56bcd122bb	TeamColorIdentity.cs:TryGetColo
 hop	TeamColorIdentity.cs:TryGetColor	d77f6bf3b692a42e	CompetitiveUI.cs:RefreshFfaHudRows	ref>CompetitiveUI.cs:RefreshFfaHudRows
 hop	TeamColorIdentity.cs:TryReadEquipped	0950d9a5a8371572	TeamColorIdentity.cs:Update	ref>TeamColorIdentity.cs:Update
 hop	TeamColorIdentity.cs:TryReadEquipped	9d3aff6381d45d0a	TeamColorIdentity.cs:Rebuild	ref>TeamColorIdentity.cs:Rebuild
+hop	TeamGameLifecycle.cs:InTeamRoom	357bc093800417fb	TeamGameLifecycle.cs:Prefix#1	ref>TeamGameLifecycle.cs:Prefix#1
+hop	TeamGameLifecycle.cs:InTeamRoom	e114ba149a51d7f8	TeamGameLifecycle.cs:Prefix#2	ref>TeamGameLifecycle.cs:Prefix#2
 hop	TeamGameNumber.cs:Ask	2b8ba8b903e9c265	PcQuickShardRules.cs:MeFenced	ref>PcQuickShardRules.cs:MeFenced
 hop	TeamGameNumber.cs:Ask	2d94565babac9872	PcQuickShardRules.cs:Ask#3	ref>PcQuickShardRules.cs:Ask#3
 hop	TeamGameNumber.cs:Ask	32f84f6c41cd87b5	PcQuickShardRules.cs:MeOverlap	ref>PcQuickShardRules.cs:MeOverlap
@@ -55100,6 +55383,7 @@ hop	TeamGameNumber.cs:ToString	77bbbedc4653e089	MusicEngine.cs:IsTrackReady	ref>
 hop	TeamGameNumber.cs:ToString	77e117403f4e6daa	Plugin.cs:PublishLocal#2	entry[string.Join(#1)/[11]]>Plugin.cs:PublishLocal#2
 hop	TeamGameNumber.cs:ToString	785b1307572df89d	MailUI.cs:CleanSubject	ref>MailUI.cs:CleanSubject
 hop	TeamGameNumber.cs:ToString	78aab8cbe8322a7a	BroadcastMode.cs:BuildExcludeCsv	ref>BroadcastMode.cs:BuildExcludeCsv
+hop	TeamGameNumber.cs:ToString	78baf0e609ebb101	StageRefusals.cs:Times	ref>StageRefusals.cs:Times
 hop	TeamGameNumber.cs:ToString	78f6d225f41e5df0	SpectatorHud.cs:ComposeBarLine	ref>SpectatorHud.cs:ComposeBarLine
 hop	TeamGameNumber.cs:ToString	792911445f116b0d	NativeUI.cs:ShowCardPreview	ref>NativeUI.cs:ShowCardPreview
 hop	TeamGameNumber.cs:ToString	79b9dde643868f5c	PortraitRenderDance.cs:DanceRun	ref>PortraitRenderDance.cs:DanceRun
@@ -56491,6 +56775,7 @@ hop	TeamHoldRules.cs:ToString	5deeb6e2cc897416	SeatEvidence.cs:OwnSteamId	ref>Se
 hop	TeamHoldRules.cs:ToString	5e8f06c90fc8a060	TabStatsOverlay.cs:CaptureBuildStats	ref>TabStatsOverlay.cs:CaptureBuildStats
 hop	TeamHoldRules.cs:ToString	5f2af5fb9d4913f1	LagNotices.cs:AppendSeries	ref[sb.Append(#0)]>LagNotices.cs:AppendSeries
 hop	TeamHoldRules.cs:ToString	5f5d1ea44c4a0e38	ApiClient.cs:ReportFfaMatch	ref[sb.Append(#0)/ComputeHmacHex(#0)]>ApiClient.cs:ReportFfaMatch
+hop	TeamHoldRules.cs:ToString	5f7d6e9ef9bf72b5	StageRefusals.cs:Times	ref>StageRefusals.cs:Times
 hop	TeamHoldRules.cs:ToString	6081766c9804a473	SessionReportModel.cs:FinishRace	entry[p.Dots.Add(#0)/Dot.Label/Coloured(#2)]>SessionReportModel.cs:FinishRace
 hop	TeamHoldRules.cs:ToString	60bdee395476e0a2	MusicEngine.cs:LogLongFadeSample	ref[SafeLog(#1)]>MusicEngine.cs:LogLongFadeSample
 hop	TeamHoldRules.cs:ToString	60c946c5f022faf9	TabStatsOverlay.cs:WireNum	ref>TabStatsOverlay.cs:WireNum
@@ -57083,6 +57368,15 @@ hop	TeamHoldRules.cs:TryParseSnapshot	542164ef35a32850	TeamHoldRules.cs:CheckSna
 hop	TeamHoldRules.cs:TryParseSnapshot	b308cd47a23e733d	TeamHoldReturn.cs:Tick	ref[case TeamHoldRules.ReturnRoute.Stage.Token]>TeamHoldReturn.cs:Tick
 hop	TeamHoldRules.cs:Verify	c9732a844a96217e	TeamHoldRules.cs:Judge	ref>TeamHoldRules.cs:Judge
 hop	TeamHoldWriter.cs:Beat	76a64a1952a5c45b	TeamHoldWriter.cs:Tick#2	ref>TeamHoldWriter.cs:Tick#2
+hop	TeamHoldWriter.cs:CasRoomProp	b30449f075ce97fd	TeamHoldWriter.cs:OnGameStart	delegate[TeamHoldNet.Call(#3=>)/=>{}]>TeamHoldWriter.cs:OnGameStart
+hop	TeamHoldWriter.cs:CasRoomProp	b9b802eef3e1556c	TeamHoldWriter.cs:OnGameOver	ref>TeamHoldWriter.cs:OnGameOver
+hop	TeamHoldWriter.cs:CasRoomProps	0541ca943af9465a	TeamHoldWriter.cs:OnGameStart	delegate[TeamHoldNet.Call(#3=>)/=>{}]>TeamHoldWriter.cs:OnGameStart
+hop	TeamHoldWriter.cs:CasRoomProps	22d4ce229f0d9f08	TeamHoldWriter.cs:Perform	ref[case TeamHoldRules.Writer.Op.WriteTh]>TeamHoldWriter.cs:Perform
+hop	TeamHoldWriter.cs:CasRoomProps	8012921704e7c2fb	TeamHoldReturn.cs:OnVerifiedBound	ref>TeamHoldReturn.cs:OnVerifiedBound
+hop	TeamHoldWriter.cs:CasRoomProps	87b7081018d3b07f	TeamHoldWriter.cs:CasRoomProp	ref>TeamHoldWriter.cs:CasRoomProp
+hop	TeamHoldWriter.cs:CasRoomProps	ad42991983cd96ee	TeamHoldPick.cs:OnSkipped	ref>TeamHoldPick.cs:OnSkipped
+hop	TeamHoldWriter.cs:CasRoomProps	c0c0d88506db9739	TeamHoldWriter.cs:Perform	ref[case TeamHoldRules.Writer.Op.AppendTrd]>TeamHoldWriter.cs:Perform
+hop	TeamHoldWriter.cs:CasRoomProps	cdb1accc7ba235af	TeamHoldPick.cs:MasterRecord	delegate[TeamHoldRules.TryMasterOff(#6=>)]>TeamHoldPick.cs:MasterRecord
 hop	TeamHoldWriter.cs:Classify	25742051813a93ad	TeamHoldWriter.cs:OnLeave	ref>TeamHoldWriter.cs:OnLeave
 hop	TeamHoldWriter.cs:Classify	2c9b3f2bc638b10c	TeamHoldPatches.cs:Prefix#5	ref>TeamHoldPatches.cs:Prefix#5
 hop	TeamHoldWriter.cs:CurrentRoom	05818df94ee5d33e	TeamHoldWriter.cs:FenceHolds	ref>TeamHoldWriter.cs:FenceHolds
@@ -57430,7 +57724,6 @@ hop	VanillaFixes.cs:LogError	0642a553d108c469	VanillaFixes.cs:BeforeRevive	ref>V
 hop	VanillaFixes.cs:LogError	0aaa51f06b02b592	VanillaFixes.cs:BeforeDoPlayerSelect	ref>VanillaFixes.cs:BeforeDoPlayerSelect
 hop	VanillaFixes.cs:LogError	0cb76375bed65d97	NetworkReplicaDiagnostics.cs:RecordMovementSample	ref>NetworkReplicaDiagnostics.cs:RecordMovementSample
 hop	VanillaFixes.cs:LogError	0cd8054d9f72f0d2	VanillaFixes.cs:Postfix#2	ref>VanillaFixes.cs:Postfix#2
-hop	VanillaFixes.cs:LogError	14109e368029bd27	VanillaFixes.cs:BeforeJoin	ref>VanillaFixes.cs:BeforeJoin
 hop	VanillaFixes.cs:LogError	17b63367e42b33d0	VanillaFixes.cs:ApplyToAll	ref>VanillaFixes.cs:ApplyToAll
 hop	VanillaFixes.cs:LogError	1a1a576ffeaf1b0d	VanillaFixes.cs:BeforeForceTowardsPoint	ref>VanillaFixes.cs:BeforeForceTowardsPoint
 hop	VanillaFixes.cs:LogError	1aac4ab86cb4e258	VanillaFixes.cs:OnPlayerPropertiesUpdate	ref>VanillaFixes.cs:OnPlayerPropertiesUpdate
@@ -57446,6 +57739,7 @@ hop	VanillaFixes.cs:LogError	2ce17cf38b1ca6e9	VanillaFixes.cs:AfterJoin	ref>Vani
 hop	VanillaFixes.cs:LogError	2d74e19ed41aaf52	VanillaFixes.cs:AfterStart#1	ref>VanillaFixes.cs:AfterStart#1
 hop	VanillaFixes.cs:LogError	2de5147b81581990	VanillaFixes.cs:BeforeTransitionPlayerDied	ref>VanillaFixes.cs:BeforeTransitionPlayerDied
 hop	VanillaFixes.cs:LogError	33d274a73ed127a6	VanillaFixes.cs:SweepNow#1	ref>VanillaFixes.cs:SweepNow#1
+hop	VanillaFixes.cs:LogError	34eef6a917bdcc25	VanillaFixes.cs:BeforeJoin	ref>VanillaFixes.cs:BeforeJoin
 hop	VanillaFixes.cs:LogError	3705f369ab69b555	VanillaFixes.cs:Prefix#1	ref>VanillaFixes.cs:Prefix#1
 hop	VanillaFixes.cs:LogError	376eadfc7422d487	VanillaFixes.cs:TargetMethods#6	ref>VanillaFixes.cs:TargetMethods#6
 hop	VanillaFixes.cs:LogError	38acfe66dbb8e47e	NetworkReplicaDiagnostics.cs:CountSuppressedSpectatorOrphan	ref>NetworkReplicaDiagnostics.cs:CountSuppressedSpectatorOrphan
@@ -57543,8 +57837,12 @@ hop	VanillaFixes.cs:Schedule#2	d19bc4b926eeba8e	Plugin.cs:OnLeftRoom	ref>Plugin.
 hop	VanillaFixes.cs:Select	c5dd215b5be196f2	VanillaFixes.cs:AfterUpdate#1	ref>VanillaFixes.cs:AfterUpdate#1
 hop	VanillaFixes.cs:ShouldApply#1	e007a4d1ad01cc4e	VanillaFixes.cs:BeforeUpdate	ref>VanillaFixes.cs:BeforeUpdate
 hop	VanillaFixes.cs:ShouldApply#2	6c6bec14ab8d9055	VanillaFixes.cs:AfterRevivePlayers	ref>VanillaFixes.cs:AfterRevivePlayers
+hop	VanillaFixes.cs:StageCapability#1	dd3ebb9eda23a31c	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
+hop	VanillaFixes.cs:StageCapability#1	e006f429eee68e99	VanillaFixes.cs:BeforeJoin	ref>VanillaFixes.cs:BeforeJoin
 hop	VanillaFixes.cs:StageCapability#2	a65f31807b0eaf42	VanillaFixes.cs:BeforeJoin	ref>VanillaFixes.cs:BeforeJoin
 hop	VanillaFixes.cs:StageCapability#2	e4253d6cc342f694	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
+hop	VanillaFixes.cs:StageCapability#3	a7d65ce4ffca6023	Plugin.cs:Update#2	ref>Plugin.cs:Update#2
+hop	VanillaFixes.cs:StageCapability#3	b9c66038416ccf24	VanillaFixes.cs:BeforeJoin	ref>VanillaFixes.cs:BeforeJoin
 hop	VanillaFixes.cs:StartWhenIdsLand	3c8d98d3e8e39a99	VanillaFixes.cs:Prefix#5	ref[Plugin.Instance.StartCoroutine(#0)]>VanillaFixes.cs:Prefix#5
 hop	VanillaFixes.cs:StopAllAtOwnerHard	486276c329f09eb0	SpectatorSync.cs:SafeBuryAndClean	ref>SpectatorSync.cs:SafeBuryAndClean
 hop	VanillaFixes.cs:SweepAfterFrames	dba7c967d9a114ce	VanillaFixes.cs:Schedule#1	ref[Plugin.Instance.StartCoroutine(#0)]>VanillaFixes.cs:Schedule#1
@@ -57771,9 +58069,11 @@ end	ApiClient.cs:RunHeartbeatAbortSentinel	unreferenced
 end	ApiClient.cs:SendEscapeRequest	unreferenced
 end	ApiClient.cs:SendLfpPing	unreferenced
 end	ApiClient.cs:SendSeriesPreflight	unreferenced
+end	ApiClient.cs:SendTeamSeriesDcReport	unreferenced
 end	ApiClient.cs:SeriesIdForThisRoom	unreferenced
 end	ApiClient.cs:SetActiveColor	unreferenced
 end	ApiClient.cs:SliceTopLevelObjects	unreferenced
+end	ApiClient.cs:SpectateCommitmentBlocked	unreferenced
 end	ApiClient.cs:SpectateHeartbeat	unreferenced
 end	ApiClient.cs:SpectateReason	unreferenced
 end	ApiClient.cs:SpectateReasonExact	unreferenced
@@ -58078,6 +58378,7 @@ end	Plugin.cs:Postfix#11	unresolved:harmony:Plugin.cs:CardChoiceVisuals_SetSelec
 end	Plugin.cs:Postfix#12	unresolved:harmony:Plugin.cs:Player_FullReset_CardBaseline_Patch.Postfix#12(?.FullReset)
 end	Plugin.cs:Postfix#13	unresolved:harmony:Plugin.cs:MapManager_GetSpawnPoints_2v2_Patch.Postfix#13(MapManager.GetSpawnPoints)
 end	Plugin.cs:Postfix#14	unresolved:harmony:Plugin.cs:PlayerSkinHandlerInitRebakeGuard.Postfix#14(PlayerSkinHandler.Init)
+end	Plugin.cs:Postfix#15	unreferenced
 end	Plugin.cs:Postfix#16	unresolved:harmony:Plugin.cs:BlockTryBlockCounterPatch.Postfix#16(Block.TryBlock)
 end	Plugin.cs:Postfix#18	unresolved:harmony:Plugin.cs:GMArmsRaceStartGameBlockResetPatch.Postfix#18(GM_ArmsRace.StartGame)
 end	Plugin.cs:Postfix#19	unresolved:harmony:Plugin.cs:PlayerManagerResetCharactersBlockResetPatch.Postfix#19(PlayerManager.ResetCharacters)
@@ -61029,6 +61330,7 @@ cycle	KeybindRules.cs:ToString	6e74668d7ebd2157	FfaNumberingRules.cs:AdvertValue
 cycle	KeybindRules.cs:ToString	6f7200d6c1a60760	ApiClient.cs:PcMotionUpload
 cycle	KeybindRules.cs:ToString	70f00b9bf9b2c4bc	MusicEngine.cs:ResidencyFields
 cycle	KeybindRules.cs:ToString	74a4b7960441639a	PoisonLedgerCore.cs:ToString
+cycle	KeybindRules.cs:ToString	759f3facec078e36	StageRefusals.cs:Times
 cycle	KeybindRules.cs:ToString	77b328e5f615709d	FfaNumberingRules.cs:StartLine
 cycle	KeybindRules.cs:ToString	7ef29f20f9287562	ApiClient.cs:ProbeSecureRoute
 cycle	KeybindRules.cs:ToString	835181e5af883f30	IdentityClockCore.cs:ReadStr
@@ -61102,6 +61404,7 @@ cycle	Keybinds.cs:ToString	6307ae70834a173f	FfaNumberingRules.cs:I
 cycle	Keybinds.cs:ToString	65a74881b76196a5	MusicEngine.cs:ComputeQueueSignature
 cycle	Keybinds.cs:ToString	6e7e62d397ba8e71	SecureRouteRules.cs:ReadString
 cycle	Keybinds.cs:ToString	743839bb71adc43a	TeamHoldNet.cs:Field
+cycle	Keybinds.cs:ToString	790809f2e9c21736	StageRefusals.cs:Times
 cycle	Keybinds.cs:ToString	7d83afb8f31ea8dc	ApiClient.cs:ComputeHmacHex
 cycle	Keybinds.cs:ToString	83636bb257114e84	MusicAssets.cs:ToHex
 cycle	Keybinds.cs:ToString	8533a0b0ad3d42b8	MusicEngine.cs:IsTrackReady
@@ -62629,6 +62932,7 @@ cycle	PoisonLedgerCore.cs:ToString	d88eff30ae9a980e	MusicAssets.cs:InstallWorker
 cycle	PoisonLedgerCore.cs:ToString	d92260a8fc593bad	Keybinds.cs:ToString
 cycle	PoisonLedgerCore.cs:ToString	da2c64709d5f11bc	FfaNumberingRules.cs:NewEpoch
 cycle	PoisonLedgerCore.cs:ToString	dc430fc56a1896f9	ApiClient.cs:ComputeAdminHmacHex
+cycle	PoisonLedgerCore.cs:ToString	dc48b6dc051aa186	StageRefusals.cs:Times
 cycle	PoisonLedgerCore.cs:ToString	e2d4a1c30a4e1bd7	FfaNumberingRules.cs:I
 cycle	PoisonLedgerCore.cs:ToString	e712242c8da6fdf8	MusicEngine.cs:EnsureQueueCurrent
 cycle	PoisonLedgerCore.cs:ToString	e91834342223e7cc	MusicEngine.cs:KickLoad
@@ -63777,6 +64081,12 @@ cycle	SpectatorSession.cs:EndSession	e9de2d370d135980	SpectatorSession.cs:TickPe
 cycle	SpectatorSession.cs:TickPendingClear	f7bcf8eb4a63a107	SpectatorSession.cs:EndSession
 cycle	SpectatorSync.cs:BoundaryAttempt	8c4dc84184fdea01	SpectatorSync.cs:ScheduleBoundary
 cycle	SpectatorSync.cs:ScheduleBoundary	370b1f99281800fd	SpectatorSync.cs:BoundaryAttempt
+cycle	StageRefusals.cs:InRoom	0ea1afb112c1ed6e	Plugin.cs:IsCompetitiveRoom
+cycle	StageRefusals.cs:InRoom	71354119fe8ac71c	RegionPingSweep.cs:TryStart
+cycle	StageRefusals.cs:InRoom	b0802bd599277a30	TeamHoldReturn.cs:Discover
+cycle	StageRefusals.cs:InRoom	b2dfafcdd4f64a4e	FfaMode.cs:EngineActive
+cycle	StageRefusals.cs:InRoom	dcee9e3766348a0b	ApiClient.cs:InCompetitiveRoomNow
+cycle	StageRefusals.cs:Times	6af4fd417fd026e8	StageRefusals.cs:InRoom
 cycle	TeamColorIdentity.cs:FindTmpInParents	07971d1b963e0d7c	TeamColorIdentity.cs:Start
 cycle	TeamColorIdentity.cs:Start	110977b843fdf3f8	FfaNumberingRules.cs:BeginResult
 cycle	TeamColorIdentity.cs:Start	4510172e83e23311	FfaNumberingRules.cs:ResultBody
@@ -63957,6 +64267,7 @@ cycle	TeamGameNumber.cs:ToString	7136798ff49d1cc2	PortraitRenderDance.cs:UploadS
 cycle	TeamGameNumber.cs:ToString	732e8f86619f4694	FfaNumberingRules.cs:NewEpoch
 cycle	TeamGameNumber.cs:ToString	777bb089bf87dee6	FfaLateRules.cs:ChainOf
 cycle	TeamGameNumber.cs:ToString	77bbbedc4653e089	MusicEngine.cs:IsTrackReady
+cycle	TeamGameNumber.cs:ToString	78baf0e609ebb101	StageRefusals.cs:Times
 cycle	TeamGameNumber.cs:ToString	7b8e4a2bbe732122	MusicEngine.cs:ArmFade
 cycle	TeamGameNumber.cs:ToString	7dc345caace8a9a6	TeamHoldRules.cs:I
 cycle	TeamGameNumber.cs:ToString	8047566d48128a27	TeamGameNumber.cs:ChainNonce
@@ -64060,6 +64371,7 @@ cycle	TeamHoldRules.cs:ToString	4a2ca61a4f3e0a4b	ApiClient.cs:PcStr
 cycle	TeamHoldRules.cs:ToString	4a688eb0bee3eacf	SeatEvidenceCore.cs:Next#2
 cycle	TeamHoldRules.cs:ToString	4e0a0c2e69363fa5	MusicAssets.cs:InstallWorker
 cycle	TeamHoldRules.cs:ToString	5821cac9fd60c487	MusicEngine.cs:KickLoad
+cycle	TeamHoldRules.cs:ToString	5f7d6e9ef9bf72b5	StageRefusals.cs:Times
 cycle	TeamHoldRules.cs:ToString	63ebefdd0aba5352	TeamGameNumber.cs:ChainNonce
 cycle	TeamHoldRules.cs:ToString	65c7fe86f3fd0e2b	MusicEngine.cs:SuccessorRef
 cycle	TeamHoldRules.cs:ToString	6b50e9e9e2de25ce	TeamGameNumber.cs:ChainNonce
@@ -64540,6 +64852,7 @@ member	ApiClient.cs:SendHandoffProbe	6e487e6186dd758b
 member	ApiClient.cs:SendLfpPing	c3581087b6da6dfb
 member	ApiClient.cs:SendPrefs	f3fe86b8a81fa312
 member	ApiClient.cs:SendSeriesPreflight	dfa4467f29a7a281
+member	ApiClient.cs:SendTeamSeriesDcReport	1bd92cee323d43b4
 member	ApiClient.cs:SeriesIdForThisRoom	9e73be0393e944f2
 member	ApiClient.cs:SetActiveColor	a4bd86322d1cb6af
 member	ApiClient.cs:SetActiveCursorColor	95a0de7aef75b54f
@@ -64555,6 +64868,7 @@ member	ApiClient.cs:SetShowDiscord	da102f7c968d6d74
 member	ApiClient.cs:SliceStrictNamedObjectArray	a3e65608ac14d961
 member	ApiClient.cs:SliceStrictObjectArraySpan	f357bc49fa1b7b1f
 member	ApiClient.cs:SliceTopLevelObjects	3eaddb6185b786e2
+member	ApiClient.cs:SpectateCommitmentBlocked	1105e7cdf7360dfc
 member	ApiClient.cs:SpectateHeartbeat	2601bf05a756c219
 member	ApiClient.cs:SpectateReason	023aaa3e0e9bbfa3
 member	ApiClient.cs:SpectateReasonExact	23e26a03d1079231
@@ -64706,6 +65020,7 @@ member	BroadcastMode.cs:TickJoining	99e2a5694aefa983
 member	BroadcastMode.cs:TickLease	530a43f0af933bef
 member	BroadcastMode.cs:TickLeaving	131d5d1ea805ca6c
 member	BroadcastMode.cs:TickWatching	0285b7c7faaa46dc
+member	BroadcastMode.cs:VerifyCancelClean	0d37bf9ed4e973ea
 member	BroadcastMode.cs:WriteStatusFile	d5d943f6e543f79b
 member	CardDrawEvidence.cs:BootLine	3fd5c6dead73b4a5
 member	CardDrawEvidence.cs:BuildPending	74132f981db7649c
@@ -65094,6 +65409,7 @@ member	CompetitiveUI.cs:ParseFpsSeries	c140f9fd6e75c57b
 member	CompetitiveUI.cs:ParseIntSeriesKeepZeros	eeb8a913083e0a9c
 member	CompetitiveUI.cs:ParsePairSeries	d948433859c7fb10
 member	CompetitiveUI.cs:PlayMatchFoundSound	0b7ea6762e2b0bda
+member	CompetitiveUI.cs:PublishChatMuteState	1cd64d219c707b7a
 member	CompetitiveUI.cs:PumpBugFormBundle	a133b471bda8deb9
 member	CompetitiveUI.cs:PumpLogViewerRead	925525ff47bd6eb6
 member	CompetitiveUI.cs:QcEnsureStyles	cbc9a5daf1100620
@@ -66046,6 +66362,8 @@ member	GameStateWatcher.cs:HeldCensusSid	55f9b9121495d21f
 member	GameStateWatcher.cs:IdentifyLocalPlayer	68e7fee413b92356
 member	GameStateWatcher.cs:IncrementSessionRankedSeries	7b1a215fef28f54b
 member	GameStateWatcher.cs:Initialize	2d1a6f6174d0678e
+member	GameStateWatcher.cs:IsInCompetitiveMatchForHud	b23b6a3eb4e6a7e0
+member	GameStateWatcher.cs:IsInOnlinePhotonRoomNow	3b00406cb1f85aae
 member	GameStateWatcher.cs:IsPlainOneVOneForHud	59532402abd380f3
 member	GameStateWatcher.cs:LastPairFirst	106a3abefbc2ed0e
 member	GameStateWatcher.cs:LoadSessionStateOrReset	d9869b174b2abf95
@@ -66079,6 +66397,7 @@ member	GameStateWatcher.cs:Postfix	7103ed38c0038e22
 member	GameStateWatcher.cs:PresentFighterIds	11f71605ea8ffab7
 member	GameStateWatcher.cs:RankedCodeRoom1v1InProgress	66b7249fa0b9862d
 member	GameStateWatcher.cs:ReadFighterCount	bfd4ebabfd1ac541
+member	GameStateWatcher.cs:ReadLiveScore	1faa945f9ea94be9
 member	GameStateWatcher.cs:ReadSeats	e91144e631caf81d
 member	GameStateWatcher.cs:ReadTeamToken	ff30b68941ac31ea
 member	GameStateWatcher.cs:RecordFfaLocalPick	5720b8eef29af091
@@ -66117,7 +66436,7 @@ member	GameStateWatcher.cs:TickRequeueMachine	8f407b5193cad968
 member	GameStateWatcher.cs:TickRunInBackground	bf17824ccbd3d4b5
 member	GameStateWatcher.cs:TickSettle	7fcd58ecee37d502
 member	GameStateWatcher.cs:TickSpectateAttest	ef327b0b77b07b0e
-member	GameStateWatcher.cs:TickTeamToken	a241a0332a41aa9e
+member	GameStateWatcher.cs:TickTeamToken	e314310376558c65
 member	GameStateWatcher.cs:TimelineAppend	48a809777d861d75
 member	GameStateWatcher.cs:ToTitleCase	395b94858a728575
 member	GameStateWatcher.cs:TryDispatchMacroEvidence	a6b8a3e7e12e85b6
@@ -66323,6 +66642,7 @@ member	IdentityClockEvidence.cs:Priv	847b42358b54b88e
 member	IdentityClockEvidence.cs:Proc	39d434a1f28d35c2
 member	IdentityClockEvidence.cs:ReadAssemblies	4a27e81e2aaeaabb
 member	IdentityClockEvidence.cs:ReadPatches	56f86467a81257b1
+member	IdentityClockEvidence.cs:ReadPubFps	41280bf6f3530a98
 member	IdentityClockEvidence.cs:RecordLine	e7d9343b72eceb31
 member	IdentityClockEvidence.cs:RequestSurvey	971ae29f9929c848
 member	IdentityClockEvidence.cs:Slice	8851a0a28542acf2
@@ -66490,6 +66810,7 @@ member	KeybindRules.cs:TapArmedWithUnnamed	2b6adb88b3933365
 member	KeybindRules.cs:ToString	e2fddf48420430e1
 member	KeybindRules.cs:VerifyLive	e1dcf798851b54b6
 member	Keybinds.cs:Accept	0e4bb72dec1e9727
+member	Keybinds.cs:ActionRead	daff8832ee9384a1
 member	Keybinds.cs:Actions	b9c1c8c629355520
 member	Keybinds.cs:ApplyAction	9e9eb42b79d2c29a
 member	Keybinds.cs:ApplyAll	1d549a16b9a608cb
@@ -66976,8 +67297,10 @@ member	MusicStreamProbe.cs:PumpControls	e2e71f3c50abd849
 member	MusicStreamProbe.cs:PumpPlayback	211195bd16d33139
 member	MusicStreamProbe.cs:PumpRequest	46ff19e949ed68c1
 member	MusicStreamProbe.cs:QuiesceTap	a1ada927ad77fe88
+member	MusicStreamProbe.cs:RefusalNow	b94464b171b0c438
 member	MusicStreamProbe.cs:Release	27445561def1cb47
 member	MusicStreamProbe.cs:RetryReleases	27050255846e167a
+member	MusicStreamProbe.cs:SeatContext	fb2f40ea9f2b61e1
 member	MusicStreamProbe.cs:SilentRunIsScripted	e97cbaba688973db
 member	MusicStreamProbe.cs:Start	3c30191c57689b97
 member	MusicStreamProbe.cs:StartBusy	f93cb047acd7ec0e
@@ -67166,6 +67489,7 @@ member	NativeUI.SettingsDrive.cs:DrvArrowFocus	33edadb72c5d2f89
 member	NativeUI.SettingsDrive.cs:DrvAway	4f2564406f7eaf11
 member	NativeUI.SettingsDrive.cs:DrvBlockRows	300cca9911b8cdfe
 member	NativeUI.SettingsDrive.cs:DrvBloomState	5c510178c5336022
+member	NativeUI.SettingsDrive.cs:DrvCapture	7d5be3b686ce52fc
 member	NativeUI.SettingsDrive.cs:DrvCfgBound	ecc5f817047c9238
 member	NativeUI.SettingsDrive.cs:DrvCfgBytes	20dc031bd5456baf
 member	NativeUI.SettingsDrive.cs:DrvCfgEntries	5be774156789c562
@@ -67831,6 +68155,7 @@ member	NetworkSeatTelemetry.cs:SampleEligibleKey	5a26a2069a1c826b
 member	NetworkSeatTelemetry.cs:SamplePeerDeltas	2dd49c59f8aa597a
 member	NetworkSeatTelemetry.cs:TickFrame	4aee29e6f689cc2f
 member	OverlayIdleClose.cs:CloseIdle	7799925694fb431d
+member	OverlayIdleClose.cs:InLiveOnlineRoom	79448ef4eeaee4b3
 member	OverlayIdleClose.cs:Tick	a7ec4231662e18e9
 member	OverlayInputGate.cs:Postfix	db919046aa69cfe4
 member	OverlayInputGate.cs:SweepDeadKeys	0d24cc2f065bd269
@@ -67907,6 +68232,7 @@ member	PcTradeRules.cs:TermsKey	1e38f83b5d6d5436
 member	PcTradeRules.cs:TimeLeftText	54b8af76bf1cbc7e
 member	PcTradeRules.cs:TradeDigest	49dd444743683847
 member	PcTradeRules.cs:TradeItems	981a73e806baa447
+member	PeerBuild.cs:StageBuildProp	d8bd993062d009a9
 member	PeerBuild.cs:Tick	1fbd39b8ee77c1ee
 member	PeerBuildCore.cs:KeyToken	00fcddd90f17559e
 member	PeerBuildCore.cs:Line	612b64a5f2f2b1d7
@@ -68327,6 +68653,7 @@ member	Plugin.cs:OnPlayerLeftRoom	b2f16b0a251aa4d9
 member	Plugin.cs:OnPlayerPropertiesUpdate	e28688928f455d17
 member	Plugin.cs:OnRoomPropertiesUpdate	96a8bdb376460c92
 member	Plugin.cs:OnSpectatorSessionEnd	ce0a70b8fe4d1e7c
+member	Plugin.cs:OutOfPlayForIdle	b51a6880b9900714
 member	Plugin.cs:PaintFlatBackdrop	6910d26941d4eb39
 member	Plugin.cs:PickNow	3953148d7870d7e7
 member	Plugin.cs:PlayersNeeded	0476f27f6fc93995
@@ -68336,6 +68663,7 @@ member	Plugin.cs:Postfix#11	70e74b04433008bc
 member	Plugin.cs:Postfix#12	5849f65fdf661d5c
 member	Plugin.cs:Postfix#13	de5116e336248f7b
 member	Plugin.cs:Postfix#14	8376d04ff9792cee
+member	Plugin.cs:Postfix#15	00a22e08de1b7240
 member	Plugin.cs:Postfix#16	725bfff547be871b
 member	Plugin.cs:Postfix#18	98e6e39369e789ac
 member	Plugin.cs:Postfix#19	1db3ea11580baffd
@@ -68417,6 +68745,7 @@ member	Plugin.cs:TickTestAutoLogConsentSentinel	56cceb19be2c6be2
 member	Plugin.cs:TickTestChatRevokeSentinel	01d0a843c265445c
 member	Plugin.cs:TickTestDance	a972ff113e53a6a4
 member	Plugin.cs:TickTestGstatsSentinel	b3e42198e13eff08
+member	Plugin.cs:TickTestLever	f0406c099a211e1e
 member	Plugin.cs:TickTestOpenTab	0556a2030599f460
 member	Plugin.cs:TickTestPlayerCards	a8a7a2ebf2ae69f3
 member	Plugin.cs:TickTestPresetSlotSentinel	5a2daffd475e723f
@@ -68424,18 +68753,23 @@ member	Plugin.cs:TickTestPress	7e8bb62c5688e04c
 member	Plugin.cs:TickTestQuickChatWheel	ba396fe7cefaac6c
 member	Plugin.cs:TickTestQuit	ccee6ba96163f305
 member	Plugin.cs:TickTestReporterElectionSentinel	485520a4217731b0
+member	Plugin.cs:TickTestRoomRules	0fe87f839792d811
 member	Plugin.cs:TickTestSessionReport	9006eb1b8cc67810
 member	Plugin.cs:TickTestSilence	721373739ec08340
 member	Plugin.cs:TickTestTeamGameNumberSentinel	088a87e7371b32e5
 member	Plugin.cs:TickTestWatchedSet	12f965da22e926db
+member	Plugin.cs:TickUnfocusedFpsCap	5c6a053606e257cd
 member	Plugin.cs:TintArtBackground	acfbef5678e85d2d
 member	Plugin.cs:ToTitleCase	e6f01499085bfc25
+member	Plugin.cs:TryInject	380283f600a58f8d
 member	Plugin.cs:TryResolveTeamColors	3692ccdbeffbd5db
 member	Plugin.cs:TrySendLocalFace	e648cddc98cdf1ce
 member	Plugin.cs:TwinkleLoop	01869595154ad335
 member	Plugin.cs:Update#1	f5ac45199ffd7f7f
-member	Plugin.cs:Update#2	8b765c6233010fe1
+member	Plugin.cs:Update#2	5a3068367396de95
 member	Plugin.cs:VerifyAndRebake	12f93064c50f0a8c
+member	Plugin.cs:WantBroadcastIdle	c72c263e9403b40b
+member	Plugin.cs:WantDeepIdle	62ebd72f765ef4aa
 member	PoisonLedgerCore.cs:AcceptsAt	b967882b6c2de38f
 member	PoisonLedgerCore.cs:AckedPresent	5ebbd223afd12b26
 member	PoisonLedgerCore.cs:Activate	61f2cc7f43ef534f
@@ -68577,7 +68911,7 @@ member	PoisonSync.cs:ScanRoster	bf05dc2a8e36c39a
 member	PoisonSync.cs:SendSummary	ca21d91836b624e9
 member	PoisonSync.cs:ShadowDot	fbd1e749e2774056
 member	PoisonSync.cs:ShooterArm	9358d5c7e04eee91
-member	PoisonSync.cs:StageCapability	897a46820dc589ac
+member	PoisonSync.cs:StageCapability	6ee9e50ff8722c76
 member	PoisonSync.cs:StartClaim	a9ff07ac929e96be
 member	PoisonSync.cs:StartContained	ed28356617ab951f
 member	PoisonSync.cs:Threw#1	a1c10e8c7f79dc18
@@ -68940,6 +69274,7 @@ member	RoomActors.cs:OnJoinedNewRoom	0538ffdd3a221aaa
 member	RoomActors.cs:OtherActiveFighterCount	2539d522d126bf8c
 member	RoomActors.cs:OtherActiveFighters	37e5c00a0832fdb9
 member	RoomActors.cs:PresentNonSpectators	d47d6bb898d498d4
+member	RoomActors.cs:PublishOutcome	59fe5914ccd3e212
 member	RoomActors.cs:RawActorCensus	9c76dd0471016301
 member	RoomActors.cs:RecordRejected	28d40f04a5a05751
 member	RoomActors.cs:RefreezeFighterRosterForGame	299c843c781ebea9
@@ -68951,7 +69286,9 @@ member	RoomActors.cs:Reset	8d57cc4bef7c2993
 member	RoomActors.cs:RosterFrozen	c50c5a378bf8ec57
 member	RoomActors.cs:SpectatorCount	f0a66b61be05679c
 member	RoomActors.cs:Spectators	d50e509d3038ec43
+member	RoomActors.cs:StageCapability	847d228c2793a9e9
 member	RoomActors.cs:UnionFighterRoster	aa06fbc33422692a
+member	RoomRules.cs:DevLatchForTest	ff4e2e7953afcbfe
 member	RoomRules.cs:OnGameStart	8e00d6fa00d2d1cb
 member	RoomRules.cs:Summary	906eead886716f80
 member	RoomRulesStrip.cs:Check	7ad5fe97cd135834
@@ -69289,7 +69626,9 @@ member	SpectatorPatches.cs:Prefix#23	3a2d0857b655a7b5
 member	SpectatorPatches.cs:Prefix#25	3a5ba2331647ddce
 member	SpectatorPatches.cs:TargetMethods	93f877db0adc7ed3
 member	SpectatorSession.cs:BeginSession	0072d7c31aa42d8e
+member	SpectatorSession.cs:ClearStagedProperties	3488990265f44844
 member	SpectatorSession.cs:EndSession	f16f74ca2cebe1e5
+member	SpectatorSession.cs:StagePreJoinProperties	62532df6a2f9ce38
 member	SpectatorSession.cs:TickPendingClear	956babcd80726bc0
 member	SpectatorSync.cs:AllBodiesPresent	a3c3ef31cb4e0220
 member	SpectatorSync.cs:AppendCurrentDeck	51b39a03c270c8c5
@@ -69343,6 +69682,9 @@ member	SpectatorTeardownProbe.cs:SnapshotRoster	b6dafd5a8cc34c9e
 member	SpectatorTeardownProbe.cs:Tick	a3278faa5b0bdeb8
 member	SpectatorViewState.cs:ScoreLine	f0288cde111c2b21
 member	SpectatorViewState.cs:TeamScoreText	9f40dc02a3ea1ed7
+member	StageRefusals.cs:InRoom	fe896368bf98098f
+member	StageRefusals.cs:Left	79c26ab5edded7af
+member	StageRefusals.cs:Times	eed1d28ccf927dab
 member	StatusIndicatorGuard.cs:CaptureBaseline	c9bde6f2e0f62b5d
 member	StatusIndicatorGuard.cs:DumpIndicatorOnce	56a3a8065c61ff7a
 member	StatusIndicatorGuard.cs:Postfix#1	70d3fb4c043f19d9
@@ -69431,6 +69773,7 @@ member	TeamColorIdentity.cs:TryGet	0b9b565e7a31836f
 member	TeamColorIdentity.cs:TryGetColor	0b8152a24c713050
 member	TeamColorIdentity.cs:TryReadEquipped	d6514077efe22756
 member	TeamColorIdentity.cs:Update	ab7a3cfd53b97184
+member	TeamGameLifecycle.cs:InTeamRoom	b23d5d4e7f8e6e34
 member	TeamGameLifecycle.cs:Prefix#1	beb982561f27900f
 member	TeamGameLifecycle.cs:Prefix#2	019ca4be8fbb9d80
 member	TeamGameNumber.cs:Ask	5aceb3d2ce4e5170
@@ -69683,6 +70026,8 @@ member	TeamHoldRules.cs:TryMasterOff	c130da4f3d8e53cf
 member	TeamHoldRules.cs:TryParseSnapshot	a4d350e7ca0015f9
 member	TeamHoldRules.cs:Verify	3e0847b8d1470799
 member	TeamHoldWriter.cs:Beat	2f397fdcf7777da8
+member	TeamHoldWriter.cs:CasRoomProp	e1ee21aaabcf8c34
+member	TeamHoldWriter.cs:CasRoomProps	90a654a9c80d4056
 member	TeamHoldWriter.cs:Classify	7032790ddfcb8223
 member	TeamHoldWriter.cs:CurrentRoom	490b8124056082d3
 member	TeamHoldWriter.cs:EndIfTold	4bfc3dc7e2ae80a2
@@ -69825,7 +70170,7 @@ member	VanillaFixes.cs:BeforeDrillDeactivate	110319da18544610
 member	VanillaFixes.cs:BeforeForceOverTime	7801e80c8d03c771
 member	VanillaFixes.cs:BeforeForceTowardsPoint	beb8e3728e3f37a8
 member	VanillaFixes.cs:BeforeHide	372ccc9e6307b023
-member	VanillaFixes.cs:BeforeJoin	81668dd052b83788
+member	VanillaFixes.cs:BeforeJoin	047454370e354256
 member	VanillaFixes.cs:BeforeMovePlayers	b33cd6919a000d1b
 member	VanillaFixes.cs:BeforeRespawn	c3ee512b43f31087
 member	VanillaFixes.cs:BeforeRevive	5e2e4a55315b5172
@@ -69893,7 +70238,7 @@ member	VanillaFixes.cs:Finalizer#7	968dc757850ef147
 member	VanillaFixes.cs:FindManagerMethod	a471405fcf726b5f
 member	VanillaFixes.cs:Float	9e7bc7ef14ff3818
 member	VanillaFixes.cs:GameplayScope	d579340696a51ac8
-member	VanillaFixes.cs:LogError	2946bb8fc35a8e22
+member	VanillaFixes.cs:LogError	e60cfac87d34869e
 member	VanillaFixes.cs:Note	eb9f4030f9ab3dd3
 member	VanillaFixes.cs:ObserveHit	d1271ec5c1f8c843
 member	VanillaFixes.cs:OnEnable	a5ec52a0cd0dc541
@@ -69925,7 +70270,9 @@ member	VanillaFixes.cs:Schedule#2	c81378e430d6c2cf
 member	VanillaFixes.cs:Select	5375b00adc08f4b2
 member	VanillaFixes.cs:ShouldApply#1	59a512e5ed09e5f9
 member	VanillaFixes.cs:ShouldApply#2	ad8c4d2c904dd465
-member	VanillaFixes.cs:StageCapability#2	2e35076277f61252
+member	VanillaFixes.cs:StageCapability#1	1187f057faccb56b
+member	VanillaFixes.cs:StageCapability#2	037245fcf1364784
+member	VanillaFixes.cs:StageCapability#3	cc44e477830dff04
 member	VanillaFixes.cs:StartWhenIdsLand	23aeeecf34888ed7
 member	VanillaFixes.cs:StopAllAtOwnerHard	2121471fb86be090
 member	VanillaFixes.cs:SweepAfterFrames	839382d19a014320
@@ -69948,15 +70295,15 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	f2b16c849c09700e	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	75517cbac7d14c37	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	5412be93d9435cb0	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	e23b05213e46a588	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	5947	57568	546e1571f513d8c7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	5947	57568	546e1571f513d8c7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	5947	57568	546e1571f513d8c7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	5947	57568	546e1571f513d8c7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	5947	57568	546e1571f513d8c7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	5947	57568	546e1571f513d8c7	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	5982	57866	460a6f9afb5c0c0f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	5982	57866	460a6f9afb5c0c0f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	5982	57866	460a6f9afb5c0c0f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	5982	57866	460a6f9afb5c0c0f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	5982	57866	460a6f9afb5c0c0f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	5982	57866	460a6f9afb5c0c0f	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
-sink	Keybinds.cs:OnRoundStart	9	9	fc1f4abd24c0772a	attached	GameStateWatcher.cs:PollMatchState
+sink	Keybinds.cs:OnRoundStart	9	9	122fa626a55bd251	attached	GameStateWatcher.cs:PollMatchState
 sink	Keybinds.cs:RefreshAll	2	1	fb6a0440324c0395	attached	Keybinds.cs:CommitRows
 sink	NativeUI.Keybinds.cs:KbRefreshNamedDescs	2	1	302cbc5aa531339f	attached	NativeUI.Keybinds.cs:KeybindPaintAll
 sink	NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue	2	1	9d99563b94be4109	attached	NativeUI.Settings.cs:SettingsShowExtras
