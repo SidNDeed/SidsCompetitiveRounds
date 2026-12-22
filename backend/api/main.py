@@ -44491,7 +44491,7 @@ async def place_bet(
     series_id: str = Query(...),
     bet_on_steam_id: str = Query(..., description="Which player's Steam ID to bet on"),
     amount: int = Query(..., ge=1, le=2000),  # max bet 2000g (Sid, 2026-07-06)
-    sig: str = Query(...),
+    sig: str = Query(...), shown_odds: float | None = None,
     db: AsyncSession = Depends(get_db),
     # Default None so place_discord_bet's direct internal call (no HTTP
     # request in hand) still works; FastAPI injects the real Request on the
@@ -44685,11 +44685,11 @@ async def place_bet(
         raise HTTPException(status_code=409,
             detail="Bets restricted — odds offer no meaningful profit (player rating still uncertain)")
 
+    _refuse_lower_odds(shown_odds, mult)
     # Stake: debit now, credit payout at settlement. Aug 9 bet audit find 5:
-    # the debit is the ATOMIC conditional UPDATE (the FFA pattern, #148) —
-    # the read-check above is only the friendly error message; this row-level
-    # guard is what prevents two concurrent bets from double-spending one
-    # balance snapshot.
+    # the debit is the ATOMIC conditional UPDATE (the FFA pattern, #148) — the
+    # read-check above is only the friendly error message; this row-level guard
+    # prevents two concurrent bets from double-spending one balance snapshot.
     _debit = (await db.execute(text("""
         UPDATE players SET gold_spent = COALESCE(gold_spent, 0) + :amt
          WHERE id = :pid
@@ -44728,7 +44728,7 @@ async def place_team_bet(
     team_series_id: str = Query(...),
     bet_on_team: int = Query(..., ge=1, le=2),
     amount: int = Query(..., ge=1, le=2000),  # max bet 2000g (Sid, 2026-07-06)
-    sig: str = Query(...),
+    sig: str = Query(...), shown_odds: float | None = None,
     db: AsyncSession = Depends(get_db),
 ):
     """Place a bet on a 2v2 team_series. HMAC over
@@ -44844,8 +44844,8 @@ async def place_team_bet(
         raise HTTPException(status_code=409,
             detail="Bets restricted — odds offer no meaningful profit (low team rating confidence)")
 
-    # Aug 9 bet audit find 5: atomic conditional debit (FFA pattern, #148) —
-    # the earlier balance read is only the friendly message.
+    _refuse_lower_odds(shown_odds, mult)
+    # Atomic conditional debit (#148): the earlier balance read is only the message.
     _debit = (await db.execute(text("""
         UPDATE players SET gold_spent = COALESCE(gold_spent, 0) + :amt
          WHERE id = :pid
@@ -76143,7 +76143,7 @@ async def place_ffa_bet(
     bet_on_steam_id: str = Query(...),
     amount: int = Query(..., ge=1, le=2000),   # same 2000g ceiling as 1v1/2v2
     game_number: int = Query(..., ge=1),
-    sig: str = Query(...),
+    sig: str = Query(...), shown_odds: float | None = None,
     db: AsyncSession = Depends(get_db),
 ):
     """Bet on the NEXT unreported game of an active FFA lobby. HMAC over
@@ -76239,10 +76239,10 @@ async def place_ffa_bet(
         raise HTTPException(status_code=409,
             detail="Bets restricted — odds offer no meaningful profit (ratings still uncertain)")
 
-    # Codex round-2 review find 1 (CRITICAL): balance check + debit must be
-    # ONE atomic statement — the read-check-ORM-write shape loses updates
-    # across two concurrent bets on DIFFERENT lobbies (#148: two readers see
-    # the same gold_spent, both pass, last absolute write wins = free stake).
+    _refuse_lower_odds(shown_odds, mult)
+    # Balance check + debit must be ONE atomic statement: the read-check-ORM-write
+    # shape loses updates across two concurrent bets on DIFFERENT lobbies (#148: both
+    # readers see the same gold_spent, both pass, the last absolute write wins).
     debited = (await db.execute(text(
         "UPDATE players SET gold_spent = COALESCE(gold_spent,0) + :amt"
         " WHERE id = :pid"
@@ -94848,3 +94848,18 @@ async def _ranked_in_order(db: AsyncSession, player, enabled: bool, order, order
         print(f"[RANKED] request {number} of {steam_id} came after {newest}: nothing changed")
         return stored
     return enabled
+
+
+def _refuse_lower_odds(shown_odds, mult: float) -> None:
+    """409 `odds_changed` with the odds of this moment when they are LOWER than
+    the odds the player was shown, both to two places as the lists give them.
+
+    The three routes that price a bet when it is placed (/bets, /team-bets,
+    /ffa/bets) call it before the stake moves. Equal or higher odds go through,
+    and so does a request without the number (every client before it, and the
+    bot). It is not signed: it can only refuse the sender's own bet. /lobby-bets
+    has no odds yet when it takes a bet, so there is nothing to compare."""
+    now = round(mult, 2)
+    if shown_odds is not None and now < round(shown_odds, 2):
+        raise HTTPException(status_code=409, detail={
+            "error": "odds_changed", "odds_multiplier": now})
