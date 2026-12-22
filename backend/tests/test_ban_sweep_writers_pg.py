@@ -162,6 +162,47 @@ def test_i_a_control_a_new_sitting_after_the_ban_is_admitted(case, soft, monkeyp
     assert got[0] == "admitted" and after[0] == 1, (got, after)
 
 
+@pytest.mark.parametrize("state", ("run_out", "lifted"))
+def test_i_a_a_game_the_room_record_makes_ranked_is_judged_as_ranked(case, soft, monkeypatch, state):
+    """REPORT-ROOM-KIND: a casual report from the queue room of a sitting the
+    void ended, under the id a client sends (the room name and its per-game
+    suffix). The room's record makes the game ranked, so it is refused as the
+    ranked report is. RED BEFORE: recorded as a casual game."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+
+    async def body(sm):
+        a, b, pa, pb, room = await _world(sm, "queue")
+        await _set_state(sm, b, state)
+        before = await _counts(sm, pa, pb)
+        got = [await _attempt(sm, _submit(a, b, room + "_120000_r1", ranked)) for ranked in (False, True)]
+        return got, before, await _counts(sm, pa, pb)
+
+    got, before, after = L._with_sm(case, body)
+    assert got == [(409, "series_ended_by_ban")] * 2 and after == before, (got, before, after)
+
+
+def test_i_a_control_a_casual_report_of_a_new_queue_sitting_is_admitted(case, soft, monkeypatch):
+    """CONTROL: the ban is lifted, the queue issued a new room and made the new
+    sitting's series: the casual report from that room is recorded."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+
+    async def body(sm):
+        a, b, pa, pb, _old = await _world(sm, "queue")
+        await _set_state(sm, b, "lifted")
+        room = "ranked_" + uuid.uuid4().hex[:12]
+        async with sm() as db:
+            await db.execute(text(
+                "INSERT INTO issued_room_regions (room_name, region, player1_id, player2_id)"
+                " VALUES (:r, 'eu', :a, :b)"), {"r": room, "a": pa, "b": pb})
+            await db.commit()
+        await _newer_series(sm, pa, pb)
+        got = await _attempt(sm, _submit(a, b, room + "_120000_r1", False))
+        return got, await _counts(sm, pa, pb)
+
+    got, after = L._with_sm(case, body)
+    assert got[0] == "admitted" and after[0] == 1, (got, after)
+
+
 def test_i_a_mutant_without_the_sitting_read_a_ban_ended_result_is_paid(case, soft, monkeypatch):
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
 

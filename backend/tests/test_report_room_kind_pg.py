@@ -191,3 +191,200 @@ def test_pg_k1_control_the_rooms_of_1v1_games_are_accepted(opened):
     team, got, stored = live._run(_go())
     assert team == (400, "2v2 matches must use /team/matches endpoint"), team
     assert got == [200, 200, 200, 200] and sorted(stored) == sorted(rooms), (got, stored)
+
+
+# -- K2: the server's own record of the room ----------------------------------
+
+async def _issued_series(ledger, games):
+    """A queue room issued to `ledger`, the pair's series with a bet on P1,
+    then `games` = [(room id, reporter)], each reported casual and won by P1."""
+    async with live._case() as (schema, sm):
+        ids = await _players(sm)
+        room = "ranked_0a1b2c3d4e5f"
+        await _issue(sm, room, ids[ledger[0]], ids[ledger[1]])
+        sid = await _series(sm, ids[P1], ids[P2])
+        async with sm() as db:
+            await live._insert(db, "bets", {"player_id": ids[BETTOR], "series_id": sid,
+                                            "bet_on_player_id": ids[P1], "amount": 10,
+                                            "odds_multiplier": 2.0})
+            await db.commit()
+        ratings0, _n = await _ratings(schema)
+        got = []
+        for suffix, reporter in games:
+            other = P2 if reporter == P1 else P1
+            got.append(_verdict(await _report(sm, room + suffix, a=reporter, b=other,
+                                              a_wins=reporter == P1)))
+        ratings, history = await _ratings(schema)
+        return {"got": got, "sid": str(sid), "games": await _games(sm), "history": history,
+                "moved": (ratings[P1] > ratings0[P1], ratings[P2] < ratings0[P2]),
+                "series": await _rows(sm, "SELECT CAST(id AS text), status, p1_series_wins FROM ranked_series"),
+                "bets": await _rows(sm, "SELECT settlement_kind FROM bets")}
+
+
+def _assert_ranked_series(out):
+    assert out["got"] == [(200, "active"), (200, "completed")], out
+    assert [(g[1], g[2]) for g in out["games"]] == [(True, out["sid"])] * 2, out
+    assert out["series"] == [(out["sid"], "completed", 2)], out
+    assert out["moved"] == (True, True) and out["history"] == 2, out
+    assert out["bets"] == [("won",)], out
+
+
+def test_pg_k2_a_casual_report_from_the_pairs_issued_room_is_ranked(opened):
+    """RED BEFORE: both games are stored casual, the series stays 0-0."""
+    live._require_live_pg()
+    _assert_ranked_series(live._run(_issued_series(
+        (P1, P2), [("_120000_r1", P1), ("_120500_r2", P1)])))
+
+
+def test_pg_k2_the_pair_in_the_other_order_and_the_bare_room_name(opened):
+    """RED BEFORE. The ledger names the pair the other way round; the first
+    report is the second player's, the second one carries the room name alone."""
+    live._require_live_pg()
+    _assert_ranked_series(live._run(_issued_series(
+        (P2, P1), [("_120000_r1", P2), ("", P1)])))
+
+
+def test_pg_k2_a_timed_bracket_room_is_ranked_and_the_bracket_advances(opened):
+    """RED BEFORE: both games are stored casual and the match stays ready."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "sync", ids[P1], ids[P2])
+            await _ranked_off(sm, ids[P2])
+            got = [_verdict(await _report(sm, tour["room"] + s)) for s in ("_120000_r1", "_120500_r2")]
+            return got, await _games(sm), await _match_row(sm, tour), tour, ids
+    got, games, row, tour, ids = live._run(_go())
+    assert got == [(200, "active"), (200, "completed")], got
+    assert [(g[1], g[2]) for g in games] == [(True, str(tour["series"]))] * 2, games
+    assert row == ("completed", tour["sig"][ids[P1]]), row
+
+
+def test_pg_k2_a_report_that_names_a_third_player_is_refused(opened, monkeypatch):
+    """RED BEFORE: every one of the seven is recorded. Either player of the
+    pair as the reporter with a third player, ranked and casual; two players of
+    whom the record names neither; and a bracket match's room."""
+    live._require_live_pg()
+    inserts = []
+    real = main._flush_new_match
+
+    async def _spy(db, match):
+        inserts.append(match.photon_room_id)
+        return await real(db, match)
+    monkeypatch.setattr(main, "_flush_new_match", _spy)
+
+    async def _go():
+        async with live._case() as (schema, sm):
+            ids = await _players(sm)
+            await _issue(sm, "ranked_0a1b2c3d4e5f", ids[P1], ids[P2])
+            tour = await _bracket(sm, "sync", ids[P1], ids[P2])
+            before, got = await _tables(schema), []
+            for n, (a, b, ranked) in enumerate((
+                    (P1, P3, True), (P1, P3, False), (P2, P3, True), (P2, P3, False),
+                    (P3, P4, True), (P3, P4, False))):
+                got.append(_verdict(await _report(
+                    sm, "ranked_0a1b2c3d4e5f_12000%d_r1" % n, a=a, b=b, ranked=ranked)))
+            got.append(_verdict(await _report(sm, tour["room"] + "_120000_r1", a=P1, b=P3, ranked=True)))
+            return got, _changed(before, await _tables(schema))
+    got, changed = live._run(_go())
+    assert got == [OTHERS] * 7, got
+    assert inserts == [] and changed == {}, (inserts, changed)
+
+
+def test_pg_k2_one_players_setting_off_does_not_stop_an_issued_room(opened):
+    """RED BEFORE: stored casual. Joining the queue was the consent."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            await _issue(sm, "ranked_0a1b2c3d4e5f", ids[P1], ids[P2])
+            await _ranked_off(sm, ids[P2])
+            got = _verdict(await _report(sm, "ranked_0a1b2c3d4e5f_120000_r1"))
+            return got, await _games(sm)
+    got, games = live._run(_go())
+    assert got == (200, "active") and games[0][1] is True and games[0][2] is not None, (got, games)
+
+
+def _signed(room, ranked):
+    """A report signed over the seven fields as the client sends them."""
+    rep = live._report_1v1(room, ranked=ranked)
+    canonical = "%s:%s:5:2:%s:%s:%s" % (P1, P2, "true" if ranked else "false", P1, room)
+    rep.hmac_signature = hmac.new(KEY.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+    return rep
+
+
+async def _signature_case(monkeypatch, change):
+    room = "ranked_0a1b2c3d4e5f_120000_r1"
+    async with live._case() as (_schema, sm):
+        ids = await _players(sm)
+        await _issue(sm, "ranked_0a1b2c3d4e5f", ids[P1], ids[P2])
+        monkeypatch.setattr(main, "MATCH_HMAC_SECRET", KEY)
+        rep = _signed(room, ranked=False)
+        change(rep)
+        return _verdict(await live._submit(sm, main.submit_match, rep)), await _games(sm)
+
+
+def test_pg_k2_the_overruled_report_verifies_as_it_was_sent(opened, monkeypatch):
+    """RED BEFORE in its last word only: the game is stored casual."""
+    live._require_live_pg()
+    got, games = live._run(_signature_case(monkeypatch, lambda rep: None))
+    assert got == (200, "active") and [g[1] for g in games] == [True], (got, games)
+
+
+def test_pg_k2_control_a_ranked_value_changed_after_signing_is_refused(opened, monkeypatch):
+    """CONTROL: the signature is checked over the client's own value."""
+    live._require_live_pg()
+    got, games = live._run(_signature_case(
+        monkeypatch, lambda rep: setattr(rep, "is_ranked", True)))
+    assert got == (403, "Invalid match signature") and games == [], (got, games)
+
+
+def test_pg_k2_control_a_room_without_a_record_keeps_the_reports_own_kind(opened):
+    """CONTROL: a ranked_ room no row names, and one whose row names no
+    players: the ranked report is ranked, the casual one casual."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            await _players(sm)
+            await _exec(sm, "INSERT INTO issued_room_regions (room_name, region) VALUES ('ranked_00000000000b', 'eu')")
+            for room in ("ranked_00000000000a", "ranked_00000000000b"):
+                for suffix, ranked in (("_120000_r1", True), ("_120500_r2", False)):
+                    res = await _report(sm, room + suffix, ranked=ranked)
+                    assert res[1] is None, res
+            return [g[1] for g in await _games(sm)]
+    assert live._run(_go()) == [True, False, True, False]
+
+
+def test_pg_k2_a_ranked_room_without_a_record_writes_a_line(opened):
+    """RED BEFORE: no line. The line names the room and the kind that stands."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            await _issue(sm, "ranked_0a1b2c3d4e5f", ids[P1], ids[P2])
+            return [[ln for ln in (await _report(sm, r, ranked=True))[2] if "no record of a ranked room" in ln]
+                    for r in ("ranked_00000000000a_120000_r1", "ranked_0a1b2c3d4e5f_120000_r1",
+                              "KQZRWA_120000_r1")]
+    none, issued, private = live._run(_go())
+    assert len(none) == 1 and "ranked_00000000000a_120000_r1" in none[0] and "ranked=True" in none[0], none
+    assert issued == [] and private == [], (issued, private)
+
+
+def test_pg_k2_control_a_private_room_with_one_setting_off_is_casual(opened):
+    """CONTROL: whatever the report says, and no series is made."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            await _ranked_off(sm, ids[P2])
+            for suffix, ranked in (("_120000_r1", True), ("_120500_r2", False)):
+                res = await _report(sm, "KQZRWA" + suffix, ranked=ranked)
+                assert res[1] is None, res
+            return await _games(sm), await _rows(sm, "SELECT count(*) FROM ranked_series")
+    games, series = live._run(_go())
+    assert [(g[1], g[2]) for g in games] == [(False, None)] * 2 and series == [(0,)], (games, series)

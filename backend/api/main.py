@@ -2228,6 +2228,43 @@ async def _lock_room_bracket_match(db, room_id):
         {"mid": str(row.id)})).scalar_one_or_none()
 
 
+async def _room_issued_to_pair(db, room_id, pid_a, pid_b, bracket_room: bool):
+    """The server's own record of the room a 1v1 report names, against the
+    report's two players. Returns None when no record names two players for
+    this room, else (names_this_pair, record): the record names exactly these
+    two, in either order, or it names at least one other player.
+
+    Two records, the bracket's first:
+      bracket_room  the room is a bracket match's (the caller's
+                    _lock_room_bracket_match answered a status, and holds that
+                    match's row and series): the pair of the match's series;
+      the ledger    issued_room_regions, written at 1v1 queue issuance and
+                    kept for 30 days, by the id as sent and by the room name
+                    it was derived from (_issued_room_candidates).
+
+    Reads only, no row lock: a ledger row is never updated, and the bracket
+    row is the caller's already."""
+    pairs, record = [], ""
+    if bracket_room:
+        record = "tournament match"
+        pairs = (await db.execute(text(
+            "SELECT rs.player1_id, rs.player2_id FROM tournament_matches tm "
+            "JOIN ranked_series rs ON rs.id = tm.series_id "
+            f"WHERE {_TM_ROOM_MATCH_SQL}"), {"room": str(room_id)})).all()
+    rooms = _issued_room_candidates(room_id)
+    if not pairs and rooms:
+        record = "1v1 queue"
+        pairs = (await db.execute(text(
+            "SELECT player1_id, player2_id FROM issued_room_regions"
+            " WHERE (room_name = :room_full OR room_name = :room_base)"
+            "   AND player1_id IS NOT NULL AND player2_id IS NOT NULL"),
+            {"room_full": rooms[0], "room_base": rooms[-1]})).all()
+    if not pairs:
+        return None
+    want = {str(pid_a), str(pid_b)}
+    return any({str(r[0]), str(r[1])} == want for r in pairs), record
+
+
 async def _acquire_tournament_report_action_gate(
     db: AsyncSession,
     series: RankedSeries,
@@ -10939,6 +10976,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # AFTER the sorted players advisory pass (which serializes same-pair
     # reports) and BEFORE the series/glicko planes, keeping the
     # players -> series -> match global order.
+    _room_tm_status = None
     if report.photon_room_id:
         _room_tm_status = await _lock_room_bracket_match(
             db, report.photon_room_id)
@@ -10989,12 +11027,38 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     _mod_room = bool(report.photon_room_id) and (
         report.photon_room_id.lower().startswith("ranked_")
         or report.photon_room_id.lower().startswith("sct-"))
+    # THE SERVER'S OWN RECORD OF THE ROOM COMES FIRST. A room this server
+    # issued to a pair (the 1v1 queue's, or a bracket match's own room) is a
+    # ranked room of exactly those two: their game is ranked whatever the
+    # report says, and a report that names anyone else is refused, not turned
+    # into a casual game. Neither the room's name nor the client's word decides
+    # it. The signature was checked above over the fields as sent; only the
+    # stored kind follows the record. No record (a private room, or a room
+    # whose record is older than the ledger keeps): the arms below, as before.
+    _issued_to = await _room_issued_to_pair(
+        db, report.photon_room_id, p1.id, p2.id, _room_tm_status is not None)
+    if _issued_to is not None and not _issued_to[0]:
+        print(f"[MATCH] rejected report from a room issued to other players: "
+              f"room={report.photon_room_id} record={_issued_to[1]} "
+              f"reporter={report.reported_by_steam_id}")
+        raise HTTPException(status_code=409,
+                            detail="this room was issued to other players")
+    if _issued_to is None and report.photon_room_id.lower().startswith("ranked_"):
+        print(f"[MATCH] no record of a ranked room (room={report.photon_room_id}); "
+              f"the report's own kind stands (ranked={report.is_ranked})")
+    _kind_raised = False
     # Round-19 find 3 kept a report with a banned participant casual here (no
     # post-ban ranked series through any report shape). Bans part 2a refuses
     # such a report outright, under the identity locks above, so no report
     # that reaches this point names an actively banned account and neither
     # branch below can create a series for one.
-    if report.is_ranked and not _mod_room and (not p1.ranked_enabled or not p2.ranked_enabled):
+    if _issued_to is not None:
+        if not report.is_ranked:
+            print(f"[MATCH] ranked by the server's record of the room ({_issued_to[1]}); "
+                  f"the client reported casual (room={report.photon_room_id} "
+                  f"reporter={report.reported_by_steam_id})")
+            report.is_ranked = _kind_raised = True
+    elif report.is_ranked and not _mod_room and (not p1.ranked_enabled or not p2.ranked_enabled):
         # Bug #47: an ACTIVE series is the durable consent record for the
         # sitting — both players were ranked-enabled when preflight created it.
         # A flag that flips false mid-series (late startup sync pushing a stale
@@ -11070,6 +11134,14 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
                 print(f"[MATCH] upgrade skipped: opponent {_opp_steam} not presence-live "
                       f"(mod not running) and no current-sitting series — kept casual "
                       f"(room={report.photon_room_id})")
+
+    # The question above about a sitting the ban void ended was asked with the
+    # client's word for the kind, and it is stricter for a ranked game. A game
+    # the server itself made ranked above is asked again as what it is now.
+    if _kind_raised and await _pair_sitting_ended_by_ban(
+            db, p1.id, p2.id, report.photon_room_id, True):
+        _ban_gate_refused(request)
+        raise HTTPException(status_code=409, detail="series_ended_by_ban")
 
     # Determine winner
     winner = p1 if report.p1_rounds_won > report.p2_rounds_won else p2

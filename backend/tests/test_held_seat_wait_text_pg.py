@@ -1310,7 +1310,10 @@ STATUS_409 = {
     'main.py:submit_ffa_match': 12,
     'main.py:submit_identity_clock_evidence': 1,
     'main.py:submit_macro_evidence': 2,
-    'main.py:submit_match': 2,
+    # 2 before REPORT-ROOM-KIND: + a room issued to other players, + the ban
+    # void's question asked again for a game the server made ranked. Neither is
+    # raised because the caller's lease or row holds a seat.
+    'main.py:submit_match': 4,
     'main.py:submit_seat_evidence': 1,
     'main.py:team_lobby_start': 2,
     'main.py:team_queue_join': 3,
