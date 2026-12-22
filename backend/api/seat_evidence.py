@@ -984,7 +984,8 @@ def failed_games(lane) -> dict:
 def say_new_alone(lane, cands, limit) -> None:
     """One log line when a lane's pass is filled by new games alone: as many
     candidates as it takes, and none of them visited before (the last column of
-    a candidate query is the time of the last visit, null when there was none).
+    a candidate query is the time of the last visit, null when there was none,
+    and after a restart for a game whose only visits failed).
     No game visited before has a turn in such a pass, so while they come one
     after the other the count of passes that failed_games gives has no end."""
     if cands and len(cands) >= limit and all(row[-1] is None for row in cands):

@@ -188,7 +188,8 @@ def test_the_route_cuts_the_days_at_the_midnight_of_the_offset_it_is_sent(held, 
 
 def test_the_tile_the_grid_and_the_line_count_the_same_findings(live, table):
     """Findings of flags, one of a note of a player's day and one from our own test build: the tile's number is the
-    sum of the grid's squares and the sum of the line's points."""
+    sum of the grid's squares and the sum of the line's points. The squares and the points are added from the same
+    days; the checks' own counts beside them come from another statement, which knows no day."""
     s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
     note = fc._Rule(id="r0cbb0003", scope="sitting", effect="note", show=[("r", "rate"), ("o", "own_rate")],
                     sitting=cp_active.sit_spec(["pop.reporter_is_player"]))
@@ -209,6 +210,9 @@ def test_the_tile_the_grid_and_the_line_count_the_same_findings(live, table):
     grid = {key: [sum(day) for day in zip(*checks)] for key, checks in rows.items()}
     line = [sum(day) for day in zip(*(check for checks in rows.values() for check in checks))]
     assert (tile, sum(map(sum, grid.values())), sum(line)) == (4, 4, 4)
+    kept = [k for k in _docs(body).values() if k["daily"] is not None]
+    assert [sum(k["daily"]) for k in kept] == [k["open_findings"] for k in kept]
+    assert sum(k["open_findings"] for k in kept) == tile
     assert (line[-2], line[-5]) == (1, 3)
     d = _docs(body)[note.id]
     assert (d["counted"], sum(d["daily"])) == (False, 1)                   # control: the note's is one of them

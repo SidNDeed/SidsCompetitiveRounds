@@ -1772,7 +1772,8 @@ def cp_target(request, read, parsed=None):
     as the read uses it: the parsed value, or its default when the argument
     is absent or empty; an argument the read's parsing refused is held as
     the text sent, never as a parsed value. Then every other query
-    parameter, as text, up to CP_ASKED_MAX parameters, each name and text
+    parameter, as text (`utc_offset_min` too: what was sent, not the offset
+    cp_clock made of it), up to CP_ASKED_MAX parameters, each name and text
     value cut to CP_ASKED_CHARS, at its own key; one that cannot have a key
     of its own is a [name, value] pair of the list under CP_ASKED_OTHERS, in
     the query's order (rv V5). `refused` is the detail of the 400 the read answers (its

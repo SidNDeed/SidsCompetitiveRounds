@@ -283,14 +283,13 @@ class FakeDb:
                  rating_history=None, team_matches=None, team_tele=None, ffa_match=None,
                  ffa_players=None, series_row=None, team_series_row=None, fail_rating=False,
                  watched=None, ovt_matches=None, ovt_tele=None,
-                 play_seats=None, play_never=(), play_band=(), play_usual=None, play_combat=()):
+                 play_seats=None, play_never=(), play_band=(), play_usual=None):
         self.statements = []
         # R-008 (stats=1): the seat records per match id, the players the mod never signed in for,
         # the aim band's rows, and the rows of the usual ranges' three statements by their names in
         # report_play.RPLAY_STATEMENTS. Nothing stored by default.
         self.play_seats, self.play_never, self.play_band = play_seats or {}, set(play_never), list(play_band)
         self.play_usual = play_usual or {}
-        self.play_combat = set(play_combat)     # the players whose combat records are stored, attached or not
         # Round 2 M4: spectate games with the accounts holding a watched grant of each
         self.watched = WATCHED if watched is None else watched
         self.matches = MATCHES if matches is None else matches
@@ -342,8 +341,7 @@ class FakeDb:
             fact = {"match_id": m["id"], "player1_id": m["player1_id"], "player2_id": m["player2_id"],
                     "reported_by": m.get("reported_by"), "reporter_mod_version": m.get("reporter_mod_version"),
                     "p1_never": m["player1_id"] in self.play_never, "p2_never": m["player2_id"] in self.play_never,
-                    "p1_combat": m["player1_id"] in self.play_combat,
-                    "p2_combat": m["player2_id"] in self.play_combat}
+                    "p1_combat": False, "p2_combat": False}
             out.extend(dict(fact, **s) for s in self.play_seats.get(str(m["id"])) or [none])
         return out
 
