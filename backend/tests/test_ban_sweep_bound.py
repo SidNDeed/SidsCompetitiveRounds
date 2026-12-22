@@ -99,6 +99,7 @@ EXTRA_REQUESTS = {
     "review_calibrate|_GAMES_TABLES.values": ["review_calibrate", "list(_GAMES_TABLES.values())", True],
     "review_calibrate|_FAILED.values": ["review_calibrate", "list(_FAILED.values())", True],
     "review_calibrate|_MARKED.values": ["review_calibrate", "list(_MARKED.values())", True],
+    "aim_normal|AN_SQL": ["aim_normal", "AN_SQL", True],                # J16: the normal aim band's one statement
 }
 
 
@@ -219,7 +220,9 @@ def _census_line(rows):
 # read_cohort :1865, and the sitting statement stands at seat_evidence.sitting_pass:837 (counted in the file).
 # The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1073
 # (counted in the file). Its text is the same one; the numbers of the line below are to be measured again.
-CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 14}
+# The Cheats tab's play view (22 Dec 2026) brings one place, aim_normal._an_rows:163, the default runner of the normal
+# aim band: remaining 14 -> 15 (J16 below judges it). The other four counts stay, as measured on a tree that holds it.
+CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 15}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -329,6 +332,12 @@ JUDGED = {
                    "identity_clock_games", "matches"],
         "reason": "the place runs cohort_sql(domain): _COHORT_SQL with its four fields filled from four "
                   "per-domain mappings of the module"},
+    # J16: the runner takes its text as a parameter; j16_failures holds that this parameter is AN_SQL alone.
+    "aim_normal._an_rows:163": {
+        "reading": "VALUE", "requested": True,
+        "values": {"aim_normal|AN_SQL": "03617d743fb290e8"}, "tables": ["combat_player_daily"],
+        "reason": "the place runs AN_SQL alone, built at import from literals and the bin numbers: one grouped read "
+                  "of combat_player_daily that takes no lock, bounded by LIMIT CAST(:an_lim AS int)"},
 }
 
 
@@ -1146,7 +1155,9 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
             ("review_calibrate|_COHORT_SQL", lambda t: t.replace("DISTINCT", "DISTINCt", 1),
              "review_calibrate.read_cohort:1865"),
             ("review_calibrate|_GAMES_TABLES.values", lambda t: t[:-1] + [t[-1] + "x"],
-             "review_calibrate.read_cohort:1865")):
+             "review_calibrate.read_cohort:1865"),
+            ("aim_normal|AN_SQL", lambda t: t.replace("LIMIT CAST(:an_lim AS int)", "", 1),
+             "aim_normal._an_rows:163")):
         v2 = json.loads(json.dumps(vals))
         v2[key]["value"] = edit(v2[key]["value"])
         bad = judged_table_failures(ns["rows"], v2)
@@ -1303,6 +1314,50 @@ def test_j13_the_counting_program_texts_hold_no_lock_word_and_name_their_tables(
     bad = j13_scan_failures(ns["verdicts"], v2)
     assert any(b.startswith("review_calibrate.items:1042: the tables") for b in bad), bad
     assert any(b.startswith("review_calibrate.total:987: the tables") for b in bad), bad
+
+
+# ---- J16: aim_normal's runner, which is handed AN_SQL and nothing else, and that text scanned whole ----------
+def j16_failures(srcs, verdicts, vals):
+    """aim_normal calls its runner once, with AN_SQL; _an_rows is named only as that runner's default, and by no
+    other module; AN_SQL holds no lock word and names exactly the pinned table."""
+    out = []
+    tree = ast.parse(srcs["aim_normal"])
+    fn = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "aim_normal"][0]
+    texts = [ast.unparse(c.args[1]) for c in ast.walk(fn) if isinstance(c, ast.Call)
+             and isinstance(c.func, ast.Name) and c.func.id == "rows" and len(c.args) == 3]
+    if texts != ["AN_SQL"]:
+        out.append("the runner is handed %s" % texts)
+    named = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "_an_rows"]
+    if len(named) != 1 or named[0] not in fn.args.kw_defaults:
+        out.append("_an_rows is named %d times, or not as the default" % len(named))
+    out += ["%s names _an_rows" % m for m, s in sorted(srcs.items()) if m != "aim_normal" and "_an_rows" in s]
+    v = verdicts((vals.get("aim_normal|AN_SQL") or {}).get("value") or "")
+    if any(v[:-1]):
+        out.append("a lock word %s" % (v[:-1],))
+    if sorted(v[-1]) != JUDGED["aim_normal._an_rows:163"]["tables"]:
+        out.append("the tables %s" % sorted(v[-1]))
+    return out
+
+
+def test_j16_the_normal_band_runs_one_text_with_no_lock_word_on_one_table(base):
+    ns, vals, _rows = base
+    srcs = _api_sources()
+    assert j16_failures(srcs, ns["verdicts"], vals) == []
+    # one planted defect per clause
+    an = srcs["aim_normal"]
+    for old, new, words in (("rows(db, AN_SQL, {", "rows(db, AN_SQL + today, {", "the runner is handed"),
+                            ("    if got is None:", "    await _an_rows(db, today, {})\n    if got is None:",
+                             "_an_rows is named 2 times")):
+        assert an.count(old) == 1, old
+        bad = j16_failures(dict(srcs, aim_normal=an.replace(old, new)), ns["verdicts"], vals)
+        assert any(b.startswith(words) for b in bad), (words, bad)
+    bad = j16_failures(dict(srcs, other="import aim_normal\naim_normal._an_rows\n"), ns["verdicts"], vals)
+    assert bad == ["other names _an_rows"]
+    for add, words in ((" FOR UPDATE", "a lock word"), (" UNION ALL SELECT 1 FROM players", "the tables")):
+        v2 = json.loads(json.dumps(vals))
+        v2["aim_normal|AN_SQL"]["value"] += add
+        bad = j16_failures(srcs, ns["verdicts"], v2)
+        assert any(b.startswith(words) for b in bad), (words, bad)
 
 
 # ---- RULING-CENSUS-9 section 3 (d): the registry strings J6 and J7 write are read by J12's scan ----------
