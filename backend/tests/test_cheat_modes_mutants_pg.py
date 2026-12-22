@@ -245,10 +245,29 @@ def test_a_count_of_waiting_flags_that_takes_every_flag_is_seen(world, make_stat
 
 
 def test_a_1v1_purge_that_takes_the_modes_too_is_seen(world, make_state, monkeypatch):  # noqa: F811
+    bent_purge(monkeypatch, "domain <> 'no such'")
+    seen_red(t.test_each_purge_removes_its_own_findings_alone, world, make_state, None)
+
+
+def bent_purge(monkeypatch, instead):
     src = inspect.getsource(se.purge_pass)
-    part = "'mode %'"
+    part = "domain <> 'mode'"
     assert src.count(part) == 1
     ns = {}
-    exec(src.replace(part, "'no such key %'"), se.__dict__, ns)
+    exec(src.replace(part, instead), se.__dict__, ns)
     monkeypatch.setattr(se, "purge_pass", ns["purge_pass"])
-    seen_red(t.test_each_purge_removes_its_own_findings_alone, world, make_state, None)
+
+
+@pytest.mark.parametrize("place", ("the removal", "the page", "the 1v1 purge"))
+def test_a_place_that_takes_a_pair_finding_for_a_days_is_seen(world, make_state, monkeypatch, place):  # noqa: F811
+    """The defect: the place asks for the domain alone, or reads the key in one form only."""
+    if place == "the 1v1 purge":
+        bent_purge(monkeypatch, "dedup_key NOT LIKE 'mode %'")
+    else:
+        mod, name, part = {"the removal": (me, "NOT_PRODUCED", " AND scope = 'sitting'"),
+                           "the page": (cp, "MODE_FINDINGS_SQL", " AND f.scope = 'sitting'")}[place]
+        sql = getattr(mod, name)
+        assert str(sql).count(part) == 1
+        bent = str(sql).replace(part, "")
+        monkeypatch.setattr(mod, name, bent if isinstance(sql, str) else text(bent))
+    seen_red(t.test_a_pair_finding_is_no_days_finding, world, make_state, "ffa")

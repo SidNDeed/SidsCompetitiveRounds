@@ -1871,7 +1871,8 @@ class SeatEvidenceFinding(Base):
         # 472: a 1v1 row names no game_id; a row of a mode names its game there and has no match_id
         CheckConstraint("(mode = '1v1' AND game_id IS NULL AND domain <> 'mode') "
                         "OR (mode IN ('2v2', 'ffa') AND game_id IS NOT NULL AND match_id IS NULL "
-                        "AND domain = 'mode' AND scope = 'sitting')", name="seat_evidence_findings_mode"),
+                        "AND domain = 'mode' AND ((scope = 'sitting' AND dedup_key LIKE 'mode %') "
+                        "OR (scope = 'game' AND dedup_key LIKE 'pair %')))", name="seat_evidence_findings_mode"),
         Index("ux_seat_evidence_findings_domain", "domain", "scope", "dedup_key", "rule_id", unique=True),
     )
 

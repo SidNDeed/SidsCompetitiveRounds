@@ -116,7 +116,7 @@ async def post_mode_finding(db, finding_id: int, rs) -> str:
 # answer does not hold. The day is the last part of the key (mode_items).
 NOT_PRODUCED = text(
     "DELETE FROM seat_evidence_findings "
-    " WHERE domain = 'mode' AND rule_id = :rid AND flag_id IS NULL "
+    " WHERE domain = 'mode' AND scope = 'sitting' AND rule_id = :rid AND flag_id IS NULL "
     "   AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
     "       >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
@@ -169,10 +169,12 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
     evaluated counts the rules judged. A rule that was not keeps the findings
     it had, and is counted as one of three: rule_errors, cut (out of time
     while it ran), not_run (no time was left to begin it; `end` is the clock's
-    second the step ends). The next pass begins with the first of this one's
-    cut or not run rules that did not begin this one, else with the second:
-    the beginning moves on every time and passes over no waiting rule, so a
-    rule that is cut every time keeps no other from the full time.
+    second the step ends).
+
+    The turn: a rule that was cut when it began a pass does not begin the next
+    one. The next pass begins with the first other rule that was cut or not
+    run, else with the next in turn. If it did begin again, two rules that are
+    cut every time would use up every pass and no other would ever be judged.
 
     A note opens nothing and is stored nowhere: its hits are counted.
     posts_refused counts the findings whose rule asks for a post."""
@@ -252,8 +254,9 @@ async def worker_step(session_factory, state, purge: bool) -> None:
 
 async def mode_purge_pass(session_factory, end=None) -> dict:
     """Retention: a finding of a mode with no flag, a year after it last changed
-    (the 1v1 findings' term). The 1v1 purge leaves these rows alone. {"cut": 1}
-    when its time ended first; nothing is removed then."""
+    (the 1v1 findings' term), of either kind: a player's day (scope sitting) or
+    two players of one game (scope game). The 1v1 purge leaves both alone.
+    {"cut": 1} when its time ended first; nothing is removed then."""
     end = min(_clock() + PURGE_S, _clock() + STEP_S if end is None else end)
     async with session_factory() as db:
         timed = _Timed(db, end)

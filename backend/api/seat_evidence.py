@@ -800,14 +800,15 @@ async def purge_pass(session_factory) -> dict:
             "WHERE received_at < now() - make_interval(days => CAST(:d AS int))"),
             {"d": COMPAT_RETENTION_DAYS})).rowcount
         # Seat findings only. The table is shared with the card and combat
-        # evidence lanes and the 2v2 and FFA pass, whose keys hold a space
-        # ('card ...', 'combat ...', 'mode ...'), which no seat key can; the key form names the domain whether or not
-        # the domain column exists (it comes with the card lane's migration).
+        # evidence lanes, whose keys hold a space ('card ...', 'combat ...'),
+        # which no seat key can, and with the findings of 2v2 and FFA games,
+        # which have two forms of key and one domain. The domain column comes
+        # with the card lane's migration (370), which stands before this api.
         # Card, combat and mode findings follow their own lanes' purges.
         out["findings"] = (await db.execute(text(
             "DELETE FROM seat_evidence_findings WHERE flag_id IS NULL "
             "  AND dedup_key NOT LIKE 'card %' AND dedup_key NOT LIKE 'combat %' "
-            "  AND dedup_key NOT LIKE 'mode %' "
+            "  AND domain <> 'mode' "
             "  AND changed_at < now() - make_interval(days => CAST(:d AS int))"),
             {"d": FINDING_RETENTION_DAYS})).rowcount
         await db.commit()

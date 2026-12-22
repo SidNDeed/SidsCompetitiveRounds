@@ -623,6 +623,37 @@ def test_a_game_made_invalid_changes_the_numbers_of_a_finding_that_names_another
     assert (out["fired"], out["removed"], now[:2], now[2] > at) == (1, 0, (game, 2), True)
 
 
+@both
+def test_a_pair_finding_is_no_days_finding(world, make_state, mode):
+    """A finding about two players of one game (scope game, key 'pair ...'), of a rule the pass runs and the revision
+    that is loaded: the pass leaves it, the page neither lists nor counts it, the 1v1 purge leaves it and the modes'
+    own purge takes it when it is old. The last part of its key sorts after every day's date."""
+    own_records(world, mode)
+    bad_day(world, mode)
+    st = make_state(mk.block_rule(mode))
+    world.run_pass(st)
+    (day,) = world.findings()
+    pair = "pair %s|%s|made up|f%s" % (mode, day["game_id"], str(uuid.uuid4())[1:])
+    world.do("INSERT INTO seat_evidence_findings (scope, domain, mode, game_id, dedup_key, rule_id, rules_rev, details) "
+             "VALUES ('game', 'mode', :m, CAST(:g AS uuid), :k, :r, :rev, '{}')", m=mode, g=str(day["game_id"]), k=pair,
+             r=day["rule_id"], rev=day["rules_rev"])
+
+    def keys():
+        return {f["dedup_key"] for f in world.findings()}
+    assert world.run_pass(st)["removed"] == 0 and keys() == {day["dedup_key"], pair}
+
+    async def page():
+        async with world.sm() as db:
+            got = await cp.mode_findings(db, st.ruleset, world.now - timedelta(days=30), world.now, {})
+            return len(got["items"]), got["total"], await cp.mode_sign(db, st.ruleset, 30, world.now)
+    listed, total, sign = world.live.run(page())
+    assert (listed, total) == (1, 1) and ": 1 finding in" in sign
+    world.do("UPDATE seat_evidence_findings SET changed_at = now() - interval '3 years' WHERE scope = 'game'")
+    world.live.run(se.purge_pass(world.sm))
+    assert keys() == {day["dedup_key"], pair}
+    assert world.live.run(me.mode_purge_pass(world.sm)) == {"findings": 1} and keys() == {day["dedup_key"]}
+
+
 def test_a_note_is_counted_and_stored_nowhere(world, make_state):
     own_records(world, "ffa")
     bad_day(world, "ffa")

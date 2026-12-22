@@ -105,11 +105,16 @@ F = "00000000-0000-4000-8000-0000000472af"
 _FLAG = ("INSERT INTO flagged_matches (match_id, team_match_id, ffa_match_id, player_steam_ids, flag_reason) "
          "VALUES (%s, %s, %s, ARRAY['76561199000000472'], 'review')")
 _FIND = ("INSERT INTO seat_evidence_findings (scope, domain, mode, game_id, match_id, dedup_key, rule_id, rules_rev) "
-         "VALUES ('%s', '%s', '%s', %s, %s, 'k' || gen_random_uuid(), 'R9', 'r')")
+         "VALUES ('%s', '%s', '%s', %s, %s, '%s' || gen_random_uuid(), 'R9', 'r')")
 
 
 def _q(v):
     return "NULL" if v is None else "'%s'" % v
+
+
+def _find(scope, domain, mode, game, match, key=None):
+    """An INSERT of a finding; a mode's row has a day's key unless `key` says another."""
+    return _FIND % (scope, domain, mode, game, match, key or ("mode " if domain == "mode" else "k"))
 
 
 # statement -> the check that refuses it, or None when it stands
@@ -123,22 +128,30 @@ CASES = {
                                                "flagged_matches_team_match_id_fkey"),
     "a flag of an FFA match that is not there": (_FLAG % ("NULL", "NULL", _q(T)),
                                                 "flagged_matches_ffa_match_id_fkey"),
-    "a 1v1 finding": (_FIND % ("sitting", "seat", "1v1", "NULL", _q(M)), None),
-    "a combat finding": (_FIND % ("game", "combat", "1v1", "NULL", "NULL"), None),
-    "a 2v2 finding": (_FIND % ("sitting", "mode", "2v2", _q(T), "NULL"), None),
-    "an FFA finding": (_FIND % ("sitting", "mode", "ffa", _q(F), "NULL"), None),
-    "a mode finding with a match id": (_FIND % ("sitting", "mode", "2v2", _q(T), _q(M)),
+    "a 1v1 finding": (_find("sitting", "seat", "1v1", "NULL", _q(M)), None),
+    "a combat finding": (_find("game", "combat", "1v1", "NULL", "NULL"), None),
+    "a 2v2 finding": (_find("sitting", "mode", "2v2", _q(T), "NULL"), None),
+    "an FFA finding": (_find("sitting", "mode", "ffa", _q(F), "NULL"), None),
+    "a mode finding with a match id": (_find("sitting", "mode", "2v2", _q(T), _q(M)),
                                        "seat_evidence_findings_mode"),
-    "a mode finding of no game": (_FIND % ("sitting", "mode", "2v2", "NULL", "NULL"),
+    "a mode finding of no game": (_find("sitting", "mode", "2v2", "NULL", "NULL"),
                                   "seat_evidence_findings_mode"),
-    "a mode finding in the seat domain": (_FIND % ("sitting", "seat", "2v2", _q(T), "NULL"),
+    "a mode finding in the seat domain": (_find("sitting", "seat", "2v2", _q(T), "NULL"),
                                           "seat_evidence_findings_mode"),
-    "a 1v1 finding in the mode domain": (_FIND % ("sitting", "mode", "1v1", "NULL", "NULL"),
+    "a 1v1 finding in the mode domain": (_find("sitting", "mode", "1v1", "NULL", "NULL"),
                                          "seat_evidence_findings_mode"),
-    "a 1v1 finding with a game id": (_FIND % ("sitting", "seat", "1v1", _q(T), "NULL"),
+    "a 1v1 finding with a game id": (_find("sitting", "seat", "1v1", _q(T), "NULL"),
                                      "seat_evidence_findings_mode"),
-    "a finding of a mode not judged": (_FIND % ("sitting", "mode", "1v2", _q(T), "NULL"),
+    "a finding of a mode not judged": (_find("sitting", "mode", "1v2", _q(T), "NULL"),
                                        "seat_evidence_findings_mode"),
+    "a pair of a 2v2 game": (_find("game", "mode", "2v2", _q(T), "NULL", "pair "), None),
+    "a pair of an FFA game": (_find("game", "mode", "ffa", _q(F), "NULL", "pair "), None),
+    "a day's key on a game's finding": (_find("game", "mode", "2v2", _q(T), "NULL", "mode "),
+                                        "seat_evidence_findings_mode"),
+    "a pair's key on a day's finding": (_find("sitting", "mode", "2v2", _q(T), "NULL", "pair "),
+                                        "seat_evidence_findings_mode"),
+    "a mode finding with a key of neither kind": (_find("sitting", "mode", "2v2", _q(T), "NULL", "k"),
+                                                  "seat_evidence_findings_mode"),
 }
 
 
@@ -199,8 +212,30 @@ def test_with_a_check_of_472_dropped_the_table_above_is_wrong(pg):
             await conn.execute("ROLLBACK")
         return out
     got = reruns._run(_over(go))
-    assert {k: len(v) for k, v in got.items()} == {"flagged_matches_one_game": 2, "seat_evidence_findings_mode": 6}
+    assert {k: len(v) for k, v in got.items()} == {"flagged_matches_one_game": 2, "seat_evidence_findings_mode": 9}
     assert all(refused is None for rows in got.values() for _name, refused in rows), got
+
+
+# the check with one part of its key and scope pair bent -> the cases it then answers otherwise
+BENT = {
+    "a day alone, as it first stood": (" OR (scope = 'game' AND dedup_key LIKE 'pair %')", "",
+                                       {"a pair of a 2v2 game", "a pair of an FFA game"}),
+    "a game's finding with any key": ("(scope = 'game' AND dedup_key LIKE 'pair %')", "(scope = 'game')",
+                                      {"a day's key on a game's finding"}),
+    "a day's finding with any key": ("(scope = 'sitting' AND dedup_key LIKE 'mode %')", "(scope = 'sitting')",
+                                     {"a pair's key on a day's finding", "a mode finding with a key of neither kind"}),
+}
+
+
+@pytest.mark.parametrize("name", list(BENT))
+def test_a_check_that_reads_scope_and_key_apart_is_seen(pg, name):
+    old, new, wrong = BENT[name]
+    assert _sql("migration").count(old) == 1
+
+    async def go(conn):
+        await conn.execute(_sql("migration").replace(old, new))
+        return {case for case, (sql, want) in CASES.items() if await _refused_by(conn, sql) != want}
+    assert reruns._run(_over(go)) == wrong
 
 
 def test_the_rows_that_stood_read_as_1v1(pg):
@@ -258,6 +293,7 @@ def test_the_rollback_restores_the_shape_and_keeps_every_1v1_row(pg):
         await conn.execute(_sql("migration"))
         assert await _shape(conn) != before
         await conn.execute(CASES["a 2v2 finding"][0])
+        await conn.execute(CASES["a pair of an FFA game"][0])
         await conn.execute(_sql("rollback"))
         once = await _shape(conn)
         await conn.execute(_sql("rollback"))

@@ -396,12 +396,12 @@ def _bad_rows(slow, monkeypatch, bad):
 
 
 def test_the_step_takes_no_more_than_its_time_and_says_what_it_left(slow, capsys):
-    """A is ended at a statement's limit, B at what is left of the step, C and D never begin."""
-    assert slow.step(A=500, B=500) == ["A", "B"]
+    """A is ended at a statement's limit, B is judged, C is ended at what is left of the step, D never begins."""
+    assert slow.step(A=500, B=40, C=500) == ["A", "B", "C"]
     assert slow.spent == slow.me.STEP_S == 120
     out = _line(capsys)
-    assert "'evaluated': 0" in out and "'rule_errors': 0, 'cut': 2, 'not_run': 2" in out
-    assert slow.log.count("rollback") == 2 and "commit" not in slow.log
+    assert "'evaluated': 1" in out and "'rule_errors': 0, 'cut': 2, 'not_run': 1" in out
+    assert slow.log.count("rollback") == 2 and slow.judged == ["B"]
 
 
 def test_an_error_a_cut_and_a_check_never_begun_are_told_apart(slow, monkeypatch, capsys):
@@ -437,5 +437,8 @@ def test_a_check_that_is_cut_every_time_stops_no_other(slow, capsys):
 
 
 def test_the_beginning_moves_on(slow):
-    """Nothing cut: every check runs, and the next one begins."""
+    """Nothing cut: every check runs, and the next one begins. Else the first that waits begins, whatever stands
+    between."""
     assert [slow.step() for _ in range(5)] == [list("ABCD"), list("BCDA"), list("CDAB"), list("DABC"), list("ABCD")]
+    slow.me._TURN["next"] = None
+    assert slow.step(C=500, D=500) == list("ABCD") and slow.step() == list("CDAB")

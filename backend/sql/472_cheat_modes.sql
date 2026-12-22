@@ -9,7 +9,12 @@
 --                           game_id (team_matches.id or ffa_matches.id); the
 --                           domain gains 'mode'. A row of a mode names its
 --                           game in game_id and has no match_id: match_id
---                           stays the id of a 1v1 match and nothing else
+--                           stays the id of a 1v1 match and nothing else.
+--                           Two kinds, told by scope and key together: a
+--                           player's day ('sitting', key 'mode ...'), and two
+--                           players of one game ('game', key 'pair ...'),
+--                           which the api that comes with this file neither
+--                           writes nor shows
 --   flagged_matches         match_id may be null; team_match_id and
 --                           ffa_match_id name the game of a flag of a mode.
 --                           Exactly one of the three is set
@@ -80,7 +85,8 @@ BEGIN
         ADD CONSTRAINT seat_evidence_findings_mode CHECK (
             (mode = '1v1' AND game_id IS NULL AND domain <> 'mode')
          OR (mode IN ('2v2', 'ffa') AND game_id IS NOT NULL AND match_id IS NULL
-             AND domain = 'mode' AND scope = 'sitting'));
+             AND domain = 'mode'
+             AND ((scope = 'sitting' AND dedup_key LIKE 'mode %') OR (scope = 'game' AND dedup_key LIKE 'pair %'))));
   END IF;
 
   -- flagged_matches

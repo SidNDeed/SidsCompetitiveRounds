@@ -3462,7 +3462,7 @@ SELECT f.id, f.mode, f.game_id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rul
   LEFT JOIN ffa_matches a ON f.mode = 'ffa' AND a.id = f.game_id
   LEFT JOIN ffa_lobbies l ON l.id = a.lobby_id
   LEFT JOIN flagged_matches fm ON fm.id = f.flag_id
- WHERE f.domain = 'mode'
+ WHERE f.domain = 'mode' AND f.scope = 'sitting'
    AND f.rules_rev = CAST(:rev AS varchar)
    AND COALESCE(t.is_ranked, a.is_ranked) IS TRUE
    AND COALESCE(t.invalidated_at, s.invalidated_at, a.invalidated_at, l.invalidated_at) IS NULL
