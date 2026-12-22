@@ -85,9 +85,9 @@ SIDES = ("self", "meas")
 # A seat that fires at one player only is one witness, never a turned seat.
 TURNED_LEAST = 2
 
-# The field of each combat row that names the player it is about. A
-# `combat.top` row holds the seat that measured it and not whose projectile it
-# was, so it names nobody.
+# The field of each combat row that names the player it is about. On a
+# `combat.top` row that is the player whose projectile it was, never the seat
+# that measured it (`measuring_seat`).
 NAMED_BY = {
     "combat.direction": "owner", "combat.cycle": "owner", "combat.shot": "owner",
     "combat.refill": "owner", "combat.regen": "owner", "combat.stat": "owner",
@@ -98,7 +98,7 @@ NAMED_BY = {
     "combat.chain": "victim",
     "combat.aim": "subject", "combat.b3": "subject", "combat.tbounce": "subject",
     "combat.homing": "subject", "combat.react": "subject", "combat.interval": "subject",
-    "combat.top": None,
+    "combat.top": "subject",
 }
 # Why a record is not here -> the causes that stay open. A record that was
 # never sent and one that was lost on the way leave the same stored data, so

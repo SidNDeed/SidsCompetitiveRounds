@@ -374,7 +374,7 @@ def check_an_entry_that_cannot_run_leaves_a_word():
 
 # -- 5. a finding names its player from the row ----------------------------------------------------
 
-def check_every_row_type_names_its_player_or_nobody():
+def check_every_row_type_names_its_player():
     assert set(tp.NAMED_BY) == set(rm.COMBAT_SUBJECTS)
     seen = set()
     for pair in (fx.a24_pair(), fx.r_sections_pair(),
@@ -383,15 +383,38 @@ def check_every_row_type_names_its_player_or_nobody():
                 {"seat": P[1], "other": P[0], "rec": pair[1]}]
         for subject, _ctx, who in tp._subjects("combat", view, ruleset(), {}):
             seen.add(subject)
-            assert (who is None) if subject == "combat.top" else (who in P[:2]), subject
+            assert who in P[:2], subject
     assert {"combat.top", "combat.cycle", "combat.block", "combat.push", "combat.chain",
             "combat.death", "combat.bounce", "combat.aim", "combat.record"} <= seen
 
 
+def check_a_bullet_a_seat_measured_is_named_by_its_owner():
+    """A record's `p3top` holds the OTHER player's bullets: each seat's record
+    names the other player, alone, beside the other record in either order, and
+    after the two players have exchanged their seats."""
+    def record(speed):
+        rec = fx.empty_record()
+        rec["p3top"] = [fx.named_row("p3top", pid=3, speed=speed)]
+        return rec
+    one, two = record(71), record(72)
+
+    def sent_by(seat, other, rec):
+        return {"seat": seat, "other": other, "rec": rec}
+    for view, want in (
+            ([sent_by(P[0], P[1], one)], {71: P[1]}), ([sent_by(P[1], P[0], two)], {72: P[0]}),
+            ([sent_by(P[0], P[1], one), sent_by(P[1], P[0], two)], {71: P[1], 72: P[0]}),
+            ([sent_by(P[1], P[0], two), sent_by(P[0], P[1], one)], {71: P[1], 72: P[0]}),
+            ([sent_by(P[1], P[0], one), sent_by(P[0], P[1], two)], {71: P[0], 72: P[1]})):
+        assert {ctx.row["speed"]: who for subject, ctx, who in tp._subjects("combat", view, ruleset(), {})
+                if subject == "combat.top"} == want
+    # in a game of four the seat that measured the bullet is its owner's witness
+    out = run(P[:4], combat_game(P[:4], top={(P[1], P[0]), (P[0], P[2])}), [listed(TOP)])
+    assert found(out) == [(TOP, P[0]), (TOP, P[2])] and out["counts"]["unnamed"] == 0
+    assert [(f["witnesses"], f["own"]) for f in out["findings"]] == [([P[1]], False), ([P[0]], False)]
+    assert [result(out, TOP, p) for p in (P[1], P[3])] == ["not_run"] * 2
+
+
 def check_a_row_that_names_nobody_is_a_finding_about_nobody():
-    out = run(P[:4], combat_game(P[:4], top={(P[1], P[0])}), [listed(TOP, 0)])
-    assert out["findings"] == [] and out["counts"]["unnamed"] == 1
-    assert [result(out, TOP, p) for p in P[:4]] == ["not_run"] * 4
     # a hand whose dealer the record does not know
     rec = kit.dup_record()
     rec["hd"][0][2] = -1
@@ -637,7 +660,11 @@ MUTANTS = [
      "return {kind: [(r, \"owner\", 0) for r in rs.rules if r.scope == kind] for kind in KINDS}",
      "only_a_listed_rule_runs"),
     ("other-mode-runs", "if entry.get(\"mode\") != mode:", "if False:", "only_a_listed_rule_runs"),
-    ("top-names-the-measurer", "\"combat.top\": None", "\"combat.top\": \"measuring_seat\"",
+    ("top-names-the-measurer", "\"combat.top\": \"subject\"", "\"combat.top\": \"measuring_seat\"",
+     "a_bullet_a_seat_measured_is_named_by_its_owner"),
+    ("top-names-nobody", "\"combat.top\": \"subject\"", "\"combat.top\": None",
+     "a_bullet_a_seat_measured_is_named_by_its_owner"),
+    ("nobody-not-counted", "out[\"counts\"][\"unnamed\"] += whole[rule.id].get(None, nothing)[1]", "pass",
      "a_row_that_names_nobody_is_a_finding_about_nobody"),
     ("partner-ignored", "if about == \"partner\":", "if False:",
      "about_partner_names_the_other_player_of_the_pair"),
@@ -674,7 +701,7 @@ MUTANTS = [
      "players = list(dict.fromkeys(str(p) for p in players))",
      "the_order_of_the_input_does_not_matter"),
     ("a-row-type-unnamed", "\"combat.regen\": \"owner\", ", "",
-     "every_row_type_names_its_player_or_nobody"),
+     "every_row_type_names_its_player"),
     ("wrong-slot-read", "return None, \"no_slot\"", "slot = 1",
      "a_slot_that_is_no_player_of_the_game_is_not_judged"),
     ("input-written", "omit = out[\"omit\"] = {name: rec[\"omit\"][name] for name in cm.W[\"omit_keys\"]}",
