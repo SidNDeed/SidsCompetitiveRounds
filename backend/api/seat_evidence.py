@@ -981,6 +981,17 @@ def failed_games(lane) -> dict:
     return {"fk": list(kept), "ft": list(kept.values())}
 
 
+def say_new_alone(lane, cands, limit) -> None:
+    """One log line when a lane's pass is filled by new games alone: as many
+    candidates as it takes, and none of them visited before (the last column of
+    a candidate query is the time of the last visit, null when there was none).
+    No game visited before has a turn in such a pass, so while they come one
+    after the other the count of passes that failed_games gives has no end."""
+    if cands and len(cands) >= limit and all(row[-1] is None for row in cands):
+        print(f"[REVIEW-QUEUE] {lane}: this pass is filled by {len(cands)} new games alone, "
+              "none visited before has a turn", flush=True)
+
+
 def visit_ended(lane, *key) -> None:
     """A visit of the game ended, or its failure was recorded on the game's row."""
     _FAILED_GAMES.setdefault(lane, {}).pop("|".join(str(part) for part in key), None)
@@ -1004,7 +1015,8 @@ def visit_failed(lane, *key) -> None:
 # evaluated).
 _CANDIDATES = text(
     "SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
-    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx "
+    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
+    "       GREATEST(min(g.processed_at), min(u.t)) seen "
     "  FROM seat_evidence e "
     "  LEFT JOIN seat_evidence_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
@@ -1018,7 +1030,7 @@ _CANDIDATES = text(
     "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) AND e.lists_purged_at IS NULL))) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id) "
-    " ORDER BY GREATEST(min(g.processed_at), min(u.t)) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY seen NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 def attached_records(rows, match) -> tuple:
@@ -1161,7 +1173,8 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
         cands = (await db.execute(_CANDIDATES, dict(failed_games("seat"), lim=limit,
                                                     rev=rs.rev if rs else None))).all()
         registry = await _registry(db)
-    for key, lo, hi, _rx in cands:
+    say_new_alone("seat", cands, limit)
+    for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
                 st, fired, errors, done = await evaluate_one(db, key, lo, hi, registry, rs)

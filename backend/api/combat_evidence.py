@@ -253,7 +253,8 @@ def dedup_key(key: str, lo, hi) -> str:
 # finalized: the game is derived again and its contributions replaced).
 _CANDIDATES = text(
     "SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
-    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx "
+    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
+    "       GREATEST(g.processed_at, min(u.t)) seen "
     "  FROM combat_evidence e "
     "  LEFT JOIN combat_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
@@ -271,7 +272,7 @@ _CANDIDATES = text(
     "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
     "            AND bool_or(e.lists_purged_at IS NULL)) "
     "        OR count(*) > g.records_n)) "
-    " ORDER BY GREATEST(g.processed_at, min(u.t)) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY seen NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 async def _readiness(db, key, lo, hi, rows, match):
@@ -512,7 +513,8 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
             return {"off": 1}
         cands = (await db.execute(_CANDIDATES, dict(_sev.failed_games("combat"), lim=limit,
                                                     rev=rs.rev if rs else None))).all()
-    for key, lo, hi, _rx in cands:
+    _sev.say_new_alone("combat", cands, limit)
+    for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
                 st, fired, errors, done = await evaluate_game(db, key, lo, hi, rs)

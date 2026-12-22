@@ -752,6 +752,16 @@ def test_an_added_line_that_no_listed_form_covers_is_seen(line, before, want):
     assert len(got) == len(want) and all(g.startswith(w) for g, w in zip(got, want)), got
 
 
+@pytest.mark.parametrize("seen, size, said", [
+    ((None, None), 2, True), ((None, None), 3, False), ((None, "visited"), 2, False), (("visited", None), 2, False),
+    ((), 2, False)], ids=["filled-by-new", "room-left", "one-visited", "one-visited-first", "nothing-waits"])
+def test_a_pass_filled_by_new_games_alone_is_said_once(capsys, seen, size, said):
+    se.say_new_alone("made up", [("k", "lo", "hi", "rx", at) for at in seen], size)
+    assert capsys.readouterr().out == (
+        "[REVIEW-QUEUE] made up: this pass is filled by 2 new games alone, none visited before has a turn\n"
+        if said else "")
+
+
 def test_the_quotes_of_a_judged_read_are_no_edit():
     src = _read(API, "seat_evidence.py")
     single, double = _quoted(src, "'"), _quoted(src, '"')

@@ -139,6 +139,14 @@ def test_the_cases_that_can_differ_answer_alike(live):  # noqa: F811
              day["no_ping"][n]["pa"]) for n in (2, 3)] == [(-1, None, None, 9, 3 / 9), (-1, None, None, 9, 2 / 9)]
     r = day["own_stratum"][2]
     assert (r["bk"], r["pb"], r["nb"], r["pa"], r["na"]) == (2, None, None, 5 / 9, 9)
+    # the three cases in which a base is empty, BY NAME, as they are answered: stratum, p and its base
+    answered = {(r["subject"], (g.noon.date() - r["d"]).days): (r["stratum"], r["p"], r["basis"]) for r in new}
+    for case, name, want in (
+            ("a sitting that is all of the player's games: p stays empty", "alone", None),
+            ("a sitting whose usual stratum is -1, no ping: the player's other sittings", "no_ping", (-1, 3 / 9, "all")),
+            ("a sitting that holds all of its stratum while other strata hold more: the second base", "own_stratum",
+             (2, 5 / 9, "all"))):
+        assert answered.get((p[name], 2)) == want, case
     # ties of mode(): the lower stratum; in it stand one game of day 2, two of day 3; in the middle one of day 4
     tie = day["tie"]
     assert [tie[n]["bk"] for n in (2, 3, 4)] == [0, 0, 1]

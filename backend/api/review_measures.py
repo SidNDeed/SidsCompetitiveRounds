@@ -828,7 +828,8 @@ def sit_binomial_vs_own(a, R, mode):
     meets the base floor), else over all of the subject's other sittings.
     The record of the other sittings is the subject's sum less the sitting's
     own: each sum is made once, whatever the number of sittings. Where nothing
-    is left it is null, as a sum over no row is."""
+    is left it is null, as a sum over no row is: "nothing left" equals "sum 0"
+    only because s keeps games with trials above zero."""
     t1, t2 = R(a["trials"], "side").data
     s1, s2 = R(a["successes"], "side").data
     x1, x2 = R(a["stratify"], "side").data

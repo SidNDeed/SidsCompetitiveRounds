@@ -500,7 +500,8 @@ async def ice_registries(db) -> dict:
 
 _ICE_CANDIDATES = text(
     "SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
-    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx "
+    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
+    "       GREATEST(min(g.processed_at), min(u.t)) seen "
     "  FROM identity_clock_evidence e "
     "  LEFT JOIN identity_clock_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
@@ -515,7 +516,7 @@ _ICE_CANDIDATES = text(
     "        AND e.lists_purged_at IS NULL) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id) "
-    " ORDER BY GREATEST(min(g.processed_at), min(u.t)) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY seen NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 async def ice_fit_for(db, seat_id, proc) -> tuple:
@@ -687,7 +688,8 @@ async def ice_games_pass(session_factory, state=None, limit: int = ICE_GAMES_PER
         cands = (await db.execute(_ICE_CANDIDATES, dict(se.failed_games("identity"), lim=limit,
                                                         rev=rs.rev if rs else None))).all()
         regs = await ice_registries(db)
-    for key, lo, hi, _rx in cands:
+    se.say_new_alone("identity", cands, limit)
+    for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
                 st, fired, errors, done = await ice_evaluate_one(db, key, lo, hi, regs, rs)

@@ -285,7 +285,7 @@ _CANDIDATES = text(
     "  " + _FP_FROM
     + " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id)) "
-    "SELECT f.k, f.lo, f.hi, f.fp FROM f "
+    "SELECT f.k, f.lo, f.hi, f.fp, GREATEST(g.processed_at, u.t) seen FROM f "
     "  LEFT JOIN card_games g ON g.stable_game_key = f.k AND g.pair_lo = f.lo AND g.pair_hi = f.hi "
     "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
     "    ON u.k = CAST(f.k AS text) || '|' || CAST(f.lo AS text) || '|' || CAST(f.hi AS text) "
@@ -304,7 +304,7 @@ _CANDIDATES = text(
     "        AND g.fault_rev IS NOT DISTINCT FROM CAST(:rev AS varchar) "
     "        AND g.fault_inputs IS NOT DISTINCT FROM f.fp "
     "        AND g.processed_at > now() - make_interval(secs => CAST(:reprobe AS int))) "
-    " ORDER BY GREATEST(g.processed_at, u.t) NULLS FIRST, f.rx LIMIT CAST(:lim AS int)")
+    " ORDER BY seen NULLS FIRST, f.rx LIMIT CAST(:lim AS int)")
 
 _MATCH = text(
     "SELECT m.id, m.ended_at, m.photon_room_id, "
@@ -888,14 +888,16 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
     the oldest parked age are read at the end of the pass."""
     rs = state.ruleset if state is not None else None
     rev = rs.rev if rs else None
+    most = limit or CARD_LIMITS["games_per_pass"]
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "card_evidence_worker") != "1":
             return {"off": 1}
         cands = (await db.execute(_CANDIDATES, {
-            **se.failed_games("card"), "lim": limit or CARD_LIMITS["games_per_pass"], "rev": rev,
+            **se.failed_games("card"), "lim": most, "rev": rev,
             "cap": CARD_FAULT_LIMITS["attempts"], "reprobe": CARD_RETRY_LIMITS["reprobe_s"]})).all()
-    for key, lo, hi, fp in cands:
+    se.say_new_alone("card", cands, most)
+    for key, lo, hi, fp, *_ in cands:
         failure = None
         try:
             async with session_factory() as db:

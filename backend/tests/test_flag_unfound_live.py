@@ -513,8 +513,10 @@ def test_a_held_finding_costs_the_pass_one_game(live, pair, monkeypatch):  # noq
 # a lane's module, its switch, its one visit and its pass
 PASS = {"seat": (se, "setting", "evaluate_one", se.games_pass),
         "identity": (ice, "ice_setting", "ice_evaluate_one", ice.ice_games_pass),
-        "combat": (cbe, "setting", "evaluate_game", cbe.games_pass)}
-GAMES = {"seat": "seat_evidence_games", "identity": "identity_clock_games", "combat": "combat_games"}
+        "combat": (cbe, "setting", "evaluate_game", cbe.games_pass),
+        "card": (cev, "setting", "evaluate_card_game", cev.games_pass)}
+GAMES = {"seat": "seat_evidence_games", "identity": "identity_clock_games", "combat": "combat_games",
+         "card": "card_games"}
 
 
 @pytest.fixture
@@ -681,6 +683,34 @@ def test_a_held_game_row_costs_the_pass_one_game_in_its_own_time(live, pair, fre
     assert got != "waits" and got["evaluated"] == 1, got
     assert sum(n for k, n in got.items() if k.startswith("error:")) == 1, got
     assert under == [[None], [REVS[1]]] and behind
+
+
+@pytest.mark.parametrize("lane", LANES + ("card",))
+def test_a_pass_filled_by_new_games_alone_says_so_and_no_other_does(live, pair, fresh, lane,  # noqa: F811
+                                                                    monkeypatch, capsys):
+    """Two new games fill a pass of two: one line, with the lane and the count. One new game and one visited before:
+    none, and none for a pass that takes every game there is."""
+    monkeypatch.setattr(cev, "_PARKED", dict(cev._PARKED))
+    round_of, _failing = _made_up_visits(monkeypatch, lane)
+
+    def said():
+        return [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[REVIEW-QUEUE]")]
+
+    async def go():
+        sm = live.sm
+        await _first_games(sm, lane, pair.lo, pair.hi, 90, 1)
+        said()
+        out = [(await round_of(sm, 100000), said())]                # every game there is has been visited now
+        new = await _first_games(sm, lane, pair.lo, pair.hi, 80)
+        out.append((await round_of(sm, 2), said()))
+        one = await _first_games(sm, lane, pair.lo, pair.hi, 70, 1)
+        out.append((await round_of(sm, 2), said()))
+        return new, one, out
+    new, one, ((_every, first), (filled, line), (mixed, none)) = live.run(go())
+    assert first == []
+    assert filled == new and line == [
+        "[REVIEW-QUEUE] %s: this pass is filled by 2 new games alone, none visited before has a turn" % lane]
+    assert len(mixed) == 2 and mixed[0] == one[0] and none == []
 
 
 def test_a_card_game_whose_failure_cannot_be_recorded_does_not_keep_the_others_out(live, pair, fresh,  # noqa: F811
