@@ -19,6 +19,7 @@ import cp_active  # noqa: E402
 import own_builds as ob  # noqa: E402
 import test_admin_cheat_page_fix_c as fc  # noqa: E402
 from test_admin_cheat_page_fix_c import REV, S_ADMIN, Seed, _docs, _get, live  # noqa: E402,F401
+from test_admin_cheat_tab_db import _tab, held  # noqa: E402,F401  (the tab's own door, over this file's `live`)
 from test_sitting_base_db import _rule, _rules  # noqa: E402
 
 OURS, OTHER, RELEASED = "a" * 64, "b" * 64, "c" * 64
@@ -158,6 +159,59 @@ def test_a_games_day_goes_by_the_reads_clock(live, table, off):
     games = _run_on(live, lambda run: run(pl.PL_GAMES_SQL, {
         "pid": str(admin), "since": cp._since(7, now), "now": now, "lim": 10, "off": off}))
     assert [g["day"].isoformat() for g in games] == want
+
+
+def test_the_route_cuts_the_days_at_the_midnight_of_the_offset_it_is_sent(held, table, monkeypatch):  # noqa: F811
+    """One set of three games around midnight, asked twice through the tab's route: by UTC days, and by the days of a
+    clock eight hours behind. An offset no clock has gives the UTC days and says 0."""
+    s, admin, lo = table, held.ids["admin"], held.ids["lo"]
+    noon = (s.now - timedelta(days=1)).replace(hour=12, minute=0, second=0)
+    monkeypatch.setattr(cp, "_cp_now", lambda: noon)
+    # 23:00, 01:00 and 09:00 UTC, which are 15:00, 17:00 and 01:00 eight hours behind
+    for key, before in (("rt1", 13), ("rt2", 11), ("rt3", 3)):
+        _game(s, key, admin, OTHER, lo, RELEASED, ended=noon - timedelta(hours=before))
+
+    def last_two(sent, named):
+        body = {}
+        for read in ("overview", "cheats", "players"):
+            st, body[read], _raw = held.run(_tab(read, steam=S_ADMIN, utc_offset_min=sent))
+            assert (st, body[read]["utc_offset_min"]) == (200, named), (read, body[read])
+        (me,) = [p for p in body["players"]["players"] if p["steam_id"] == S_ADMIN]
+        return ([d["findings"] for d in reversed(body["overview"]["days"][:2])],
+                _docs(body["cheats"])[R_BUILD]["daily"][-2:], me["daily"][-2:])
+    with _rules(held, BUILD):
+        utc, behind, no_clock = last_two("0", 0), last_two("-480", -480), last_two("900", 0)
+    assert utc == ([1, 2],) * 3
+    assert behind == ([2, 1],) * 3
+    assert no_clock == utc
+
+
+def test_the_tile_the_grid_and_the_line_count_the_same_findings(live, table):
+    """Findings of flags, one of a note of a player's day and one from our own test build: the tile's number is the
+    sum of the grid's squares and the sum of the line's points."""
+    s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
+    note = fc._Rule(id="r0cbb0003", scope="sitting", effect="note", show=[("r", "rate"), ("o", "own_rate")],
+                    sitting=cp_active.sit_spec(["pop.reporter_is_player"]))
+    then = s.now - timedelta(days=4)
+    _game(s, "sum1", admin, OURS, lo, RELEASED)
+    _game(s, "sum2", admin, OTHER, lo, RELEASED, ended=s.now - timedelta(days=1))
+    mid, _fid = _game(s, "sum3", lo, OTHER, hi, RELEASED, ended=then)
+    s.finding(fc.R_COMBAT, mid, [{"ms": 0}])
+    s.finding(note.id, mid, [{"subject_is_lo": True, "r": 0.6, "o": 0.3}], scope="sitting", domain="seat",
+              dedup="%s|%s|%s" % (s.lo, s.hi, then.date()))
+    with _rules(live, BUILD, note):
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        tile = _get(live, "overview")["head"]["30"]["open_findings"]
+        body = _get(live, "cheats")
+    # as the tab adds them up: every check that is counted, and every other one that has days
+    rows = {c["key"]: [k["daily"] for k in c["checks"] if k["counted"] or k["daily"] is not None]
+            for c in body["cheats"]}
+    grid = {key: [sum(day) for day in zip(*checks)] for key, checks in rows.items()}
+    line = [sum(day) for day in zip(*(check for checks in rows.values() for check in checks))]
+    assert (tile, sum(map(sum, grid.values())), sum(line)) == (4, 4, 4)
+    assert (line[-2], line[-5]) == (1, 3)
+    d = _docs(body)[note.id]
+    assert (d["counted"], sum(d["daily"])) == (False, 1)                   # control: the note's is one of them
 
 
 def _by_day(live, steam, pid):

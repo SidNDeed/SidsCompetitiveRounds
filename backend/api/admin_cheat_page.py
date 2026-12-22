@@ -2064,22 +2064,21 @@ def _days(request, default):
     return days
 
 
-CP_OFFSET_MIN = (-720, 840)          # the clocks there are: UTC-12:00 to UTC+14:00
+CP_OFFSET_MAX = 840          # minutes: no clock is further from UTC, on either side
 
 
 def cp_clock(request):
-    """The keyword arguments a builder gets for the clock its reader asked for: {} without `utc_offset_min` (UTC
-    days), else {"now": this moment in a clock that many whole minutes ahead of UTC, behind it when negative}. Every
-    day of the answer then begins at that clock's midnight, and the answer names the offset (`utc_offset_min`). ONE
-    offset for all its days, so each has 24 hours, on both sides of a change of the clock too."""
-    raw = _cp_arg(request, "utc_offset_min")
-    if raw is None:
-        return {}
+    """The keyword arguments a builder gets for the clock its reader asked for: {"now": this moment in a clock that is
+    `utc_offset_min` whole minutes ahead of UTC, behind it when negative}, or {} for UTC days. Every day of the answer
+    then begins at that clock's midnight, and the answer names the offset (`utc_offset_min`). ONE offset for all its
+    days, so each has 24 hours, on both sides of a change of the clock too. A value that is no whole number from
+    -CP_OFFSET_MAX to CP_OFFSET_MAX is taken as 0, as none is, and never refused: the answer's 0 says so."""
+    raw = _cp_arg(request, "utc_offset_min") or ""
     digits = raw[1:] if raw.startswith("-") else raw
-    if not (digits.isascii() and digits.isdigit() and len(digits) <= 3) \
-            or not CP_OFFSET_MIN[0] <= int(raw) <= CP_OFFSET_MIN[1]:
-        raise _CpHTTPException(400, "bad_argument (utc_offset_min)")
-    return {"now": _cp_now().astimezone(_dt.timezone(_dt.timedelta(minutes=int(raw))))}
+    minutes = int(raw) if digits.isascii() and digits.isdigit() and len(digits) <= 3 else 0
+    if not minutes or abs(minutes) > CP_OFFSET_MAX:
+        return {}
+    return {"now": _cp_now().astimezone(_dt.timezone(_dt.timedelta(minutes=minutes)))}
 
 
 def cp_offset(now):

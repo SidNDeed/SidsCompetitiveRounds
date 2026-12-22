@@ -1364,6 +1364,15 @@ def test_p_the_statement_time_limit_is_a_module_constant():
     # (_mode_apart) or the page's own limit (admin_cheat_team.tm_game), and nothing of the request
     assert [n for n, s in module_statements().items() if "statement_timeout" in s] == ["MODE_LIMIT_SQL"]
     assert cp.MODE_LIMIT_SQL == "SELECT set_config('statement_timeout', CAST(:ms AS text), true)"
+    # its two senders, word for word, and no other: neither takes the number from the request
+    import admin_cheat_team
+    for module, named, sent in (
+            (cp, 2, 'await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(left)})'),
+            (admin_cheat_team, 1,
+             'await read(_tm_cp.MODE_LIMIT_SQL, {"ms": str(int(_tm_cp.CP_STATEMENT_TIMEOUT_MS))})')):
+        with open(module.__file__, encoding="utf-8") as f:
+            source = f.read()
+        assert (source.count("MODE_LIMIT_SQL"), source.count(sent)) == (named, 1), module.__name__
 
 
 # -- the live column types (ORDER-5Z item D) --------------------------------------------------------

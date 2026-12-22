@@ -608,6 +608,39 @@ def test_the_draws_are_of_every_utc_day_the_window_touches(loaded, monkeypatch, 
     assert (asked[0][0], asked[0][-1]) == (first, last)
 
 
+class _StoredWorld(_World):
+    """One game of the player, with the shots their own record holds."""
+
+    def answer(self, sql, p):
+        if sql == pl.PL_GAMES_SQL:
+            return [{"id": _mid(1), "ended_at": LATE, "day": cp.cp_day(LATE, HERE), "used": 3, "bullets": 9, "hit": 2,
+                     "ping": 40, "ver": "1.41.2", "opponent": "Made-up", "total": 1}]
+        if sql == pl.PL_SHOTS_SQL:
+            return [{"match_id": _mid(1), "own": True, "imp": "[6, 0, 6]", "told": None}]
+        return super().answer(sql, p)
+
+
+def test_what_is_held_for_every_reader_is_read_by_the_utc_clock(loaded, monkeypatch):
+    """The aim band's last day and the clock of the two usual ranges, for a reader whose day is still the 20th."""
+    loaded(_plain_rule())
+    asked = {}
+
+    def keep(name, at):
+        async def read(*a, **kw):
+            asked[name] = a[at]
+            return {}
+        return read
+    monkeypatch.setattr(pl, "_pl_luck", keep("luck", 1))
+    monkeypatch.setattr(pl, "pl_aim", lambda *a: {"consts_version": 1})
+    monkeypatch.setattr(pl._pl_an, "aim_normal", keep("band", 2))
+    monkeypatch.setattr(pl, "pl_usual_blocks", keep("blocks", 1))
+    monkeypatch.setattr(pl, "pl_games_usual", keep("games", 1))
+    night = dt.datetime(2026, 12, 20, 22, 45, tzinfo=HERE.tzinfo)          # 06:45 UTC on the 21st
+    fa._run(pl.build_play(fa._DB(_late_world(_StoredWorld)), {"id": A1, "days": 7}, now=night))
+    assert asked["band"] == dt.date(2026, 12, 21)
+    assert [(asked[k], asked[k].utcoffset()) for k in ("blocks", "games")] == [(night, dt.timedelta(0))] * 2
+
+
 def test_a_note_that_is_a_finding_of_its_own_has_its_days(loaded):
     """The day rule's note is in the count of findings, so it is in the days; it is still no counted check."""
     note = fa._Rule(id="r0b0b0b0b", scope="sitting", sitting=cp_active.sit_spec(), effect="note")

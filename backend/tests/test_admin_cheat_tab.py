@@ -234,7 +234,7 @@ DAY_READS = ["overview", "cheats", "findings", "players", "player", "play"]
 
 
 @pytest.mark.parametrize("read", DAY_READS)
-@pytest.mark.parametrize("minutes", ["-720", "-480", "0", "330", "840"])
+@pytest.mark.parametrize("minutes", ["-840", "-480", "330", "840"])
 def test_a_read_with_days_is_built_in_the_clock_its_reader_asks_for(door, read, minutes):
     db, built = door
     assert _call(read, utc_offset_min=minutes)[0] == 200
@@ -243,19 +243,12 @@ def test_a_read_with_days_is_built_in_the_clock_its_reader_asks_for(door, read, 
 
 
 @pytest.mark.parametrize("read", DAY_READS)
-def test_a_read_without_an_offset_is_built_as_before(door, read):
+@pytest.mark.parametrize("raw", [None, "", "0", "-0", "-841", "841", "1000", "60.0", "+60", "--5", "-", "x"])
+def test_a_read_without_a_clocks_offset_is_built_as_before(door, read, raw):
+    """None sent, none that a clock has: UTC days, and no refusal."""
     db, built = door
-    assert _call(read)[0] == _call(read, utc_offset_min="")[0] == 200
-    assert [k for b in built for k in b[2] if k == "now"] == []
-
-
-@pytest.mark.parametrize("read", DAY_READS)
-@pytest.mark.parametrize("raw", ["-721", "841", "1000", "60.0", "+60", "--5", "-", "x"])
-def test_an_offset_no_clock_has_is_400_and_builds_nothing(door, read, raw):
-    db, built = door
-    st, body, r = _call(read, utc_offset_min=raw)
-    assert (st, body, built) == (400, {"detail": "bad_argument (utc_offset_min)"}, [])
-    assert r.headers.get("Cache-Control") == "no-store"
+    assert _call(read, **({} if raw is None else {"utc_offset_min": raw}))[0] == 200
+    assert len(built) == 1 and "now" not in built[0][2]
 
 
 def _unnamed(read):
