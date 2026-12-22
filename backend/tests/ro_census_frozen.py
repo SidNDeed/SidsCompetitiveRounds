@@ -4205,10 +4205,10 @@ R10_FROZEN.setdefault('api/storable_text.py#complete', [])
 # read), and three are attribute names that seat_evidence.stored_spec_ok reads off a check function of its own module.
 # None names a database address, a user or a role, none opens a connection, and none reads a setting. A constructed row
 # holds the parsed expression as the parser writes it back: an edit that changes the expression opens the census again
-# and needs a new judgement; a change of quotes or of line breaks alone does not. An alias row holds its one literal and
-# NOT the call around it: the three getattr calls in stored_spec_ok were judged as they stood on 22 Dec 2026 (each
-# default is a constant), and an edit of such a call that keeps the literal does not open the census but fails
-# test_seat_evidence_unit.py, test_the_frozen_attribute_names_are_read_as_they_were_judged. The commits that
+# and needs a new judgement; a change of quotes or of line breaks alone does not. An alias row alone
+# holds its one literal and NOT the call around it. For this block's three, test_seat_evidence_unit.py,
+# test_the_frozen_attribute_names_are_read_as_they_were_judged, freezes the function that holds the reads whole, as it
+# was judged on 22 Dec 2026 (each default is a constant), and counts each name in the module. The commits that
 # added them froze none. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 918 after this block (908 before it).
 CHEAT_TAB_FROZEN = {
     'api/card_evidence.py#complete': [
