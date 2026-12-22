@@ -53088,17 +53088,23 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool, stay=
                        sitting's series before its first game); a casual one
                        is judged by the recorded-game rule only.
 
+    V: the void is stamped with the START of the ban's transaction. A series,
+    and its queue room, that the pair made while the ban waited for their
+    identity keys was ended by it all the same, and carries a later stamp than
+    the void. So V is the newest `invalidated_at` or `created_at` of the ended
+    series: no ended series counts as created after V.
+
     False whenever the pair has no series the void ended, so a pair no ban ever
     touched pays nothing for this. Reads only; the caller holds the pair's
     identity keys and the early series lock."""
     ended = (await db.execute(text(
-        "SELECT id, invalidated_at FROM ranked_series WHERE " + _PAIR_SQL +
+        "SELECT id, invalidated_at, created_at FROM ranked_series WHERE " + _PAIR_SQL +
         " AND invalidation_reason = ANY(CAST(:why AS text[]))"),
         {"a": pid_a, "b": pid_b, "why": sorted(BAN_VOID_REASONS)})).all()
     if not ended:
         return False
     ids = [str(r[0]) for r in ended]
-    stamps = [r[1] for r in ended if r[1] is not None]
+    stamps = [max(r[1], r[2]) for r in ended if r[1] is not None]
     room = (room or "").strip()
     if room:
         bound = (await db.execute(text(

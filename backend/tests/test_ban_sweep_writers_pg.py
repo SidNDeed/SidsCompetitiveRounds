@@ -644,3 +644,142 @@ def test_i_a_control_a_tournament_room_bound_to_a_live_series_is_admitted(case, 
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
     got, before, after = L._with_sm(case, _rule_cell("tournament_live"))
     assert got[0] == "admitted" and after[0] == before[0] + 1, (got, before, after)
+
+
+# --------------------------------------------------------- BAN-VOID-STAMP
+# The void carries the START of the ban's transaction. What the pair made while
+# that transaction waited for their identity keys was ended by it too, and
+# carries a later stamp than the void.
+
+async def _made_while_the_ban_waited(sm, room_kind):
+    """The ban's transaction begins; the pair's series is made and committed
+    (for `queue` with its room, whose record the queue writes first); then the
+    ban ends the series and commits. No lock is waited for here: the stamps
+    depend only on which transaction began first, and they are asserted.
+    Returns (a, b, pa, pb, room)."""
+    a, b = L._sid(), L._sid()
+    room = ("ranked_" if room_kind == "queue" else "bs_room_") + uuid.uuid4().hex[:10]
+    rs = uuid.uuid4()
+    async with sm() as db:
+        pa = await L._player(db, a, ranked_enabled=True)
+        pb = await L._player(db, b, ranked_enabled=True)
+        await db.commit()
+    async with sm() as ban:
+        await ban.execute(text("SELECT NOW()"))
+        async with sm() as db:
+            if room_kind == "queue":
+                await db.execute(text(
+                    "INSERT INTO issued_room_regions (room_name, region, issued_at, player1_id, player2_id)"
+                    " VALUES (:r, 'eu', NOW(), :a, :b)"), {"r": room, "a": pa, "b": pb})
+            # the ORM default of created_at is a clock reading of the moment
+            made = (await db.execute(text("SELECT clock_timestamp()"))).scalar()
+            await lh._insert(db, "ranked_series", {"id": rs, "player1_id": pa, "player2_id": pb,
+                                                   "status": "active", "created_at": made})
+            await db.commit()
+        admin = await L._admin(ban)
+        ans = await main._apply_ban_core(ban, admin_steam_id=admin, target_steam_id=b,
+                                         reason="ban-sweep", duration_minutes=60)
+        await ban.commit()
+    assert ans["status"] == "banned", ans
+    async with sm() as db:
+        why, void, made = (await db.execute(text(
+            "SELECT invalidation_reason, invalidated_at, created_at FROM ranked_series WHERE id = :i"),
+            {"i": rs})).one()
+        issued = (await db.execute(text(
+            "SELECT issued_at FROM issued_room_regions WHERE room_name = :r"), {"r": room})).scalar()
+    assert why in main.BAN_VOID_REASONS and void < made, (why, void, made)
+    assert (void < issued <= made) if room_kind == "queue" else issued is None, (void, issued, made)
+    return a, b, pa, pb, room
+
+
+_WAITED = (("queue", True), ("queue", False), ("private", True))
+
+
+async def _waited_cell(sm, room_kind, ranked):
+    a, b, pa, pb, room = await _made_while_the_ban_waited(sm, room_kind)
+    await _set_state(sm, b, "lifted")
+    before = await _counts(sm, pa, pb)
+    got = await _attempt(sm, _submit(a, b, _sent(room), ranked))
+    return got, before, await _counts(sm, pa, pb)
+
+
+@pytest.mark.parametrize("room_kind,ranked", _WAITED)
+def test_i_a_a_sitting_made_while_the_ban_waited_is_ended_with_it(case, soft, monkeypatch, room_kind, ranked):
+    """RED BEFORE: admitted, a ranked one in a series made for it."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+    got, before, after = L._with_sm(case, lambda sm: _waited_cell(sm, room_kind, ranked))
+    assert got == (409, "series_ended_by_ban") and after == before, (got, before, after)
+
+
+@pytest.mark.parametrize("room_kind,ranked", _WAITED)
+def test_i_a_control_the_sitting_after_that_ban_is_admitted(case, soft, monkeypatch, room_kind, ranked):
+    """CONTROL: the same pair with the same stamps, the ban lifted; a queue room
+    issued now, or a private room whose series is made now."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+
+    async def body(sm):
+        a, b, pa, pb, _old = await _made_while_the_ban_waited(sm, room_kind)
+        await _set_state(sm, b, "lifted")
+        room = ("ranked_" if room_kind == "queue" else "bs_room_") + uuid.uuid4().hex[:10]
+        if room_kind == "queue":
+            async with sm() as db:
+                await db.execute(text(
+                    "INSERT INTO issued_room_regions (room_name, region, issued_at, player1_id, player2_id)"
+                    " VALUES (:r, 'eu', NOW(), :a, :b)"), {"r": room, "a": pa, "b": pb})
+                await db.commit()
+        else:
+            await _newer_series(sm, pa, pb)
+        before = await _counts(sm, pa, pb)
+        got = await _attempt(sm, _submit(a, b, _sent(room), ranked))
+        return got, before, await _counts(sm, pa, pb)
+
+    got, before, after = L._with_sm(case, body)
+    assert got[0] == "admitted" and after[0] == before[0] + 1, (got, before, after)
+
+
+@pytest.mark.parametrize("room_kind,ranked", _WAITED)
+def test_i_a_mutant_the_bound_from_the_voids_stamp_alone_admits(case, soft, monkeypatch, room_kind, ranked):
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+    monkeypatch.setattr(main, "_pair_sitting_ended_by_ban", _rule_mutant(
+        "max(r[1], r[2]) for r in ended", "r[1] for r in ended"))
+    got, before, after = L._with_sm(case, lambda sm: _waited_cell(sm, room_kind, ranked))
+    assert got[0] == "admitted" and after[0] == before[0] + 1, (got, before, after)
+
+
+async def _room_of_an_older_series(sm):
+    """The plain order: a series of an hour ago, its queue room of five minutes
+    ago, then the ban. The void's own stamp is the only one after the room."""
+    a, b = L._sid(), L._sid()
+    room = "ranked_" + uuid.uuid4().hex[:10]
+    async with sm() as db:
+        pa = await L._player(db, a, ranked_enabled=True)
+        pb = await L._player(db, b, ranked_enabled=True)
+        old = (await db.execute(text("SELECT NOW() - INTERVAL '1 hour'"))).scalar()
+        await lh._insert(db, "ranked_series", {"id": uuid.uuid4(), "player1_id": pa, "player2_id": pb,
+                                               "status": "active", "created_at": old,
+                                               "last_activity_at": old})
+        await db.execute(text(
+            "INSERT INTO issued_room_regions (room_name, region, issued_at, player1_id, player2_id)"
+            " VALUES (:r, 'eu', NOW() - INTERVAL '5 minutes', :a, :b)"), {"r": room, "a": pa, "b": pb})
+        await db.commit()
+    await L._ban(sm, b)
+    assert await _ended_series(sm, pa, pb) is not None
+    await _set_state(sm, b, "lifted")
+    before = await _counts(sm, pa, pb)
+    got = await _attempt(sm, _submit(a, b, _sent(room)))
+    return got, before, await _counts(sm, pa, pb)
+
+
+def test_i_a_control_the_voids_own_stamp_still_ends_an_older_series_room(case, soft, monkeypatch):
+    """CONTROL: refused before this change too."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+    got, before, after = L._with_sm(case, _room_of_an_older_series)
+    assert got == (409, "series_ended_by_ban") and after == before, (got, before, after)
+
+
+def test_i_a_mutant_the_bound_without_the_voids_stamp_admits(case, soft, monkeypatch):
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+    monkeypatch.setattr(main, "_pair_sitting_ended_by_ban", _rule_mutant(
+        "max(r[1], r[2]) for r in ended", "r[2] for r in ended"))
+    got, before, after = L._with_sm(case, _room_of_an_older_series)
+    assert got[0] == "admitted" and after[0] == before[0] + 1, (got, before, after)
