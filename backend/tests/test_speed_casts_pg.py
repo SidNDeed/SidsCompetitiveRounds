@@ -559,3 +559,46 @@ def test_the_dm_and_ping_statements_ask_the_key(monkeypatch):
             conds = await _index_conditions(env, statement, params, "enable_hashjoin", "enable_mergejoin")
             assert any(re.match(r"\(id = ", c) for c in conds), (statement, conds)
     inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+# == commit 5: gold by source =================================================================
+
+NEW_GOLD = re.compile(r"m\.id = CASE WHEN gt\.reason = 'xp' AND gt\.reference_id ~ CAST\((\$\d+) AS text\)"
+                      r" THEN CAST\(gt\.reference_id AS uuid\) END")
+OLD_GOLD = r"gt.reason = 'xp' AND m.id::text = gt.reference_id AND CAST(\1 AS text) IS NOT NULL"   # keeps the bind
+
+
+def test_gold_by_source_answers_as_before_beside_references_that_are_no_uuid(monkeypatch):
+    async def body(env):
+        a, b = await env.players(2)
+        async with env.sm() as db:
+            for n, ranked in ((20, True), (21, False)):
+                db.add(models.Match(id=_u(n), player1_id=a.id, player2_id=b.id, p1_rounds_won=5, p2_rounds_won=2,
+                                    is_ranked=ranked))
+            await db.commit()
+        ranked = str(_u(20))
+        rows = [("xp", ranked, 10), ("xp", str(_u(21)), 700),
+                # xp that names no game: every one of these lands in "other"
+                ("xp", str(_u(29)), 1), ("xp", "2026-12", 2), ("xp", None, 4), ("xp", "", 8),
+                ("xp", ranked.upper(), 16), ("xp", "{%s}" % ranked, 32), ("xp", ranked.replace("-", ""), 64),
+                ("achievement", "first_win", 5000), ("artist_royalty", "title_clown", 90000),
+                ("purchase", "title_clown", -500), ("achievement", ranked, 20000)]
+        for reason, ref, amount in rows:
+            await env.conn.execute("INSERT INTO gold_transactions (player_id, amount, reason, reference_id)"
+                                   " VALUES ($1, $2, $3, $4)", a.id, amount, reason, ref)
+        await env.conn.execute("INSERT INTO gold_transactions (player_id, amount, reason, reference_id)"
+                               " VALUES ($1, 99, 'xp', $2)", b.id, ranked)
+
+        def call(db):
+            return main.get_gold_sources(steam_id=a.sid, db=db)
+        with env.rewriting(NEW_GOLD, OLD_GOLD) as hits:
+            before = (await env.ok(call)).body
+        assert len(hits) == 1, hits
+        with _recording(env, "FROM gold_transactions gt") as sent:
+            after = (await env.ok(call)).body
+        assert (after.buckets, after.amounts) == (before.buckets, before.amounts)
+        assert list(zip(after.buckets, after.amounts)) == [
+            ("shop_sales", 90000), ("achievements", 25000), ("casual_1v1", 700), ("other", 127), ("ranked_1v1", 10)]
+        conds = await _index_conditions(env, *sent[0], "enable_hashjoin", "enable_mergejoin")
+        assert any("CASE" in c for c in conds), conds
+    inv_pg.case(monkeypatch, body, prefix="spd")

@@ -16496,8 +16496,8 @@ async def get_gold_sources(
     team_bet_tax; ovt_xp/ovt_series_win/ovt_series_loss;
     ffa_xp/ffa_placement/ffa_bet_tax;
     booster_monthly; achievement; everything else positive -> other.
-    The xp-row match join is by reference_id string against matches.id::text
-    (reference_id can hold skus/months/keys — never cast it to uuid); xp rows
+    The xp-row match join casts reference_id only behind a CASE that asks for
+    its form (it can hold skus/months/keys, and a bare cast raises on them); xp rows
     whose reference doesn't resolve to a match land in 'other' by design."""
     pid = (await db.execute(
         select(Player.id).where(Player.steam_id == steam_id)
@@ -16521,7 +16521,7 @@ async def get_gold_sources(
                END AS bucket,
                SUM(gt.amount) AS total
           FROM gold_transactions gt
-          LEFT JOIN matches m ON gt.reason = 'xp' AND m.id::text = gt.reference_id
+          LEFT JOIN matches m ON m.id = CASE WHEN gt.reason = 'xp' AND gt.reference_id ~ CAST(:uuid_re AS text) THEN CAST(gt.reference_id AS uuid) END
          WHERE gt.player_id = :pid
            AND (gt.amount > 0 OR gt.reason = 'music_royalty_reversal')
            -- 'admin_reverse' (Aug 9, bet audit r1 find 10) and
@@ -16537,7 +16537,7 @@ async def get_gold_sources(
                                  'trade_gold_received', 'trade_gold_reversal')
          GROUP BY 1 HAVING SUM(gt.amount) > 0
          ORDER BY SUM(gt.amount) DESC
-    """), {"pid": pid})).mappings().all()
+    """), {"pid": pid, "uuid_re": _PC_TRADE_LEDGER_REF_RE})).mappings().all()
     return GoldSourcesResponse(
         buckets=[r["bucket"] for r in rows],
         amounts=[int(r["total"] or 0) for r in rows],
