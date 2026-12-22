@@ -546,6 +546,58 @@ def test_a_held_finding_of_a_day_costs_the_pass_one_rule(live, pair, monkeypatch
     assert (after["evaluated"], after["rule_errors"]) == (1, 0) and marked is not None
 
 
+class _SlowDayRS(_DayRS):
+    """The day rule finds the game day `new`. With its level open the same statement takes `wait` seconds, and it could
+    judge both players of the game day `old` too."""
+    def __init__(self, rev, rule, old, new, mid):
+        super().__init__(rev, rule)
+        self.old, self.new, self.mid, self.wait = old, new, mid, 5.0
+
+    def sitting_statement(self, _rule, _name):
+        return ("SELECT CAST(:level AS int) AS n, pg_sleep(CAST(:level AS int) * CAST(:wait AS float)) AS s "
+                "WHERE CAST(:days_back AS int) >= 0"), {"level": 0, "wait": self.wait}
+
+    def sitting_items(self, _rule, rows):
+        new = (self.new, self.mid, [{"n": 1, "subject_is_lo": True}])
+        old = (self.old, self.mid, [{"n": 1, "subject_is_lo": True}, {"n": 1, "subject_is_lo": False}])
+        return [new, old] if rows[0]["n"] else [new]
+
+
+def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair, monkeypatch):  # noqa: F811
+    """The rule's new finding is stored, and the older one is marked without a rule set: nobody can say that the check
+    finds nothing there. When the reading is done in time, the mark names the rule set."""
+    monkeypatch.setattr(se, "JUDGING_STATEMENT_MS", 1000)
+    monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
+    monkeypatch.setitem(se.LEVELS_OPEN, "sitting.made_up", {"level": 1})
+    rule = types.SimpleNamespace(id="r478d002", scope="sitting", effect="flag", post=False,
+                                 sitting=(types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7}))
+    lo, hi = pair.lo, pair.hi
+    today = datetime.now(timezone.utc).date()
+    old, new = ("%s|%s|%s" % (lo, hi, (today - timedelta(days=n)).isoformat()) for n in (2, 1))
+
+    async def on(*_a, **_k):
+        return "1"
+    monkeypatch.setattr(se, "setting", on)
+
+    async def go():
+        sm = live.sm
+        _fid, mid = await _by_hand(sm, "seat", lo, hi, rule.id, REVS[0], scope="sitting", dedup=old)
+        rs, out = _SlowDayRS(REVS[1], rule, old, new, mid), []
+        for wait in (5.0, 0.0):
+            rs.wait = wait
+            stats = await se.sitting_pass(sm, types.SimpleNamespace(ruleset=rs))
+            rows = await _rows(sm, "SELECT dedup_key, rules_rev, unfound_rev, unfound_at FROM seat_evidence_findings "
+                                   "WHERE rule_id = :r", r=rule.id)
+            out.append((stats, {r["dedup_key"]: r for r in rows}))
+        return out
+    (slow, first), (fast, second) = live.run(go())
+    assert (slow["evaluated"], slow["fired"], slow["rule_errors"]) == (1, 1, 1), slow
+    assert first[new]["rules_rev"] == REVS[1] and first[new]["unfound_at"] is None
+    assert first[old]["unfound_at"] is not None and first[old]["unfound_rev"] is None
+    assert (fast["evaluated"], fast["fired"], fast["rule_errors"]) == (1, 1, 0), fast
+    assert (second[old]["rules_rev"], second[old]["unfound_rev"]) == (REVS[0], REVS[1])
+
+
 # -- the migration -------------------------------------------------------------------------------
 
 COLUMNS = ("SELECT attname, format_type(atttypid, atttypmod), attnotnull, atthasdef FROM pg_attribute "

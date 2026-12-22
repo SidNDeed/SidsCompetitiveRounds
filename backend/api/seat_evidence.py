@@ -1132,17 +1132,26 @@ async def _sitting_rows(db, rs, rule, days_back, opened):
     return (await db.execute(text(sql), binds)).mappings().all()
 
 
-async def _sitting_judged(db, rs, rule, days_back) -> dict:
+async def _sitting_judged(db, rs, rule, days_back, failed) -> dict:
     """Whose games the rule's statement could judge on the days from `days_back`
-    on, finding or not: {key: the sides (true: the pair's lower id)}."""
+    on, finding or not: {key: the sides (true: the pair's lower id)}.
+
+    The read runs in a savepoint: one that fails, or runs into its time limit,
+    costs this answer alone. Then nobody is answered for, the error's name goes
+    into `failed` (the list of this rule's run) and the run does not try again."""
     opened = LEVELS_OPEN.get(rule.sitting[0].name)
-    if opened is None:
+    if opened is None or failed:
         return {}
-    rows = await _sitting_rows(db, rs, rule, days_back, opened)
+    try:
+        async with db.begin_nested():
+            rows = await _sitting_rows(db, rs, rule, days_back, opened)
+    except Exception as exc:                  # noqa: BLE001 -- counted by the pass, the rule's findings stand
+        failed.append(type(exc).__name__)
+        return {}
     return {key: set(_item_sides({"items": items})) for key, _mid, items in rs.sitting_items(rule, rows)}
 
 
-async def _sitting_details(db, rs, rule, days_back, found) -> list:
+async def _sitting_details(db, rs, rule, days_back, found, failed) -> list:
     """(key, match id, details) of each finding the run produced (`found`:
     sitting_items), with the items kept that with_unanswered keeps. The days are
     judged a second time, with the levels open, only where a stored finding of
@@ -1153,19 +1162,19 @@ async def _sitting_details(db, rs, rule, days_back, found) -> list:
     judged = {}
     if any(set(_item_sides(stored.get(key) or {})) - set(_item_sides({"items": items})) - {None}
            for key, _mid, items in found):
-        judged = await _sitting_judged(db, rs, rule, days_back)
+        judged = await _sitting_judged(db, rs, rule, days_back, failed)
     return [(key, mid, with_unanswered(stored.get(key), {"items": items},
                                        lambda side, key=key: side in judged.get(key, ()), revs.get(key) == rs.rev))
             for key, mid, items in found]
 
 
-async def _sitting_answered(db, rs, rule, days) -> list:
+async def _sitting_answered(db, rs, rule, days, failed) -> list:
     """The keys of the rule's flagged findings on the days of `days` (the binds
     of the removal) that the run did not produce and that its statement could
     judge for every player the finding names; for both where the finding does
     not say. With no such finding nothing further is read."""
     left = (await db.execute(_SITTING_LEFT, days)).all()
-    judged = await _sitting_judged(db, rs, rule, days["days_back"]) if left else {}
+    judged = await _sitting_judged(db, rs, rule, days["days_back"], failed) if left else {}
     return [key for key, named, sides in ((k, whom_named(det), judged.get(k, set())) for k, det in left)
             if len(sides) == SEATS or (named is not None and named <= sides)]
 
@@ -1180,9 +1189,11 @@ async def sitting_pass(session_factory, state=None) -> dict:
     Each rule runs in one transaction: its statement and all that reads the
     window again, the findings it returns stored and posted, then the removal
     of that rule's unposted findings on the same days that it did not return.
-    A statement's error rolls back that rule alone, its removal included. now()
-    is one instant for the whole transaction, so the statement and the removal
-    mean the same days. The days are the window's less one: the window opens in
+    A statement's error rolls back that rule alone, its removal included; an
+    error of the second reading of the window (_sitting_judged) costs only what
+    that reading was asked for: the findings are stored all the same, and the
+    marks of this run name no revision. now() is one instant for the whole
+    transaction, so the statement and the removal mean the same days. The days are the window's less one: the window opens in
     the middle of its oldest day, so a sitting on that day is neither judged nor
     removed, and its finding stands as last judged until the purge. A posted
     finding is never removed: one on those days that the statement did not return is marked, with
@@ -1194,7 +1205,9 @@ async def sitting_pass(session_factory, state=None) -> dict:
 
     Runs at most every SITTING_PASS_EVERY_S seconds in a process; a call
     inside that time returns {"skipped": 1} and judges nothing. `evaluated`
-    counts the rules judged, `fired` the findings their answers hold."""
+    counts the rules judged, `fired` the findings their answers hold;
+    `rule_errors` counts the rules rolled back and the second readings that
+    failed (such a rule is counted as judged too)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "removed": 0, "rule_errors": 0}
     if rs is None or not rs.sitting_rules:
@@ -1218,9 +1231,10 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 # write: post_finding locks a posted finding's flag until the
                 # commit, and a verdict on that flag waits for it.
                 await judging_limits(db)
-                details = await _sitting_details(db, rs, rule, days_back, found)
+                failed = []
+                details = await _sitting_details(db, rs, rule, days_back, found, failed)
                 marks = await unfound_ready(db)
-                answered = await _sitting_answered(db, rs, rule, days) if marks else []
+                answered = await _sitting_answered(db, rs, rule, days, failed) if marks else []
                 for dedup, mid, det in details:
                     fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid, det)
                     await post_finding(db, fid, rs)
@@ -1235,6 +1249,7 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 stats["rule_errors"] += 1
                 continue
         stats["evaluated"] += 1
+        stats["rule_errors"] += len(failed)
         stats["fired"] += len(produced)
         stats["removed"] += removed
     return stats
