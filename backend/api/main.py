@@ -59650,8 +59650,8 @@ async def ovt_queue_poll(steam_id: str, request: Request, db: AsyncSession = Dep
              WHERE status = 'searching' AND last_polled < NOW() - INTERVAL '75 seconds'
              FOR UPDATE SKIP LOCKED)
     """))
-    # Own-group exclusion — same rationale as the FFA poll's 3h sweep
-    # (Codex sitting-over review find 4).
+    # Own-group exclusion: SKIP LOCKED does not skip our own locks, so a >3h
+    # group's poll would delete its rows here, before the self-heal below.
     await db.execute(text("""
         DELETE FROM ovt_queue WHERE player_id IN (
             SELECT player_id FROM ovt_queue
@@ -71135,7 +71135,7 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
         {"pid": me["player_id"]},
     )
 
-    # Ghost prune (75s survives a backend redeploy; 3h husks) — same shape and
+    # Ghost prune (75s survives a backend redeploy) — same shape and
     # SKIP LOCKED reasoning as the ovt poll.
     await db.execute(text("""
         DELETE FROM ffa_queue WHERE player_id IN (
@@ -71143,35 +71143,12 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
              WHERE status = 'searching' AND last_polled < NOW() - INTERVAL '75 seconds'
              FOR UPDATE SKIP LOCKED)
     """))
-    # Own-group exclusion (Codex sitting-over review find 4): SKIP LOCKED
-    # does not skip OUR transaction's locks, so a >3h wedged group's own
-    # poll would delete its grouped rows here and the sitting-over self-heal
-    # below would see zero members and never close the lobby. The caller's
-    # group is the self-heal's to dissolve; this sweep owns everyone else's.
-    #
-    # LIVE-HOLD EXEMPTION (migration 325). This age is the LOBBY's, not the
-    # hold's: matched_at is stamped when the seat was bound, so a long sitting
-    # -- a score_target=10 game inside its scaled ceiling -- carries rows older
-    # than three hours while running perfectly. A 130 s hold granted in such a
-    # lobby is therefore ALREADY past this predicate the moment it is written,
-    # and any unrelated searching player's poll would delete it: the returner
-    # then gets not_in_queue with no trace. The first draft of 325 reasoned
-    # that "a 130 s hold is two orders of magnitude inside three hours" and
-    # left this sweep alone -- wrong, because it compared the hold's age to a
-    # threshold measured against the LOBBY's. clock_timestamp(), not NOW():
-    # NOW() is frozen at transaction start, which would widen the window by
-    # however long this poll has been running.
-    await db.execute(text("""
-        DELETE FROM ffa_queue WHERE player_id IN (
-            SELECT player_id FROM ffa_queue
-             WHERE status != 'searching' AND matched_at IS NOT NULL
-               AND matched_at < NOW() - INTERVAL '3 hours'
-               AND series_id IS DISTINCT FROM :my_series
-               AND NOT (held_until IS NOT NULL
-                        AND held_lobby IS NOT DISTINCT FROM series_id
-                        AND held_until > clock_timestamp())
-             FOR UPDATE SKIP LOCKED)
-    """), {"my_series": me["series_id"]})
+    # No prune by the age of matched_at. That is the time the LOBBY was
+    # locked, so in a sitting of more than three hours it is old for every
+    # seat at once, and any other player's poll deleted the rows of a game
+    # that was being played. A locked row is freed when its lobby leaves
+    # 'active' (queue_cleanup_loop, each minute), or by its own seat's poll
+    # once that seat's lease has lapsed (below).
 
     # Absolute 30-min searching cap (July 28, Sid item 1 — parity with the
     # 1v1/2v2 polls). Explicit 'expired' status so the client shows WHY the
