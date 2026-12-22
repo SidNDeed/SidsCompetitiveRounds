@@ -176,6 +176,37 @@ def test_the_1v2_award_refuses_with_503_when_the_first_read_ever_fails(monkeypat
     assert asyncio.run(main._ovt_podium_ids_for_award(_Db())) == ["a", "b", "c"]
 
 
+def test_a_failed_1v2_look_says_nothing_about_a_copy_another_look_made_meanwhile(monkeypatch):
+    """Two 1v2 reports read at once: one fills the copy, the other fails after
+    it. Red before the change: the fresh copy was marked as one whose refresh
+    failed, and for 60 s each 1v2 award was refused."""
+    monkeypatch.setattr(main, "_ovt_podium_cache",
+                        {"at": time.monotonic() - 100, "ok": True, "ids": ["old"], "refresh_failed": False})
+
+    async def body():
+        begun, filled = asyncio.Event(), asyncio.Event()
+
+        class Late(_Db):
+            async def execute(self, clause, params=None):
+                begun.set()
+                await filled.wait()
+                raise RuntimeError("the read failed")
+        late = asyncio.create_task(main._ovt_podium_ids_for_award(Late()))
+        await begun.wait()
+        assert await main._ovt_podium_ids_for_award(_Db()) == ["a", "b", "c"]
+        filled.set()
+        await asyncio.wait([late])
+        after = _Db()
+        assert await main._ovt_podium_ids_for_award(after) == ["a", "b", "c"], "the next award"
+        assert after.sent == [] and late.result() == ["a", "b", "c"]
+        # control: a copy nobody replaced is still marked, and the award refuses it
+        main._ovt_podium_cache["at"] = time.monotonic() - 100
+        with pytest.raises(HTTPException) as refused:
+            await main._ovt_podium_ids_for_award(_Db(fail="SELECT"))
+        assert refused.value.status_code == 503 and main._ovt_podium_cache["refresh_failed"] is True
+    asyncio.run(asyncio.wait_for(body(), 15))
+
+
 def _step_over(monkeypatch, db, writes):
     @contextlib.asynccontextmanager
     async def session():
@@ -278,18 +309,34 @@ def test_one_pass_gives_each_title_to_its_three_and_takes_it_from_the_fourth(col
     inv_pg.case(monkeypatch, body, prefix="pod")
 
 
-def test_two_passes_at_once_give_each_title_once_and_take_it_back_once(cold, monkeypatch, capsys):
+def test_a_second_pass_does_nothing_while_the_first_stands_at_its_boards(cold, monkeypatch, capsys):
+    """The first pass is held at its first board; the second begins and ends
+    meanwhile. Red without the lock: the second makes the boards of its own."""
     async def body(env):
         b = await _Boards.make(env)
-        await asyncio.gather(main._podium_janitor_step(), main._podium_janitor_step())
+        real, boards, inside, go_on = main._podium_sync_board, [], asyncio.Event(), asyncio.Event()
+
+        async def board(db, cache, clause, sku):
+            boards.append(sku)
+            if len(boards) == 1:
+                inside.set()
+                await go_on.wait()
+            await real(db, cache, clause, sku)
+        env.mp.setattr(main, "_podium_sync_board", board)
+        first = asyncio.create_task(main._podium_janitor_step())
+        try:
+            await asyncio.wait_for(inside.wait(), 15)
+            await asyncio.wait_for(main._podium_janitor_step(), 15)
+            assert boards == [SKUS[0]], "the second pass made boards of its own"
+            assert await b.held(SKUS[1]) == b.ids(3)
+        finally:
+            go_on.set()
+            await first
+        assert boards == list(SKUS)
         assert await b.held(SKUS[1]) == b.ids(0, 1, 2)
         assert await b.held(SKUS[2]) == b.ids(4, 3, 2)
     inv_pg.case(monkeypatch, body, prefix="pod")
-    out = capsys.readouterr().out
-    assert out.count(f"[PODIUM] granted {SKUS[1]} to 3 new") == 1, out
-    assert out.count(f"[PODIUM] revoked {SKUS[1]} from 1 ex-podium") == 1, out
-    assert out.count(f"[PODIUM] granted {SKUS[2]} to 3 new") == 1, out
-    assert "failed" not in out, out
+    assert "failed" not in capsys.readouterr().out
 
 
 def test_a_process_that_does_not_get_the_lock_reads_and_writes_nothing(cold, monkeypatch):

@@ -210,9 +210,9 @@ IS_REPLICA = os.getenv("SCR_REPLICA_MODE", "").strip().lower() in ("1", "true", 
 # "this code never ran" -- which is precisely the failure mode replica mode
 # exists to remove (a silently-skipped write is what made the podium grant
 # invisible for as long as read-routing has been live). Once per name, not per
-# call: the podium guard sits on a per-request path and a line per request
-# would bury everything else. It is also the ONLY signal that would reveal the
-# edge allowlist drifting to route a write-bearing endpoint here.
+# call: the write gate and other guards sit on per-request paths, and a line per
+# request would bury everything else. A "write-gate" line says that a write was
+# sent here. The podium guard is reached by no read: its line means a new caller.
 _REPLICA_SKIPS_SEEN: set = set()
 
 
@@ -976,15 +976,15 @@ async def _podium_janitor_step() -> None:
     """Janitor, every pass: the three podium titles go to the present top 3 of
     their boards and are taken back from everyone else.
 
-    One process at a time: the pass holds an advisory lock of its own in a
-    transaction that ends after the last board, and a process that does not
-    get it does nothing this pass. Each podium is read UNDER the lock and its
-    holders are written and committed (_sync_podium_holders, a session of its
-    own) before the lock is given back, so a second process never writes from
-    a podium older than the holders it finds. Nothing here waits without an
-    end: the lock is a try, a read ends after 10 s, a write waits 2 s for a
-    row. Each board has a try of its own: a failure is printed and costs
-    neither the other boards nor the janitor's other steps."""
+    One pass at a time: it holds an advisory lock in a transaction that ends after the last
+    board, and a process that does not get it does nothing this pass. Each podium is read, and
+    its holders committed (_sync_podium_holders, its own session), UNDER the lock, so no pass
+    writes from a podium older than the one of the pass before. That holds between passes only:
+    a 1v1 series award writes from its own look without the lock, for it must neither wait nor
+    skip, and what it writes from an older look stands until the next pass. Nothing here waits
+    without an end: the lock is a try, a read ends after 10 s, a write waits 2 s for a row. Each
+    board has a try of its own: a failure is printed and costs neither the other boards nor the
+    janitor's other steps."""
     from database import async_session
     async with async_session() as db:
         got = (await db.execute(text("SELECT pg_try_advisory_xact_lock(hashtext('podium_sync'))"))).scalar_one()
@@ -59479,6 +59479,7 @@ async def _ovt_podium_ids(db: AsyncSession) -> list:
     top-3 now."""
     now = time.monotonic()
     if not _ovt_podium_cache["ok"] or now - _ovt_podium_cache["at"] > 60:
+        before = _ovt_podium_cache["at"]
         try:
             # SAVEPOINT-wrapped: this runs inside the caller's match-report
             # transaction, and under asyncpg a caught statement error would
@@ -59493,13 +59494,12 @@ async def _ovt_podium_ids(db: AsyncSession) -> list:
             # was never fetched, and records the failure as a fresh result.
             _ovt_podium_cache["ok"] = True
             _ovt_podium_cache["at"] = now
-            # The read completed, so the ids below are current. Cleared here
-            # and nowhere else: this field answers one question only — did the
-            # most recent refresh attempt finish?
+            # The read completed, so the ids below are current. Cleared here alone.
             _ovt_podium_cache["refresh_failed"] = False
         except Exception as ex:
             print(f"[OVT-PODIUM] cache refresh failed: {ex}")
-            _ovt_podium_cache["refresh_failed"] = True
+            if _ovt_podium_cache["at"] == before:   # else another look filled it meanwhile, as in 1v1
+                _ovt_podium_cache["refresh_failed"] = True
             if not _ovt_podium_cache["ok"]:
                 raise
     return _ovt_podium_cache["ids"]
@@ -79269,7 +79269,7 @@ async def _quarantine_later_rated_count(db, mode: str, player_ids, since) -> int
 def _quarantine_accept_verdict(results: int, players: int) -> tuple:
     """(can_accept, the blocked reason in words) from _quarantine_later_rated.
     No production caller since QAPPLY-1: the Admin list and the digest feed
-    both read _qapply_verdict, so the two still say one thing per row."""
+    both read _qapply_verdict (the feed for a row not posted yet), so they say one thing for such a row."""
     if not results:
         return True, ""
     who = max(int(players or 0), 1)
@@ -81483,7 +81483,7 @@ async def internal_quarantine_digest(
     QDIG-1 (`qdig` = QDIG_FEED_FORM at the top): each row also carries the
     keys of _qdig_feed_keys -- its class, the plain reason, the players'
     DISPLAY NAMES and numbers, the reporter's name, the recorded game's short
-    code, the accept verdict in words, an opaque game key and `posted`; never
+    code, the accept verdict in words (for a row not posted yet), an opaque game key and `posted`; never
     a Steam id, a player uuid or a room name. Names are PLAIN text: the bot
     escapes every string it posts. `reason_head` is the reason without the
     per-player differences (which `differences` carries apart); `malformed`
