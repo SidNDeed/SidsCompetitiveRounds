@@ -53081,8 +53081,8 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool) -> bo
                        queue issuance for this pair): ended iff issued at or
                        before the newest ban void V of the pair.
       private room     no binding: a RANKED report is ended iff no series of
-                       the pair was created after V (preflight creates the new
-                       sitting's series before its first game); a casual one
+                       the pair was created, and none of a tournament sat down to, after V
+                       (preflight does either before a sitting's first game); a casual one
                        is judged by the recorded-game rule only.
 
     False whenever the pair has no series the void ended, so a pair no ban ever
@@ -53118,8 +53118,8 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool) -> bo
     if not stamps:
         return True
     newer = (await db.execute(text(
-        "SELECT 1 FROM ranked_series WHERE " + _PAIR_SQL + " AND created_at > :v LIMIT 1"),
-        {"a": pid_a, "b": pid_b, "v": max(stamps)})).first()
+        "SELECT 1 FROM ranked_series WHERE " + _PAIR_SQL + " AND (created_at > :v OR (tournament_id IS NOT NULL"
+        " AND status = 'active' AND last_activity_at > :v)) LIMIT 1"), {"a": pid_a, "b": pid_b, "v": max(stamps)})).first()
     return newer is None
 
 

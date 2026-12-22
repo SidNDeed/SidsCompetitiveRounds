@@ -5,10 +5,11 @@ ban void ended is refused before any match row or payment (409
 series_ended_by_ban), while the ban is active (the gate answers first), after
 it has run out and after an unban, for each binding the room can have: a queue
 room (the room ledger, issued before the void), a private room (no binding:
-no series of the pair created after the void) and a room with a recorded game
-of the ended series. Controls (no levelling down): after the ban, a queue room
-issued later and a private room whose new series was created later are
-admitted and paid.
+no series of the pair created, and none of a tournament sat down to, after the
+void) and a room with a recorded game of the ended series. Controls (no
+levelling down): after the ban, a queue room issued later, a private room whose
+new series was created later and one whose tournament series the pair sat down
+to again are admitted and paid.
 
 (b) The admin completion (admin_resolve_team_series action=complete) reads
 the roster's bans under their identity keys before it pays: a series a
@@ -247,9 +248,11 @@ def test_i_b_mutant_without_the_roster_read_the_banned_roster_is_paid(case, soft
 
 # ---------------------------------------------------------------- FIX-3 2 a
 # The tournament-room cell, and one mutant per rule of _pair_sitting_ended_by_ban,
-# each red in its own cell. In every refusal cell below the pair also has a
-# series created after the void (`newer`), so the private-room rule alone would
-# admit the report: the refusal is the named rule's own.
+# each red in its own cell. In the refusal cells of a bound room the pair also
+# has a series created after the void (`newer`), so the private-room rule alone
+# would admit the report: the refusal is the named rule's own. The cells of the
+# private-room rule have an older series beside the ended one (_older_series),
+# or none.
 
 async def _tournament_bind(sm, room, series_id):
     async with sm() as db:
@@ -293,6 +296,35 @@ async def _newer_series(sm, pa, pb):
     return sid
 
 
+async def _older_series(sm, pa, pb, *, tournament, sat_down):
+    """An active series of the pair made an hour ago, before the void. sat_down:
+    its last activity is now, after the void, else an hour ago too. tournament:
+    it is the series of an open match of an async bracket, whose own room is
+    another one than the report's."""
+    async with sm() as db:
+        old = (await db.execute(text("SELECT NOW() - INTERVAL '1 hour'"))).scalar_one()
+        sid = uuid.uuid4()
+        row = {"id": sid, "player1_id": pa, "player2_id": pb, "status": "active", "created_at": old,
+               "last_activity_at": None if sat_down else old}      # None: NOW()
+        if tournament:
+            # one tournament of a kind before completion, as in _tournament_bind
+            tid = (await db.execute(text(
+                "SELECT id FROM tournaments WHERE kind = 'async'"
+                " AND status IN ('voting', 'locked', 'running') LIMIT 1"))).scalar()
+            if tid is None:
+                tid = (await lh._insert(db, "tournaments", {"kind": "async", "status": "running"}))["id"]
+            row.update(is_tournament=True, tournament_id=tid)
+        await lh._insert(db, "ranked_series", row)
+        if tournament:
+            slot = (await db.execute(text(
+                "SELECT COALESCE(MAX(slot_idx) + 1, 0) FROM tournament_matches"
+                " WHERE tournament_id = :t AND round = 1 AND bracket_side = 'W'"), {"t": tid})).scalar()
+            await lh._insert(db, "tournament_matches", {
+                "tournament_id": tid, "round": 1, "bracket_side": "W", "slot_idx": slot, "status": "ready",
+                "series_id": sid, "photon_room_name": "sct-" + uuid.uuid4().hex[:12]})
+        await db.commit()
+
+
 async def _ended_series(sm, pa, pb):
     async with sm() as db:
         return (await db.execute(text(
@@ -302,16 +334,20 @@ async def _ended_series(sm, pa, pb):
 
 
 def _rule_cell(cell):
-    """cell: tournament_ended, tournament_live, recorded, queue, private."""
+    """cell: tournament_ended, tournament_live, recorded, queue, private, or
+    one of _OLDER, a private room too."""
     async def body(sm):
         kind = {"tournament_ended": "private", "tournament_live": "private",
-                "recorded": "recorded", "queue": "queue", "private": "private"}[cell]
+                "recorded": "recorded", "queue": "queue", "private": "private",
+                **dict.fromkeys(_OLDER, "private")}[cell]
         a, b, pa, pb, room = await _world(sm, kind)
         await _set_state(sm, b, "run_out" if cell != "tournament_live" else "lifted")
         ended = await _ended_series(sm, pa, pb)
         if cell.startswith("tournament"):
             room = "bs_tm_" + uuid.uuid4().hex[:8]
-        if cell != "private":
+        if cell in _OLDER:
+            await _older_series(sm, pa, pb, **_OLDER[cell])
+        elif cell != "private":
             newer = await _newer_series(sm, pa, pb)
         if cell == "tournament_ended":
             await _tournament_bind(sm, room, ended)
@@ -323,13 +359,22 @@ def _rule_cell(cell):
     return body
 
 
+_OLDER = {
+    "older_tournament_sat_down": {"tournament": True, "sat_down": True},        # the one that is admitted
+    "older_tournament_not_sat_down": {"tournament": True, "sat_down": False},
+    "older_ordinary_sat_down": {"tournament": False, "sat_down": True},
+}
 _RULE_MUTANTS = {
     "tournament_ended": ("        if bound:\n            return any(", "        if False:\n            return any("),
     "recorded": ("                {\"room\": room, \"ids\": ids})).first() is not None:\n",
                  "                {\"room\": room, \"ids\": ids})).first() is not None and False:\n"),
     "queue": ("            return not stamps or issued <= max(stamps)\n", "            return not stamps\n"),
     "private": ("    return newer is None\n", "    return False\n"),
+    "older_tournament_not_sat_down": (" AND last_activity_at > :v", ""),
+    "older_ordinary_sat_down": ("(tournament_id IS NOT NULL\"\n        \" AND status", "(\"\n        \"status"),
 }
+_NO_SITTING_CLAUSE = (" OR (tournament_id IS NOT NULL\"\n        \" AND status = 'active' AND last_activity_at > :v)",
+                      "\"\n        \"")
 
 
 def _rule_mutant(old, new):
@@ -357,6 +402,22 @@ def test_i_a_mutant_per_rule_its_cell_is_admitted(case, soft, monkeypatch, cell)
     # admitted: the refusal of the fixed rule is gone (in the recorded cell the
     # route answers with the game already recorded in that room, no new row)
     assert got[0] == "admitted", (got, before, after)
+
+
+@pytest.mark.parametrize("clause", [True, False])
+def test_i_a_a_tournament_series_sat_down_to_after_the_ban_is_played_on(case, soft, monkeypatch, clause):
+    """The ban ended an ordinary series of the pair and left the tournament's.
+    After it they sit down to that one in a private room: the game is recorded
+    in it and no series is made. clause False: the mutant without the words for
+    a tournament's series refuses the game."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+    if not clause:
+        monkeypatch.setattr(main, "_pair_sitting_ended_by_ban", _rule_mutant(*_NO_SITTING_CLAUSE))
+    got, before, after = L._with_sm(case, _rule_cell("older_tournament_sat_down"))
+    if clause:
+        assert got[0] == "admitted" and after[:2] == (before[0] + 1, before[1]), (got, before, after)
+    else:
+        assert got == (409, "series_ended_by_ban") and after == before, (got, before, after)
 
 
 def test_i_a_control_a_tournament_room_bound_to_a_live_series_is_admitted(case, soft, monkeypatch):
