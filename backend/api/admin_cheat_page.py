@@ -1420,7 +1420,7 @@ def cp_target(request, read, parsed=None):
         return None
     values, refusal, _bad = cp_args(request, read) if parsed is None else parsed
     asked = {}
-    for k, _parse in CP_ARGS[read]:
+    for k, _cp_parser in CP_ARGS[read]:
         if k in values:
             v = values[k]
             asked[k] = _cp_clip(v) if isinstance(v, str) else v
