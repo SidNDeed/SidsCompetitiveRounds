@@ -2,7 +2,8 @@
 menu): seven admin GET reads under /api/v1/admin/cheat-tab/, each answering
 the body the matching build function of admin_cheat_page.py (the play read's:
 admin_cheat_play.py) builds, unchanged. The game read's body gets one key more
-there, `play` (admin_cheat_game.py).
+there, `play` (admin_cheat_game.py). Its `match_id` may also name a ranked 2v2
+or FFA game; the body is then admin_cheat_team.tm_game's, without `play`.
 
 What each read requires, in this order:
   1. admin_cheat_page's statement and lock time limits for the open
@@ -231,7 +232,10 @@ async def cheat_tab_game(request: _CtRequest, admin_steam_id: str = _CtQuery(...
     actor = await _ct_door(request, db, "game", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "game")
     args = await _ct_audited(view, db, "game", actor)
-    return await _ct_answer(db, await _ct_gm.cgp_with_play(db, await _ct_cp.build_game(db, view, actor, args=args)))
+    body = await _ct_cp.build_game(db, view, actor, args=args)
+    if "team_game" not in body:              # the body about a 2v2 or FFA game goes out as it came, without `play`
+        body = await _ct_gm.cgp_with_play(db, body)
+    return await _ct_answer(db, body)
 
 
 @cheat_tab_router.get(CT_ROOT + "/play", tags=["Admin"])

@@ -859,9 +859,40 @@ async def _sql(live, sql, **binds):
         await db.commit()
 
 
+# What /overview, /findings and /player say of these games' judging, and /players of whom their findings name
+# (admin_cheat_team): with the tables of the pair lane (migration 475), and on a server that does not have them yet.
+TABLES = {"state": "ok", "words": None}
+NO_TABLES = {"state": "not_ready", "words": "This server does not keep these records yet."}
+NO_TEAM_GAMES = {"overview": dict(NO_TABLES, modes=None), "findings": NO_TABLES, "player": dict(NO_TABLES, modes=None)}
+NOT_ASKED = {"players": None, "players_total": None, "more": None, "findings_total": None, "findings_unnamed": None,
+             "scan_capped": None}
+NOBODY = {"players": [], "players_total": 0, "more": False, "findings_total": 0, "findings_unnamed": 0,
+          "scan_capped": False}
+
+
+def _team_games(read, got):
+    """`team_games` while the tables are there and no game of this schema was looked at: each game says so."""
+    assert {k: got[k] for k in TABLES} == TABLES and ("modes" in got) == (read != "findings"), read
+    if read != "findings":
+        assert [m["mode"] for m in got["modes"]] == ["ranked_2v2", "ffa"]
+        for m in got["modes"]:
+            assert (m["kinds_listed"], m["records"], m["games_judged"], m["games_with_finding"]) == ([], [], 0, 0)
+            words = {w["word"]: w["games"] for w in m["by_word"]}
+            assert words == ({"not_looked_at": m["games"]} if m["games"] else {})
+
+
+def _apart(read, body):
+    """The two keys of admin_cheat_team out of a body: `team_games` is asserted here, `mode_players` is returned."""
+    assert ("team_games" in body) == (read in NO_TEAM_GAMES), read
+    if read in NO_TEAM_GAMES:
+        _team_games(read, body.pop("team_games"))
+    assert ("mode_players" in body) == (read == "players"), read
+    return body.pop("mode_players", None)
+
+
 def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data):
     """With 2v2 and FFA findings stored, every other key of each of the six reads answers what it answers without
-    them, and the two reads that list findings carry them apart."""
+    them, the two reads that list findings carry them apart, and the players read names their players apart."""
     reads = (("overview", {}), ("cheats", {}), ("findings", {}), ("findings", {"player": data.sa}),
              ("findings", {"flags_only": "1"}), ("game", {"match_id": data.g1}), ("player", {"id": data.sa}),
              ("player", {"id": S_C}), ("players", {}))
@@ -874,9 +905,12 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
             body.pop("generated_at")
             if read == "overview":
                 signs.append(body["judging"].pop("summary"))
+            who = _apart(read, body)
+            if read == "players":
+                named.append(who)
             out.append((read, body.pop("mode_findings", None), body))
         return out
-    signs = []
+    signs, named = [], []
     saved = live.state["rules"]
     w = live.run(_seed_modes(live))
     live.state["rules"] = ("loaded", _ModeRS(), None)
@@ -884,6 +918,7 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
         without = every()
         assert [m for _r, m, _b in without] == [
             {"items": [], "total": 0} if r in ("findings", "player") else None for r, _a in reads]
+        assert named == [dict(TABLES, **NOBODY)]
         live.run(_store_modes(live, w))
         stored = every()
         assert [(r, b) for r, _m, b in stored] == [(r, b) for r, _m, b in without]
@@ -902,10 +937,23 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
         assert (by["ffa"]["match_id"], by["ffa"]["game"]["game_id"]) == (None, str(w.ffa))
         assert by["ffa"]["flag"]["reason"] == "made_up_reason" and by["ranked_2v2"]["flag"] is None
         assert not any(it["unreadable"] for it in by.values())
+        # the players read names both, one finding of one day each, and no 1v1 number of it has moved (above)
+        rest = dict(named[1])
+        who = {p["steam_id"]: p for p in rest.pop("players")}
+        assert rest == dict(TABLES, players_total=2, more=False, findings_total=2, findings_unnamed=0,
+                            scan_capped=False)
+        assert {s: (p["name"], p["findings"], p["games"], p["days"],
+                    {m["mode"]: m["findings"] for m in p["by_mode"]},
+                    [(c["key"], c["findings"]) for c in p["by_cheat"]]) for s, p in who.items()} == {
+            S_A: ("Made-up A", 1, 0, 1, {"ranked_2v2": 1, "ffa": 0}, [("unlabelled", 1)]),
+            S_C: ("Made-up C", 1, 0, 1, {"ranked_2v2": 0, "ffa": 1}, [("unlabelled", 1)])}
+        # each seeding of this schema leaves its two games, so only the least number is known
+        assert all(m["games_played"] >= 1 for p in who.values() for m in p["by_mode"])
         # the same answers under a rule set without the checks: only `modes` and judging.summary say anything else,
         # and the summary is the old text and one sentence
         live.state["rules"] = saved
         plain = every()
+        assert named[2] == dict(TABLES, **NOBODY)
         assert all(m in (None, {"items": [], "total": 0}) for _r, m, _b in plain)
         assert "Ranked" not in signs[2] and signs[2].startswith("Judging is ") and signs == [signs[2] + (
             " Ranked 2v2 and FFA: %d findings in the last 30 days, in a list of their own (older versions of the "
@@ -953,25 +1001,35 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
 
 def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data, monkeypatch):
     """A statement of theirs that fails, one that runs past their time and no time left for them: the key is null, the
-    answer is 200 and every other key is as with them; the key is the last of the answer. The overview says that they
-    could not be counted, and is otherwise as with them."""
+    answer is 200 and every other key is as with them; it and `team_games` are the last keys of the answer. The
+    overview says that they could not be counted, and is otherwise as with them. With no time left at all `team_games`
+    says that it was not read."""
     saved = live.state["rules"]
     w = live.run(_seed_modes(live))
     live.state["rules"] = ("loaded", _ModeRS(), None)
 
-    def answers():
+    def told(read, body, no_time):
+        got = body.pop("team_games")
+        if no_time:
+            assert got == dict(NO_TEAM_GAMES[read], state="unread", words="This could not be read this time."), read
+        else:
+            _team_games(read, got)
+
+    def answers(no_time=False):
         out = []
         for read, args in (("findings", {}), ("player", {"id": data.sa})):
             st, body = _get(live, read, **args)
-            assert st == 200 and list(body)[-1] == "mode_findings", (read, body)
+            assert st == 200 and list(body)[-2:] == ["mode_findings", "team_games"], (read, body)
             body.pop("generated_at")
+            told(read, body, no_time)
             out.append((body.pop("mode_findings"), body))
         return out
 
-    def overview():
+    def overview(no_time=False):
         st, body = _get(live, "overview")
         assert st == 200, body
         body.pop("generated_at")
+        told("overview", body, no_time)
         return body["judging"].pop("summary"), body
     try:
         live.run(_store_modes(live, w))
@@ -986,11 +1044,12 @@ def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data
                 monkeypatch.setattr(cp, n, v)
             monkeypatch.setattr(cp, name, sql)
             monkeypatch.setattr(cp, "CP_MODE_MS", ms)
-            assert answers() == [(None, b) for _m, b in whole], (name, ms)
+            assert answers(ms == 0) == [(None, b) for _m, b in whole], (name, ms)
             if name == "MODE_FINDINGS_SQL":
-                assert overview() == (said.partition(" Ranked ")[0] + " Ranked 2v2 and FFA: the findings of the last "
-                                      "30 days could not be counted this time. They have a list of their own (older "
-                                      "versions of the tab do not show that list).", over), ms
+                assert overview(ms == 0) == (
+                    said.partition(" Ranked ")[0] + " Ranked 2v2 and FFA: the findings of the last 30 days could not "
+                    "be counted this time. They have a list of their own (older versions of the tab do not show that "
+                    "list).", over), ms
         slow = good["MODE_FINDINGS_SQL"].replace("SELECT f.id,", "SELECT pg_sleep(9), f.id,", 1)
         assert slow != good["MODE_FINDINGS_SQL"]
         bad("MODE_FINDINGS_SQL", "SELECT 1 / 0")
@@ -1034,8 +1093,8 @@ async def _store_pair(live, w, who, rev=REV):
 
 
 def test_the_findings_of_games_judged_pair_by_pair_stand_beside_those_of_a_day(live, data):
-    """The list, its total, the overview's sentence and its `modes`, by what team_evidence_games and the stored
-    findings hold; a finding of an older rule set changes none of them."""
+    """The list, its total, the overview's sentence and its `modes`, by what the list of pair checks (rule_pair) and
+    the stored findings hold; a list or a finding of an older rule set changes none of them."""
     saved = live.state["rules"]
     w = live.run(_seed_modes(live))
 
@@ -1053,20 +1112,18 @@ def test_the_findings_of_games_judged_pair_by_pair_stand_beside_those_of_a_day(l
             out.append(([(i["scope"], i["players"][0]["steam_id"]) for i in body["mode_findings"]["items"]],
                         body["mode_findings"]["total"]))
         return out
+
+    def listed(rev):
+        live.run(_sql(live, "INSERT INTO rule_pair (rules_rev, rule_id, mode, kind, about, need, most) "
+                      "VALUES (:v, :r, 'ffa', 'combat', 'owner', 1, 0.5)", v=rev, r=R_COMBAT))
     off = (False, "Not judged yet.")
     on = "Judged: %s games. Their findings are listed apart from the 1v1 lists."
     try:
         assert modes() == (off, off, "")
-        # rows of games nobody judged under this rule set: nothing listed for the mode, put off, of an older one
-        for judged, rev in (("{}", REV), ('{"put_off": "failed"}', REV), ('{"combat": {}}', OLD_REV), (None, None)):
-            live.run(_sql(live, "INSERT INTO team_evidence_games (mode, game_id, ended_at, evaluated_rev, judged) VALUES "
-                          "('ffa', :g, now(), :v, CAST(:j AS jsonb))", g=uuid.uuid4(), j=judged,
-                          v=rev and rev + "|made|up"))
-            assert modes() == (off, off, ""), (judged, rev)
+        listed(OLD_REV)
         live.run(_store_pair(live, w, "D", OLD_REV))
         assert modes() == (off, off, "") and lists() == [([], 0)] * 3
-        live.run(_sql(live, "INSERT INTO team_evidence_games (mode, game_id, ended_at, evaluated_rev, judged) VALUES "
-                      "('ffa', :g, now(), :v, CAST('{\"combat\": {}}' AS jsonb))", g=w.ffa, v=REV + "|made|up"))
+        listed(REV)
         assert modes() == (off, (True, on % "ranked FFA"), "FFA: 0 findings")
         live.run(_store_pair(live, w, "C"))
         assert modes()[2] == "FFA: 1 finding" and lists() == [([("mode_pair", S_C)], 1)] * 3
@@ -1077,13 +1134,54 @@ def test_the_findings_of_games_judged_pair_by_pair_stand_beside_those_of_a_day(l
         both = ([("mode_sitting", S_C), ("mode_sitting", S_A), ("mode_pair", S_C)], 3)
         assert lists() == [both, ([("mode_pair", S_C)], 1), both]
         it = _get(live, "findings", rule=R_COMBAT)[1]["mode_findings"]["items"][0]
-        assert (it["unreadable"], it["day"], it["numbers"][0][0]["value"], it["pair"]["witnesses"], it["pair"]["asked"]) == (
-            False, None, "at least 3", 1, 2)
+        assert (it["unreadable"], it["day"], it["numbers"][0][0]["value"]) == (False, None, "at least 3")
+        assert [[p["steam_id"] for p in it["pair"][k]] for k in ("witnesses", "asked", "records")] == [
+            [S_B], [S_A, S_B], []]
     finally:
         live.state["rules"] = saved
-        for sql in ("DELETE FROM seat_evidence_findings WHERE domain = 'mode'", "DELETE FROM team_evidence_games",
+        for sql in ("DELETE FROM seat_evidence_findings WHERE domain = 'mode'", "DELETE FROM rule_pair",
                     "DELETE FROM flagged_matches WHERE match_id IS NULL"):
             live.run(_sql(live, sql))
+
+
+def test_before_the_tables_are_there_each_read_says_so_and_is_otherwise_whole(live, data):
+    """A server on which migration 475 has not run (here its two tables have another name for the time): the added keys
+    are the contract's, the read of a 2v2 or FFA game names its players, and no other key of any read moves."""
+    w = live.run(_seed_modes(live))
+    reads = (("overview", {}), ("findings", {}), ("player", {"id": data.sa}), ("players", {}),
+             ("game", {"match_id": data.g1}), ("cheats", {}))
+
+    def every():
+        added, rest = {}, []
+        for read, args in reads:
+            st, body = _get(live, read, **args)
+            assert st == 200, (read, body)
+            body.pop("generated_at")
+            added[read] = {k: body.pop(k) for k in ("team_games", "mode_players", "mode_findings") if k in body}
+            rest.append((read, body))
+        return added, rest
+    _with, whole = every()
+    away = [("team_evidence_games", "team_evidence_games_away"), ("rule_pair", "rule_pair_away")]
+    try:
+        for name, other in away:
+            live.run(_sql(live, "ALTER TABLE %s RENAME TO %s" % (name, other)))
+        added, rest = every()
+        nothing = {"items": [], "total": 0}
+        assert added == {
+            "overview": {"team_games": NO_TEAM_GAMES["overview"]},
+            "findings": {"team_games": NO_TEAM_GAMES["findings"], "mode_findings": nothing},
+            "player": {"team_games": NO_TEAM_GAMES["player"], "mode_findings": nothing},
+            "players": {"mode_players": dict(NO_TABLES, **NOT_ASKED)}, "game": {}, "cheats": {}}
+        assert rest == whole
+        st, body = _get(live, "game", match_id=w.ffa.hex)
+        assert st == 200 and body["mode_findings"] is None and "play" not in body, body
+        t = body["team_game"]
+        assert (t["state"], t["words"], t["word"], t["kinds_listed"], t["near"]) == (
+            NO_TABLES["state"], NO_TABLES["words"], None, [], [])
+        assert [(p["steam_id"], p["records"]) for p in t["players"]] == [(s, []) for s in (S_A, S_B, S_C, S_D)]
+    finally:
+        for name, other in away:
+            live.run(_sql(live, "ALTER TABLE IF EXISTS %s RENAME TO %s" % (other, name)))
 
 
 def _bend(monkeypatch, name, old, new):
@@ -1111,6 +1209,8 @@ MODE_DEFECTS = {
 
 @pytest.mark.parametrize("defect", list(MODE_DEFECTS))
 def test_a_defect_of_the_mode_findings_is_seen(live, data, monkeypatch, defect):
+    """The case is green right before the defect is made, so nothing but the defect turns it red."""
+    test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data)
     MODE_DEFECTS[defect](monkeypatch)
     with pytest.raises(AssertionError):
         test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data)
@@ -1136,8 +1236,7 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings).
 # The 2v2 and FFA lane added MODE_FINDINGS_SQL, MODE_PLAYERS_SQL, MODE_OTHERS_SQL and
 # MODE_LIMIT_SQL, which sets the time those three may take (29 *_SQL strings).
-# The findings of games judged pair by pair added MODE_LOOKED_SQL (30 *_SQL strings).
-MODULE_STATEMENTS = 41
+MODULE_STATEMENTS = 40
 
 
 def _note_keys(v):
@@ -1272,8 +1371,8 @@ TABLES_READ = ("admin_actions", "card_evidence", "card_games", "combat_evidence"
                "flagged_matches", "identity_clock_evidence", "identity_clock_games", "matches", "players",
                "runtime_settings", "seat_evidence", "seat_evidence_findings", "seat_evidence_games",
                "team_matches", "team_series")
-# made by migrations 447 and 475, so a list of the live columns read before them holds no such table
-NEW_TABLES = {"rule_cheat", "team_evidence_games"}
+# made by this release's own migration (447), so a list of the live columns read before it holds no such table
+NEW_TABLES = {"rule_cheat"}
 # the columns migration 472 adds to two of the tables, later than the reading of the live columns
 # and those of finding_first_found.py and flag_unfound_pg.py, absent from the same list for the same reason
 NEW_COLUMNS = {("seat_evidence_findings", "mode"), ("seat_evidence_findings", "game_id"),

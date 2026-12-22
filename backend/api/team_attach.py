@@ -451,6 +451,13 @@ def list_digest(entries: list) -> str:
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode("utf-8")).hexdigest()[:12]
 
 
+def judged_as(rev: str, entries: list) -> str:
+    """What a game judged now carries in `evaluated_rev`: the revision, the code
+    of the pairs and the list (rule_pair.read_list's entries). The Cheats tab
+    compares with the same value."""
+    return "|".join((rev, PAIRS_DIGEST, list_digest(entries)))
+
+
 async def load_game(db, mode: str, game_id):
     """Everything the judging of one game reads, or None when the game is not
     there or not valid now."""
@@ -486,17 +493,19 @@ def judge_load(load: dict, rs, entries: list, stop) -> dict:
     """kind -> team_pairs' answer, each kind asked alone. A combat pair with one
     record is judged from it once the wait for late records is over; a card pair
     never is. In 2v2 a card record holds all four players' hands, so the hands of
-    the two who are not in a pair are not a loss of that pair's record."""
+    the two who are not in a pair are not a loss of that pair's record. `need` is
+    the list's own number for each rule that was asked (rule_pair, column need)."""
     game, out = load["game"], {}
     for kind in tp.KINDS:
         rules = [e for e in entries if e["kind"] == kind and e["mode"] == load["mode"]]
         if not rules:
             continue
-        out[kind] = tp.judge_game(
+        out[kind] = {"need": {e["rule_id"]: e["need"] for e in rules}}
+        out[kind].update(tp.judge_game(
             load["mode"], game["players"], [r for r in load["records"] if r["kind"] == kind], rs, rules,
             most=rules[0]["most"], teams=game["team"], registry=load["registry"],
             uncounted=("hd",) if kind == "card" and load["mode"] == "2v2" else (),
-            one_sided=kind == "combat" and load["late_over"], absent=load["absent"], stop=stop)
+            one_sided=kind == "combat" and load["late_over"], absent=load["absent"], stop=stop))
     return out
 
 
@@ -526,10 +535,22 @@ def finding_details(finding: dict, used: list, one_sided: bool) -> dict:
         out["items"] = out["items"][:-1]
 
 
+def could_find(answer: dict, need: int) -> bool:
+    """True when this rule could have made a finding about this player. team_pairs
+    asks for `need` other players' records that show it, so with fewer that could
+    answer (`asked`, a turned record left out) nothing is said by "no finding"."""
+    if answer["result"] == "finding":
+        return True
+    return len(answer["asked"]) >= need if need > 0 else bool(answer["asked"] or answer["own_asked"])
+
+
 def judged_line(answers: dict) -> dict:
     """What the game's row keeps of the judging: per kind which records were
-    read, the counts, and the first faults with how many there were."""
+    read, the counts, `answered` (the players at least one listed rule could have
+    made a finding about: the Cheats tab says "no finding" of these alone), and
+    the first faults with how many there were."""
     return {kind: {"records": {p: s[kind] for p, s in a["records"].items()}, "counts": a["counts"],
+                   "answered": sorted({x["player"] for x in a["answers"] if could_find(x, a["need"][x["rule"]])}),
                    "faults": a["faults"][:FAULTS_KEPT], "faults_n": len(a["faults"])}
             for kind, a in answers.items()}
 
@@ -616,7 +637,7 @@ async def judge_pass(session_factory, state, end) -> dict:
         if await se.setting(timed, "seat_evidence_worker") != "1":
             return {"off": 1}
         entries = await rule_pair.read_list(timed, rs.rev)
-        ev = "|".join((rs.rev, PAIRS_DIGEST, list_digest(entries)))
+        ev = judged_as(rs.rev, entries)
         games = (await timed.execute(JUDGE_CANDIDATES, {
             "ev": ev, "listed": sorted({e["mode"] for e in entries}), "kinds": list(tp.KINDS),
             "lim": GAMES_PER_PASS})).all()

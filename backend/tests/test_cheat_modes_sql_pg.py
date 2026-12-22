@@ -625,9 +625,8 @@ def test_a_game_made_invalid_changes_the_numbers_of_a_finding_that_names_another
 @both
 def test_a_pair_finding_is_no_days_finding(world, make_state, mode):
     """A finding about two players of one game (scope game, key 'pair ...'), of a rule the pass runs and the revision
-    that is loaded: the pass leaves it, the page neither lists nor counts it (this revision holds no check that can
-    judge pairs; test_admin_cheat_page_db.py has one that does), the 1v1 purge leaves it and the modes' own purge
-    takes it when it is old. The last part of its key sorts after every day's date."""
+    that is loaded: the pass leaves it, the page lists it as a game's and never as a day's, the 1v1 purge leaves it and
+    the modes' own purge takes it when it is old. The last part of its key sorts after every day's date."""
     own_records(world, mode)
     bad_day(world, mode)
     st = make_state(mk.block_rule(mode))
@@ -645,9 +644,12 @@ def test_a_pair_finding_is_no_days_finding(world, make_state, mode):
     async def page():
         async with world.sm() as db:
             got = await cp.mode_findings(db, st.ruleset, world.now - timedelta(days=30), world.now, {})
-            return len(got["items"]), got["total"], await cp.mode_sign(db, st.ruleset, 30, world.now)
-    listed, total, sign = world.live.run(page())
-    assert (listed, total) == (1, 1) and ": 1 finding in" in sign
+            return got, await cp.mode_sign(db, st.ruleset, 30, world.now)
+    got, sign = world.live.run(page())
+    # its details are empty here, so it can name nobody; what a readable one says: test_admin_cheat_team_db.py
+    assert sorted((i["scope"], i["unreadable"], i["day"] is None) for i in got["items"]) == [
+        ("mode_pair", True, True), ("mode_sitting", False, False)]
+    assert got["total"] == 2 and ": 2 findings in" in sign
     world.do("UPDATE seat_evidence_findings SET changed_at = now() - interval '3 years' WHERE scope = 'game'")
     world.live.run(se.purge_pass(world.sm))
     assert keys() == {day["dedup_key"], pair}

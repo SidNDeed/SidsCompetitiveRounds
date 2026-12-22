@@ -28,7 +28,7 @@ import review_rules as rr  # noqa: E402
 import review_testkit as tk  # noqa: E402
 from test_admin_cheat_page import _cmp, _Rule  # noqa: E402
 
-P =[str(uuid.UUID(int=9000 + i)) for i in range(4)]
+P = [str(uuid.UUID(int=9000 + i)) for i in range(4)]
 GAME = str(uuid.UUID(int=77))
 AT = datetime.datetime(2026, 3, 9, 20, 0, tzinfo=datetime.timezone.utc)
 
@@ -98,8 +98,8 @@ def test_a_mode_check_is_named_in_plain_words(full):
 NOT_YET = "Not judged yet."
 
 
-def judged(rs, *looked):
-    rows = cp.page_modes(rs, *looked)
+def judged(rs, *listed):
+    rows = cp.page_modes(rs, *listed)
     assert [r["mode"] for r in rows] == ["ranked_1v1", "casual_1v1", "ranked_2v2", "ffa", "1v2"]
     assert all(list(r) == ["mode", "judged", "words"] and type(r["judged"]) is bool and type(r["words"]) is str
                for r in rows)
@@ -118,8 +118,8 @@ def test_a_mode_is_judged_only_while_the_loaded_revision_holds_a_check_of_it(loa
     assert judged(None)["ranked_2v2"] == off                          # an answer never changes the table
 
 
-def test_a_mode_is_judged_once_a_game_of_it_was_judged_pair_by_pair(load, full):
-    """Without a check of its days: by what mode_looked answers alone, and an answer that could not be read is said."""
+def test_a_mode_is_judged_while_the_list_of_pair_checks_names_it(load, full):
+    """Without a check of its days: by the list alone, and a list that could not be read (None) is said."""
     rs, off = load(), (False, NOT_YET)
     team, ffa = (judged(full)[k] for k in ("ranked_2v2", "ffa"))
     assert cp.MODES_NOT_READ != NOT_YET and judged(rs, {"ffa"}) == dict(judged(rs), ffa=ffa)
@@ -258,118 +258,26 @@ def test_without_a_lower_bound_the_entry_is_what_it_was(full, marks):
         cp.mode_item(row, seats(), {}, rule, {}))
 
 
-# -- a finding about one game, judged pair by pair -----------------------------------------------------------------------
+# -- a finding about one game, judged pair by pair (its own rules: test_admin_cheat_team.py) ------------------------------
 
-def pair_rule(scope="combat", effect="flag"):
-    return _Rule(id="r0000c009", scope=scope, effect=effect, when=_cmp("b1.hist.meas_volleys", "gt", 0),
+def test_both_kinds_of_finding_stand_in_one_list_with_the_same_keys(full):
+    pair = _Rule(id="r0000c009", scope="combat", when=_cmp("b1.hist.meas_volleys", "gt", 0),
                  show=[("volleys", rm.Entry("measure", "b1.hist.meas_volleys"))])
-
-
-def rules_of(*rules):
-    return types.SimpleNamespace(rev="made-up", rules=list(rules))
-
-
-def pair_row(mode="2v2", over=(), **row):
-    """A pair finding of C as team_attach stores it: B and D could see it, D does, and so does C's own record."""
     details = {"player": P[2], "kind": "combat", "asked": [P[1], P[3]], "witnesses": [P[3]], "own": True,
                "own_asked": True, "records": P, "one_sided": False,
-               "items": [{"show": {"volleys": 7}, "with": [P[3]], "n": 2}, {"show": {"volleys": 9}, "with": [], "n": 1}],
-               "at_least": [["volleys"], []]}
-    details.update(over)
-    out = {"id": 6, "mode": mode, "game_id": uuid.UUID(GAME), "scope": "game", "domain": "mode",
-           "dedup_key": "pair %s|%s|combat|%s" % (mode, GAME, P[2]), "rule_id": "r0000c009", "rules_rev": "made-up",
-           "details_text": json.dumps(details), "first_found_at": AT, "computed_at": AT, "changed_at": AT,
-           "ended_at": AT, "flag_id": None}
-    out.update(row)
-    return out
-
-
-def test_a_pair_finding_says_what_was_judged_whose_it_is_and_its_lower_bounds(full):
-    rule = pair_rule()
-    it = cp.pair_item(pair_row(), seats(), {}, rule, {rule.id: "aimbot"})
-    assert [(p["name"], p["team"], p["marked"]) for p in it["players"]] == [
-        ("Made-up C", 2, True), ("Made-up A", 1, False), ("Made-up B", 1, False), ("Made-up D", 2, False)]
-    assert (it["scope"], it["mode"], it["day"], it["match_id"], it["game"]["game_id"], it["lane"], it["about_state"],
-            it["unreadable"], it["not_separable"]) == (
-        "mode_pair", "ranked_2v2", None, None, GAME, "mode", "named", False, [])
-    assert it["sentence"] == cp.rule_sentence(rule) + (
-        " About Made-up C in one game of ranked 2v2, judged from the combat records of each two of its players. It is "
-        "in the records of 1 of the 2 other players whose record could show it, and in the player's own record.")
-    assert [[(n["name"], n["value"], n["unreadable"]) for n in nums] for nums in it["numbers"]] == [
-        [("volleys", "at least 7", False)], [("volleys", 9, False)]]
-    assert it["numbers"][0][0]["label"] == cp.measure_info("b1.hist.meas_volleys")[0]
-    assert it["check"]["cheat"] == "aimbot"
-    assert it["pair"] == {
-        "kind": "combat", "asked": 2, "witnesses": 1, "own": True, "own_asked": True, "one_sided": False, "items_cut": 0,
-        "items": [{"with": [{"steam_id": "1000000000009203", "name": "Made-up D"}], "times": 2},
-                  {"with": [], "times": 1}]}
-    # no key of a day's entry is missing or has another name: the tab reads both kinds with one reader
-    day = cp.mode_item(stored(full.rule(mk.ID_HIT["2v2"]), "2v2"), seats(), {}, full.rule(mk.ID_HIT["2v2"]), {})
-    assert set(it) == set(day) | {"pair"} and set(it["numbers"][0][0]) == set(day["numbers"][0][0])
-
-
-def test_a_pair_finding_says_what_its_records_leave_open():
-    over = {"asked": [P[1]], "witnesses": [P[1]], "own": False, "one_sided": True, "items_cut": 3}
-    it = cp.pair_item(pair_row("ffa", over), seats(), {}, None, {})
-    assert it["sentence"] == (
-        "A check of an older rule set. About Made-up C in one game of ranked FFA, judged from the combat records of each "
-        "two of its players. It is in the records of 1 of the 1 other player whose record could show it, and not in "
-        "the player's own record. Two players of whom one record was there were judged from that one. 3 more of what "
-        "was seen were not stored.")
-    assert it["pair"]["items_cut"] == 3 and it["pair"]["one_sided"] is True
-    quiet = cp.pair_item(pair_row(over={"own": False, "own_asked": False}), seats(), {}, None, {})
-    assert quiet["sentence"].endswith("whose record could show it.")
-
-
-@pytest.mark.parametrize("row", (
-    pair_row(details_text="[1]"), pair_row(details_text="{}"), pair_row(dedup_key="pair ffa|%s|combat|%s" % (GAME, P[2])),
-    pair_row(dedup_key="pair 2v2|%s|combat|%s" % (P[0], P[2])), pair_row(dedup_key="pair 2v2|%s|card|%s" % (GAME, P[2])),
-    pair_row(dedup_key="pair 2v2|%s|combat|%s" % (GAME, P[1])), pair_row(dedup_key="mode 2v2|%s|2026-03-09" % P[2]),
-    pair_row(over={"witnesses": None}), pair_row(over={"asked": ["x'"]}), pair_row(over={"items": [{"volleys": 7}]}),
-    pair_row(over={"items": [{"show": {"volleys": 7}, "with": "x"}]}),
-    pair_row(over={"player": P[0][:-1] + "f"}, dedup_key="pair 2v2|%s|combat|%s" % (GAME, P[0][:-1] + "f"))))
-def test_a_pair_row_that_cannot_be_read_is_listed_and_names_nobody(row):
-    it = cp.pair_item(row, seats(), {}, pair_rule(), {})
-    assert (it["unreadable"], it["about_state"], it["numbers"], it["pair"], it["day"]) == (True, "unknown", [], None, None)
-    assert it["sentence"] == cp.UNREADABLE_SENTENCE
-    assert [(p["seat"], p["marked"]) for p in it["players"]] == [(0, None), (1, None), (2, None), (3, None)]
-
-
-def test_the_scopes_asked_for_are_those_the_revision_has_a_check_for(load, full):
-    note = pair_rule(effect="note")
-    for rs, want in ((None, []), (load(), []), (full, ["sitting"]), (rules_of(note), []),
-                     (rules_of(pair_rule("identity")), []), (rules_of(pair_rule("card")), ["game"]),
-                     (rules_of(note, pair_rule(), *full.rules), ["sitting", "game"])):
-        assert cp.mode_scopes(rs) == want
-        if rs is not None:
-            assert cp._mode_binds(rs, AT, AT)["scopes"] == want
-    assert cp.MODE_FINDINGS_SQL.count("f.scope") == 2 and cp.MODE_FINDINGS_SQL.count(
-        " AND f.scope = ANY(CAST(:scopes AS varchar[]))") == 1
-
-
-def test_both_kinds_of_finding_stand_in_one_list_each_once(full):
-    rule = full.rule(mk.ID_HIT["2v2"])
-    rows = [dict(pair_row(), total=2), dict(stored(rule, "2v2"), total=2)]
-    for rs in (rules_of(pair_rule(), *full.rules), rules_of(pair_rule())):
-        got, _db = read_modes(rs, {cp.MODE_FINDINGS_SQL: rows, cp.MODE_PLAYERS_SQL: seats()})
-        assert got["total"] == 2 and [(i["id"], i["scope"], i["unreadable"]) for i in got["items"]] == [
-            (6, "mode_pair", False), (5, "mode_sitting", False)]
-        assert got["items"][0]["check"]["known"] is True
-
-
-def looked(rs, answer=()):
-    db = FakeSession({str(cp._cp_text(cp.MODE_LOOKED_SQL)): answer}, {})
-    return asyncio.run(cp.mode_looked(db, rs)), db
-
-
-def test_what_was_judged_is_asked_only_of_a_revision_that_can_judge_pairs(full):
-    assert [(got, db.sent) for got, db in (looked(None), looked(full))] == [(set(), [])] * 2
-    rs = rules_of(pair_rule())
-    got, db = looked(rs, [{"mode": "ffa"}])
-    assert got == {"ffa"} and db.log == ["savepoint", "released"] and len(db.sent) == 2
-    assert looked(rs)[0] == set()
-    got, db = looked(rs, RuntimeError("made up"))
-    assert got is None and db.log == ["savepoint", "undone"]
+               "items": [{"show": {"volleys": 7}, "with": [P[3]], "n": 2}], "at_least": [["volleys"]]}
+    day = full.rule(mk.ID_HIT["2v2"])
+    rows = [{"id": 6, "mode": "2v2", "game_id": uuid.UUID(GAME), "scope": "game", "domain": "mode",
+             "dedup_key": "pair 2v2|%s|combat|%s" % (GAME, P[2]), "rule_id": pair.id, "rules_rev": "made-up",
+             "details_text": json.dumps(details), "first_found_at": AT, "computed_at": AT, "changed_at": AT,
+             "ended_at": AT, "flag_id": None, "total": 2}, dict(stored(day, "2v2"), total=2)]
+    rs = types.SimpleNamespace(rev="made-up", rules=[pair, *full.rules])
+    got, _db = read_modes(rs, {cp.MODE_FINDINGS_SQL: rows, cp.MODE_PLAYERS_SQL: seats()})
+    one, other = got["items"]
+    assert got["total"] == 2 and [(i["id"], i["scope"], i["unreadable"]) for i in (one, other)] == [
+        (6, "mode_pair", False), (5, "mode_sitting", False)]
+    assert set(one) == set(other) and set(one["numbers"][0][0]) == set(other["numbers"][0][0])
+    assert one["numbers"][0][0]["value"] == "at least 7" and one["check"]["known"] is True and other["pair"] is None
 
 
 def test_a_revision_with_no_mode_check_reads_nothing(load):
@@ -481,13 +389,13 @@ def test_the_summary_gains_one_sentence_while_a_check_of_these_modes_is_loaded(l
         assert (said, db.sent, db.log) == ("", [], [])
 
 
-def test_the_summary_names_a_mode_that_was_judged_pair_by_pair(load):
-    rs = rules_of(pair_rule())
-    for looked_at, want in (({"ffa"}, " Ranked FFA: 2 "), ({"2v2", "ffa"}, " Ranked 2v2 and FFA: 2 "),
-                            (None, " Ranked 2v2 and FFA: 2 ")):
-        assert sign(rs, [{"total": 2}], looked=looked_at)[0].startswith(want)
-    assert sign(load(mk.hit_rule("2v2")), looked={"ffa"})[0].startswith(" Ranked 2v2 and FFA: 0 ")
-    said, db = sign(rs, looked=set())
+def test_the_summary_names_a_mode_the_list_of_pair_checks_names(load):
+    rs = load()
+    for listed, want in (({"ffa"}, " Ranked FFA: 2 "), ({"2v2", "ffa"}, " Ranked 2v2 and FFA: 2 "),
+                         (None, " Ranked 2v2 and FFA: 2 ")):
+        assert sign(rs, [{"total": 2}], listed=listed)[0].startswith(want)
+    assert sign(load(mk.hit_rule("2v2")), listed={"ffa"})[0].startswith(" Ranked 2v2 and FFA: 0 ")
+    said, db = sign(rs, listed=set())
     assert (said, db.sent) == ("", [])
 
 

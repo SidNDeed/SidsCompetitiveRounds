@@ -146,6 +146,20 @@ def test_an_admin_with_the_reads_own_signature_gets_the_builders_body_unchanged(
     assert r.headers.get("Cache-Control") == "no-store"
 
 
+def test_the_body_about_a_2v2_or_ffa_game_goes_out_without_play(door, monkeypatch):
+    """The play of a game is asked for a 1v1 body alone; a body with `team_game` goes out as it was built."""
+    async def with_play(_db, body):
+        return dict(body, play="made-up")
+    monkeypatch.setattr(gm, "cgp_with_play", with_play)
+    for made, want in (({"game": {"match_id": "g1"}}, {"game": {"match_id": "g1"}, "play": "made-up"}),
+                       ({"game": {"match_id": None}, "team_game": {}}, {"game": {"match_id": None}, "team_game": {}})):
+        async def build(*_a, _made=made, **_k):
+            return _made
+        monkeypatch.setattr(cp, "build_game", build)
+        st, body, _r = _call("game")
+        assert (st, body) == (200, want)
+
+
 def _page_args(read, query):
     """What the page read's own parsing gives for the same query, the
     player named `id` as the page names it."""
