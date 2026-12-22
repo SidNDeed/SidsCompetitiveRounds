@@ -1108,11 +1108,13 @@ def test_the_tail_is_appended_and_the_route_changes_two_lines():
     # Q5 (RULING-3): the reader's module joins the combat_evidence import line,
     # and its statement stands on a line of its own directly after the
     # _REPORT_CARD_STATEMENTS binding line (a statement joined onto that line
-    # with ';' was hidden from every reader that works line by line).
+    # with ';' was hidden from every reader that works line by line). The two
+    # are found by their text: every change above them moves their numbers.
     assert lines[42] == "import combat_evidence as _cbev, combat_player_events as _cpe"
-    assert lines[85482] == ("_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in "
-                            "_REPORT_CARD_TABLES.items()}")
-    assert lines[85483] == "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"
+    pair = ["_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}",
+            "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"]
+    assert [lines.count(line) for line in pair] == [1, 1]
+    assert lines.index(pair[1]) == lines.index(pair[0]) + 1
 
 
 def test_the_bounded_part_controls_each_red_on_a_copy_of_main():

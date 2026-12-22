@@ -598,7 +598,7 @@ def test_main_reads_the_columns_in_the_session_report_only():
 
 def test_mutant_a_lifetime_total_fed_by_a_seen_value_is_caught():
     src = (API / "main.py").read_text(encoding="utf-8").replace("\r\n", "\n")
-    line = "            _seat.blocks_activated = (_seat.blocks_activated or 0) + _cnt[2]\n"
+    line = "            _seatrow.blocks_activated = (_seatrow.blocks_activated or 0) + _cnt[2]\n"
     assert src.count(line) == 1
     with pytest.raises(AssertionError, match="main.py names a seen value outside the report"):
         _check_main_reads(src.replace(line, line.replace("_cnt[2]", "(report.seen_blocks_activated or 0)")))

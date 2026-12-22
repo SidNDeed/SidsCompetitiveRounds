@@ -228,10 +228,11 @@ def check_aim_own_record(rp):
     recs = [combat(PB, hist=hist_of(b6=8), no_sight=1), combat(PA, hist=hist_of(b2=6), no_sight=2)]
     recs[1]["rec"]["consts"] = 7                # the fixture's records say 1
     a, b = parts(rp, records=recs)["aim2"]
-    assert (a["consts_version"], b["consts_version"]) == (7, 1), "an aim part does not name its own measurement version"
     assert (a["id"], a["n"], a["no_sight"], a["hist"]) == (A, 6, 2, hist_of(b2=6)), \
         "an aim part is not from that player's own record"
     assert (b["id"], b["n"], b["no_sight"], b["hist"]) == (B, 8, 1, hist_of(b6=8))
+    # after the two above: a swapped record names the wrong version too, and is told as what it is
+    assert (a["consts_version"], b["consts_version"]) == (7, 1), "an aim part does not name its own measurement version"
     a, b = parts(rp, records=recs[:1])["aim2"]
     assert a["state"] == "missing" and not {"n", "hist", "mid", "p80"} & set(a), \
         "an aim part is not from that player's own record"

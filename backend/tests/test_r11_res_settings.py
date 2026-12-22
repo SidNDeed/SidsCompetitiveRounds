@@ -308,9 +308,18 @@ def test_r11_res_sweep_production_settings_statements():
     # before the first statement of a judging that reads or writes the findings: one
     # text for the seat, card, combat, identity and day judgings. The count moves
     # from 43 to 44 for this one and no other reason.
+    # Judged, +2: a transaction-local statement_timeout with its value bound as
+    # milliseconds, for 2v2 and FFA. mode_evidence.LIMIT_SQL is sent before every
+    # statement of the day pass and of its purge (_Timed), with what is left of the
+    # step's time; each of their transactions ends at its own commit or rollback.
+    # admin_cheat_page.MODE_LIMIT_SQL is sent before every statement of
+    # _mode_apart, with what is left of its time, and by admin_cheat_team.tm_game
+    # with the page's own limit, all in the read's transaction, which never
+    # commits. The name is literal and already measured, so `names` does not move.
+    # The count moves from 44 to 46 for these two and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 44, got
+    assert len(got) == 46, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got
