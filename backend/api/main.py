@@ -10854,6 +10854,49 @@ _OTHER_MODE_ROOMS = (
     ("ffa_", "FFA", "/ffa/matches"),
 )
 
+# The 2v2 or 1v2 sitting that both players belong to and whose own row carries
+# the room a report names (:full the id as sent, :base the room it was derived
+# from), while that sitting is on or ended less than :mins minutes ago. The
+# age is the newest of the row's own stamps, all written by this server: a row
+# left 'active' for days is an old sitting. Reached through the seat indexes.
+_OTHER_MODE_SITTING_SQL = (
+    "SELECT '2v2' AS mode FROM team_series s"
+    " WHERE (s.t1a_id = :a OR s.t1b_id = :a OR s.t2a_id = :a OR s.t2b_id = :a)"
+    "   AND (s.t1a_id = :b OR s.t1b_id = :b OR s.t2a_id = :b OR s.t2b_id = :b)"
+    "   AND (s.photon_room_id = :full OR s.photon_room_id = :base)"
+    "   AND GREATEST(s.created_at, s.room_issued_at, s.last_in_match_at, s.completed_at)"
+    "       > NOW() - make_interval(mins => CAST(:mins AS integer))"
+    " UNION ALL "
+    "SELECT '1v2' FROM ovt_series s"
+    " WHERE (s.solo_id = :a OR s.duo_a_id = :a OR s.duo_b_id = :a)"
+    "   AND (s.solo_id = :b OR s.duo_a_id = :b OR s.duo_b_id = :b)"
+    "   AND (s.photon_room_id = :full OR s.photon_room_id = :base)"
+    "   AND GREATEST(s.created_at, s.last_in_match_at, s.completed_at)"
+    "       > NOW() - make_interval(mins => CAST(:mins AS integer))"
+    " LIMIT 1")
+
+
+async def _other_mode_sitting(db, room_id, pid_a, pid_b):
+    """'2v2' or '1v2' when the server's own record says that this room is, right
+    now, the room of such a sitting of BOTH players; else None.
+
+    A 1v1 report from it is a game of the other mode that the client's routing
+    let through to this route. No name is compared. A sitting's room is
+    normally one this server named and never names again, but a 2v2
+    continuation of a series that has no room stores the name its caller gives,
+    and a private room's code is typed by the players and used again. So the
+    record speaks for its members only, and only as long as a continuation may
+    still follow that sitting (_CONTINUATION_WINDOW_MINUTES): a 1v1 game the
+    same two play under the same code later is their own.
+
+    One statement, no row lock, no write."""
+    rooms = _issued_room_candidates(room_id)
+    if not rooms:
+        return None
+    return (await db.execute(text(_OTHER_MODE_SITTING_SQL), {
+        "a": pid_a, "b": pid_b, "full": rooms[0], "base": rooms[-1],
+        "mins": _CONTINUATION_WINDOW_MINUTES})).scalar()
+
 
 @app.post("/api/v1/matches", response_model=MatchResponse, tags=["Matches"])
 async def submit_match(report: MatchReport, request: Request, db: AsyncSession = Depends(get_db)):
@@ -11030,6 +11073,16 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
                   f"resolved this match; nothing records from its room")
             raise HTTPException(status_code=409,
                                 detail="Tournament match is closed")
+    # THE SAME BY RECORD. The names refused above are the ones this server gives
+    # to the other modes' rooms, whatever their age and with or without a row.
+    # This asks the 2v2 and 1v2 series themselves, by the room and by both
+    # players, before the pair's 1v1 series is locked or a match row written.
+    _other_mode = await _other_mode_sitting(db, report.photon_room_id, p1.id, p2.id)
+    if _other_mode is not None:
+        print(f"[MATCH] rejected a 1v1 report from the room of a {_other_mode} sitting: "
+              f"room={report.photon_room_id} reporter={report.reported_by_steam_id}")
+        raise HTTPException(status_code=409,
+                            detail=f"this room belongs to a {_other_mode} series")
     # Aug 9 bet audit r2 find 4: take the SERIES lock here — the moment both
     # players are known — rather than at the identification site far below.
     # Everything between (match insert, telemetry, xp, gold, achievements) is

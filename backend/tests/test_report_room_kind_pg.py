@@ -14,6 +14,10 @@ built from the migrations.
   K4  an OPEN bracket match of exactly this pair makes that match's games
       ranked in a private room, one player's Ranked setting off or not, in the
       report and in the preflight; nothing else does.
+  K5  a room that the row of a 2v2 or 1v2 series of BOTH players carries is
+      refused with 409, no name compared, while that sitting is on or ended
+      less than an hour ago; later, or for other players, the same typed code
+      is an ordinary private room.
 
 The rule that a game made ranked is asked again whether the ban void ended its
 sitting is tested beside the other rules of that question, in
@@ -28,6 +32,7 @@ import hashlib
 import hmac
 import uuid
 
+import pytest
 from sqlalchemy import text
 
 import main  # noqa: E402
@@ -617,3 +622,116 @@ def test_pg_k4_the_state_is_read_again_after_the_series_was_loaded(opened):
                 return first == tour["match"], await main._open_bracket_match_id(db, series, ROOM)
     got = [live._run(_one(c)) for c in changes]
     assert got == [(True, None)] * 3, got
+
+
+# -- K5: the room of a 2v2 or 1v2 series, by the series' own row ----------------
+# A typed code, so that the name rule of K1 says nothing about it. The id a
+# client reports for a game there is "{room}_{six digits}_r{rounds}" (v1.41.0
+# plugin/GameStateWatcher.cs 5342-5360).
+
+CODE = "KQZRWA"
+GAME = CODE + "_083015_r7"
+SEATS = {"2v2": ("team_series", ("t1a_id", "t1b_id", "t2a_id", "t2b_id"), (P1, P3, P2, P4)),
+         "1v2": ("ovt_series", ("solo_id", "duo_a_id", "duo_b_id"), (P1, P2, P3))}
+FROM_2V2 = (409, "this room belongs to a 2v2 series")
+FROM_1V2 = (409, "this room belongs to a 1v2 series")
+
+
+async def _group_series(sm, ids, mode, room=CODE, roster=None, status="active", ages=None):
+    """A series of `mode` whose row carries `room`. `ages`: the row's stamps in
+    minutes before now (created_at is 1 unless given)."""
+    table, cols, default = SEATS[mode]
+    sid = uuid.uuid4()
+    async with sm() as db:
+        await live._insert(db, table, dict(
+            {"id": sid, "status": status, "photon_room_id": room},
+            **{c: ids[p] for c, p in zip(cols, roster or default)}))
+        for col, mins in dict({"created_at": 1}, **(ages or {})).items():
+            await db.execute(text(
+                f"UPDATE {table} SET {col} = NOW() - make_interval(mins => CAST(:m AS integer))"
+                " WHERE id = :i"), {"m": mins, "i": sid})
+        await db.commit()
+    return sid
+
+
+def _k5(mode, ranked=True, room=GAME, a=P1, b=P2, **series):
+    """(verdict, tables changed) of one 1v1 report beside one such series."""
+    async def _go():
+        async with live._case() as (schema, sm):
+            ids = await _players(sm)
+            await _group_series(sm, ids, mode, **series)
+            before = await _tables(schema)
+            got = _verdict(await _report(sm, room, a=a, b=b, ranked=ranked))
+            return got, _changed(before, await _tables(schema))
+    return live._run(_go())
+
+
+@pytest.mark.parametrize("ranked", (True, False))
+@pytest.mark.parametrize("mode,want", (("2v2", FROM_2V2), ("1v2", FROM_1V2)))
+def test_pg_k5_a_1v1_report_from_the_room_of_a_group_series_is_refused(opened, mode, want, ranked):
+    """RED BEFORE: 200, a 1v1 game of two of the players, the ranked one in a
+    fresh ranked series."""
+    live._require_live_pg()
+    got, changed = _k5(mode, ranked)
+    assert got == want and changed == {}, (got, changed)
+
+
+@pytest.mark.parametrize("mode,status,ages", (
+    ("2v2", "active", {"created_at": 240, "last_in_match_at": 1}),
+    ("2v2", "active", {"created_at": 240, "room_issued_at": 5}),
+    ("2v2", "completed", {"created_at": 240, "completed_at": 50}),
+    ("1v2", "active", {"created_at": 240, "last_in_match_at": 1}),
+    ("1v2", "completed", {"created_at": 240, "completed_at": 50}),
+))
+def test_pg_k5_a_long_sitting_or_one_that_just_ended_still_holds_its_room(opened, mode, status, ages):
+    """RED BEFORE: 200. Each stamp alone keeps the sitting's room."""
+    live._require_live_pg()
+    got, changed = _k5(mode, status=status, ages=ages)
+    assert got[0] == 409 and changed == {}, (got, changed)
+
+
+@pytest.mark.parametrize("mode,status,ages", (
+    ("2v2", "completed", {"created_at": 240, "room_issued_at": 239, "last_in_match_at": 75, "completed_at": 70}),
+    ("2v2", "active", {"created_at": 4000}),
+    ("1v2", "completed", {"created_at": 240, "last_in_match_at": 75, "completed_at": 70}),
+    ("1v2", "active", {"created_at": 4000}),
+))
+def test_pg_k5_control_the_same_code_typed_again_later_is_a_1v1_room(opened, mode, status, ages):
+    """CONTROL: the sitting is over, by its stamps and not by its status."""
+    live._require_live_pg()
+    got, _changed_tables = _k5(mode, status=status, ages=ages)
+    assert got[0] == 200, got
+
+
+@pytest.mark.parametrize("mode,series", (
+    ("2v2", {"roster": (P1, P3, P4, BETTOR)}),
+    ("1v2", {"roster": (P1, P3, P4)}),
+    ("1v2", {"roster": (P3, P4, P2)}),
+    ("2v2", {"room": "KQZRWAB"}),
+    ("1v2", {"room": "KQZRW"}),
+))
+def test_pg_k5_control_other_players_or_another_room(opened, mode, series):
+    """CONTROL: only one of the two is in the series, or its room only begins
+    like the one reported."""
+    live._require_live_pg()
+    got, _changed_tables = _k5(mode, **series)
+    assert got[0] == 200, got
+
+
+@pytest.mark.parametrize("mode,room,detail", (
+    ("2v2", "team_0a1b2c3d4e5f", "2v2 matches must use /team/matches endpoint"),
+    ("1v2", "ovt_0a1b2c3d4e5f", "1v2 matches must use /ovt/matches endpoint"),
+))
+def test_pg_k5_control_a_room_the_server_named_is_refused_by_its_name_at_any_age(opened, mode, room, detail):
+    """CONTROL: the row is three days old, or carries no room any more (a 2v2
+    resume clears it): the name rule answers, so it stays beside the record."""
+    live._require_live_pg()
+    for stored in (room, None):
+        async def _go():
+            async with live._case() as (_schema, sm):
+                ids = await _players(sm)
+                sid = await _group_series(sm, ids, mode, room=room, ages={"created_at": 4000})
+                if stored is None:
+                    await _exec(sm, f"UPDATE {SEATS[mode][0]} SET photon_room_id = NULL WHERE id = :i", i=sid)
+                return _verdict(await _report(sm, room + "_083015_r7", ranked=True))
+        assert live._run(_go()) == (400, detail), stored
