@@ -611,6 +611,17 @@ PREREQ = {
     # 448 enters one more, by its account number, and appends its log row: the
     # account is read from 448, so the first run writes both rows.
     "448": _448_prereq(),
+    # 489 indexes `matches` only: the three columns its index names, one ranked
+    # game without a series (the index's one entry), one with a series and one
+    # casual game.
+    "489": """
+        CREATE TABLE matches (
+            id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            is_ranked   BOOLEAN NOT NULL,
+            series_id   UUID);
+        INSERT INTO matches (is_ranked, series_id)
+             VALUES (true, NULL), (true, gen_random_uuid()), (false, NULL);
+    """,
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -644,6 +655,7 @@ TABLES = {
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
     "448": ("admin_users", "admin_actions", "players"),
+    "489": ("matches",),
 }
 
 MIGRATION_FILES = {
@@ -673,6 +685,7 @@ MIGRATION_FILES = {
     "434": "434_pc_trade_gold.sql",
     "435": "435_admin_roster_grant.sql",
     "448": "448_admin_roster_test_account.sql",
+    "489": "489_matches_ranked_no_series_index.sql",
 }
 
 
@@ -790,6 +803,16 @@ class Applied:
         return _changed(self.first, self.second)
 
 
+async def _run_file(conn, sql):
+    """The file as psql runs it. One execute() of the whole text is one
+    implicit transaction, which CREATE INDEX CONCURRENTLY refuses, so a file
+    that holds such a statement (489) goes statement by statement; every other
+    file goes whole, as before (336 only names the word in a comment)."""
+    concurrent = re.search(r"^(CREATE|DROP) INDEX CONCURRENTLY\b", sql, re.M)
+    for statement in _top_level_statements(sql) if concurrent else [sql]:
+        await conn.execute(statement)
+
+
 async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
     """Prerequisites, migration, optional operator edit, migration again.
 
@@ -809,7 +832,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
             await conn.execute(prereq_extra)
 
         sql = migration_text(number)
-        await conn.execute(sql)
+        await _run_file(conn, sql)
         first = await _fingerprint(conn, TABLES[number])
         objects_first = await _objects(conn)
         relations_first = await _relations(conn)
@@ -820,7 +843,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
             objects_first = await _objects(conn)
             relations_first = await _relations(conn)
 
-        await conn.execute(sql)
+        await _run_file(conn, sql)
         second = await _fingerprint(conn, TABLES[number])
         objects_second = await _objects(conn)
         relations_second = await _relations(conn)
@@ -839,7 +862,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448"])
+                                    "434", "435", "448", "489"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -853,7 +876,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448"])
+                                    "434", "435", "448", "489"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -868,7 +891,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448"])
+                                    "434", "435", "448", "489"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -889,7 +912,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448"])
+                                    "434", "435", "448", "489"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -1263,6 +1286,52 @@ def test_416_refuses_every_state_but_absent_or_its_own_with_nothing_changed(stat
     verdict, same, _ = _run(_416_over(setup(), ()))
     assert verdict is not None and refusal in verdict and found in verdict, verdict
     assert same, "the refused run changed the schema"
+
+
+def test_489_builds_its_index_and_refuses_another_of_its_name_until_the_rollback_ran():
+    """489's build is no guard block, so its check is what stands between a
+    same-named index of another definition and a run that looks done: IF NOT
+    EXISTS passes over such an index, the check refuses it, and the rollback
+    file, then 489 again, leaves 489's own. The rollback runs twice."""
+    sql = migration_text("489")
+    rollback = (SQL_DIR / "rollback_489_matches_ranked_no_series_index.sql").read_text(encoding="utf-8")
+    name = "idx_matches_ranked_no_series"
+
+    async def go():
+        schema = "m489r_%s" % uuid.uuid4().hex[:10]
+        conn = await asyncpg.connect(DSN)
+
+        async def definition():
+            return await conn.fetchval(
+                "SELECT pg_get_indexdef(to_regclass($1))", "%s.%s" % (schema, name))
+        try:
+            await conn.execute('CREATE SCHEMA "%s"' % schema)
+            await conn.execute('SET search_path TO "%s"' % schema)
+            await conn.execute(PREREQ["489"])
+            await conn.execute("CREATE INDEX %s ON matches (id) WHERE is_ranked" % name)
+            other = await definition()
+            try:
+                await _run_file(conn, sql)
+                refusal = None
+            except asyncpg.PostgresError as ex:
+                refusal = str(ex)
+            await conn.execute("ROLLBACK")
+            kept = await definition()
+            await _run_file(conn, rollback)
+            await _run_file(conn, rollback)
+            gone = await definition()
+            await _run_file(conn, sql)
+            return other, refusal, kept, gone, await definition()
+        finally:
+            await conn.execute("ROLLBACK")
+            await conn.execute('DROP SCHEMA IF EXISTS "%s" CASCADE' % schema)
+            await conn.close()
+
+    other, refusal, kept, gone, built = _run(go())
+    assert refusal and refusal.startswith("489: %s" % name), refusal
+    assert other and kept == other, "the refused run changed the index"
+    assert gone is None
+    assert built.endswith("USING btree (id) WHERE (is_ranked AND (series_id IS NULL))"), built
 
 
 def test_377_keeps_its_statistics_object_across_a_second_run():
@@ -1699,7 +1768,7 @@ async def _second_run_under_lock(number, table, holder_sql, rows=False, plant=""
         if PREREQ[number].strip():
             await doer.execute(PREREQ[number])
         before = await _xids(doer, table)
-        await doer.execute(sql)
+        await _run_file(doer, sql)
         after = await doer.fetch("SELECT ctid::text AS c, xmin::text AS n, xmax::text AS x FROM %s"
                                  % table)
         footprint = {r["c"] for r in after if r["n"] not in before or r["x"] not in before}
@@ -1731,7 +1800,7 @@ async def _second_run_under_lock(number, table, holder_sql, rows=False, plant=""
 
         await doer.execute("SET lock_timeout = '5s'")
         try:
-            await doer.execute(plant + sql)
+            await _run_file(doer, plant + sql)
             verdict = None
         except Exception as ex:
             verdict = "%s: %s" % (type(ex).__name__, ex)
@@ -1814,7 +1883,7 @@ _BYSTANDERS = {
 
 _LOCK_CASES = [(number, table, who)
                for number in ("331", "332", "333", "336", "377", "391", "396", "397", "398", "399",
-                              "401", "410", "415", "416")
+                              "401", "410", "415", "416", "489")
                for table in TABLES[number]
                for who in sorted(_HOLDERS)]
 

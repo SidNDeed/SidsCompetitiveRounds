@@ -48,6 +48,10 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # three tables, every step inside a guard) likewise.
 # 435 (one row on the admin roster, a data migration with no code change)
 # likewise.
+# 489 (the partial index of ranked games without a series) likewise: its one
+# DDL statement is built CONCURRENTLY, which cannot stand in a guard block, so
+# like 333 it guards no DDL on the catalog and is not a subject of the omission
+# arm.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -65,7 +69,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "432_activity_hourly.sql",
          "434_pc_trade_gold.sql",
          "435_admin_roster_grant.sql",
-         "448_admin_roster_test_account.sql")
+         "448_admin_roster_test_account.sql",
+         "489_matches_ranked_no_series_index.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 

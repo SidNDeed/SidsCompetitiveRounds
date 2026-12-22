@@ -522,15 +522,15 @@ PODIUM_TITLES = {
 # `refresh_failed` records whether the LAST attempt to refresh these ids
 # completed. It is what tells a renderer (which may serve the kept copy)
 # apart from an award decision (which may not) — see _podium_map_for_award.
-_podium_cache: dict = {"at": 0.0, "ok": False, "ids": [], "map": {},
-                       "refresh_failed": False}
+_podium_cache: dict = {"at": 0.0, "ok": False, "ids": [], "map": {}, "refresh_failed": False}
+_ANY_RANKED_GAME_WITHOUT_SERIES_SQL = "((SELECT id FROM matches WHERE is_ranked AND series_id IS NULL ORDER BY id LIMIT 1) IS NOT NULL)"  # asked before each of the 1v1 board's five joins of every player to every game; why it has this form: migration 489's header
 
 # Item d: the same LEADERBOARD_ACTIVE_DAYS filter the boards apply, so the
 # titles and the doubled bonus follow the ACTIVE top 3 (a returning player's
 # first presence ping refreshes last_seen; the next 60 s refresh re-grants).
 # The window is the typed bind CAST(:active_days AS integer) inside
 # make_interval — never interpolated (c3 E).
-_PODIUM_QUERY = """
+_PODIUM_QUERY = f"""
     WITH series_stats AS (
         SELECT sub.player_id, COUNT(*) AS total
         FROM (
@@ -544,7 +544,7 @@ _PODIUM_QUERY = """
         FROM players p
         LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
             AND m.is_ranked = true AND m.series_id IS NULL
-        GROUP BY p.id
+        WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
     ),
     combined AS (
         SELECT p.id AS player_id,
@@ -12223,7 +12223,7 @@ async def get_leaderboard(
             FROM players p
             LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                 AND m.is_ranked = true AND m.series_id IS NULL
-            GROUP BY p.id
+            WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
         ),
         combined AS (
             SELECT
@@ -12315,7 +12315,7 @@ async def get_leaderboard(
 
     # Total players who qualify -- as SHOWN: same deleted_at and activity
     # terms as the page query (item d), so the total counts the board's rows.
-    count_query = text("""
+    count_query = text(f"""
         WITH series_stats AS (
             SELECT sub.player_id, COUNT(*) AS total
             FROM (
@@ -12329,7 +12329,7 @@ async def get_leaderboard(
             FROM players p
             LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                 AND m.is_ranked = true AND m.series_id IS NULL
-            GROUP BY p.id
+            WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
         ),
         combined AS (
             SELECT p.id AS player_id,
@@ -13862,7 +13862,7 @@ async def get_player_stats(
     try:
         async with db.begin_nested():
             # 1v1 — same series+legacy CTE the board and _PODIUM_QUERY use.
-            srow = (await db.execute(text("""
+            srow = (await db.execute(text(f"""
                 WITH series_stats AS (
                     SELECT sub.player_id, COUNT(*) AS total
                     FROM (
@@ -13876,7 +13876,7 @@ async def get_player_stats(
                     FROM players p
                     LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                         AND m.is_ranked = true AND m.series_id IS NULL
-                    GROUP BY p.id
+                    WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
                 ),
                 combined AS (
                     SELECT p.id AS player_id,
@@ -32032,13 +32032,13 @@ _PC_POOL_MEMBER_SQL = """(p.deleted_at IS NULL
 # last CTE for `_PC_BOARD_RANKS_SQL` to append its own SELECT. `top` moved
 # above `series` for the same reason; no CTE here reads another except
 # `board`, which reads the two above it, so the order is free to change.
-_PC_BOARD_CTE_SQL = """
+_PC_BOARD_CTE_SQL = f"""
     legacy AS (
         SELECT p.id AS player_id, COUNT(m.id) AS total
           FROM players p
           JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                         AND m.is_ranked = true AND m.series_id IS NULL
-         GROUP BY p.id
+         WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
     ),
     board_series AS (
         SELECT s.player_id, COUNT(*) AS total

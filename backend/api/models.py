@@ -464,6 +464,10 @@ class Match(Base):
         Index("idx_matches_p2_order", "player2_id", ended_at.desc(), id.desc()),
         Index("idx_matches_series", "series_id", "ended_at", "id",
               postgresql_where=series_id.isnot(None)),
+        # The ranked games that carry no series (migration 489): it answers
+        # "is there any such game?" for the 1v1 board's statements.
+        Index("idx_matches_ranked_no_series", "id",
+              postgresql_where=text("is_ranked AND series_id IS NULL")),
         # Migration 377 also creates the statistics object stx_matches_pair
         # (kind mcv, on player1_id and player2_id). SQLAlchemy has no
         # construct for a statistics object, so it is named here only.
