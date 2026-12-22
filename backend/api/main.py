@@ -76705,6 +76705,15 @@ async def place_lobby_bet(
         raise HTTPException(status_code=400,
                             detail="Not in that lobby right now: " + ", ".join(missing))
 
+    # This bettor's own wager row on this lobby, when there is one, is locked
+    # BEFORE the players row below. The insert further down may take that row
+    # over, so it waits for whoever holds it, and the refund paths take the
+    # wager row first and the players row second (_lobby_bet_pay_refund).
+    # Judged only there: what the row says decides nothing here.
+    await db.execute(text(
+        "SELECT 1 FROM lobby_bets WHERE mode = :m AND lobby_id = :l AND player_id = :pid"
+        " FOR NO KEY UPDATE"), {"m": mode, "l": lid, "pid": bettor.id})
+
     # Atomic conditional debit (#148): the row-level guard IS the balance
     # check — a read-then-write pair loses updates across two concurrent
     # placements on different lobbies.
@@ -76735,15 +76744,24 @@ async def place_lobby_bet(
     db.add(GoldTransaction(player_id=bettor.id, amount=-amount,
                            reason="lobby_bet_stake", reference_id=str(lid)))
     canonical_targets = ":".join(targets)
+    # A wager that was refunded is taken over by the new one: the bettor who
+    # cancelled may bet on this lobby again. Its stake is back and both of its
+    # ledger rows stand, so nothing is owed on it. created_at starts again,
+    # because the janitor's age limits read it as the age of the open wager.
+    # Any other status keeps its row, and the answer below is the 409.
     new_id = (await db.execute(text("""
         INSERT INTO lobby_bets (mode, lobby_id, player_id, amount, target_steams, status)
         VALUES (:m, :l, :pid, :amt, :tgt, 'open')
-        ON CONFLICT (mode, lobby_id, player_id) DO NOTHING
+        ON CONFLICT (mode, lobby_id, player_id) DO UPDATE
+           SET amount = EXCLUDED.amount, target_steams = EXCLUDED.target_steams,
+               status = 'open', created_at = NOW(), resolved_at = NULL,
+               resolve_reason = NULL
+         WHERE lobby_bets.status = 'refunded'
         RETURNING id
     """), {"m": mode, "l": lid, "pid": bettor.id, "amt": amount,
            "tgt": canonical_targets})).scalar()
     if new_id is None:
-        # One wager per player per lobby. Roll back rather than issue a
+        # One live wager per player per lobby. Roll back rather than issue a
         # compensating credit: the rollback undoes the debit AND its ledger
         # row as one act, where a compensating UPDATE would be a second money
         # movement with its own failure mode.
