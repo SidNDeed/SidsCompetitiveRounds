@@ -350,3 +350,16 @@ def test_a_binomial_statement_gets_no_bind_it_does_not_name():
         sitting=(entry, args, {n: rc.rm.REGISTRY[n] for n in names})))
     assert rc.rm.sitting_binds(entry, args)["z"] == 2 and ":z" not in sql
     assert binds == {"window_days": 9, "lag_s": rc.rm.CONTRACT_BOUNDS["ready_lag_s"]}, binds
+
+
+def test_a_plain_word_of_the_statement_is_no_bind(monkeypatch):
+    """A name is a bind only behind its colon: an operator's bind that the statement holds as a plain word (a table,
+    a type) is left out."""
+    from types import SimpleNamespace
+
+    import cp_active
+    real = rc.rm.sitting_binds
+    monkeypatch.setattr(rc.rm, "sitting_binds", lambda entry, args: dict(real(entry, args), matches=1, uuid=2))
+    sql, binds = cp.sitting_games_sql(SimpleNamespace(sitting=cp_active.sit_spec(days=9)))
+    assert " matches " in sql and " uuid)" in sql and ":matches" not in sql and ":uuid" not in sql
+    assert binds == {"window_days": 9, "lag_s": rc.rm.CONTRACT_BOUNDS["ready_lag_s"]}, binds
