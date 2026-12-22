@@ -600,7 +600,9 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     None) and over every window its changed daily rows lie in; each finding
     upserted and posted when the revision arms it; then every unposted card
     finding the game or those windows own that this evaluation did not
-    produce is retired (_retire_findings). Returns (fired, rule errors)."""
+    produce is retired (_retire_findings) -- unless a rule raised: it gave no
+    answer and the evaluator says how many raised, not which, so then nothing
+    is retired, of the game or of a window. Returns (fired, rule errors)."""
     wins, owned = await _windows(db, touched, rs)
     windows = [cm.window_row(agg) for _k, agg in wins]
     subjects = cm.card_subjects(view if view is not None else {}, windows)
@@ -624,9 +626,10 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
         lambda rule, det: se.with_unanswered_rows(stored, rule, det, rows_of, rs.rev), rs, match_id)
     own = ([game_dedup] if view is not None else []) + [("sitting", w) for w in sorted(owned)]
     prefixes = {window_key(s, src, cov, p, "") for s, _d, src, cov, p, _r in touched}
-    await _retire_findings(db, rs.rev, produced, own,
-                           stale_games=[] if view is not None else [game_dedup[1]],
-                           stale_prefixes=prefixes)
+    if not errors:
+        await _retire_findings(db, rs.rev, produced, own,
+                               stale_games=[] if view is not None else [game_dedup[1]],
+                               stale_prefixes=prefixes)
     # The flagged ones stand and are marked (seat_evidence.settle_unfound): the
     # game's when its view was derived, for the card rules judged on a game that
     # answered for the player the finding names, or for every row where it does

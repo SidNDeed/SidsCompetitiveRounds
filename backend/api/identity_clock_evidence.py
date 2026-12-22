@@ -634,7 +634,8 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     evaluated = None
     if match is not None and named and not purged:
         tally = {}
-        findings, _fired, errors = await asyncio.to_thread(rs.evaluate_identity, views, regs, None, tally)
+        findings, _fired, raised = await asyncio.to_thread(rs.evaluate_identity, views, regs, None, tally)
+        errors = raised
         dedup = ice_dedup_key(key, lo, hi)
         stored = await se.stored_findings(db, dedup)
         rows_of = se.row_reader(rs, lambda: icm.icm_subjects(views, regs))
@@ -645,10 +646,13 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
             produced.add(rule.id)
             await se.post_finding(db, fid, rs)
         fired = len(findings)
-        await db.execute(text(
-            "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
-            "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
-            {"k": dedup, "ids": sorted(produced) or [""]})
+        # A rule that raised gave no answer: then no finding of the game is
+        # removed (seat_evidence.evaluate_one).
+        if not raised:
+            await db.execute(text(
+                "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
+                "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
+                {"k": dedup, "ids": sorted(produced) or [""]})
         judged = () if errors else se.judged_rules(
             rs, se.flag_rule_ids(rs, "identity"), tally, stored, produced, rows_of)
         await se.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev, judged, errors)

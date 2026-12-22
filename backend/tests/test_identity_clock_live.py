@@ -32,6 +32,7 @@ import identity_clock_pg as ip  # noqa: E402
 import main  # noqa: E402
 import review_rules as rr  # noqa: E402
 import review_testkit as tk  # noqa: E402
+import rule_answer as ra  # noqa: E402
 import seat_evidence as se  # noqa: E402
 import test_conn_ranges as tcr  # noqa: E402
 import test_identity_clock_unit as tu  # noqa: E402
@@ -376,6 +377,32 @@ def test_shadow_then_posting_advisory_only(live, signing, revs):
     assert se._jsonv(mine[0]["flag_details"])["line"].startswith("synthetic point 0 ")
     assert after[0] == mid[0] + 1 and stats[2]["evaluated"] == 0
     assert g[0]["evaluated_rev"] == revs.armed.ruleset.rev and g[0]["finalized_at"] is not None
+
+
+@pytest.mark.parametrize("later", ["shadow", "armed"], ids=["same-rules", "other-rules"])
+def test_an_identity_rule_that_raises_keeps_its_earlier_finding(live, signing, revs, monkeypatch, later):
+    a, b = {"shadow": ("1000000000000751", "1000000000000752"),
+            "armed": ("1000000000000753", "1000000000000754")}[later]
+    key = "ranked_icre%s_000001" % later
+    first, rs = revs.shadow.ruleset, getattr(revs, later).ruleset
+
+    async def go():
+        sm = live.sm
+        ids = await sl._players(sm, a, b)
+        ta, tb = await sl._session(sm, a), await sl._session(sm, b)
+        late = fx.base_record(proc=fx.PROC_B)
+        late["pt_o"][0][5] = [980, 1200, -1, -1]
+        await sl._match(sm, ids, a, b, key + "_r8")
+        await _post(sm, _body(a, b, key), ta)
+        await _post(sm, fx.envelope(late, seat=b, other=a, stable=key), tb)
+        lo, hi = se._norm_pair(ids[a], ids[b])
+
+        async def visit(db, rules):
+            return await ice.ice_evaluate_one(db, key, lo, hi, await ice.ice_registries(db), rules)
+        return await ra.walk(sm, monkeypatch, visit, first, rs, tu.ID_PT, key,
+                             reopen="UPDATE identity_clock_games SET signature = 'stale', finalized_at = NULL ",
+                             like=("identity " + key + "|%",))
+    ra.check(live.run(go()), first, rs)
 
 
 # -- C12: the server-measured fit ------------------------------------------------------

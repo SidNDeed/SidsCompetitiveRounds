@@ -35,6 +35,7 @@ import card_evidence_pg as cp  # noqa: E402
 import card_measures as cm  # noqa: E402
 import card_revision_kit as k  # noqa: E402
 import main  # noqa: E402
+import rule_answer as ra  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
 
 
@@ -617,6 +618,35 @@ def test_m5_a_finding_a_newer_revision_no_longer_produces_is_removed_whatever_st
         # its deciding value moved / the rule removed: the row the earlier
         # revision stamped is gone, and nothing stamped by another revision stays
         assert k.ID_DUP not in {r for r, _v in seen} and all(v == rev for _r, v in seen), (name, seen)
+
+
+@pytest.mark.parametrize("rule", [k.ID_DUP, k.ID_WIN], ids=["game", "window"])
+@pytest.mark.parametrize("later", ["shadow", "armed"], ids=["same-rules", "other-rules"])
+def test_a_card_rule_that_raises_keeps_its_earlier_finding(live, revs, monkeypatch, later, rule):
+    """Of the game, and of the windows its day lies in."""
+    n = 2 * (2 * ["shadow", "armed"].index(later) + [k.ID_DUP, k.ID_WIN].index(rule))
+    a, b = "10000000000009%02d" % (71 + n), "10000000000009%02d" % (72 + n)
+    key = "ranked_cardre%d_000001" % n
+    first, rs = revs.shadow.ruleset, getattr(revs, later).ruleset
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        _ra, _rb, c = _pair()
+        dup = k.on_census(k.dup_record(), c)
+        await _register(sm, k.census_dump(c.cards))
+        await _store(sm, ids, a, b, key, dup)
+        await _store(sm, ids, b, a, key, k.mirror(dup))
+        await _match(sm, ids, a, b, key + "_r5", sc="off")
+        lo, hi = ce.se._norm_pair(ids[a], ids[b])
+
+        async def visit(db, rules):
+            return await ce.evaluate_card_game(db, key, lo, hi, rules)
+        like = ((ce.game_key(key, "%", "%"),) if rule == k.ID_DUP else
+                tuple(ce.window_key(ids[s], "%", "%", "%", "%") for s in (a, b)))
+        return await ra.walk(sm, monkeypatch, visit, first, rs, rule, key,
+                             reopen="UPDATE card_games SET signature = 'stale', finalized_at = NULL ", like=like)
+    ra.check(live.run(go()), first, rs)
 
 
 def test_m6_card_cleanup_never_touches_a_seat_domain_row(live, revs):

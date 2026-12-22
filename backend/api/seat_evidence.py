@@ -941,8 +941,9 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
         # Off the event loop: evaluation is CPU work bounded by the
         # revision's work cap.
         tally = {}
-        findings, _fired, errors = await asyncio.to_thread(
+        findings, _fired, raised = await asyncio.to_thread(
             rs.evaluate_game, records, dict(match), registry, None, tally)
+        errors = raised
         dedup = "%s|%s|%s" % (key, lo, hi)
         stored = await stored_findings(db, dedup)
         rows_of = row_reader(rs, lambda: _game_rows(rs, records, dict(match), registry))
@@ -953,10 +954,15 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             produced.add(rule.id)
             await post_finding(db, fid, rs)
         fired = len(findings)
-        await db.execute(text(
-            "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
-            "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
-            {"k": dedup, "ids": sorted(produced) or [""]})
+        # The evaluator says how many rules raised, not which. A rule that
+        # raised gave no answer, so then no finding of the game is removed:
+        # each keeps its text, its revision and its times until an evaluation
+        # in which no rule raised.
+        if not raised:
+            await db.execute(text(
+                "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
+                "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
+                {"k": dedup, "ids": sorted(produced) or [""]})
         judged = () if errors else judged_rules(rs, flag_rule_ids(rs, "game"), tally, stored, produced, rows_of)
         await settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev, judged, errors)
         evaluated = rev

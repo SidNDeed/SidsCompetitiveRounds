@@ -34,6 +34,7 @@ import card_evidence as cev  # noqa: E402
 import models  # noqa: E402
 import review_rules as rr  # noqa: E402
 import review_testkit as tk  # noqa: E402
+import rule_answer as ra  # noqa: E402
 import seat_evidence as se  # noqa: E402
 import seat_evidence_fixtures as fx  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
@@ -712,6 +713,32 @@ def test_m7_differing_attach_keys_with_both_matches_present_never_cross(live, si
     st, g, f, _view, m8, _m9 = out["same"]
     assert g[0]["match_id"] == m8 and g[0]["finalized_at"] is not None
     assert tk.ID_GAP in {r["rule_id"] for r in f}
+
+
+# -- a rule that raised costs the game no earlier finding --------------------------
+
+@pytest.mark.parametrize("later", ["shadow", "armed"], ids=["same-rules", "other-rules"])
+def test_a_game_rule_that_raises_keeps_its_earlier_finding(live, signing, revs, monkeypatch, later):
+    a, b = {"shadow": ("1000000000000691", "1000000000000692"),
+            "armed": ("1000000000000693", "1000000000000694")}[later]
+    key = "ranked_sevre%s_000001" % later
+    first, rs = revs.shadow.ruleset, getattr(revs, later).ruleset
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        ta, tb = await _session(sm, a), await _session(sm, b)
+        await _match(sm, ids, a, b, key + "_r8")
+        await _post(sm, _body(a, b, key, dec=[40, 2]), ta)
+        await _post(sm, _body(b, a, key, rounds=[3, 5]), tb)
+        lo, hi = se._norm_pair(ids[a], ids[b])
+
+        async def visit(db, rules):
+            return await se.evaluate_one(db, key, lo, hi, await se._registry(db), rules)
+        return await ra.walk(sm, monkeypatch, visit, first, rs, tk.ID_GAP, key,
+                             reopen="UPDATE seat_evidence_games SET signature = 'stale', finalized_at = NULL ",
+                             like=(key + "|%",))
+    ra.check(live.run(go()), first, rs)
 
 
 # -- design report finding 3: every sitting in the window is judged ---------------

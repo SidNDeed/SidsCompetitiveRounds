@@ -374,7 +374,8 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                 faults[str(r["seat"])] = {"own_gun": cm.rebuild_faults(r["rec"], "s"),
                                           "other_gun": cm.rebuild_faults(r["rec"], "o"),
                                           "sections": cm.section_faults(r["rec"])}
-            findings, _fired, errors = rs.evaluate_combat(records, None, tally)
+            findings, _fired, raised = rs.evaluate_combat(records, None, tally)
+            errors = raised
         except Exception as exc:              # noqa: BLE001 -- stored; the records stay
             faults["derive"] = type(exc).__name__
             findings = None
@@ -395,10 +396,13 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                 produced.add(rule.id)
                 await _sev.post_finding(db, fid, rs)
             fired = len(findings)
-            await db.execute(text(
-                "DELETE FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
-                "AND dedup_key = :k AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
-                {"k": dedup, "ids": sorted(produced) or [""]})
+            # A rule that raised gave no answer: then no finding of the game
+            # is removed (seat_evidence.evaluate_one).
+            if not raised:
+                await db.execute(text(
+                    "DELETE FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
+                    "AND dedup_key = :k AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
+                    {"k": dedup, "ids": sorted(produced) or [""]})
             judged = () if errors else _sev.judged_rules(
                 rs, _sev.flag_rule_ids(rs, "combat"), tally, stored, produced, rows_of)
             await _sev.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,

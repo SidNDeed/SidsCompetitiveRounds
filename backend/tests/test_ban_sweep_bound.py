@@ -217,7 +217,7 @@ def _census_line(rows):
 # The marks of flagged findings (migration 478) stand above it in the module: the same statement, at :813.
 # Two lines for the bounded values then put the five places at items :1042, total :987, _card :1078, sittings :1010 and
 # read_cohort :1865, and the sitting statement stands at seat_evidence.sitting_pass:837 (counted in the file).
-# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1067
+# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1073
 # (counted in the file). Its text is the same one; the numbers of the line below are to be measured again.
 CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 14}
 
@@ -282,7 +282,7 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence._sitting_rows:1067": {
+    "seat_evidence._sitting_rows:1073": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
