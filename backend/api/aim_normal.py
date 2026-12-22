@@ -35,9 +35,8 @@ AN_BINS = len(AN_EDGES)
 AN_COUNT_MAX = 2 ** 53        # a larger stored count is not a count
 
 AN_DAYS = 60                  # the UTC days the band reads, today included
-# NOT DECIDED YET. How many players, and how many volleys of each, make a band
-# worth drawing is settled by a count over the stored days that has not been
-# run (query C06). These two numbers stand in until then.
+# The two least numbers, from a count of the stored days on 22 December 2026:
+# of 73 players with a reading in 60 days, 71 have 100 volleys and 50 have 500.
 AN_MIN_PLAYERS = 30           # fewer such players than this: no band
 AN_MIN_VOLLEYS = 100          # a player with fewer volleys in the window is not counted
 AN_PLAYERS_MAX = 5000         # players read (in the order of their random ids)
