@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
+import admin_cheat_page as cp  # noqa: E402
 import cheat_modes_kit as mk  # noqa: E402
 import main  # noqa: E402
 import mode_evidence as me  # noqa: E402
@@ -331,6 +332,25 @@ def test_a_fixed_pair_cannot_be_told_apart_and_the_finding_says_so(world, make_s
 
 
 @both
+def test_the_list_of_the_ones_not_told_apart_is_the_same_read_by_game_as_by_opponent(world, make_state, mode):
+    """The list is built from one row per player and game; built from one row per player, game and opponent, as many
+    times larger as each has opponents, every row of the answer is the same."""
+    own_records(world, mode)
+    for other in ("D", "D", "E"):
+        bad_day(world, mode, others=(other,), days=2)
+    bad_day(world, mode, others=("D", "D"), days=4)
+    rs = make_state(mk.block_rule(mode)).ruleset
+    sql, binds = rs.mode_statement(rs.rule(mk.ID_BLOCK[mode]), "days_back")
+    pair = "FROM jg a JOIN jg b ON"
+    assert sql.count(pair) == 1
+    got, by_opponent = ([dict(r, not_separable=sorted(r["not_separable"] or [])) for r in sorted(
+        world.rows(text_, **binds, days_back=50), key=lambda r: (str(r["subject"]), r["d"]))]
+        for text_ in (sql, sql.replace(pair, "FROM jr a JOIN jr b ON")))
+    assert got == by_opponent
+    assert {world.name[str(r["subject"])] for r in got} >= {"C", "D"} and any(r["not_separable"] for r in got)
+
+
+@both
 def test_a_missing_block_count_is_no_failed_block(world, make_state, mode):
     own_records(world, mode)
     bad_day(world, mode, a=None, b=None)
@@ -501,6 +521,64 @@ def test_the_flag_a_mode_would_open_holds_the_marked_player_alone(world, make_st
     assert len(world.live.run(feed(modes=1))) == 1
 
 
+VOID = {("2v2", "game"): "team_matches", ("2v2", "series"): "team_series",
+        ("ffa", "game"): "ffa_matches", ("ffa", "series"): "ffa_lobbies"}
+# every list of the page's reads: the arguments mode_findings is given, and how many findings it holds
+LISTS = {"the list": ({}, 2), "a player's list": ({"pid": "C"}, 2), "one check's": ({"rules": "block"}, 1),
+         "all but one check's": ({"not_rules": "block"}, 1), "the flagged ones": ({"flags_only": True}, 2)}
+
+
+@both
+@pytest.mark.parametrize("void", ("game", "series"))
+def test_a_game_made_invalid_after_its_findings_were_stored_is_out_of_every_list_and_count(
+        world, make_state, monkeypatch, mode, void):
+    """Two findings name one game, each with its flag; then the game, or its series or lobby, is made invalid. Every
+    list and its total leave them out, both checks judge the day without the game, and so does a second pass; the bot's
+    feed still holds the flags and says that the game is invalid. Made valid again, all of it is as before."""
+    monkeypatch.setattr(me, "MODE_POSTS", mk.MODES)
+    monkeypatch.setenv("API_SECRET_KEY", SECRET)
+    own_records(world, mode)
+    bad_day(world, mode, c={"hits": 80})
+    rules = (mk.block_rule(mode, post=True), mk.hit_rule(mode, post=True))
+    st = make_state(*rules)
+    assert world.run_pass(st)["fired"] == 2
+    (game,) = {str(f["game_id"]) for f in world.findings()}
+    given = {"C": str(world.ids["C"]), "block": [mk.ID_BLOCK[mode]]}
+
+    async def read():
+        out = {}
+        async with world.sm() as db:
+            for name, (kw, _n) in LISTS.items():
+                kw = {k: given[v] if isinstance(v, str) else v for k, v in kw.items()}
+                got = await cp.mode_findings(db, st.ruleset, world.now - timedelta(days=30), world.now, {}, **kw)
+                out[name] = (len(got["items"]), got["total"])
+            flags = (await main.get_recent_flags(since_id=None, limit=50, modes=1, x_internal_key=SECRET,
+                                                 db=db))["flags"]
+        out["the feed"] = [(f["game_id"], f["match_invalidated"], f["match_invalidation_reason"]) for f in flags]
+        return out
+
+    def look():
+        out = world.live.run(read())
+        out["judged"] = [set(world.judge(r, make_state)) for r in rules]
+        return out
+    valid = {**{n: (k, k) for n, (_kw, k) in LISTS.items()}, "the feed": [(game, False, None)] * 2,
+             "judged": [{("C", 2)}] * 2}
+    invalid = {**{n: (0, 0) for n in LISTS}, "the feed": [(game, True, "made up")] * 2, "judged": [set()] * 2}
+    assert look() == valid, "before"
+    table = VOID[mode, void]
+    row = game if void == "game" else str(world.rows(
+        "SELECT %s i FROM %s WHERE id = :g" % (("series_id", "team_matches") if mode == "2v2" else
+                                               ("lobby_id", "ffa_matches")), g=game)[0]["i"])
+    world.do("UPDATE %s SET invalidated_at = now(), invalidation_reason = 'made up' WHERE id = :i" % table, i=row)
+    assert look() == invalid, "made invalid"
+    world.do("DELETE FROM review_mode_seen")                                      # the day is judged again
+    again = world.run_pass(st)
+    assert (again["evaluated"] > 0, again["fired"], again["rule_errors"]) == (True, 0, 0)
+    assert look() == invalid
+    world.do("UPDATE %s SET invalidated_at = NULL, invalidation_reason = NULL WHERE id = :i" % table, i=row)
+    assert look() == valid
+
+
 def test_a_note_is_counted_and_stored_nowhere(world, make_state):
     own_records(world, "ffa")
     bad_day(world, "ffa")
@@ -547,6 +625,39 @@ def test_a_pass_judges_the_oldest_marks_and_leaves_the_rest_for_the_next(world, 
     seen = [world.run_pass(st, limit=1, mark_limit=3) for _ in range(12)]
     assert max(s["folded_games"] for s in seen) == 3 and sum(s["folded_games"] for s in seen) == 14
     assert len(world.findings()) == 1
+
+
+def test_the_overviews_waiting_flags_are_the_ones_the_flag_list_shows(world, make_state, monkeypatch):
+    """A flag on a game of these modes is on no list of the moderators yet, so it waits for nobody there."""
+    import admin_overview as ao
+
+    def waiting():
+        return world.rows(ao.SQL_WAITING)[0]["wait_flagged"]
+    assert waiting() == 0
+    monkeypatch.setattr(me, "MODE_POSTS", mk.MODES)
+    own_records(world, "ffa")
+    bad_day(world, "ffa")
+    world.run_pass(make_state(mk.block_rule("ffa", post=True)))
+    assert len(world.rows("SELECT 1 FROM flagged_matches")) == 1 and waiting() == 0
+
+
+# -- the counting tool -------------------------------------------------------------------------------------------------
+
+@both
+def test_the_counting_tools_pinned_statement_runs_and_counts_the_same_days(world, make_state, mode):
+    """review_calibrate binds a mode rule's days-back statement to the run's own instant: PostgreSQL takes the bound
+    text, and it finds what the rule finds; before the games were stored it finds nothing."""
+    import review_calibrate as rc
+    own_records(world, mode)
+    bad_day(world, mode)
+    rs = make_state(mk.block_rule(mode)).ruleset
+    rule = rs.rule(mk.ID_BLOCK[mode])
+    sql, binds = rs.mode_statement(rule, "days_back")
+    pinned = rc.anchored_sitting_sql(sql)
+    assert pinned is not None and "now()" not in pinned
+    for at, want in ((world.now + timedelta(minutes=1), 1), (world.now - timedelta(days=30), 0)):
+        rows = world.rows(pinned, **dict(binds, days_back=50, **{rc._ANCHOR_BIND: at}))
+        assert len(rs.mode_items(rule, rows)) == want
 
 
 # -- keeping and forgetting --------------------------------------------------------------------------------------------

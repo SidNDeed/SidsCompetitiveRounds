@@ -17,7 +17,8 @@ from test_admin_cheat_page import _cmp, _Rule, _sitting
 
 
 def _registered():
-    return {n for n, e in rm.REGISTRY.items() if e.kind == "measure"}
+    # the measures of one game, and the entries a check of a day in ranked 2v2 or ranked FFA is built from
+    return {n for n, e in rm.REGISTRY.items() if e.kind in ("measure", "mode", "counter", "mode_sitting")}
 
 
 # -- every registered measure ------------------------------------------------------------
@@ -849,6 +850,16 @@ WORDS = (
     ("ic.point.input_arrival_lag", "the time the first input took to arrive", "ms"),
     ("ic.point.wall_minus_game",
      "from release to the end of a point, the real time minus the game clock time", "ms"),
+    ("mode.2v2", "ranked 2v2 games of a finished series", None),
+    ("mode.ffa", "ranked FFA games", None),
+    ("mode.rate_vs_own_days", "a player's day against their own other days of the same mode", None),
+    ("mode.opponents_shortfall",
+     "how a player's opponents did in the games against them on one day, against each opponent's own other games",
+     None),
+    ("counter.shots_fired", "shots", "count"),
+    ("counter.shots_hit", "shots that hit", "count"),
+    ("counter.blocks_activated", "right-click blocks", "count"),
+    ("counter.blocks_successful", "right-click blocks that stopped a shot", "count"),
 )
 
 # the same reading, held by two lanes or two lists

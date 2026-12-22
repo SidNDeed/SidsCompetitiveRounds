@@ -25,7 +25,7 @@ def test_every_table_prefix_names_a_registered_measure():
     import card_measures  # noqa: F401  (registers its measures)
     import combat_measures  # noqa: F401
     import identity_clock_measures  # noqa: F401
-    names = [n for n, e in rm.REGISTRY.items() if e.kind == "measure"]
+    names = [n for n, e in rm.REGISTRY.items() if e.kind in ("measure", "mode", "counter", "mode_sitting")]
     assert len(names) > 100
     dead = [p for p, _w, _u in cp.MEASURES if not any(n.startswith(p) for n in names)]
     assert dead == []
@@ -155,7 +155,7 @@ def test_player_view_puts_the_plugin_finding_first_with_games_and_days():
 def test_every_finding_read_is_of_the_loaded_rule_set_only():
     for name in ("FINDINGS_SQL", "GAME_FINDINGS_SQL", "PLAYERS_SQL", "RULE_STATS_SQL", "RULE_DAILY_SQL",
                  "CHEATS_NAMED_SQL", "GAME_FINDINGS_TOTAL_SQL", "PLAYER_FINDINGS_SQL",
-                 "PLAYER_FINDINGS_TOTAL_SQL", "DAYS_SQL", "PLUGIN_FINDINGS_SQL"):
+                 "PLAYER_FINDINGS_TOTAL_SQL", "DAYS_SQL", "PLUGIN_FINDINGS_SQL", "MODE_FINDINGS_SQL"):
         sql = getattr(cp, name)
         assert sql.count("seat_evidence_findings") == 1, name
         assert sql.count("f.rules_rev = CAST(:rev AS varchar)") == 1, name

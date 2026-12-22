@@ -244,9 +244,12 @@ def test_the_unread_judgements_premises_hold(src):
     # seat_evidence:sitting_pass: its statement is rs.sitting_statement(rule),
     # which runs a sitting operator; operators are registered only in
     # review_measures (sitting_operator), a module that imports nothing and whose
-    # source neither locks nor writes.
+    # source neither locks nor writes. mode_evidence:mode_pass, the 2v2 and FFA
+    # twin, runs rs.mode_statement(rule) over that module's mode operators.
     se = open(os.path.join(mc.API, "seat_evidence.py"), encoding="utf-8").read()
     assert re.search(r"sql, binds = rs\.sitting_statement\(rule\)", se)
+    me = open(os.path.join(mc.API, "mode_evidence.py"), encoding="utf-8").read()
+    assert re.search(r"sql, binds = rs\.mode_statement\(rule\)", me)
     rm_src = open(os.path.join(mc.API, "review_measures.py"), encoding="utf-8").read()
     rm_tree = mc.ast.parse(rm_src)
     imports = [n for n in mc.ast.walk(rm_tree) if isinstance(n, (mc.ast.Import, mc.ast.ImportFrom))]
@@ -255,7 +258,7 @@ def test_the_unread_judgements_premises_hold(src):
     for name in sorted(os.listdir(mc.API)):
         if name.endswith(".py") and name != "review_measures.py":
             body = open(os.path.join(mc.API, name), encoding="utf-8").read()
-            assert not re.search(r"Entry\(\s*[\"']sitting[\"']|sitting_operator\(", body), name
+            assert not re.search(r"Entry\(\s*[\"'](?:mode_)?sitting[\"']|(?:sitting|mode)_operator\(", body), name
     # alt_relations: both statements are text(_alt_relation_sql(<literal>)); the
     # helper refuses any column but addr_mark and block_mark and returns
     # _ALT_RELATION_SQL with {mark} replaced; neither text locks or writes.

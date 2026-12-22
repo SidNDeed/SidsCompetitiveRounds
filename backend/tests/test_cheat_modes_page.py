@@ -1,0 +1,295 @@
+"""The Cheats tab's reads and the checks of a day in ranked 2v2 or ranked FFA, without a database: every measure has
+its words, `modes` says what the loaded revision judges, no helper files such a check or finding under another lane,
+and one stored row becomes one entry of `mode_findings`.
+
+Every rule, id, level, name and value is MADE UP (cheat_modes_kit). The statements and the whole answers run in
+test_admin_cheat_page_db.py.
+"""
+
+import asyncio
+import datetime
+import json
+import os
+import sys
+import types
+import uuid
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "api"))
+sys.path.insert(0, HERE)
+
+import admin_cheat_page as cp  # noqa: E402
+import cheat_modes_kit as mk  # noqa: E402
+import review_measures as rm  # noqa: E402
+import review_rules as rr  # noqa: E402
+import review_testkit as tk  # noqa: E402
+
+P = [str(uuid.UUID(int=9000 + i)) for i in range(4)]
+GAME = str(uuid.UUID(int=77))
+AT = datetime.datetime(2026, 3, 9, 20, 0, tzinfo=datetime.timezone.utc)
+
+
+@pytest.fixture(scope="module")
+def load(tmp_path_factory):
+    """A loaded revision holding the given made-up mode rules beside the synthetic ones."""
+    tmp = tmp_path_factory.mktemp("page")
+
+    def make(*rules, base=None):
+        doc = tk.synthetic_doc()
+        doc["rules"] += list(rules)
+        store, rev = tk.build_revision(tmp, doc, name="d%s" % uuid.uuid4().hex[:8])
+        return rr.load_dir(os.path.join(store, "rules-" + rev))
+    return make
+
+
+@pytest.fixture(scope="module")
+def full(load):
+    return load(*(f(m) for m in mk.MODES for f in (mk.hit_rule, mk.block_rule)))
+
+
+# -- the words -----------------------------------------------------------------------------------------------------
+
+def without_words(measures):
+    """The mode lane's registered entries with no row of their own in `measures`."""
+    own = {row[0] for row in measures}
+    return sorted(n for n, e in rm.REGISTRY.items() if e.kind in ("mode", "counter", "mode_sitting") and n not in own)
+
+
+def test_every_mode_measure_has_a_row_of_its_own_in_plain_words():
+    assert without_words(cp.MEASURES) == []
+    mine = sorted(n for n, e in rm.REGISTRY.items() if e.kind in ("mode", "counter", "mode_sitting"))
+    assert len(mine) == 8
+    for name in mine:
+        assert without_words([r for r in cp.MEASURES if r[0] != name]) == [name]
+        words = cp.measure_info(name)[0]
+        assert words and "_" not in words and name not in words
+
+
+def test_every_output_a_mode_check_can_show_has_its_words():
+    outs = {o for e in rm.REGISTRY.values() if e.kind == "mode_sitting" for o in e.outputs}
+    assert outs == set(cp.MODE_OUTPUTS)
+    assert all(w and "_" not in w for w, _u in cp.MODE_OUTPUTS.values())
+
+
+def test_a_mode_check_is_named_in_plain_words(full):
+    hit, block = full.rule(mk.ID_HIT["ffa"]), full.rule(mk.ID_BLOCK["2v2"])
+    assert cp.rule_sentence(hit) == ("Looks at a player's shots that hit out of their shots on one day, compared with "
+                                     "their own rate on their other days of the same mode.")
+    assert cp.rule_sentence(block) == (
+        "Looks at the right-click blocks that stopped a shot out of their right-click blocks of a player's opponents "
+        "on one day, compared with each opponent's own rate in their games without that player.")
+    assert cp.rule_label(hit) == "Day rate against own other days (shots that hit)"
+    assert cp.rule_measures(block) == ["counter.blocks_activated", "counter.blocks_successful"]
+    assert cp.rule_about(hit) == cp.rule_about(block) == "subject"
+    doc = cp.rule_doc(hit)
+    assert (doc["lane"], doc["scope"], doc["index_keys"], doc["grade"]) == ("mode", "mode_sitting", [], "recorded")
+    assert "mode=ranked FFA games" in doc["condition"] and "?" not in doc["condition"]
+    assert dict(cp.rule_show_units(hit))["own"] == ("the player's own rate on their other days", "fraction")
+
+
+# -- what the page says is judged -------------------------------------------------------------------------------------
+
+NOT_YET = "Not judged yet."
+
+
+def judged(rs):
+    rows = cp.page_modes(rs)
+    assert [r["mode"] for r in rows] == ["ranked_1v1", "casual_1v1", "ranked_2v2", "ffa", "1v2"]
+    assert all(list(r) == ["mode", "judged", "words"] and type(r["judged"]) is bool and type(r["words"]) is str
+               for r in rows)
+    return {r["mode"]: (r["judged"], r["words"]) for r in rows}
+
+
+def test_a_mode_is_judged_only_while_the_loaded_revision_holds_a_check_of_it(load, full):
+    fixed = {"ranked_1v1": (True, "Judged: ranked 1v1 games."), "casual_1v1": (False, "Recorded, not judged."),
+             "1v2": (False, "Not judged: unrated.")}
+    off = (False, NOT_YET)
+    team = (True, "Judged: ranked 2v2 games. Their findings are listed apart from the 1v1 lists.")
+    ffa = (True, "Judged: ranked FFA games. Their findings are listed apart from the 1v1 lists.")
+    for rs, want2, want_ffa in ((None, off, off), (load(), off, off), (load(mk.hit_rule("2v2")), team, off),
+                                (load(mk.block_rule("ffa")), off, ffa), (full, team, ffa)):
+        assert judged(rs) == dict(fixed, ranked_2v2=want2, ffa=want_ffa)
+    assert judged(None)["ranked_2v2"] == off                          # an answer never changes the table
+
+
+# -- no helper files the lane under another ----------------------------------------------------------------------------
+
+def test_no_helper_files_a_mode_check_or_an_unknown_one_under_the_seat_lane(full):
+    rule = full.rule(mk.ID_HIT["2v2"])
+    assert (cp.rule_lane(rule), cp.rule_base(rule)) == ("mode", "mode")
+    for scope in ("made_up_scope", None):
+        odd = types.SimpleNamespace(scope=scope, sitting=None, show=[("seat", rm.Entry("measure", "ic.seat.index"))])
+        assert (cp.rule_lane(odd), cp.rule_base(odd), cp.index_keys(odd)) == ("unknown", "unknown", ())
+    assert {s: cp.SCOPE_LANE[s] for s in ("game", "sitting", "card", "combat", "identity")} == {
+        "game": "seat", "sitting": "seat", "card": "card", "combat": "combat", "identity": "identity_clock"}
+    assert "mode" not in cp.LANES
+    lane = {d: cp.finding_lane({"domain": d, "dedup_key": "k"}) for d in ("seat", "card", "combat", "mode", "made_up")}
+    assert lane == {"seat": "seat", "card": "card", "combat": "combat", "mode": "mode", "made_up": "unknown"}
+    assert cp.finding_lane({"domain": "seat", "dedup_key": "identity k|a|b"}) == "identity_clock"
+    assert cp.finding_lane({"domain": "mode", "dedup_key": "identity k|a|b"}) == "mode"
+
+
+def test_the_1v1_lists_see_the_revision_without_its_mode_checks(load, full):
+    view = cp.pair_rules(full)
+    assert not any(cp.is_mode_rule(r) for r in view.rules) and len(full.rules) - len(view.rules) == 4
+    assert (view.rev, view.params) == (full.rev, full.params)
+    plain = load()
+    assert cp.pair_rules(plain) is plain and cp.pair_rules(None) is None
+    assert [r.id for r in view.rules] == [r.id for r in plain.rules]
+
+
+# -- one entry of mode_findings ----------------------------------------------------------------------------------------
+
+def seats(order=(0, 1, 2, 3)):
+    return [{"game_id": GAME, "pid": uuid.UUID(P[i]), "steam_id": "100000000000920%d" % i,
+             "display_name": "Made-up %s" % "ABCD"[i], "place": n} for n, i in enumerate(order)]
+
+
+def stored(rule, mode, marked=2, **over):
+    """A finding row as the statement reads it, from the rule's own item builder."""
+    row = {"subject": P[marked], "d": datetime.date(2026, 3, 9), "games": 2, "trials": 200, "successes": 120,
+           "rate": 0.6, "own_rate": 0.2, "own_games": 8, "own_trials": 800, "opponents": 2, "short": 2,
+           "expected": 80.0, "z": 14.142135, "seat": 2, "last_mid": GAME, "not_separable": None}
+    row.update(over.pop("out", {}))
+    ((_m, key, game, details),) = rr.mode_items(rule, [row])
+    out = {"id": 5, "mode": mode, "game_id": uuid.UUID(game), "scope": "sitting", "domain": "mode", "dedup_key": key,
+           "rule_id": rule.id, "rules_rev": "made-up", "details_text": json.dumps(details), "computed_at": AT,
+           "changed_at": AT, "ended_at": AT, "flag_id": None}
+    out.update(over)
+    return out
+
+
+@pytest.mark.parametrize("mode, key, teams", (("2v2", "ranked_2v2", [2, 1, 1, 2]), ("ffa", "ffa", [None] * 4)))
+def test_an_entry_names_the_marked_player_first_and_every_other(full, mode, key, teams):
+    rule = full.rule(mk.ID_BLOCK[mode])
+    row = stored(rule, mode, out={"not_separable": [uuid.UUID(P[3])]})
+    names = {P[3]: {"steam_id": "1000000000009203", "display_name": "Made-up D"}}
+    it = cp.mode_item(row, seats(), names, rule, {rule.id: "aimbot"})
+    assert (it["match_id"], it["mode"], it["day"], it["scope"], it["lane"]) == (
+        None, key, "2026-03-09", "mode_sitting", "mode")
+    assert it["game"]["game_id"] == GAME
+    assert [(p["name"], p["seat"], p["marked"]) for p in it["players"]] == [
+        ("Made-up C", 2, True), ("Made-up A", 0, False), ("Made-up B", 1, False), ("Made-up D", 3, False)]
+    assert [p["team"] for p in it["players"]] == teams
+    assert it["not_separable"] == [{"steam_id": "1000000000009203", "name": "Made-up D"}]
+    assert it["sentence"].startswith("Made-up C on 2026-03-09 in %s. Looks at " % cp.MODE_NAMES[mode][1])
+    assert (it["about_state"], it["unreadable"], it["flag"]) == ("named", False, None)
+    assert (it["check"]["cheat"], it["check"]["grade"], it["check"]["known"]) == ("aimbot", "recorded", True)
+    (nums,) = it["numbers"]
+    assert [n["name"] for n in nums] == ["d", "games", "opponents", "short", "blocks", "expected"]     # no seat
+    assert {n["name"]: n["value"] for n in nums}["blocks"] == 120 and not any(n["unreadable"] for n in nums)
+
+
+def test_the_stored_id_says_who_is_marked_not_the_stored_place(full):
+    """C's account was deleted: his id is the same and his place, read from the Steam ids, is another."""
+    rule = full.rule(mk.ID_HIT["ffa"])
+    it = cp.mode_item(stored(rule, "ffa"), seats((0, 1, 3, 2)), {}, rule, {})
+    assert [(p["name"], p["seat"], p["marked"]) for p in it["players"]][0] == ("Made-up C", 3, True)
+    assert [p["name"] for p in it["players"] if p["marked"]] == ["Made-up C"]
+
+
+@pytest.mark.parametrize("over", (
+    {"details_text": "[1]"}, {"details_text": "{}"}, {"dedup_key": "mode 2v2|%s|2026-03-09" % P[2]},
+    {"dedup_key": "mode ffa|%s|2026-03-09" % P[1]}, {"dedup_key": "mode ffa|%s|not a day" % P[2]},
+    {"dedup_key": "mode ffa|%s" % P[2]},
+    {"details_text": json.dumps({"items": [{"games": 1}], "player": P[2], "not_separable": ["x'"]})}))
+def test_a_row_that_cannot_be_read_is_listed_and_names_nobody(full, over):
+    rule = full.rule(mk.ID_HIT["ffa"])
+    it = cp.mode_item(stored(rule, "ffa", **over), seats(), {}, rule, {})
+    assert it["unreadable"] is True and it["about_state"] == "unknown" and it["numbers"] == []
+    assert [(p["seat"], p["marked"]) for p in it["players"]] == [(0, None), (1, None), (2, None), (3, None)]
+    assert it["sentence"] == cp.UNREADABLE_SENTENCE and it["day"] is None and it["not_separable"] == []
+
+
+def test_a_named_player_who_is_not_in_the_game_marks_nobody(full):
+    rule = full.rule(mk.ID_HIT["ffa"])
+    it = cp.mode_item(stored(rule, "ffa"), seats((0, 1, 3)), {}, rule, {})
+    assert it["unreadable"] is True and not any(p["marked"] for p in it["players"])
+
+
+def test_a_revision_with_no_mode_check_reads_nothing(load):
+    import asyncio
+    for rs in (None, load()):
+        got = asyncio.run(cp.mode_findings(None, rs, AT, AT))           # no session: a read would raise
+        assert got == {"items": [], "total": 0}
+
+
+@pytest.mark.parametrize("literal", ("1e400", "NaN", "-Infinity", "9" * 400))
+def test_a_stored_number_no_json_can_carry_is_unreadable_never_sent(full, monkeypatch, literal):
+    """The body stays strict JSON whatever a stored row holds; without the guard the number itself would go out."""
+    rule = full.rule(mk.ID_BLOCK["ffa"])
+    row = stored(rule, "ffa")
+    held = '"expected": 80.0'
+    assert row["details_text"].count(held) == 1
+    row["details_text"] = row["details_text"].replace(held, '"expected": ' + literal)
+
+    def expected(of):
+        entry = cp.mode_item(row, seats(), {}, of, {})
+        (nums,) = entry["numbers"]
+        return entry, {n["name"]: (n["value"], n["unreadable"]) for n in nums}["expected"]
+    for of in (rule, None):                                                  # a check of today, one no longer known
+        entry, got = expected(of)
+        json.dumps(entry, allow_nan=False)
+        assert got == (None, True)
+    monkeypatch.setattr(cp, "_number_unreadable", lambda v: False)
+    try:
+        sent = expected(rule)[1][0]
+    except (OverflowError, ValueError):
+        return
+    assert sent is not None and not (type(sent) is float and abs(sent) < 1e300)
+
+
+class FakeSession:
+    """A session that answers by statement: rows, or an exception to raise."""
+
+    def __init__(self, answers, info):
+        self.answers, self.info, self.sent, self.log = answers, info, [], []
+
+    def begin_nested(self):
+        return self
+
+    async def __aenter__(self):
+        self.log.append("savepoint")
+
+    async def __aexit__(self, kind, _exc, _tb):
+        self.log.append("released" if kind is None else "undone")
+
+    async def execute(self, clause, params=None):
+        self.sent.append(str(clause))
+        got = self.answers.get(str(clause), [])
+        if isinstance(got, Exception):
+            raise got
+        return types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: got))
+
+
+def read_modes(full, answers, info=None):
+    db = FakeSession({str(cp._cp_text(k)): v for k, v in answers.items()}, dict(info or {}))
+    return asyncio.run(cp.mode_findings(db, full, AT, AT, {})), db
+
+
+def test_whatever_fails_the_answer_is_null_and_the_savepoint_is_undone(full, monkeypatch):
+    rule = full.rule(mk.ID_BLOCK["ffa"])
+    row = dict(stored(rule, "ffa", out={"not_separable": [uuid.UUID(P[3])]}), total=1)
+    good = {cp.MODE_FINDINGS_SQL: [row], cp.MODE_PLAYERS_SQL: seats()}
+    limit, *reads = (str(cp._cp_text(s)) for s in (
+        cp.MODE_LIMIT_SQL, cp.MODE_FINDINGS_SQL, cp.MODE_PLAYERS_SQL, cp.MODE_OTHERS_SQL))
+    got, db = read_modes(full, good)
+    assert (got["total"], len(got["items"]), db.log) == (1, 1, ["savepoint", "released"])
+    assert db.sent == [s for r in reads for s in (limit, r)]                 # a time limit before each statement
+    for sql in (cp.MODE_LIMIT_SQL, cp.MODE_FINDINGS_SQL, cp.MODE_PLAYERS_SQL, cp.MODE_OTHERS_SQL):
+        got, db = read_modes(full, dict(good, **{sql: RuntimeError("made up")}))
+        assert got is None and db.log == ["savepoint", "undone"], sql
+    monkeypatch.setattr(cp, "mode_item", lambda *a: 1 / 0)
+    got, db = read_modes(full, good)
+    assert got is None and db.log == ["savepoint", "undone"]
+
+
+def test_the_mode_statements_leave_the_read_its_last_second(full, monkeypatch):
+    monkeypatch.setattr(cp, "_cp_clock", lambda: 100.0)
+    room = cp.CP_MODE_LEAVE_MS / 1000.0
+    got, db = read_modes(full, {}, {cp._CP_DEADLINE: 100.0 + room})
+    assert got is None and db.sent == []
+    got, db = read_modes(full, {}, {cp._CP_DEADLINE: 100.0 + room + 0.5})
+    assert got == {"items": [], "total": 0} and len(db.sent) == 2

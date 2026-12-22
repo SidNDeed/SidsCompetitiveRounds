@@ -189,6 +189,27 @@ def test_what_472_lets_in_and_what_it_refuses(pg):
     assert got == {name: want for name, (_sql_text, want) in CASES.items()}
 
 
+def test_with_a_check_of_472_dropped_the_table_above_is_wrong(pg):
+    """The control: each of the two checks is what refuses its rows, and nothing else is."""
+    async def go(conn):
+        await conn.execute(_sql("migration"))
+        out = {}
+        for table, check in (("flagged_matches", "flagged_matches_one_game"),
+                             ("seat_evidence_findings", "seat_evidence_findings_mode")):
+            await conn.execute("BEGIN; ALTER TABLE %s DROP CONSTRAINT %s" % (table, check))
+            out[check] = []
+            for name, (sql, want) in CASES.items():
+                if want == check:
+                    await conn.execute("SAVEPOINT c")
+                    out[check].append((name, await _refused_by(conn, sql)))
+                    await conn.execute("ROLLBACK TO c")
+            await conn.execute("ROLLBACK")
+        return out
+    got = reruns._run(_over(go))
+    assert {k: len(v) for k, v in got.items()} == {"flagged_matches_one_game": 2, "seat_evidence_findings_mode": 6}
+    assert all(refused is None for rows in got.values() for _name, refused in rows), got
+
+
 def test_the_rows_that_stood_read_as_1v1_and_the_cursor_has_its_row(pg):
     async def go(conn):
         await conn.execute(_sql("migration"))

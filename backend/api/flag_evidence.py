@@ -417,7 +417,9 @@ async def fetch_flag_context_rows(
 
 
 # The unposted flags that name a 2v2 or an FFA game (migration 472). The read
-# above joins matches, so it never returns one.
+# above joins matches, so it never returns one. A flag whose game was made
+# invalid later stays in the feed and says so, as a 1v1 flag does; the game's
+# series or lobby made invalid says the same of the game.
 MODE_FLAGS_SQL = text("""
 SELECT fm.id, CASE WHEN fm.team_match_id IS NOT NULL THEN '2v2' ELSE 'ffa' END AS mode,
        COALESCE(fm.team_match_id, fm.ffa_match_id) AS game_id, tm.series_id,
@@ -425,8 +427,11 @@ SELECT fm.id, CASE WHEN fm.team_match_id IS NOT NULL THEN '2v2' ELSE 'ffa' END A
        fm.player_steam_ids, fm.reviewed_at, fm.review_action, fm.created_at,
        COALESCE(tm.is_ranked, f.is_ranked) AS is_ranked,
        COALESCE(tm.duration_seconds, f.duration_seconds) AS duration,
-       COALESCE(tm.invalidated_at, f.invalidated_at) AS invalidated_at,
-       COALESCE(tm.invalidation_reason, f.invalidation_reason) AS invalidation_reason,
+       COALESCE(tm.invalidated_at, f.invalidated_at, ts.invalidated_at, l.invalidated_at) AS invalidated_at,
+       CASE WHEN COALESCE(tm.invalidated_at, f.invalidated_at) IS NOT NULL
+            THEN COALESCE(tm.invalidation_reason, f.invalidation_reason)
+            WHEN COALESCE(ts.invalidated_at, l.invalidated_at) IS NOT NULL
+            THEN COALESCE(ts.invalidation_reason, l.invalidation_reason) END AS invalidation_reason,
        CASE WHEN tm.id IS NOT NULL THEN
            (SELECT jsonb_agg(jsonb_build_object('steam_id', p.steam_id, 'name', p.display_name)
                              ORDER BY array_position(ARRAY[tm.t1a_id, tm.t1b_id, tm.t2a_id, tm.t2b_id], p.id))
@@ -438,7 +443,9 @@ SELECT fm.id, CASE WHEN fm.team_match_id IS NOT NULL THEN '2v2' ELSE 'ffa' END A
        END AS players
   FROM flagged_matches fm
   LEFT JOIN team_matches tm ON tm.id = fm.team_match_id
+  LEFT JOIN team_series ts ON ts.id = tm.series_id
   LEFT JOIN ffa_matches f ON f.id = fm.ffa_match_id
+  LEFT JOIN ffa_lobbies l ON l.id = f.lobby_id
  WHERE fm.match_id IS NULL AND fm.discord_posted_at IS NULL
  ORDER BY fm.created_at ASC, fm.id ASC
  LIMIT CAST(:limit AS int)
