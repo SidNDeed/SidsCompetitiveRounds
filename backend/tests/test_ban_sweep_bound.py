@@ -216,7 +216,11 @@ def _census_line(rows):
 # Small batch 1 (22 Dec 2026) brings one place, main._room_issued_to_pair, whose text names _TM_ROOM_MATCH_SQL:
 # read 123 -> 124. Its other new statements are plain literals. The other four counts stay.
 # Read from the code; the ban census' row measures these numbers before the seal.
-CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 124, "remaining": 15}
+# The speed batch (22 Dec 2026): read 124 -> 131. The 1v1 board's question is a named text in four statements (the
+# podium, the board's count, a player's own standing, the card board's ranks); the left room's read and DELETE and
+# the held seat's read name texts formatted at import with constants. The other four counts stay.
+# Read from the code; the ban census' row measures these numbers before the seal.
+CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 131, "remaining": 15}
 
 
 def test_the_census_line_is_as_measured(base):
