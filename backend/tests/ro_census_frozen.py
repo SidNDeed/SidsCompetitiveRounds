@@ -4199,3 +4199,44 @@ for _k, _v in STORABLE_TEXT_FROZEN.items():
 FROZEN_COUNT = FROZEN_COUNT + STORABLE_TEXT_COUNT
 COMPLETE_FROZEN.setdefault('api/storable_text.py#complete', [])
 R10_FROZEN.setdefault('api/storable_text.py#complete', [])
+# The Cheats tab's server side (22 Dec 2026): ten complete forms of the four evidence modules, admitted by name. The
+# judgement, form by form, stands beside each one below. In short: seven are a function written in place and called
+# once (a stored field's check bound to its key, or a decoded record paired with whether it can be read), and three
+# are attribute names that seat_evidence.stored_spec_ok reads off a check function of its own module. None names a
+# database address, a user or a role, none opens a connection, and none reads a setting. The frozen form is the
+# expression's exact text: an edit of that line opens the census again and needs a new judgement. The commits that
+# added them froze none. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 918 after this block (908 before it).
+CHEAT_TAB_FROZEN = {
+    'api/card_evidence.py#complete': [
+        # card_record_fault: one stored card field's check from card_measures' own table, bound to the field's key
+        ('constructed', "(lambda f, k: lambda v: f(in_order(v) if k == 'omit' else v))(cm._FIELD[k], k)"),
+    ],
+    'api/combat_evidence.py#complete': [
+        # combat_record_fault: one field's check of an amended record (cm.check_amended_field), bound to its key
+        ('constructed', '(lambda k: lambda v: cm.check_amended_field(k, v))(k)'),
+        # the same function: one stored combat field's check (cm.check_field), bound to its key
+        ('constructed', '(lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k)'),
+    ],
+    'api/identity_clock_evidence.py#complete': [
+        # ice_record_fault: one stored identity field's check (seat_evidence.stored_spec_ok), bound to its rule
+        ('constructed', '(lambda c: lambda v: se.stored_spec_ok(c, v))(c)'),
+        # ice_admin_view: a record decoded from a row already read, paired with whether it can be read
+        ('constructed', "(lambda v: (v[0], v[1] or ice_record_fault(v[0]) is not None))(se.shown_json(r, 'payload'))"),
+    ],
+    'api/seat_evidence.py#complete': [
+        # stored_spec_ok: the attribute that holds a check function's bound parts, by getattr with a default
+        ('alias', 'str __closure__'),
+        # the same function: the attribute that names those bound parts (co_freevars), read the same way
+        ('alias', 'str __code__'),
+        # the same function: the attribute that says which of the module's combinators made the check
+        ('alias', 'str __qualname__'),
+        # record_fault: one stored seat field's check (stored_spec_ok), bound to its rule
+        ('constructed', '(lambda c: lambda v: stored_spec_ok(c, v))(c)'),
+        # admin_view: a record decoded from a row already read, paired with whether it can be read
+        ('constructed', "(lambda v: (v[0], v[1] or not view_readable(v[0])))(shown_json(r, 'payload'))"),
+    ],
+}
+CHEAT_TAB_COUNT = 10
+for _k, _v in CHEAT_TAB_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + CHEAT_TAB_COUNT
