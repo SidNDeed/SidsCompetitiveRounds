@@ -54571,19 +54571,19 @@ async def maintenance_status():
 
 @app.get("/api/v1/alerts/active", tags=["Alerts"])
 async def alerts_active(db: AsyncSession = Depends(get_db)):
-    """Public: currently-standing admin notices. Served from the in-memory
-    cache (#125 single worker); expiry is ALSO filtered at read time because
-    an alert can lapse between cache rebuilds. In _MAINT_BYPASS (an outage
-    notice must survive maintenance 503s) and _VERSION_GATE_BYPASS (below-min
-    clients are a prime audience); deliberately NOT rate-limit-bypassed —
-    three separate lists, three separate decisions (#285)."""
-    rev, alerts = _alerts_rev, _alerts_cache
-    if alerts is None:
-        rev, alerts = await _alerts_load(db)
-    now_iso = datetime.now(timezone.utc).isoformat()
-    live = [a for a in alerts
-            if not a["expires_at"] or a["expires_at"] > now_iso]
-    return {"rev": rev, "alerts": live}
+    """Public: currently-standing admin notices. Served from the in-memory cache (#125 single worker);
+    expiry is ALSO filtered at read time because an alert can lapse between cache rebuilds. In
+    _MAINT_BYPASS (an outage notice must survive maintenance 503s) and _VERSION_GATE_BYPASS (below-min clients are
+    a prime audience); deliberately NOT rate-limit-bypassed — three separate lists, three separate decisions (#285)."""
+    def standing(kept):
+        return [a for a in kept if not a["expires_at"] or a["expires_at"] > datetime.now(timezone.utc).isoformat()]
+    rev, alerts = (_alerts_rev, _alerts_cache) if _alerts_cache is not None else await _alerts_load(db)
+    if len(alerts) == 10 and len(standing(alerts)) < 10:   # a full list (_alerts_load's LIMIT) may have left one out
+        try:
+            rev, alerts = await _alerts_load(db)
+        except Exception as e:   # the list in memory still holds the others
+            print(f"[ALERTS] a full list could not be read again: {type(e).__name__}")
+    return {"rev": rev, "alerts": standing(alerts)}
 
 
 class _AdminAlertCreateReq(BaseModel):

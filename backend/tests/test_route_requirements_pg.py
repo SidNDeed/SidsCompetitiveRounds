@@ -562,6 +562,78 @@ def test_an_overtaken_load_shows_no_ended_alert_in_the_place_of_a_standing_one(c
     L._with_sm(case, body)
 
 
+@pytest.mark.parametrize("ending", [10, 8])
+def test_an_alert_behind_a_full_list_is_shown_when_one_in_it_has_run_out(case, alerts, monkeypatch, ending):
+    """`ending` alerts with an end stand ahead of an older one without, and the
+    list is kept in memory. With ten the older one has no place in it; when they
+    have run out the list is read again, once. With eight nothing was left out
+    and nothing is read again (a control: green with and without the change)."""
+    real, loads = main._alerts_load, []
+
+    async def load(db):
+        loads.append(1)
+        return await real(db)
+    monkeypatch.setattr(main, "_alerts_load", load)
+
+    async def body(sm):
+        admin = await _new_admin(sm)
+        async with sm() as db:                               # the other tests' alerts
+            await db.execute(text("UPDATE admin_alerts SET revoked_at = NOW() WHERE revoked_at IS NULL"))
+            await db.commit()
+        old = (await _alert(sm, admin, "zz stays " + uuid.uuid4().hex))["alert_id"]
+        async with sm() as db:
+            made = (await db.execute(text(
+                "INSERT INTO admin_alerts (admin_steam_id, admin_name, category, message, created_at, expires_at)"
+                " SELECT :a, 'zz', 'info', 'zz ends ' || n, clock_timestamp(), clock_timestamp() + INTERVAL '4 seconds'"
+                "   FROM generate_series(1, CAST(:n AS integer)) AS n RETURNING id"), {"a": admin, "n": ending})).scalars().all()
+            await db.commit()
+        main._alerts_cache = None
+        rev, first = await _shown(sm)
+        assert set(first) == set(made) | (set() if ending == 10 else {old}), (first, made, old)
+        loads.clear()
+        assert await _shown(sm) == (rev, first) and loads == []     # nothing has run out yet
+        await asyncio.sleep(4.5)
+        # red before this change with ten: an empty list, until the next alert is made or revoked
+        assert await _shown(sm) == (rev, [old]) and len(loads) == (1 if ending == 10 else 0), loads
+        assert await _shown(sm) == (rev, [old]) and len(loads) == (1 if ending == 10 else 0), loads
+    L._with_sm(case, body)
+
+
+def test_a_full_list_that_cannot_be_read_again_still_shows_what_stands(case, alerts, monkeypatch, capsys):
+    """Ten alerts are kept in memory, one of them has run out, and the read for
+    the one behind them fails: the nine others are shown, and the next request
+    reads again. The first read of all, with no list in memory, still raises."""
+    async def body(sm):
+        admin = await _new_admin(sm)
+        async with sm() as db:                               # the other tests' alerts
+            await db.execute(text("UPDATE admin_alerts SET revoked_at = NOW() WHERE revoked_at IS NULL"))
+            await db.commit()
+        old = (await _alert(sm, admin, "zz stays " + uuid.uuid4().hex))["alert_id"]
+        async with sm() as db:
+            made = (await db.execute(text(
+                "INSERT INTO admin_alerts (admin_steam_id, admin_name, category, message, created_at, expires_at)"
+                " SELECT :a, 'zz', 'info', 'zz ' || n, clock_timestamp(),"
+                "        CASE WHEN n = 1 THEN clock_timestamp() + INTERVAL '4 seconds' END"
+                "   FROM generate_series(1, 10) AS n RETURNING id, expires_at IS NOT NULL"), {"a": admin})).all()
+            await db.commit()
+        stay = sorted(i for i, ends in made if not ends)
+        main._alerts_cache = None
+        _load_fails_once(monkeypatch)
+        with pytest.raises(RuntimeError, match="the list is not read"):
+            await _shown(sm)
+        rev, first = await _shown(sm)
+        assert sorted(first) == sorted(i for i, _ends in made), (first, made)
+        await asyncio.sleep(4.5)
+        _load_fails_once(monkeypatch)
+        capsys.readouterr()
+        now, shown = await _shown(sm)                        # red without the catch: the RuntimeError comes out here
+        assert (now, sorted(shown)) == (rev, stay), (now, shown, rev, stay)
+        assert capsys.readouterr().out.count("[ALERTS] a full list could not be read again: RuntimeError") == 1
+        now, shown = await _shown(sm)
+        assert (now, sorted(shown)) == (rev, sorted(stay + [old])), (now, shown, rev, stay, old)
+    L._with_sm(case, body)
+
+
 def test_a_revoked_alert_is_gone_although_the_load_behind_it_failed(case, alerts, monkeypatch):
     async def body(sm):
         admin = await _new_admin(sm)
