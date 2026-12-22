@@ -5587,7 +5587,7 @@ def test_r9_queue_poll_refusals_roll_back():
                         if b not in pos and b != _cw.POSITIONED
                         and b not in _gs.A1_ORDERS and b != _cw.ORDERED)
     for lit, size, want in ((anchors, 69, "419ade3900e75191"),
-                            (pos, 2364, "f1347a8531c60a9b")):
+                            (pos, 2366, "f400ed991047f0f0")):
         digest = hashlib.sha256(repr(sorted(lit, key=repr)).encode(
             "utf-8")).hexdigest()[:16]
         assert (len(lit), digest) == (size, want), (len(lit), digest)
@@ -5619,7 +5619,7 @@ def test_r9_statement_order_is_bound():
     import shape_grammar as _sg
     orders = sorted(_gs.A1_ORDERS)
     digest = hashlib.sha256(repr(orders).encode("utf-8")).hexdigest()[:16]
-    assert (len(orders), digest) == (1576, "6b04a4871122eb17"), (len(orders), digest)
+    assert (len(orders), digest) == (1576, "145c82368e467763"), (len(orders), digest)
     assert _cw.ORDERED in _gs.A1_BINDINGS
     assert _gs.A1_ORDERS <= _gs.A1_BINDINGS
     on = _gs.A1_BINDINGS
