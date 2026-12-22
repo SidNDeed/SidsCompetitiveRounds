@@ -78,6 +78,7 @@ ACTIONS: dict[str, str] = {
     "operator_key_issue": "Operator key issued",
     "operator_key_revoke": "Operator key revoked",
     "read_gate_mode": "Read gate mode set",
+    "own_test_build": "Our own test build",
     # Reads (not actions on a player; left out of the log unless asked for)
     "evidence_report": "Evidence report read",
 }
@@ -93,7 +94,8 @@ READ_ACTIONS = frozenset({"evidence_report"})
 NAMES_NONE = frozenset({
     "alert_create", "alert_revoke", "ban_rate_blocked", "chat_lockdown",
     "chat_purge_channel", "chat_purge_user", "chat_spam_pattern", "chat_unmute_bridge", "item-artist",
-    "mail_broadcast", "operator_key_issue", "operator_key_revoke", "pc_snapshot", "pc_trade_review_params",
+    "mail_broadcast", "operator_key_issue", "operator_key_revoke", "own_test_build", "pc_snapshot",
+    "pc_trade_review_params",
     "read_gate_mode", "team_glicko_rebuild",
 })
 
@@ -453,6 +455,10 @@ def _sentence(word: str, details, ended=None) -> str:
     if word == "admin_remove":
         return ("Removed from the admin list. The account was deleted."
                 if d.get("cause") == "account_deleted" else "Removed from the admin list.")
+    if word == "own_test_build":
+        verb = "Removed a build from" if d.get("op") == "remove" else "Added a build to"
+        n = _num(d.get("finding"))
+        return f"{verb} the list of our own test builds" + (f" (finding {n})." if n else ".")
     if word == "evidence_report":
         return "Read an evidence report."
     return f"{label(word)}."

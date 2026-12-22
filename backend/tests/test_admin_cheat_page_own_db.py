@@ -1,0 +1,166 @@
+"""PAGE-2 against a real PostgreSQL 16: every statement of own_builds.py, the reads that leave our own test builds out,
+the cap of a sitting check's games, and migration 485's two files. The set-up is lane C's (test_admin_cheat_page_fix_c.py,
+imported whole). Rules, build ids and players are MADE UP. Live cases FAIL rather than skip unless
+SEAT_EVIDENCE_TEST_PG_OPTOUT=1."""
+import json
+import os
+import sys
+from datetime import timedelta
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "api"))
+sys.path.insert(0, HERE)
+
+import admin_cheat_page as cp  # noqa: E402
+import cp_active  # noqa: E402
+import own_builds as ob  # noqa: E402
+import test_admin_cheat_page_fix_c as fc  # noqa: E402
+from test_admin_cheat_page_fix_c import REV, S_ADMIN, Seed, _docs, _get, live  # noqa: E402,F401
+from test_sitting_base_db import _rule, _rules  # noqa: E402
+
+OURS, OTHER, RELEASED = "a" * 64, "b" * 64, "c" * 64
+R_BUILD, R_SITS = "r0cbb0001", "r0cbb0002"
+BUILD = fc._Rule(id=R_BUILD, scope="identity", when=fc._cmp("ic.seat.build_registered", "eq", 0),
+                 show=[("seat", fc._m("ic.seat.index"))])
+
+
+def _file(live, name):
+    """The statements of one migration file, in one transaction of its own (its BEGIN and COMMIT)."""
+    with open(os.path.join(HERE, "..", "sql", name), encoding="utf-8") as f:
+        body = "\n".join(line for line in f.read().splitlines() if not line.lstrip().startswith("--"))
+    parts = [s.strip() for s in body.split(";") if s.strip()]
+    assert (parts[0], parts[-1]) == ("BEGIN", "COMMIT"), parts
+
+    async def go():
+        async with live.sm() as db:
+            for s in parts[1:-1]:
+                await db.execute(fc.text(s))
+            await db.commit()
+    live.run(go())
+
+
+@pytest.fixture
+def table(live):
+    _file(live, "485_own_test_builds.sql")
+    s = Seed(live)
+    s._do("DELETE FROM own_test_builds", {})
+    s._do("DELETE FROM mod_release_digests", {})
+    s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256) VALUES ('1.0', 'STANDALONE', "
+          "'abc', :s)", {"s": RELEASED})
+    yield s
+    _file(live, "485_own_test_builds.sql")               # whatever a case left, the next one finds the table
+
+
+def _record(s, key, room, seat, other, sha):
+    s._do("INSERT INTO seat_evidence (stable_game_key, attach_key, seat_player_id, other_player_id, build_version, "
+          " build_variant, build_commit, dll_sha256, payload, payload_sha256) "
+          "VALUES (:k, :r, :s, :o, '1.0', 'STANDALONE', 'abc', :h, CAST('{}' AS jsonb), 'x')",
+          {"k": key, "r": room, "s": seat, "o": other, "h": sha})
+
+
+def _game(s, key, one, sha, other, other_sha):
+    """(match id, finding id): one game of `one` against `other`, with their seat records and a finding of BUILD."""
+    room = "cfcown_" + key
+    mid = s.match(p1=one, p2=other, room=room)
+    _record(s, key, room, one, other, sha)
+    if other_sha is not None:
+        _record(s, key, room, other, one, other_sha)
+    lo, hi = sorted((str(one), str(other)))
+    return mid, s.finding(R_BUILD, mid, [{"seat": 0}], domain="seat", dedup="identity %s|%s|%s" % (key, lo, hi))
+
+
+def _run_on(live, fn):
+    async def go():
+        async with live.sm() as db:
+            async def run(sql, params):
+                return [dict(r) for r in (await db.execute(fc.text(sql), params)).mappings().all()]
+            out = await fn(run)
+            await db.commit()
+            return out
+    return live.run(go())
+
+
+def test_our_build_on_an_admins_account_is_left_out_everywhere_and_nowhere_else(live, table):
+    s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
+    _m1, own = _game(s, "own1", admin, OURS, lo, RELEASED)
+    _m2, elsewhere = _game(s, "own2", lo, OURS, hi, RELEASED)
+    _m3, unlisted = _game(s, "own3", admin, OTHER, lo, RELEASED)
+    m4, other_check = _m1, s.finding(fc.R_COMBAT, _m1, [{"ms": 0}])
+    ids = {own, elsewhere, unlisted, other_check}
+    with _rules(live, BUILD):
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], "made-up", S_ADMIN)) == 1
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 0             # already there
+        body = _get(live, "findings")
+        assert {i["id"] for i in body["items"]} == ids - {own} and body["own_builds"]["findings"] == 1
+        states = {i["id"]: (i["build"] or {}).get("state") for i in _get(live, "findings", own_builds="1")["items"]}
+        assert states == {own: "own", elsewhere: "listed", unlisted: "unlisted", other_check: None}
+        d = _docs(_get(live, "cheats"))[R_BUILD]
+        assert [d[k] for k in ("times_fired", "open_findings", "own_build_findings", "open_games")] == [3, 2, 1, 2]
+        head = _get(live, "overview")["head"]["30"]
+        assert (head["findings"], head["own_build_findings"], head["open_findings"]) == (4, 1, 3)
+        rows = {p["steam_id"]: p["findings"] for p in _get(live, "players")["players"]}
+        assert rows[S_ADMIN] == 2                                  # the unlisted build and the other check
+        me = _get(live, "player", id=S_ADMIN)
+        assert me["findings_total"] == 2 and {f["id"] for f in me["findings"]} == {unlisted, other_check}
+        game = _get(live, "game", match_id=m4)
+        assert {f["id"]: (f["build"] or {}).get("state") for f in game["both"]} == {own: "own", other_check: None}
+        assert OURS not in json.dumps(_get(live, "findings", own_builds="1"))
+        assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == 1
+        assert {i["id"] for i in _get(live, "findings")["items"]} == ids
+
+
+def test_a_marked_build_is_read_from_the_findings_own_game(live, table):
+    s, admin, lo = table, live.ids["admin"], live.ids["lo"]
+    _mid, fid = _game(s, "own4", admin, OTHER, lo, RELEASED)
+    _record(s, "own5", "cfcown_own4", admin, lo, OURS)             # the same room, another stable key
+    rows = _run_on(live, lambda run: run(ob.OB_FINDING_SQL, {"id": fid, "rev": REV}))
+    assert [r["id"] for r in rows] == [fid]
+    assert _run_on(live, lambda run: run(ob.OB_FINDING_SQL, {"id": fid, "rev": "other"})) == []
+    recs, listed = _run_on(live, lambda run: ob.ob_read(run, cp._build_wants(rows, {R_BUILD: BUILD}), True))
+    assert (ob.ob_markable(recs), listed, len(recs)) == ([OTHER], set(), 2)
+    assert {(r["sha"], r["registered"], r["on_roster"]) for r in recs} == \
+        {(OTHER, False, True), (RELEASED, True, False)}
+
+
+def test_before_and_after_the_rollback_every_read_answers(live, table):
+    s = table
+    _mid, fid = _game(s, "own6", live.ids["admin"], OURS, live.ids["lo"], RELEASED)
+    _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN))
+    _file(live, "485_own_test_builds.sql")                         # a second run keeps the row
+    with _rules(live, BUILD):
+        assert _get(live, "findings")["own_builds"]["findings"] == 1
+        _file(live, "rollback_485_own_test_builds.sql")
+        _file(live, "rollback_485_own_test_builds.sql")            # and a second rollback drops nothing
+        body = _get(live, "findings")
+        assert [i["id"] for i in body["items"]] == [fid] and body["own_builds"]["ready"] is False
+        for read, q in (("overview", {}), ("cheats", {}), ("players", {}), ("player", {"id": S_ADMIN})):
+            assert _get(live, read, **q)["own_builds"]["ready"] is False, read
+
+
+def test_a_sitting_checks_newest_games_are_kept_and_the_cut_is_said(live, monkeypatch):
+    s = Seed(live)
+    old, new = s.match(ended=s.ended - timedelta(hours=1)), s.match()
+    for n, mid in enumerate((old, new)):
+        s.finding(R_SITS, mid, [{"subject_is_lo": True, "r": 0.6, "o": 0.3}], scope="sitting", domain="seat",
+                  dedup="%s|%s|%d" % (s.lo, s.hi, n))
+    with _rules(live, _rule(R_SITS, cp_active.sit_spec())):
+        body = _get(live, "cheats")
+        d = _docs(body)[R_SITS]
+        assert (d["games_judged"], d["games_cut"], body["sitting_checks_cut"]) == (2, False, 0)
+        monkeypatch.setitem(cp.BOUNDS, "SITTING_GAMES", 1)
+        for read, q in (("overview", {}), ("cheats", {}), ("players", {}), ("player", {"id": live.ids["slo"]})):
+            assert _get(live, read, **q)["sitting_checks_cut"] == 1, read
+        d = _docs(_get(live, "cheats"))[R_SITS]
+        assert (d["games_judged"], d["games_cut"], d["times_fired"], d["times_fired_in_base"]) == (1, True, 2, 1)
+        assert _covered_ids(live, s) == [new]
+
+
+def _covered_ids(live, s):
+    async def go():
+        async with live.sm() as db:
+            out = await cp.sitting_base(db, {R_SITS: _rule(R_SITS, cp_active.sit_spec())}, s.now - timedelta(days=7),
+                                        s.now)
+            return out["rjm"]
+    return live.run(go())

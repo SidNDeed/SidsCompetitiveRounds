@@ -225,6 +225,8 @@ CENSUS = {
     ('GET', '/api/v1/admin/cheat-tab/game'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_game
     ('GET', '/api/v1/admin/cheat-tab/player'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_player
     ('GET', '/api/v1/admin/cheat-tab/findings'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_findings
+    # its one action: the list of our own test builds (own_test_builds, migration 485), one row per change
+    ('POST', '/api/v1/admin/cheat-tab/own-build'): (NOT, 'config', (('admin_cheat_tab', 'cheat_tab_own_build'), )),
     ('GET', '/api/v1/internal/evidence-report/game/{code}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_game
     ('GET', '/api/v1/internal/evidence-report/pair'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_pair
     ('GET', '/api/v1/internal/evidence-report/player/{steam_id}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_player

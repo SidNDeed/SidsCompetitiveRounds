@@ -254,7 +254,7 @@ def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
     assert m, "420's fill has no NOT IN list"
     # A word added after 420 has no row 420 filled: it joins NAMES_NONE and
     # this list, never 420's (434, TRADE-GOLD-1: the parameters route).
-    after_420 = {"pc_trade_review_params"}
+    after_420 = {"pc_trade_review_params", "own_test_build"}
     assert not after_420 & set(re.findall(r"'([^']+)'", m.group(1)))
     assert set(re.findall(r"'([^']+)'", m.group(1))) | after_420 == set(modlog.NAMES_NONE)
 
@@ -587,6 +587,7 @@ CLOSED = {
             ('POST', '/api/v1/admin/alerts'),
             ('POST', '/api/v1/admin/alerts/revoke'),
             ('POST', '/api/v1/admin/card-pool-census'),
+            ('POST', '/api/v1/admin/cheat-tab/own-build'),
             ('POST', '/api/v1/admin/game-file-digests'),
             ('POST', '/api/v1/admin/i18n/sync-keys'),
             ('POST', '/api/v1/admin/mail/broadcast'),

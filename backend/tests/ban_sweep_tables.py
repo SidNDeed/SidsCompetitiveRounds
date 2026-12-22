@@ -130,6 +130,7 @@ TABLE_CLASSES = {
     "ovt_matches": (LEFT, "1v2 match records; match history"),
     "ovt_queue": (LIVE, "the account's 1v2 queue row or lobby seat"),
     "ovt_series": (LIVE, "a live 1v2 series the account plays (the status census)"),
+    "own_test_builds": (LEFT, "our own test builds; only the admin who marked one is named"),
     "pc_card_themes": (NO_LINK, _REG),
     "pc_cards": (LEFT, "card definitions of a subject; a collection record"),
     "pc_daily_claims": (LEFT, _HIST),
