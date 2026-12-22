@@ -299,9 +299,14 @@ def test_r11_res_sweep_production_settings_statements():
     # values bound from two constants. Every name is literal, transaction-local
     # and already measured, so `names` does not move. The count moves from 39
     # to 42 for these three and no other reason.
+    # Judged, +1. report_play.rplay_rows sets lock_timeout and statement_timeout
+    # before the session report's read of the seat records, in a savepoint that is
+    # always rolled back, so both limits end with it. The names are literal and
+    # already measured. The count moves from 42 to 43 for this one and no other
+    # reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 42, got
+    assert len(got) == 43, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got
