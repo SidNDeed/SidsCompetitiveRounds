@@ -139,6 +139,21 @@ def combat_record(k: int) -> dict:
             "x": {"late": 0}}
 
 
+# Where a combat row names a slot: `target` in a bsel row, and the sender of
+# the newest force (f1_snd) in an amended death row.
+BSEL_TARGET, BD_F1_SND = 3, 23
+
+
+def combat_record_last_slot(k: int) -> dict:
+    """combat_record whose slot-naming fields name the last slot, k: a block's
+    target is 1 + k, a death row's force sender is k (contract 4.3)."""
+    rec = combat_record(k)
+    rec["s"]["bsel"][0][BSEL_TARGET] = 1 + k
+    rec["s"]["bd_s"][0][BD_F1_SND] = k
+    rec["o"][k - 1]["bd_o"][0][BD_F1_SND] = k
+    return rec
+
+
 def record_for(kind: str, mode: str, k: int) -> dict:
     if kind == "seat":
         return seat_record_2v2() if mode == "2v2" and k == 3 else seat_record(k)
@@ -228,6 +243,7 @@ def build_vectors() -> dict:
     card10 = card_record_ffa(9, schema=2)
     card10["po"] = list(range(10))
     out.append(_vector("card_ffa10_po10_tot10", "card", "ffa", card10, 9))
+    out.append(_vector("combat_ffa10_slot9", "combat", "ffa", combat_record_last_slot(9), 9))
     out.append(_vector("identity_clock_ffa10", "identity_clock", "ffa", identity_clock_record(9), 9))
     out.append(_vector("movement_ffa10", "movement", "ffa", movement_record(9), 9))
     # A card name outside ASCII, escaped by the one serialization rule (1.1).

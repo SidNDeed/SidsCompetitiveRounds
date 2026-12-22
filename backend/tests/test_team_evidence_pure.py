@@ -121,6 +121,25 @@ def test_the_combat_team_form_on_this_trees_wire(k, mode):
     assert _refused("combat", mode, bad).at == "o[0].a1_tot"
 
 
+@pytest.mark.parametrize("k", [1, 3, 9])
+def test_the_combat_slot_fields_stop_at_the_last_slot(k):
+    """Contract 4.3: a block's target is 0 none, 1 self, 1+j slot j; a death
+    row's force sender is 0 this seat, j slot j. The last slot, k, is
+    accepted in all three lists; one slot more is refused in each."""
+    rec = fx.combat_record_last_slot(k)
+    assert (rec["s"]["bsel"][0][3], rec["s"]["bd_s"][0][23], rec["o"][k - 1]["bd_o"][0][23]) == (k + 1, k, k)
+    _accept("combat", "ffa", rec)
+    bad = fx.clone(rec)
+    bad["s"]["bsel"][0][3] = k + 2
+    assert _refused("combat", "ffa", bad).at == "s.bsel"
+    bad = fx.clone(rec)
+    bad["s"]["bd_s"][0][23] = k + 1
+    assert _refused("combat", "ffa", bad).at == "s.bd_s"
+    bad = fx.clone(rec)
+    bad["o"][k - 1]["bd_o"][0][23] = k + 1
+    assert _refused("combat", "ffa", bad).at == "o[%d].bd_o" % (k - 1)
+
+
 def test_a_self_key_inside_an_other_part_is_refused():
     rec = fx.seat_record(3)
     rec["o"][1] = dict(rec["o"][1], master=1)
@@ -467,9 +486,10 @@ def test_a_float_or_a_nul_in_the_record_is_refused():
 # The text member of each open kind that the next test writes into: the first
 # string member of the kind's 2v2 fixture, found by a walk in the record's own
 # order. A kind with no string member in its team form says None, and the test
-# asserts that the walk finds none. Combat is not open (its route answers 404).
+# asserts that the walk finds none. Combat's only text member is a closed word.
 FREE_TEXT = {"seat": "the first text member (a build or capability name)",
              "card": "the first text member (a card name)",
+             "combat": "the one text member (t0_src, the clock's source)",
              "identity_clock": "the first text member (an assembly name)",
              "movement": None}
 _MARK = "STX-MARK-0"
@@ -817,7 +837,7 @@ def test_every_vector_is_accepted_and_its_canonical_rebuilt():
     assert seen == {(k, m) for k in ("seat", "card", "combat", "identity_clock", "movement")
                     for m in ("2v2", "ffa")}
     names = {v["name"] for v in doc["vectors"]}
-    assert {"seat_ffa10_rounds10", "card_ffa10_po10_tot10", "card_2v2_name_escaped",
+    assert {"seat_ffa10_rounds10", "card_ffa10_po10_tot10", "combat_ffa10_slot9", "card_2v2_name_escaped",
             "movement_ffa_late9", "seat_2v2_omit_all"} <= names
 
 
