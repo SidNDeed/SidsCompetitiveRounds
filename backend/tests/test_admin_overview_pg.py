@@ -30,6 +30,7 @@ import hmac
 import inspect
 import io
 import itertools
+import json
 import os
 import sys
 import textwrap
@@ -56,6 +57,7 @@ for _p in (API, HERE):
 import admin_overview as ao  # noqa: E402
 import database  # noqa: E402
 import main  # noqa: E402
+import player_reports  # noqa: E402
 import read_gate  # noqa: E402
 import ladder_pg_harness as harness  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
@@ -210,13 +212,12 @@ async def check_empty(db):
     assert a["build"] == 1 and a["online"] is None and a["now"] == "2026-03-10T10:30:00Z"
     for k in ("queue_1v1", "queue_2v2", "queue_1v2", "queue_ffa", "live_games", "active_bans", "bans_ending_7d",
               "active_mutes", "games_today", "dc_today", "lockdown", "maintenance", "wait_bug_reports", "wait_held",
-              "wait_flagged", "wait_mail_reports", "wait_cosmetics"):
+              "wait_flagged", "wait_mail_reports", "wait_cosmetics", "wait_player_reports"):
         assert a[k] == 0 and type(a[k]) is int, (k, a[k])
     assert (a["games_avg7"], a["dc_avg7"], a["alert"]) == (0.0, 0.0, "")
     for k in KEYS:
         if k.startswith("wait_") and k.endswith("_at"):
             assert a[k] is None, k
-    assert a["wait_player_reports"] is None
     assert len(a["days"]) == 30 and a["days"][0] == "2026-02-09" and a["days"][-1] == "2026-03-10"
     for k in SERIES:
         assert a[k] == [0] * 30, (k, a[k])
@@ -296,6 +297,15 @@ async def check_lockdown_and_alert(db):
     assert (await build(db))["lockdown"] == 0
 
 
+async def report(db, reporter, reported, at, status="open", **extra):
+    """One player report filed at `at`; a closed one was closed then."""
+    values = {"reason": "cheating", "game_kind": "1v1", "details": ""}
+    values.update(extra)
+    return await ins(db, "player_reports", id=uuid.uuid4(), reporter_id=reporter, reported_id=reported, created_at=at,
+                     game_id=uuid.uuid4(), game_ended_at=at, status=status,
+                     closed_at=None if status == "open" else at, **values)
+
+
 async def check_waiting(db):
     """Each list's own predicate, and the oldest waiting row's time."""
     now = await db_now(db)
@@ -323,9 +333,13 @@ async def check_waiting(db):
             ("approved", "approved", h(50), {}), ("denied", "pending", h(60), {})):
         await ins(db, "cosmetic_submissions", artist_steam_id=art, name="n", slot="hat", png_data=b"x", png_bytes=1,
                   status=status, placement_status=placed, created_at=created, submission_fingerprint=room(), **extra)
+    by, _ = await player(db)
+    for status, at in (("open", h(15)), ("open", h(16)), ("dismissed", h(17)), ("actioned", h(18))):
+        await report(db, by, subj, at, status)
     a = await build(db)
     got = {k: (a["wait_" + k], a[f"wait_{k}_at"]) for k in ao._WAIT_KEYS}
-    assert got == {"bug_reports": (2, ao.iso(h(6))), "held": (1, ao.iso(h(7))), "flagged": (2, ao.iso(h(4))),
+    assert got == {"player_reports": (2, ao.iso(h(16))),
+                   "bug_reports": (2, ao.iso(h(6))), "held": (1, ao.iso(h(7))), "flagged": (2, ao.iso(h(4))),
                    "mail_reports": (1, ao.iso(h(2))), "cosmetics": (2, ao.iso(h(8)))}, got
 
 
@@ -688,7 +702,7 @@ async def check_file_numbers(db):
     assert (a["games_ranked"], a["games_casual"]) == (3, 2) and sum((3, 2)) == p["total_matches"]
     assert (a["account"], a["display_name"], a["mod_version"]) == ("live", "File Player", "1.41.0")
     assert (a["last_seen"], a["first_seen"]) == (ao.iso(w["now"] - w["d"]), ao.iso(w["now"] - 50 * w["d"]))
-    assert a["reports_by_players"] is None and a["reports"] is None and a["dc_share_usual"] is None
+    assert a["reports_by_players"] == 0 and a["reports"] == [] and a["dc_share_usual"] is None
     _, fresh = await player(db)
     # the share of three players beside the page's own three numbers: one with
     # a completed series, one with a ranked game of no series, one with neither
@@ -792,7 +806,8 @@ async def check_file_accounts(db):
         a = await pfile(db, s, purged=purged)
         assert set(a) == FILE_KEYS and (a["account"], a["display_name"]) == (account, None), (s, a["account"])
         assert all(a[k] is None for k in ("rating", "rank", "level", "games_ranked", "games_casual", "dc_share",
-                                          "held", "reversed", "last_seen", "first_seen", "mod_version"))
+                                          "held", "reversed", "last_seen", "first_seen", "mod_version",
+                                          "reports_by_players")) and a["reports"] == []
         assert [x["how"] for x in a["bans"]] == ["ended"]
     assert await pfile(db, _sid(), purged=purged) is None              # another account's ban names no one else
 
@@ -919,10 +934,43 @@ async def check_prune(db):
     assert await ao.prune(_NoCommit(db)) == 2 and await ao.prune(_NoCommit(db)) == 0
 
 
+async def check_file_reports(db):
+    """The reports that name one player, beside the signed report list's own
+    statements on the same rows: the different reporters of 30 days, the
+    newest 20 of every status with their reason and the start of their text,
+    and no reporter. The overview's count is the list's open_total."""
+    w = await _file_world(db)
+    now, d, h = w["now"], w["d"], timedelta(hours=1)
+    by = [await player(db, display_name="Reporter %d" % k) for k in range(4)]
+    long = "0123456789" * 30
+    await report(db, by[0][0], w["pid"], now - h, reason="griefing", details=long)
+    await report(db, by[1][0], w["pid"], now - 2 * h, "dismissed", reason="name", details="short")
+    await report(db, by[2][0], w["pid"], now - 30 * d + h, "actioned")      # inside the 30 days
+    await report(db, by[3][0], w["pid"], now - 30 * d - h)                  # and just before them
+    await report(db, by[3][0], w["oid"], now - 3 * h, details="about another")
+    await report(db, w["pid"], w["oid"], now - 4 * h, "dismissed", details="their own")
+    for k in range(22):
+        await report(db, by[0][0], w["pid"], now - 5 * h - k * h, details="r%d" % k)
+    a = await pfile(db, w["sid"])
+    assert a["reports"][:2] == [{"at": ao.iso(now - h), "kind": "griefing", "text": long[:200]},
+                                {"at": ao.iso(now - 2 * h), "kind": "name", "text": "short"}], a["reports"][:2]
+    assert [x["text"] for x in a["reports"][2:]] == ["r%d" % k for k in range(18)], a["reports"]
+    assert a["reports_by_players"] == 3, a["reports_by_players"]
+    listed = (await db.execute(text(player_reports.LIST_SQL), {"lim": 200, "off": 0})).mappings().all()
+    mine = sorted((r for r in listed if r["reported_steam_id"] == w["sid"]), key=lambda r: r["created_at"], reverse=True)
+    assert len(mine) == 26 and {r["reporters_30d"] for r in mine} == {a["reports_by_players"]}, len(mine)
+    assert a["reports"] == [{"at": ao.iso(r["created_at"]), "kind": r["reason"], "text": r["details"][:200]}
+                            for r in mine[:20]]
+    assert a["mutes"] == a["bans"] == [], "a report stands among the bans or the mutes"
+    assert not any(x in repr(a) for pid, sid in by for x in (sid, str(pid))) and "Reporter" not in repr(a)
+    counts = (await db.execute(text(player_reports.COUNTS_SQL))).mappings().one()
+    assert (await build(db))["wait_player_reports"] == counts["open_total"] == 25, dict(counts)
+
+
 FILE_CHECKS = [check_ended, check_ended_page_and_search, check_ended_kept_name, check_ended_search_kept_name_not_details,
                check_file_numbers, check_file_presence,
                check_file_held_and_reversed, check_file_record, check_file_accounts, check_usual, check_usual_is_the_files_share,
-               check_reading, check_prune]
+               check_reading, check_prune, check_file_reports]
 
 
 @pytest.mark.parametrize("check", OVERVIEW_CHECKS + FILE_CHECKS)
@@ -1087,6 +1135,20 @@ MUTANTS = [
        "FALSE"),
     _m(check_ended_search_kept_name_not_details, "sql_ended", "OR pb.steam_id ILIKE",
        "OR pb.details ILIKE CAST(:q AS text) ESCAPE '\\' OR pb.steam_id ILIKE"),
+    # the player reports (last again): the open ones, the oldest; the reporters; the rows
+    _m(check_waiting, "SQL_WAITING", "WHERE status = 'open') rep", "WHERE TRUE) rep"),
+    _m(check_waiting, "SQL_WAITING", "MIN(created_at) AS at FROM player_reports",
+       "MAX(created_at) AS at FROM player_reports"),
+    *[_m(check_file_reports, "SQL_FILE_NUMBERS", old, new) for old, new in (
+        ("COUNT(DISTINCT pr.reporter_id)", "COUNT(pr.reporter_id)"),
+        ("pr.reported_id = CAST(:pid AS uuid)", "pr.reporter_id <> CAST(:pid AS uuid)"),
+        ("pr.reported_id = CAST(:pid AS uuid)", "pr.reporter_id = CAST(:pid AS uuid)"),
+        ("           AND pr.created_at > NOW() - (30 * INTERVAL '24 hours')", ""))],
+    *[_m(check_file_reports, "SQL_FILE_RECORD", old, new) for old, new in (
+        ("WHERE pr.reported_id = (SELECT rd.id FROM players rd WHERE rd.steam_id = CAST(:sid AS text))", "WHERE TRUE"),
+        ("ORDER BY pr.created_at DESC", "ORDER BY pr.created_at ASC"),
+        ("pr.reason, pr.details", "pr.game_kind, pr.details"))],
+    _m(check_file_reports, "REPORT_TEXT", 200, 201),
 ]
 
 
@@ -1296,6 +1358,60 @@ def test_the_whole_reads_control_without_the_hold_the_file_and_the_route_meet_th
     assert out["file"] == want, ([s[:50] for s in out["file"]], n)
     assert out["route"][3:] == out["file"] and out["route"].count(colours) == 1, ([s[:50] for s in out["route"]], n)
     assert [k for k in ("log", "log1", "overview") if colours in out[k]] == [], n
+
+
+def _indexes_of(node, table, out, heap=None):
+    """Every (node type, index) of one plan that reads `table`; the index
+    nodes under a bitmap heap scan count for the heap's table."""
+    rel = node.get("Relation Name") or heap
+    if rel == table and (node.get("Relation Name") or node.get("Index Name")):
+        out.append((node["Node Type"], node.get("Index Name")))
+    for child in node.get("Plans", ()):
+        _indexes_of(child, table, out, rel)
+    return out
+
+
+def test_the_reads_of_player_reports_go_through_407s_two_indexes(case, capsys):
+    """20000 reports, 40 of them open, over 2000 players: the three
+    statements read player_reports through 407's two indexes and never
+    whole. The control: with an index dropped its statement leaves it."""
+    async def check(db):
+        now, by_status, by_reported = await db_now(db), "ix_player_reports_status_time", "ix_player_reports_reported_time"
+        await db.execute(text(
+            "INSERT INTO players (id, steam_id, display_name) SELECT gen_random_uuid(),"
+            " '7656119' || lpad(CAST(i AS text), 10, '0'), 'bulk' FROM generate_series(1, 2000) i"))
+        await db.execute(text(
+            "WITH p AS (SELECT id, row_number() OVER (ORDER BY steam_id) AS n FROM players)"
+            " INSERT INTO player_reports (id, reporter_id, reported_id, created_at, game_kind, game_id, game_ended_at,"
+            " reason, status, closed_at) SELECT gen_random_uuid(), a.id, b.id, t.at, '1v1', gen_random_uuid(), t.at,"
+            " 'other', CASE WHEN i % 500 = 0 THEN 'open' ELSE 'dismissed' END, CASE WHEN i % 500 = 0 THEN NULL ELSE t.at END"
+            " FROM generate_series(1, 20000) i"
+            " CROSS JOIN LATERAL (SELECT CAST(:now AS timestamptz) - i * INTERVAL '25 minutes' AS at) t"
+            " JOIN p a ON a.n = 1 + (i * 7) % 2000 JOIN p b ON b.n = 1 + (i * 7 + 1 + i % 997) % 2000"), {"now": now})
+        await db.execute(text("ANALYZE players"))
+        await db.execute(text("ANALYZE player_reports"))
+        pid, sid = (await db.execute(text("SELECT id, steam_id FROM players ORDER BY steam_id LIMIT 1"))).one()
+        binds = {"pid": pid, "sid": sid, "lim": ao.FILE_ROWS, "closer": CLOSER}
+
+        async def reads(sql):
+            for k, v in binds.items():
+                sql = sql.replace("CAST(:%s AS" % k, "CAST('%s' AS" % v)
+            sql = sql.replace(":closer", "'%s'" % CLOSER)
+            raw = (await db.connection()).exec_driver_sql("EXPLAIN (FORMAT JSON) " + sql)
+            plan = (await raw).scalar()
+            plan = (json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"]
+            return sorted(set(_indexes_of(plan, "player_reports", [])), key=str)
+        blocks = ((ao.SQL_WAITING, by_status), (ao.SQL_FILE_NUMBERS, by_reported), (ao.SQL_FILE_RECORD, by_reported))
+        for sql, index in blocks:
+            got = await reads(sql)
+            with capsys.disabled():
+                print("\nPLAN", index, got)
+            assert {i for _n, i in got if i} == {index} and "Seq Scan" not in {n for n, _i in got}, got
+        for index in (by_status, by_reported):
+            await db.execute(text("DROP INDEX " + index))
+        for sql, index in blocks:
+            assert index not in {i for _n, i in await reads(sql)}, index
+    _go(case, check)
 
 
 def _engine_sent(db, sent):

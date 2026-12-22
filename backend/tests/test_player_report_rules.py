@@ -1083,11 +1083,14 @@ def _files_naming_the_tables():
 
 def _table_census(src):
     """Who can read a report: the code that names its tables. The route module
-    and the three statements of account deletion; no other module, and not the bot."""
+    and the three statements of account deletion; the admin pages' three reads (the
+    overview's count and the player file's two); no other module, and not the bot."""
     lines = [l.strip() for l in src["MAIN"].split("\n") if TABLE_WORD.search(l.split("#", 1)[0])]
     assert sorted(lines) == sorted(MOUNT + (DELETE_REPORTS, CLEAR_CLOSER, DELETE_FILINGS)), lines
-    assert _files_naming_the_tables() == {"api/player_reports.py", "api/player_report_rules.py"}, \
-        sorted(_files_naming_the_tables())
+    assert _files_naming_the_tables() == {"api/player_reports.py", "api/player_report_rules.py",
+                                          "api/admin_overview.py"}, sorted(_files_naming_the_tables())
+    pages = _read(os.path.join(BACKEND, "api", "admin_overview.py"))
+    assert re.findall(r"\b(FROM|JOIN|INTO|UPDATE)\s+(player_report\w*)", pages) == [("FROM", "player_reports")] * 3
     # The rules module names no table: it holds the action word, and no statement.
     rules_text = src["RULES"]
     assert not re.search(r"\b(SELECT|INSERT INTO|UPDATE|DELETE FROM)\b", rules_text), "the rules module carries SQL"

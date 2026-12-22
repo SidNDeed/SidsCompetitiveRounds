@@ -1608,8 +1608,8 @@ class HealthResponse(BaseModel):
     # probed by the release train alone (#306). No default.
     cheat_tab_build: int
     # player_reports_build: release-train verification plumbing, not a design
-    # mechanism (main._PLAYER_REPORTS_BUILD; 1 = this build carries landing 2:
-    # the player reports and the rest of its batch). Build identity only. A
+    # mechanism (main._PLAYER_REPORTS_BUILD; 1 = landing 2: the player reports and
+    # the rest of its batch; 2 = with the report mends). Build identity only. A
     # code constant, equal on both roles by construction; probed by the
     # release train alone (#306). No default.
     player_reports_build: int
