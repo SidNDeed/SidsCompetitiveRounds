@@ -123,6 +123,7 @@ TABLE_CLASSES = {
     "matches": (LEFT, "1v1 match records; match history"),
     "mod_release_digests": (NO_LINK, _REG),
     "moderation_cases": (LEFT, "moderation cases; records"),
+    "movement_evidence": (LEFT, _EV),
     "music_album_refund_archive": (LEFT, "a refund archive; a ledger"),
     "music_ratings": (LEFT, "star ratings; preference history"),
     "ovt_lobbies": (LIVE, "an open 1v2 lobby the account hosts"),

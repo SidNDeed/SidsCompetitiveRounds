@@ -694,6 +694,8 @@ PREREQ = {
              VALUES ('seat', 'ffa', 'room_000001', '00000000-0000-4000-8000-000000000475', 1, '{}'::jsonb,
                      repeat('a', 64), repeat('b', 64), 2);
     """),
+    # 477 makes one table of its own over players and writes no row.
+    "477": "CREATE TABLE players (id UUID PRIMARY KEY);",
     # 491 sets one row of runtime_settings from 1 to 0: the table over 407's two
     # rows, so the first run writes the row and the second finds it closed.
     "491": _491_prereq(),
@@ -733,6 +735,7 @@ TABLES = {
     "448": ("admin_users", "admin_actions", "players"),
     "472": ("seat_evidence_findings", "flagged_matches", "team_matches", "ffa_matches"),
     "475": ("team_evidence", "team_evidence_games", "rule_pair"),
+    "477": ("movement_evidence", "players"),
     fff.NUMBER: (fff.TABLE,),
     fuf.NUMBER: (fff.TABLE,),
     "491": ("runtime_settings",),
@@ -768,6 +771,7 @@ MIGRATION_FILES = {
     "448": "448_admin_roster_test_account.sql",
     "472": "472_cheat_modes.sql",
     "475": "475_team_evidence_games.sql",
+    "477": "477_movement_evidence.sql",
     fff.NUMBER: fff.NAME,
     fuf.NUMBER: fuf.NAME,
     "491": "491_player_reports_closed.sql",
@@ -937,7 +941,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -951,7 +955,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -966,7 +970,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -987,7 +991,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 

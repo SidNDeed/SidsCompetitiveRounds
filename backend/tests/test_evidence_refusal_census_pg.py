@@ -127,7 +127,10 @@ TEAM_ROUTES = {"teamseat": "submit_team_seat_evidence", "teamcard": "submit_team
                "teamcombat": "submit_team_combat_evidence",
                "teamident": "submit_team_identity_clock_evidence",
                "teammove": "submit_team_movement_evidence"}
-ALL_ROUTE_NAMES = {**{k: v[0] for k, v in ROUTES.items()}, **TEAM_ROUTES}
+# 1v1 movement: its switch-off answer is 404 and its record check is the team module's, so its answers are held
+# by test_movement_evidence_pg.py.
+MOVE_ROUTES = {"move": "submit_movement_evidence"}
+ALL_ROUTE_NAMES = {**{k: v[0] for k, v in ROUTES.items()}, **TEAM_ROUTES, **MOVE_ROUTES}
 REF = se.EvidenceRefused
 
 # scenario -> (what the patched module does, expected (status, counted field) or None)
@@ -652,7 +655,7 @@ _SEAT_401 = ('        return _evc_leave(request, JSONResponse(status_code=401, '
 
 
 _SEAT_401_OWNERS = ("submit_seat_evidence", "submit_card_evidence", "submit_combat_evidence",
-                    "submit_identity_clock_evidence", "_team_evidence_intake")
+                    "submit_identity_clock_evidence", "_team_evidence_intake", "submit_movement_evidence")
 
 
 def _seat_401_returns(src):
@@ -671,7 +674,7 @@ def _seat_401_returns(src):
 
 def _in_the_seat_route(src, line):
     """`line` put before submit_seat_evidence's 401 answer. The 401 answer is
-    one return statement in each of five owners: the four 1v1 routes and the
+    one return statement in each of six owners: the five 1v1 routes and the
     team intake, _team_evidence_intake, which answers a missing session the
     same way."""
     found = _seat_401_returns(src)
@@ -1232,9 +1235,9 @@ def test_b5_each_kind_names_its_route_by_path():
                 and "POST" in getattr(r, "methods", ())]
         assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)
     assert sorted(main._EVC_PATH_KINDS.values()) == sorted(ALL_ROUTE_NAMES)
-    for kind, route in TEAM_ROUTES.items():
+    for kind, route in {**TEAM_ROUTES, **MOVE_ROUTES}.items():
         mod, path, parsers = main._EVC_KINDS[kind]
-        assert mod is main._tev and parsers, kind
+        assert mod is (main._mev if kind in MOVE_ROUTES else main._tev) and parsers, kind
         hits = [r for r in main.app.routes if getattr(r, "path", None) == path
                 and "POST" in getattr(r, "methods", ())]
         assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)

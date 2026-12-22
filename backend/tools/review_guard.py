@@ -127,7 +127,7 @@ import tokenize
 API = "backend/api/"
 JUDGING = ("review_measures", "review_rules", "identity_clock_measures", "card_measures",
            "combat_measures")
-ROOTED = {"seat_evidence": None, "identity_clock_evidence": None, "card_evidence": None,
+ROOTED = {"seat_evidence": None, "identity_clock_evidence": None, "card_evidence": None, "movement_evidence": None,
           "combat_evidence": None, "mode_evidence": None, "team_attach": None, "team_pairs": None,
           "rule_pair": None, "team_evidence": None, "main": ("review_worker_loop", "review_worker_pass",
                                           "review_rules_refresh_loop", "_review_pass_line")}

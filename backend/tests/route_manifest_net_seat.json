@@ -4355,7 +4355,7 @@
     },
     {
       "classification": "statically-nonconsumer",
-      "reason": "team-game evidence, slice A1 (backend/api/team_evidence.py, migration 440; the five routes and their one intake, _team_evidence_intake, live in main.py), each route's reads named from this gate's own reached closure. No other api module reads a name that team_evidence binds at its top level, whether a helper's or an import's (test_team_evidence_pure holds this), so no route outside these five reaches it. These routes reach the 1v1 evidence helpers that team_evidence calls through _tse, _tcm, _tcbm and _tice (seat_evidence, card_measures, combat_measures, identity_clock_evidence), with the reads those modules' groups state. Each route reads steam_sessions (the verified-session check, main._strict_steam_session_ok), runtime_settings (the accept switch, team_evidence.team_setting), players (the seat's and the others' ids) and team_evidence (the first-kept rule, the conflict marker and the hourly count, team_evidence.store_team_record); it writes team_evidence and team_evidence_others and answers a fixed status body. Static source review: no route here reads a matches column, so no W1 private Match column is read by or reaches any output.",
+      "reason": "team-game evidence, slice A1 (backend/api/team_evidence.py, migration 440; the five routes and their one intake, _team_evidence_intake, live in main.py), each route's reads named from this gate's own reached closure. No other api module reads a name that team_evidence binds at its top level, whether a helper's or an import's (test_team_evidence_pure holds this), so no route outside these five and the 1v1 movement route, whose record check is team_evidence.parse_team_record, reaches it. These routes reach the 1v1 evidence helpers that team_evidence calls through _tse, _tcm, _tcbm and _tice (seat_evidence, card_measures, combat_measures, identity_clock_evidence), with the reads those modules' groups state. Each route reads steam_sessions (the verified-session check, main._strict_steam_session_ok), runtime_settings (the accept switch, team_evidence.team_setting), players (the seat's and the others' ids) and team_evidence (the first-kept rule, the conflict marker and the hourly count, team_evidence.store_team_record); it writes team_evidence and team_evidence_others and answers a fixed status body. Static source review: no route here reads a matches column, so no W1 private Match column is read by or reaches any output.",
       "routes": [
         [
           "/api/v1/matches/team-evidence/seat",
@@ -4401,6 +4401,20 @@
           "main",
           "submit_team_movement_evidence",
           "66ba8a5cc690403512d5fad6cb5aacbd08f69483"
+        ]
+      ]
+    },
+    {
+      "classification": "statically-nonconsumer",
+      "reason": "1v1 movement evidence (backend/api/movement_evidence.py, migration 477; the route lives in main.py). It reads steam_sessions (the verified-session check, main._strict_steam_session_ok), runtime_settings (the accept switch, movement_evidence.mve_open), players (the two seats' ids) and movement_evidence (the first-kept rule, the conflict marker and the hourly count, movement_evidence.mve_store_record); its record check is team_evidence.parse_team_record, which reads no table. It writes movement_evidence and answers a fixed status body. Static source review: the route reads no matches column (movement_evidence's retention pass does, in the review worker), so no W1 private Match column is read by or reaches any output.",
+      "routes": [
+        [
+          "/api/v1/matches/movement-evidence",
+          [
+            "POST"
+          ],
+          "main",
+          "submit_movement_evidence"
         ]
       ]
     }
@@ -4935,6 +4949,7 @@
     "POST /api/v1/matches/team-evidence/card -> main.submit_team_card_evidence",
     "POST /api/v1/matches/team-evidence/combat -> main.submit_team_combat_evidence",
     "POST /api/v1/matches/team-evidence/identity-clock -> main.submit_team_identity_clock_evidence",
-    "POST /api/v1/matches/team-evidence/movement -> main.submit_team_movement_evidence"
+    "POST /api/v1/matches/team-evidence/movement -> main.submit_team_movement_evidence",
+    "POST /api/v1/matches/movement-evidence -> main.submit_movement_evidence"
   ]
 }

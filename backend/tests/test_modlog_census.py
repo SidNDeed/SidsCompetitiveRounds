@@ -723,6 +723,7 @@ CLOSED = {
             ('POST', '/api/v1/matches/combat-evidence'),
             ('POST', '/api/v1/matches/identity-clock-evidence'),
             ('POST', '/api/v1/matches/macro-evidence'),
+            ('POST', '/api/v1/matches/movement-evidence'),
             ('POST', '/api/v1/matches/seat-evidence'),
             ('POST', '/api/v1/matches/team-evidence/card'),
             ('POST', '/api/v1/matches/team-evidence/combat'),
@@ -964,7 +965,8 @@ CLOSED = {
 # The Cheats tab's second slice (22 Dec 2026): read_upkeep 63 -> 64 by the play read (one read-audit row each) and
 # config 25 -> 26 by the tab's one action, the list of our own test builds.
 # The team evidence store (A1): gameplay 93 -> 98 by its five routes.
-CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 98, 'own': 66, 'read_upkeep': 64, 'service': 27}
+# The 1v1 movement record's store: gameplay 98 -> 99 by its one route.
+CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 99, 'own': 66, 'read_upkeep': 64, 'service': 27}
 
 
 def closed_failures(census=None, closed=None):

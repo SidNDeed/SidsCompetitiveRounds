@@ -378,7 +378,7 @@ def sev_loads(record_text: str):
 
 class SevTwice(dict):
     """A request body in which a name stands twice, holding the later value
-    of each name as json does. The four envelope checks refuse it by this
+    of each name as json does. The envelope checks refuse it by this
     type, 400 `body_dup`."""
 
 

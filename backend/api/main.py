@@ -39,7 +39,7 @@ from database import get_asm_db
 from identity_order import identity_lock_key
 from flag_evidence import fetch_flag_context_rows, flag_payload; from flag_evidence import mode_flag_payloads; import flag_now as _fnow  # noqa: E702 (one line: main.py's line keys stay put)
 import review_boot, seat_evidence as _sev   # review_boot FIRST: the review closure executes from source only
-import card_evidence as _cev
+import card_evidence as _cev, movement_evidence as _mev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
 import identity_clock_evidence as _ice, team_evidence as _tev
@@ -5016,13 +5016,13 @@ async def review_worker_pass(session_factory, purge: bool):
     print(_review_pass_line(state.word, games, sittings), flush=True)
     print(f"[SEAT-EVIDENCE] games={games} sittings={sittings} purge={purged}", flush=True)
     print(f"[IDENTITY-CLOCK] games={identity} purge={identity_purged}", flush=True)
-    # The card pass: the same published state, its own transactions per game.
+    # The card pass, then the combat pass: the same published state, their own transactions per game.
     cards = await _cev.games_pass(session_factory, state)
     card_purged = await _cev.purge_pass(session_factory) if purge else None
     print(f"[CARD-EVIDENCE] games={cards} purge={card_purged}", flush=True)
-    # The combat pass: the same published state, its own transactions per game.
     combat = await _cbev.games_pass(session_factory, state)
     combat_purged = await _cbev.purge_pass(session_factory) if purge else None
+    print(f"[MOVEMENT-EVIDENCE] {await _mev.mve_retention_pass(session_factory, purge)}", flush=True)
     print(f"[COMBAT] games={combat} purge={combat_purged}", flush=True); await _mode.worker_step(session_factory, state, purge); await _tatt.worker_step(session_factory, state, purge)  # noqa: E702 the 2v2 and FFA pass, last, and its purge: it never raises (one line: main.py's line keys stay put)
     return state.word, games, sittings, purged
 
@@ -9883,7 +9883,7 @@ _EVC_KINDS = {"seat": (_sev, "/api/v1/matches/seat-evidence", (_sev.rm,)),
               "card": (_cev, "/api/v1/matches/card-evidence", (_cev.cm, _sev)),
               "combat": (_cbev, "/api/v1/matches/combat-evidence", (_cbev.cm, _sev)),
               "clock": (_ice, "/api/v1/matches/identity-clock-evidence",
-                        (_ice.icm, _ice.rm, _sev)), **_tev.evc_kinds()}   # + the five team kinds, one line (main.py's line keys stay put)
+                        (_ice.icm, _ice.rm, _sev)), **_tev.evc_kinds(), "move": (_mev, _mev.MVE_PATH, (_sev, _tev))}
 _EVC_PATH_KINDS = {path: kind for kind, (_m, path, _x) in _EVC_KINDS.items()}
 _EVC_STATUS_MIN, _EVC_STATUS_MAX = 400, 599
 # The closed field set of an answer decided outside the route's own census.
@@ -94525,3 +94525,52 @@ async def submit_team_movement_evidence(request: Request, db: AsyncSession = Dep
 # build, never that they store: that is the runtime switch
 # `team_evidence_accept`, which migration 440 seeds "0".
 _TEAM_EVIDENCE_BUILD = 1
+
+
+# -- 1v1 movement evidence (movement_evidence.py, migration 477) ---------------------------
+
+
+@app.post("/api/v1/matches/movement-evidence", tags=["Matches"])
+async def submit_movement_evidence(request: Request, db: AsyncSession = Depends(get_db)):
+    """One seat's movement record for one ranked 1v1 game.
+
+    The body and the session are the seat evidence route's: 401 unless the
+    request carries a verified session for the seat the body names, before any
+    other work. Then, in order: the accept switch, the envelope (400/413/422),
+    the signature over the movement string (403), the record by the team movement
+    route's own check (422), both accounts (409 not_ready). While the switch is
+    off the answer is 404 movement_evidence_off: the client queue holds a
+    record answered 404 for its next launch, where a 503 spends one of its
+    transmissions at every retry. A stored record is written to
+    movement_evidence and nothing else is written; an answer that does not store
+    it is noted by evidence_census_gate, without record content. Nothing here
+    reads a record for a result or a review."""
+    seat, body = await _sev_claimed_seat(request)
+    if not seat or not await _strict_steam_session_ok(request, seat, db):
+        return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
+    try:
+        if not await _mev.mve_open(db):
+            return _evc_leave(request, JSONResponse(status_code=404, content={"error": _mev.MVE_OFF_WORD}))
+        env = _mev.mve_parse_envelope(body)
+        if not _mev.mve_verify_sig(MATCH_HMAC_SECRET, env):
+            return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "signature"}))
+        _tev.parse_team_record(env)
+        rows = (await db.execute(
+            select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"], env["other"]]))
+        )).all()
+        by_steam = {r.steam_id: r.id for r in rows}
+        if env["seat"] not in by_steam or env["other"] not in by_steam:
+            return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
+        return await _mev.mve_store_record(db, env, by_steam[env["seat"]], by_steam[env["other"]],
+                                           _sev_header_version(request))
+    except _tev.TeamRefused as r:
+        return _evc_leave(request, _sev_refusal(_mev.mve_record_refusal(r)))
+    except _sev.EvidenceRefused as r:
+        return _evc_leave(request, _sev_refusal(r))
+    except HTTPException:
+        # its own status, noted by evidence_census_gate under that status's gate field
+        raise
+    except Exception:
+        # an unexpected error: the field `internal` left for the gate's 500
+        _evc_leave(request, field="internal")
+        raise

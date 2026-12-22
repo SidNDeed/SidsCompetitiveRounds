@@ -134,6 +134,8 @@ STX_OWN_BODY = {
     ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:94414 as team-evidence/seat",
     ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:94414 as team-evidence/seat",
     ("POST", "/api/v1/matches/team-evidence/movement"): "main.py:94414 as team-evidence/seat",
+    ("POST", "/api/v1/matches/movement-evidence"):
+        "main.py:94548 as seat-evidence, by movement_evidence.mve_parse_envelope and team_evidence.parse_team_record",
 }
 
 # The fields that clean such text on purpose, by (method, route template, field); each is a name of the root

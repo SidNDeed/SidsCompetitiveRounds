@@ -318,6 +318,7 @@ CENSUS = {
     ('POST', '/api/v1/matches/combat-evidence'): (NOT, 'gameplay', ()),  # main.submit_combat_evidence
     ('POST', '/api/v1/matches/identity-clock-evidence'): (NOT, 'gameplay', ()),  # main.submit_identity_clock_evidence
     ('POST', '/api/v1/matches/macro-evidence'): (NOT, 'gameplay', ()),  # main.submit_macro_evidence
+    ('POST', '/api/v1/matches/movement-evidence'): (NOT, 'gameplay', ()),  # main.submit_movement_evidence
     ('POST', '/api/v1/matches/seat-evidence'): (NOT, 'gameplay', ()),  # main.submit_seat_evidence
     ('POST', '/api/v1/matches/team-evidence/card'): (NOT, 'gameplay', ()),  # main.submit_team_card_evidence
     ('POST', '/api/v1/matches/team-evidence/combat'): (NOT, 'gameplay', ()),  # main.submit_team_combat_evidence
