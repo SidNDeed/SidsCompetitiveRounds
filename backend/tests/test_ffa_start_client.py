@@ -88,12 +88,42 @@ def check_lag_carried_line(src):
     return _need(body[i:i + 1500], 'FfaAssembly.StartLine("lag_carried"')
 
 
+def check_beat(src):
+    ans = _body(src, "private static void CensusAnswered(")
+    probs = _need(_body(src, "private static bool SendCensus("),
+                  "_lastCensusRt = Time.realtimeSinceStartup;", "CensusAnswered(ok, code, resp);")
+    probs += _need(_body(src, "private static IEnumerator AssemblyLoop("), "_lastCensusRt = Time.realtimeSinceStartup;")
+    probs += _need(_body(src, "private static IEnumerator PresenceLoop("), 'if (CensusDue()) SendCensus(lobby, "presence");')
+    probs += _need(_body(src, "internal static bool CensusDue("), "return Time.realtimeSinceStartup - _lastCensusRt >= _censusWaitS;")
+    probs += _need(ans, "if (ok || code != 429)", "_censusWaitS = FfaStartRules.CensusWaitS(_censusRefused, FfaStartRules.RetryAfterS(resp));")
+    return probs
+
+
+def check_readmit_beat(src):
+    return _need(_code(src), "FfaReadmitEntryRules.PresenceDue(readmit, room != null, granted, FfaAssembly.CensusDue())")
+
+
+def check_receipt(src):
+    probs = []
+    for loop in ("private static IEnumerator ReceiptRun(", "private static IEnumerator ArriveRun("):
+        run = _body(src, loop)
+        probs += _need(run, "stop = FfaStartRules.ReceiptFinal(code);",
+                       "wait = FfaStartRules.ReceiptWaitS(code, FfaStartRules.RetryAfterS(resp));",
+                       "if (t < 3) yield return new WaitForSecondsRealtime(wait);")
+        if "code < 500" in run:
+            probs.append("a receipt judges the code itself")
+    return probs
+
+
 CHECKS = {
     "every_run_drops": (check_every_run_drops, "FfaAssembly.cs"),
     "token": (check_token, "FfaAssembly.cs"),
     "count_hold": (check_count_hold, "FfaAssembly.cs"),
     "lag_end": (check_lag_end, "FfaLateEntry.cs"),
     "lag_carried_line": (check_lag_carried_line, "FfaLateEntry.cs"),
+    "beat": (check_beat, "FfaAssembly.cs"),
+    "readmit_beat": (check_readmit_beat, "FfaReadmit.cs"),
+    "receipt": (check_receipt, "FfaAssembly.cs"),
 }
 
 MUTANTS = [
@@ -104,6 +134,10 @@ MUTANTS = [
     ("lag_end", "_lagLoad = _loadSeq;", ""),
     ("lag_end", "FfaStartRules.LagLoadStands(_lagAtLoad, _lagLoad, _loadSeq)", "_lagAtLoad"),
     ("lag_carried_line", 'FfaAssembly.StartLine("lag_carried"', 'NoLine("lag_carried"'),
+    ("beat", 'if (CensusDue()) SendCensus(lobby, "presence");', 'SendCensus(lobby, "presence");'),
+    ("beat", "CensusAnswered(ok, code, resp);", ""),
+    ("readmit_beat", "granted, FfaAssembly.CensusDue()", "granted, true"),
+    ("receipt", "stop = FfaStartRules.ReceiptFinal(code);", "stop = code >= 400 && code < 500;"),
 ]
 
 

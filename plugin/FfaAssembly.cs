@@ -843,8 +843,9 @@ namespace CompetitiveRounds
             return sb.ToString();
         }
 
-        /// <summary>A receipt (I2): retried up to 3 tries 1 s apart until a 2xx
-        /// or a 4xx answer. Each 2xx answer is handled like every other.</summary>
+        /// <summary>A receipt (I2): up to 3 tries until a 2xx or a final 4xx
+        /// answer, 1 s apart, after a 429 the answer's own wait
+        /// (FfaStartRules). Each 2xx answer is handled like every other.</summary>
         internal static void Receipt(string lobby, string step, string extra)
         {
             ReceiptThen(lobby, step, extra, null);
@@ -864,6 +865,8 @@ namespace CompetitiveRounds
             for (int t = 1; t <= 3; t++)
             {
                 bool done = false, stop = false;
+                float wait = FfaStartRules.AgainS;
+                int tryNo = t;
                 Post("connect", step, lobby, json, (ok, code, resp) =>
                 {
                     done = true;
@@ -873,15 +876,17 @@ namespace CompetitiveRounds
                         answered = true;
                         HandleAnswer(ParseAnswer("connect", step, lobby, resp));
                     }
-                    else if (code >= 400 && code < 500)
+                    else
                     {
-                        stop = true;
+                        stop = FfaStartRules.ReceiptFinal(code);
+                        wait = FfaStartRules.ReceiptWaitS(code, FfaStartRules.RetryAfterS(resp));
+                        if (code == 429) StartLine("receipt_refused", "step=" + step + " try=" + I(tryNo));
                     }
                 });
                 float until = Time.realtimeSinceStartup + PostTimeout + 2f;
                 while (!done && Time.realtimeSinceStartup < until) yield return null;
                 if (stop) break;
-                if (t < 3) yield return new WaitForSecondsRealtime(1f);
+                if (t < 3) yield return new WaitForSecondsRealtime(wait);
             }
             if (then != null)
             {
@@ -1012,6 +1017,7 @@ namespace CompetitiveRounds
             for (int t = 1; t <= 3 && !answered; t++)
             {
                 bool done = false, stop = false;
+                float wait = FfaStartRules.AgainS;
                 Post("connect", "arrived", lobby, json, (ok, code, resp) =>
                 {
                     done = true;
@@ -1023,15 +1029,16 @@ namespace CompetitiveRounds
                         ArriveAnswerLine(a.Status, a.SpawnOk);
                         HandleAnswer(a);
                     }
-                    else if (code >= 400 && code < 500)
+                    else
                     {
-                        stop = true;
+                        stop = FfaStartRules.ReceiptFinal(code);
+                        wait = FfaStartRules.ReceiptWaitS(code, FfaStartRules.RetryAfterS(resp));
                     }
                 });
                 float until = Time.realtimeSinceStartup + PostTimeout + 2f;
                 while (!done && Time.realtimeSinceStartup < until) yield return null;
                 if (stop) break;
-                if (t < 3) yield return new WaitForSecondsRealtime(1f);
+                if (t < 3) yield return new WaitForSecondsRealtime(wait);
             }
             if (!answered) ArriveAnswerLine("timeout", 0);
         }
@@ -1104,12 +1111,39 @@ namespace CompetitiveRounds
         {
             if (_censusInFlight) return false;
             _censusInFlight = true;
+            _lastCensusRt = Time.realtimeSinceStartup;
             Post("assembly", why, lobby, CensusBody(), (ok, code, resp) =>
             {
                 _censusInFlight = false;
+                CensusAnswered(ok, code, resp);
                 if (ok) HandleAnswer(ParseAnswer("assembly", why, lobby, resp));
             });
             return true;
+        }
+
+        // The beat counts from the last census of any kind: the server refuses the
+        // next one for 5 s after each, whichever loop or call-in sent it.
+        private static float _lastCensusRt = -999f;
+        private static float _censusWaitS = FfaStartRules.BeatS;
+        private static int _censusRefused;
+
+        internal static bool CensusDue()
+        {
+            return Time.realtimeSinceStartup - _lastCensusRt >= _censusWaitS;
+        }
+
+        private static void CensusAnswered(bool ok, int code, string resp)
+        {
+            if (ok || code != 429)
+            {
+                _censusRefused = 0;
+                _censusWaitS = FfaStartRules.BeatS;
+                return;
+            }
+            _censusRefused++;
+            _censusWaitS = FfaStartRules.CensusWaitS(_censusRefused, FfaStartRules.RetryAfterS(resp));
+            _lastCensusRt = Time.realtimeSinceStartup;
+            StartLine("beat_refused", "in_row=" + I(_censusRefused) + " again_ms=" + I((int)(_censusWaitS * 1000f)));
         }
 
         /// <summary>The readmission presence census (V3 P4.1, P4.2): one
@@ -1156,6 +1190,7 @@ namespace CompetitiveRounds
                     {
                         bool failed = false, done = false;
                         _censusInFlight = true;
+                        _lastCensusRt = Time.realtimeSinceStartup;
                         Post("assembly", "census", lobby, CensusBody(), (ok, code, resp) =>
                         {
                             _censusInFlight = false;
@@ -1181,8 +1216,9 @@ namespace CompetitiveRounds
         private static bool _presenceRunning;
 
         /// <summary>The presence loop (admission rooms): after a short
-        /// start_ok, every granted seat POSTs its census every
-        /// ASM_PRESENCE_PERIOD_S while the server's age is below A and either
+        /// start_ok, every granted seat POSTs its census on the beat
+        /// (FfaStartRules.BeatS, over ASM_PRESENCE_PERIOD_S)
+        /// while the server's age is below A and either
         /// game 1 has not started here or its latest admissible list is
         /// non-empty.</summary>
         private static IEnumerator PresenceLoop(string room, string lobby)
@@ -1198,8 +1234,8 @@ namespace CompetitiveRounds
                     try { started = FfaMode.GameStartedInRoom; } catch { }
                     if (left <= 0f) break;
                     if (started && _latestAdmissible.Count == 0) break;
-                    SendCensus(lobby, "presence");
-                    yield return new WaitForSecondsRealtime(5f);
+                    if (CensusDue()) SendCensus(lobby, "presence");
+                    yield return new WaitForSecondsRealtime(0.25f);
                 }
             }
             finally { _presenceRunning = false; }

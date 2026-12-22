@@ -65,5 +65,50 @@ namespace CompetitiveRounds
         {
             return atLoad && lagLoad == lastLoad;
         }
+
+        // ------------------------------------------------------------ the presence beat and the receipts
+
+        /// <summary>The server refuses (429) a census less than 5 s after the last
+        /// one it took (ASM_PRESENCE_PERIOD_S). The client counts from its own
+        /// last send, so the beat keeps half a second over that; a census counts
+        /// as fresh for 6 s, so it is no longer than this.</summary>
+        internal const float BeatS = 5.5f;
+        internal const float AgainS = 1f;
+        internal const float LongestWaitS = 30f;
+
+        /// <summary>The wait after a census post: the beat; after a first refusal
+        /// the answer's own wait, or a second; after a further one at least the
+        /// beat, so a seat that is refused for good does not post faster.</summary>
+        internal static float CensusWaitS(int refusedInRow, int retryAfterS)
+        {
+            float asked = retryAfterS > 0 ? Math.Min(LongestWaitS, retryAfterS) : 0f;
+            if (refusedInRow <= 0) return BeatS;
+            return refusedInRow == 1 ? Math.Max(AgainS, asked) : Math.Max(BeatS, asked);
+        }
+
+        /// <summary>Whether a receipt's failed answer ends its tries: any 4xx but
+        /// 429, which says "later".</summary>
+        internal static bool ReceiptFinal(int code)
+        {
+            return code >= 400 && code < 500 && code != 429;
+        }
+
+        /// <summary>The wait before a receipt's next try.</summary>
+        internal static float ReceiptWaitS(int code, int retryAfterS)
+        {
+            return code == 429 && retryAfterS > 0 ? Math.Min(LongestWaitS, retryAfterS) : AgainS;
+        }
+
+        /// <summary>The Retry-After line at the end of a failed answer's text
+        /// (ApiClient's error form), in whole seconds; 0 without one.</summary>
+        internal static int RetryAfterS(string answer)
+        {
+            if (string.IsNullOrEmpty(answer)) return 0;
+            const string Mark = "\nRetry-After:";
+            int i = answer.LastIndexOf(Mark, StringComparison.Ordinal);
+            int n;
+            return i >= 0 && int.TryParse(answer.Substring(i + Mark.Length).Trim(), NumberStyles.Integer,
+                                          CultureInfo.InvariantCulture, out n) && n > 0 ? n : 0;
+        }
     }
 }

@@ -496,9 +496,9 @@ namespace CompetitiveRounds
         /// latest census listing the seat (at most one period before a drop),
         /// and bind and entered are corroborated by another seat's fresh census.
         /// Ungated and flag-false rooms keep today's cadence.</summary>
-        internal static bool PresenceDue(bool readmitLobby, bool inRoom, bool granted, float now, float lastSent)
+        internal static bool PresenceDue(bool readmitLobby, bool inRoom, bool granted, bool censusDue)
         {
-            return readmitLobby && inRoom && granted && now - lastSent >= PresencePeriodS;
+            return readmitLobby && inRoom && granted && censusDue;
         }
 
         // ------------------------------------------------------------ the roster-sized tail and digest (P4.3 steps 3 to 7)

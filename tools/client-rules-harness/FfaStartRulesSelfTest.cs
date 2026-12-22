@@ -201,7 +201,43 @@ namespace CompetitiveRounds
             bad.CallIn("S");
             Check(r, "the load of this very point was the bad one: it sits the point out", bad.Died);
             Check(r, "a state that did not begin at a load ends at a paired call-in", !FfaStartRules.LagLoadStands(false, 4, 4));
+
+            // The beat and the receipts, against the server's rule: a census less
+            // than 5 s after the last one it took is refused.
+            Check(r, "the beat stays above the server's period and under its freshness", FfaStartRules.BeatS >= 5.4f && FfaStartRules.BeatS < 6f);
+            Check(r, "no refusal in 10 minutes with 0.4 s of jitter", Refused(FfaStartRules.BeatS, 0.4f) == 0);
+            Check(r, "control: a 5 s beat is refused with the same jitter", Refused(5f, 0.4f) > 20);
+            Check(r, "after a refusal the census is sent again after a second", FfaStartRules.CensusWaitS(1, 0) == 1f);
+            Check(r, "or after the answer's own wait", FfaStartRules.CensusWaitS(1, 4) == 4f && FfaStartRules.CensusWaitS(1, 900) == 30f);
+            Check(r, "refused again: back to the beat", FfaStartRules.CensusWaitS(2, 0) == 5.5f && FfaStartRules.CensusWaitS(9, 7) == 7f);
+            Check(r, "taken: the beat", FfaStartRules.CensusWaitS(0, 0) == 5.5f);
+            Check(r, "a receipt tries again after a 429", !FfaStartRules.ReceiptFinal(429));
+            Check(r, "a receipt ends at any other 4xx, and not at a 503 or a lost answer",
+                  FfaStartRules.ReceiptFinal(400) && FfaStartRules.ReceiptFinal(404) && FfaStartRules.ReceiptFinal(422)
+                  && !FfaStartRules.ReceiptFinal(503) && !FfaStartRules.ReceiptFinal(-1));
+            Check(r, "its wait is the answer's, else a second",
+                  FfaStartRules.ReceiptWaitS(429, 3) == 3f && FfaStartRules.ReceiptWaitS(429, 0) == 1f
+                  && FfaStartRules.ReceiptWaitS(429, 900) == 30f && FfaStartRules.ReceiptWaitS(503, 9) == 1f);
+            Check(r, "Retry-After is read from the end of the answer's text",
+                  FfaStartRules.RetryAfterS("HTTP 429: {\"detail\":\"x\"}\nRetry-After: 7") == 7
+                  && FfaStartRules.RetryAfterS("HTTP 429: {\"detail\":\"Retry-After: 7\"}") == 0
+                  && FfaStartRules.RetryAfterS("HTTP 429: x\nRetry-After: soon") == 0 && FfaStartRules.RetryAfterS(null) == 0);
             return r;
+        }
+
+        /// <summary>How many of 10 minutes' censuses the server refuses when every
+        /// second one is `jitter` seconds longer on its way.</summary>
+        private static int Refused(float beat, float jitter)
+        {
+            int refused = 0;
+            float taken = -100f;
+            for (int i = 0; i * beat < 600f; i++)
+            {
+                float at = i * beat + (i % 2 == 0 ? jitter : 0f);
+                if (at - taken < 5f) refused++;
+                else taken = at;
+            }
+            return refused;
         }
     }
 }

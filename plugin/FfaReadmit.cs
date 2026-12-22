@@ -30,7 +30,6 @@ namespace CompetitiveRounds
         private static Action _enteredPostTerminated;
         private static long _lifecycleGeneration;
         private static float _nextBindRt;
-        private static float _lastPresenceRt = -999f;
 
         /// <summary>Each release invalidates its matching work synchronously,
         /// unless local entry completed for this playing lifecycle. A room
@@ -601,10 +600,10 @@ namespace CompetitiveRounds
             bool granted = false;
             foreach (var g in FfaAssembly.Granted)
                 if (g.Actor == own) { granted = true; break; }
-            if (FfaReadmitEntryRules.PresenceDue(readmit, room != null, granted, now, _lastPresenceRt))
+            if (FfaReadmitEntryRules.PresenceDue(readmit, room != null, granted, FfaAssembly.CensusDue()))
             {
                 var pin = FfaAssembly.ReadmitPin;
-                if (pin != null && FfaAssembly.SendPresenceCensus(pin.Lobby)) _lastPresenceRt = now;
+                if (pin != null) FfaAssembly.SendPresenceCensus(pin.Lobby);
             }
         }
     }
