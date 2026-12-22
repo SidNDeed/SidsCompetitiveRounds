@@ -610,7 +610,7 @@ async def _sync_podium_holders(sku: str, player_ids: list) -> None:
                 "SELECT p.id, si.id, 0, 0, 0, TRUE "
                 "FROM players p "
                 "JOIN shop_items si ON si.sku = :sku "
-                "WHERE p.id::text = ANY(:pids) "
+                "WHERE p.id = ANY(CAST(:pids AS uuid[])) "
                 "ON CONFLICT (player_id, item_id) DO NOTHING"
             ), {"sku": sku, "pids": list(player_ids)})
             # Revoke the item from every holder no longer on this podium, and
@@ -24622,7 +24622,7 @@ async def get_recent_series(
             "FROM bets b "
             "JOIN players bp ON bp.id = b.player_id "
             "JOIN players bo ON bo.id = b.bet_on_player_id "
-            "WHERE b.series_id::text = ANY(:ids) "
+            "WHERE b.series_id = ANY(CAST(:ids AS uuid[])) "
             "ORDER BY b.settled_at DESC NULLS LAST, b.created_at DESC"
         ), {"ids": series_ids})).mappings().all()
         for br in bet_rows:
@@ -24655,7 +24655,7 @@ async def get_recent_series(
     if series_ids:
         for gr in (await db.execute(text(
             "SELECT series_id::text AS sid, id FROM matches"
-            " WHERE series_id::text = ANY(:ids) AND invalidated_at IS NULL"
+            " WHERE series_id = ANY(CAST(:ids AS uuid[])) AND invalidated_at IS NULL"
             " ORDER BY ended_at ASC"
         ), {"ids": series_ids})).mappings().all():
             games_by_series.setdefault(gr["sid"], []).append(
@@ -24679,7 +24679,7 @@ async def get_recent_series(
                     "SELECT tm.series_id::text AS sid, tm.round, tm.bracket_side, t.kind"
                     "  FROM tournament_matches tm"
                     "  JOIN tournaments t ON t.id = tm.tournament_id"
-                    " WHERE tm.series_id::text = ANY(:ids)"
+                    " WHERE tm.series_id = ANY(CAST(:ids AS uuid[]))"
                 ), {"ids": series_ids})).mappings().all()
             for tr in _tourn_rows:
                 tourn_by_series[tr["sid"]] = (
@@ -42444,7 +42444,7 @@ async def get_active_series(db: AsyncSession = Depends(get_db)):
                     "SELECT tm.series_id::text AS sid, tm.round, tm.bracket_side, t.kind"
                     "  FROM tournament_matches tm"
                     "  JOIN tournaments t ON t.id = tm.tournament_id"
-                    " WHERE tm.series_id::text = ANY(:ids)"
+                    " WHERE tm.series_id = ANY(CAST(:ids AS uuid[]))"
                 ), {"ids": [str(s) for s in _tourn_sids]})).mappings().all()
             for tr in _tl_rows:
                 _tourn_label_by_sid[tr["sid"]] = (
@@ -42702,7 +42702,7 @@ async def get_active_team_series(db: AsyncSession = Depends(get_db)):
                 for c in (await db.execute(text(
                     "SELECT id::text AS sid, t1_color_name, t1_color_hex,"
                     "       t2_color_name, t2_color_hex FROM team_series"
-                    "  WHERE id::text = ANY(:sids)"
+                    "  WHERE id = ANY(CAST(:sids AS uuid[]))"
                 ), {"sids": [r["series_id"] for r in rows]})).mappings().all():
                     _tcolors[c["sid"]] = c
     except Exception:
@@ -78461,7 +78461,7 @@ async def team_series_recent(minutes: int = Query(5, ge=1, le=60), db: AsyncSess
     if rows:
         for gr in (await db.execute(text(
             "SELECT series_id::text AS sid, id FROM team_matches"
-            " WHERE series_id::text = ANY(:ids) AND invalidated_at IS NULL"
+            " WHERE series_id = ANY(CAST(:ids AS uuid[])) AND invalidated_at IS NULL"
             " ORDER BY ended_at ASC"
         ), {"ids": [str(r["series_id"]) for r in rows]})).mappings().all():
             _codes.setdefault(gr["sid"], []).append(
@@ -78614,7 +78614,7 @@ async def team_all_series_paged(
                 for c in (await db.execute(text(
                     "SELECT id::text AS sid, t1_color_name, t1_color_hex,"
                     "       t2_color_name, t2_color_hex FROM team_series"
-                    "  WHERE id::text = ANY(:sids)"
+                    "  WHERE id = ANY(CAST(:sids AS uuid[]))"
                 ), {"sids": [str(r["series_id"]) for r in rows]})).mappings().all():
                     _tcolors[c["sid"]] = c
     except Exception:
