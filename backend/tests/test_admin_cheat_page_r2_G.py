@@ -322,5 +322,7 @@ def test_r2_22_g2_no_read_sends_a_statement_except_by_the_deadlines_routes():
     # The written-out list: the two deadline routes, the snapshot's own SET
     # statements (before the deadline starts), and the steps outside a read's
     # snapshot (the reads' limits that the audit row runs under, the audit row).
-    assert _direct_senders() == {"_cp_rows", "_CpDeadlineDb.execute", "begin_snapshot",
+    # _cp_stepped sends a lane view's statements through _CpDeadlineDb.execute, never past it
+    # (test_admin_cheat_page_loop.py).
+    assert _direct_senders() == {"_cp_rows", "_CpDeadlineDb.execute", "_cp_stepped", "begin_snapshot",
                                  "cp_limits", "audit_write"}

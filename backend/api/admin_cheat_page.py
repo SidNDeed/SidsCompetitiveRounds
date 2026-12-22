@@ -37,7 +37,9 @@ limit bounds them all. No LATERAL join (asyncpg): CTEs only.
 
 The api runs one worker, so work over many findings (reading their details, the
 counts over them, the words of the shown ones) runs in a thread, on rows
-already read; no session goes into the thread (_cp_off_loop).
+already read; no session goes into the thread (_cp_off_loop). So does the code
+of the four lane views of a full game read, between their statements
+(_cp_stepped).
 
 A read of one game, of one player, or of the findings filtered to one player
 writes one admin_actions row (page_audit).
@@ -63,6 +65,7 @@ import uuid as _cp_uuid
 
 from fastapi import HTTPException as _CpHTTPException, Request as _CpRequest
 from sqlalchemy import text as _cp_text
+from sqlalchemy.engine import Result as _CpResult
 
 import admin_evidence as _ae
 import own_builds as _ob
@@ -4214,9 +4217,9 @@ async def build_game(db, request, actor, now=None, args=None):
         ids_by_key = {(r.get("dedup_key"), r.get("rule_id")): int(r["id"]) for r in game_rows}
         unreadable_ids = frozenset(it["id"] for it in items if it["unreadable"])
         pair = tuple(sorted(pids))            # (lo, hi): canonical uuid text orders as PostgreSQL does
-        body["views"] = _loaded_views(await lane_views(db, str(match_id), rs, g["photon_room_id"],
-                                                       {g["s1"], g["s2"]}, follow, pair, finding_keys,
-                                                       unreadable_ids=unreadable_ids, ids_by_key=ids_by_key), rev)
+        views = await lane_views(db, str(match_id), rs, g["photon_room_id"], {g["s1"], g["s2"]}, follow, pair,
+                                 finding_keys, unreadable_ids=unreadable_ids, ids_by_key=ids_by_key)
+        body["views"] = await _cp_off_loop(_loaded_views, views, rev)
     return cp_whole(db, body)
 
 
@@ -4447,6 +4450,8 @@ class _CpDeadlineDb:
             clause = clause if asked == sql else _cp_text(asked)
         out = await self._cp_db.execute(clause, *args, **kwargs)
         cp_deadline_check(self._cp_db)          # rm R15: a statement that ends past it is not used
+        if isinstance(out, _CpResult):
+            out = out.freeze()()             # its rows, read here: what the view's thread is handed holds no cursor
         return _CpViewResult(out, self)
 
     def view_row(self, row):
@@ -4506,6 +4511,60 @@ class _CpDeadlineDb:
 
     def __getattr__(self, name):
         return getattr(self._cp_db, name)
+
+
+class _CpAsk:
+    """What a lane view awaits when it sends a statement: the statement's
+    arguments, handed up to _cp_stepped, which answers with the result."""
+
+    def __init__(self, args, kwargs):
+        self.args = args
+        self.kwargs = kwargs
+
+    def __await__(self):
+        return (yield self)
+
+
+class _CpViewSession:
+    """The session as a lane view holds it: a statement is asked for
+    (_CpAsk), never sent from here, because the view's own code runs in a
+    thread. The views use nothing else of a session."""
+
+    def execute(self, *args, **kwargs):
+        return _CpAsk(args, kwargs)
+
+
+def _cp_step(go, value):
+    """The view's code up to its next statement or its end, run in a thread:
+    `go` is the view's own send or throw. (False, the _CpAsk) or (True, the
+    view's answer); what the view raises is raised."""
+    try:
+        ask = go(value)
+    except StopIteration as end:
+        return True, end.value
+    if not isinstance(ask, _CpAsk):
+        raise RuntimeError("a lane view awaited something other than a statement of its session")
+    return False, ask
+
+
+async def _cp_stepped(vdb, steps):
+    """The answer of a lane view (`steps`, its coroutine over a
+    _CpViewSession), its code in a thread and its statements here on the
+    loop, one after the other in the view's own order. Each statement goes
+    through `vdb` (_CpDeadlineDb: the read's deadline before and after it) and
+    its result is whole before the view goes on, so the thread holds rows and
+    no session. A statement's error is raised in the view where it awaited
+    the statement. A read that is given up sends nothing more: the thread
+    ends at the view's next statement, which nobody answers."""
+    go, value = steps.send, None
+    while True:
+        done, got = await _cp_off_loop(_cp_step, go, value)
+        if done:
+            return got
+        try:
+            go, value = steps.send, await vdb.execute(*got.args, **got.kwargs)
+        except Exception as exc:              # noqa: BLE001 -- the view's to raise, as at any await
+            go, value = steps.throw, exc
 
 
 def _cp_asides(view, out, room, lane=None, order=()):
@@ -4577,7 +4636,8 @@ async def _cp_view_call(vdb, call, room, **kw):
     async def build(aside):
         vdb.start(aside)
         try:
-            return _cp_asides(await call(**kw), vdb.out, room, vdb.lane, vdb.order), None
+            view = await _cp_stepped(vdb, call(**kw))
+            return await _cp_off_loop(_cp_asides, view, vdb.out, room, vdb.lane, vdb.order), None
         except _CP_SHAPE_ERRORS as exc:
             if cp_query_cancelled(exc):
                 raise
@@ -4628,11 +4688,23 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
     import identity_clock_evidence as _ice
     import seat_evidence as _sev
     vdb = _CpDeadlineDb(db, pair)
-    calls = {"seat": lambda **kw: _sev.admin_view(vdb, rs=rs, **kw),
-             "card": lambda **kw: _cev.admin_view(vdb, rs=rs, **kw),
-             "combat": lambda **kw: _cbev.admin_view(vdb, rs=rs, **kw),
-             "identity_clock": lambda **kw: _ice.ice_admin_view(vdb, **kw)}
+    held = _CpViewSession()
+    calls = {"seat": lambda **kw: _sev.admin_view(held, rs=rs, **kw),
+             "card": lambda **kw: _cev.admin_view(held, rs=rs, **kw),
+             "combat": lambda **kw: _cbev.admin_view(held, rs=rs, **kw),
+             "identity_clock": lambda **kw: _ice.ice_admin_view(held, **kw)}
     out = {}
+
+    def shown(view, lane, keys, total):
+        """The lane's view as the answer holds it, made in a thread (_cp_off_loop)."""
+        view = game_only_view(view, match_id, room, steams, lane=lane, pair=pair, finding_keys=finding_keys,
+                              unreadable_ids=unreadable_ids, ids_by_key=ids_by_key)
+        if isinstance(view, dict):
+            view = dict(view, keys_total=total, keys_cut=len(keys) < total, records_unreadable=sum(
+                1 for g in view.get("games") or [] if isinstance(g, dict)
+                for x in g.get("records") or [] if isinstance(x, dict) and x.get("record_unreadable")))
+        return view
+
     for lane in LANES:
         keys, total = follow[lane]
         call = calls[lane]
@@ -4654,13 +4726,7 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
                         games = part.get("games") if isinstance(part, dict) else None
                         view = (dict(part, games=list(games or [])) if i == 0
                                 else dict(view, games=view["games"] + list(games or [])))
-            view = game_only_view(view, match_id, room, steams, lane=lane, pair=pair, finding_keys=finding_keys,
-                                  unreadable_ids=unreadable_ids, ids_by_key=ids_by_key)
-            if isinstance(view, dict):
-                view = dict(view, keys_total=total, keys_cut=len(keys) < total, records_unreadable=sum(
-                    1 for g in view.get("games") or [] if isinstance(g, dict)
-                    for x in g.get("records") or [] if isinstance(x, dict) and x.get("record_unreadable")))
-            out[lane] = view
+            out[lane] = await _cp_off_loop(shown, view, lane, keys, total)
         except _CpHTTPException:
             raise
         except Exception as exc:              # noqa: BLE001 -- one view cannot stop the others
