@@ -171,6 +171,8 @@ TABLE_CLASSES = {
     "release_notes_i18n": (LEFT, "translated release notes; only the translator is named"),
     "release_posts": (NO_LINK, "release post log"),
     "review_cursor": (NO_LINK, _REG),
+    "review_mode_dirty": (LEFT, _EV),
+    "review_mode_seen": (NO_LINK, "seen 2v2 and FFA game ids"),
     "review_seen": (NO_LINK, "seen match ids"),
     "review_sitting_dirty": (LEFT, _EV),
     "room_exit_leaves": (LEFT, "a seat's confirmed exit from a room (LEAVE-FREE-1); history of what the account "

@@ -829,11 +829,27 @@ class BugReportEvent(Base):
 # ── Anti-cheat & admin (v1.21.0) ──────────────────────────────
 
 class FlaggedMatch(Base):
-    """Append-only audit log of suspicious matches. Multiple flags may attach to one match."""
+    """Append-only audit log of suspicious matches. Multiple flags may attach to one match.
+
+    Migration 472: a flag names ONE game, a 1v1 match (match_id), a 2v2 match
+    (team_match_id) or an FFA match (ffa_match_id)."""
     __tablename__ = "flagged_matches"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(match_id, team_match_id, ffa_match_id) = 1",
+                        name="flagged_matches_one_game"),
+        Index("ix_flagged_matches_team_match", "team_match_id",
+              postgresql_where=text("team_match_id IS NOT NULL")),
+        Index("ix_flagged_matches_ffa_match", "ffa_match_id",
+              postgresql_where=text("ffa_match_id IS NOT NULL")),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    match_id = Column(UUID(as_uuid=True), ForeignKey("matches.id", ondelete="CASCADE"), nullable=False)
+    match_id = Column(UUID(as_uuid=True), ForeignKey("matches.id", ondelete="CASCADE"), nullable=True)
+    team_match_id = Column(UUID(as_uuid=True), ForeignKey("team_matches.id", ondelete="CASCADE"),
+                           nullable=True)
+    # ffa_matches has no class here, so its foreign key (472's
+    # flagged_matches_ffa_match_id_fkey) is the migration's alone.
+    ffa_match_id = Column(UUID(as_uuid=True), nullable=True)
     series_id = Column(UUID(as_uuid=True), ForeignKey("ranked_series.id", ondelete="SET NULL"), nullable=True)
     player_steam_ids = Column(ARRAY(String), nullable=False)
     flag_reason = Column(String(64), nullable=False)
@@ -1850,10 +1866,20 @@ class SeatEvidenceFinding(Base):
     __table_args__ = (
         UniqueConstraint("scope", "dedup_key", "rule_id", name="seat_evidence_findings_once"),
         CheckConstraint("scope IN ('game', 'sitting')", name="seat_evidence_findings_scope"),
+        # 370, 390, 472
+        CheckConstraint("domain IN ('seat', 'card', 'combat', 'mode')", name="seat_evidence_findings_domain"),
+        # 472: a 1v1 row names no game_id; a row of a mode names its game there and has no match_id
+        CheckConstraint("(mode = '1v1' AND game_id IS NULL AND domain <> 'mode') "
+                        "OR (mode IN ('2v2', 'ffa') AND game_id IS NOT NULL AND match_id IS NULL "
+                        "AND domain = 'mode' AND scope = 'sitting')", name="seat_evidence_findings_mode"),
+        Index("ux_seat_evidence_findings_domain", "domain", "scope", "dedup_key", "rule_id", unique=True),
     )
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     scope = Column(String(8), nullable=False, default="game", server_default="game")
+    domain = Column(String(8), nullable=False, default="seat", server_default="seat")
+    mode = Column(String(8), nullable=False, default="1v1", server_default="1v1")
+    game_id = Column(UUID(as_uuid=True), nullable=True)
     dedup_key = Column(String(160), nullable=False)
     rule_id = Column(String(16), nullable=False)
     rules_rev = Column(String(16), nullable=False)
@@ -1911,6 +1937,34 @@ class ReviewSeen(Base):
     )
 
     match_id = Column(UUID(as_uuid=True), primary_key=True)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ReviewModeDirty(Base):
+    """A player's UTC day of one mode waiting for the mode rules (472)."""
+    __tablename__ = "review_mode_dirty"
+    __table_args__ = (
+        CheckConstraint("mode IN ('2v2', 'ffa')", name="review_mode_dirty_mode"),
+        Index("ix_review_mode_dirty_marked", "marked_at"),
+    )
+
+    mode = Column(String(8), primary_key=True)
+    player_id = Column(UUID(as_uuid=True), primary_key=True)
+    day = Column(Date, primary_key=True)
+    marked_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ReviewModeSeen(Base):
+    """A 2v2 or FFA game already folded into review_mode_dirty (472)."""
+    __tablename__ = "review_mode_seen"
+    __table_args__ = (
+        CheckConstraint("mode IN ('2v2', 'ffa')", name="review_mode_seen_mode"),
+        Index("ix_review_mode_seen_created", "created_at"),
+    )
+
+    mode = Column(String(8), primary_key=True)
+    game_id = Column(UUID(as_uuid=True), primary_key=True)
     created_at = Column(DateTime(timezone=True), nullable=False)
     seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
