@@ -118,8 +118,17 @@ TIES = [
 # value on the lane. intended_closing() names every row that describes nothing:
 # each row is USED (trunk old, lane new: before the landing) or SETTLED (both
 # hold the lane's value: trunk caught up after the landing). A SETTLED row may
-# be removed.
+# be removed. A key that trunk's answer does not carry at all has NO_KEY as
+# trunk's value; everything else holds for it too. The row names an exact URL,
+# so also the requests of it that are refused: an answer without the key on both
+# sides says nothing for or against such a row, and a row for which every
+# request answers so describes nothing.
+NO_KEY = object()                   # no value of a JSON body is this one
 INTENDED = [
+    ("GET", "/api/v1/queue/poll/" + ME, "/my_ready", NO_KEY, None,
+     "The 1v1 queue poll says whether this player is ready, and null where there is no match to be "
+     "ready for, as here: the player is in no queue. The lane's tests: test_two_short_1v1.py. The "
+     "released clients (v1.40.3 and v1.41.0) read no such key in the 1v1 poll."),
     ("GET", "/api/v1/admin/quarantine", "/detail",
      "Not an admin",
      "This action needs an admin account and a valid admin signature; nothing was changed.",
@@ -321,12 +330,20 @@ def _at(doc, path):
     return doc
 
 
+def _at_or_no_key(doc, path):
+    """_at, but NO_KEY where only the path's last key is missing from its object."""
+    parent, _, key = path.strip("/").rpartition("/")
+    holder = _at(doc, parent) if parent else doc
+    return NO_KEY if isinstance(holder, dict) and key not in holder else _at(doc, path)
+
+
 def _paths(a, b, prefix=""):
-    """JSON paths where a and b differ."""
-    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
+    """JSON paths where a and b differ, a key that only one of them has included."""
+    if isinstance(a, dict) and isinstance(b, dict):
         out = set()
-        for k in a:
-            out |= _paths(a[k], b[k], prefix + "/" + str(k))
+        for k in a.keys() | b.keys():
+            here = prefix + "/" + str(k)
+            out |= _paths(a[k], b[k], here) if k in a and k in b else {here}
         return out
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
         out = set()
@@ -420,7 +437,7 @@ def _intended(req, b, l) -> int:
         return 0
     for _method, _url, path, old, new, _reason in rows:
         try:
-            if not (_same(_at(db, path), old) and _same(_at(dl, path), new)):
+            if not (_same(_at_or_no_key(db, path), old) and _same(_at_or_no_key(dl, path), new)):
                 return 0
         except (KeyError, IndexError, ValueError, TypeError):
             return 0
@@ -431,7 +448,8 @@ def intended_closing(requests, base, lane):
     """Every INTENDED row that describes nothing, by name: a row must name at
     least one request of the list, and over the requests it names it must be
     USED (trunk holds the old value and the lane the new one) or SETTLED (both
-    hold the lane's value), the same state at every one of them."""
+    hold the lane's value), the same state at every one of them. For a row with
+    NO_KEY, the requests whose answers lack the key on both sides are left out."""
     problems = []
     for row in INTENDED:
         method, url, path, old, new, _reason = row
@@ -440,11 +458,13 @@ def intended_closing(requests, base, lane):
             if (req["method"], req["url"].split("?")[0]) != (method, url):
                 continue
             try:
-                vb, vl = _at(_decode(_settle(req, b)), path), _at(_decode(_settle(req, l)), path)
+                vb, vl = (_at_or_no_key(_decode(_settle(req, x)), path) for x in (b, l))
             except (KeyError, IndexError, ValueError, TypeError):
                 states.add("neither")
                 continue
-            if _same(vb, old) and _same(vl, new):
+            if old is NO_KEY and vb is NO_KEY and vl is NO_KEY:
+                states.add("no key")
+            elif _same(vb, old) and _same(vl, new):
                 states.add("used")
             elif _same(vb, new) and _same(vl, new):
                 states.add("settled")
@@ -452,7 +472,7 @@ def intended_closing(requests, base, lane):
                 states.add("neither")
         if not states:
             problems.append(("INTENDED row names no request of the list", method, url, path))
-        elif states not in ({"used"}, {"settled"}):
+        elif states - {"no key"} not in ({"used"}, {"settled"}):
             problems.append(("INTENDED row is neither USED nor SETTLED", method, url, path, sorted(states)))
     return problems
 
@@ -758,6 +778,44 @@ def test_intended_control():
                             ("POST", url + "?admin_steam_id=1&hmac_signature=00")):
         q = [{"site": "s", "method": method, "url": sibling, "session": False}]
         assert compare(q, [trunk], [lane], [trunk])[0], (method, sibling)
+
+
+def test_intended_new_key_control(monkeypatch):
+    """A row with NO_KEY accepts the added key with the row's value and nothing
+    else: another value, a second added key, a key gone, another changed value,
+    or a key that trunk has with another value are each a problem. The closing
+    check passes USED and SETTLED beside a refused request that lacks the key
+    on both sides, and names a row whose key no answer has, or only trunk's."""
+    url, path = "/api/v1/zz/one", "/new"
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", [("GET", url, path, NO_KEY, None, "a control")])
+    req = [{"site": "s", "method": "GET", "url": url, "session": s} for s in (False, True)]
+    refused = _r(_encode({"detail": "session_required"}), status=401)
+
+    def ans(**keys):
+        return _r(_encode(dict({"status": "none", "other": None}, **keys)))
+    trunk, lane = ans(), ans(new=None)
+    problems, counts = compare(req, [refused, trunk], [refused, lane], [refused, trunk])
+    assert not problems, problems
+    assert counts == {"deterministic": 2, "varying": 0, "validated": 0, "intended": 1}, counts
+    wrong = {"another value": ans(new=False), "a second added key": ans(new=None, more=None),
+             "another value beside it": ans(new=None, other=1),
+             "a key gone": _r(_encode({"status": "none", "new": None}))}
+    passed = [why for why, bad in wrong.items() if not compare(req[1:], [trunk], [bad], [trunk])[0]]
+    assert passed == [], passed
+    for other in (ans(new=1), ans(new={})):                                   # trunk has the key: not a new one
+        assert compare(req[1:], [other], [lane], [other])[0]
+    assert compare(req[1:], [lane], [trunk], [lane])[0]                       # the lane lost it
+    assert intended_closing(req, [refused, trunk], [refused, lane]) == []     # USED
+    assert intended_closing(req, [refused, lane], [refused, lane]) == []      # SETTLED
+    # no answer has the key: the replay is equal, so only the closing check can say it
+    assert compare(req, [refused, trunk], [refused, trunk], [refused, trunk])[0] == []
+    named = ("INTENDED row is neither USED nor SETTLED", "GET", url, path)
+    assert intended_closing(req, [refused, trunk], [refused, trunk]) == [named + (["no key"],)]
+    assert intended_closing(req, [refused, lane], [refused, trunk]) == [named + (["neither", "no key"],)]
+    assert intended_closing(req, [lane, trunk], [lane, lane]) == [named + (["settled", "used"],)]
+    # an ordinary row, used once: the answer that lacks its key on both sides is not left out
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", [("GET", url, path, 1, 2, "a control")])
+    assert intended_closing(req, [refused, ans(new=1)], [refused, ans(new=2)]) == [named + (["neither", "used"],)]
 
 
 def test_intended_closing_control():
