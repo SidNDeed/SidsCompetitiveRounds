@@ -147,6 +147,26 @@ def test_an_answer_of_a_day_is_not_given_any_more(world):
     _drive(world, body)
 
 
+def test_a_shorter_bound_holds_for_the_call_that_names_it_and_for_no_other(world):
+    async def body():
+        def short():
+            return main._shared_answer("b", world.work("b"), 30.0 * MINUTE)
+        assert await world.ask("a") == "a 1"
+        assert await short() == "b 2"
+        world.now += 30 * MINUTE - 1
+        world.gate.clear()
+        assert await _at_once(short()) == "b 2", "an answer below the bound was not given"
+        world.now += 1
+        late = asyncio.create_task(short())
+        await _settle()
+        assert not late.done(), "an answer as old as its bound was given"
+        assert await _at_once(world.ask("a")) == "a 1", "the bound reached another key"
+        world.gate.set()
+        assert await late == "b 3"
+        await _settle()
+    _drive(world, body)
+
+
 def test_a_renewal_that_fails_leaves_the_answer_and_is_tried_again_after_a_minute(world, capsys):
     async def body():
         assert await world.ask() == "k 1"

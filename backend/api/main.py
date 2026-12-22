@@ -15892,33 +15892,23 @@ _RECORDS_EXCL_SEAT = """NOT EXISTS (
                        AND (re.player_id IS NULL OR re.player_id = s.pid))"""
 
 
-@app.get("/api/v1/records", response_model=RecordsBoardResponse, tags=["Players"])
-async def get_records_board(
-    board: str = Query("single_hit"),
-    limit: int = Query(10, ge=1, le=25),
-    db: AsyncSession = Depends(get_db),
-):
-    """Record mini-leaderboards for Leaderboard > Compare > Records.
+# What GET /api/v1/records keeps (_shared_answer): the first half, the games of
+# a board. Names, titles, ratings and scores are the second half, _RECORDS_SHOW.
+# Ranks kept: the route gives 25 at most, the client asks for 10. The others
+# move up for games voided, records removed and players deleted since, as long
+# as there are spare ones.
+_RECORDS_KEPT = 40
+_RECORDS_KEEP_S = 1800.0    # a board as old as this is not given: the caller waits
+_RECORDS_LENGTH_BOARDS = ("longest_game", "shortest_game")
 
-    Match-derived (Aug 17): every row is a concrete game, so it carries the
-    date, the holder's cards that game, and the opponent. Seat boards
-    (single_hit / max_health / bounce_kill / avg_dps / rarest_hand) dedupe
-    to each player's best game; LUCKIEST deliberately does NOT dedupe — one
-    player may hold several placements, and that repetition is the signal
-    (r4 f4: the old text promised unique holders). The game-length boards
-    are match rows with both participants. Every seat-grain row is
-    REPORTER-SEAT-ONLY (r3): only the seat whose own client reported the
-    match can place. Single-hit and health keep the write-path qualification
-    (<= 5 cards, no growth card — Sid's rule, mirrored from submit_match);
-    avg_dps excludes growth builds only (a full build is the normal case for
-    whole-game DPS, but Grow damage is frame-rate-shaped, #320).
-    NULL telemetry = not recorded (#257) — such games simply cannot hold a
-    record. Public read, same exposure as the main leaderboard."""
+
+async def _records_rows(db, board: str) -> tuple:
+    """(value, game, player, opponent, cards, the opponent's cards) of the first
+    _RECORDS_KEPT ranks of `board`, a name of one of the two tables above. The
+    opponent's cards are None but on the two game-length boards. Equal values
+    stand by the end of the game, the earlier first, then by its id."""
     is_seat = board in _RECORDS_SEAT_BOARDS
-    if not is_seat and board not in _RECORDS_OTHER_BOARDS:
-        raise HTTPException(400, "unknown records board")
-
-    params: dict = {"lim": limit, "board": board}
+    params: dict = {"lim": _RECORDS_KEPT, "board": board}
     if is_seat:
         c1, c2, qualified = _RECORDS_SEAT_BOARDS[board]
         qual_where = "WHERE " + _RECORDS_EXCL_SEAT
@@ -15955,23 +15945,10 @@ async def get_records_board(
                 SELECT DISTINCT ON (q.pid) q.*
                   FROM qual q ORDER BY q.pid, q.metric DESC, q.ended_at ASC
             )
-            SELECT b.metric AS val, b.ended_at, b.cards, b.match_id,
-                   COALESCE(mm.duration_seconds, mm.match_duration) AS dur,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p1_rounds_won ELSE mm.p2_rounds_won END AS my_r,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p1_points_total ELSE mm.p2_points_total END AS my_p,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p2_rounds_won ELSE mm.p1_rounds_won END AS op_r,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p2_points_total ELSE mm.p1_points_total END AS op_p,
-                   p.id AS player_id, p.display_name, p.steam_id,
-                   gr.rating, si.name AS title, si.preview_color AS title_color,
-                   si.sku AS title_sku, op.display_name AS opp_name,
-                   op.steam_id AS opp_steam
+            SELECT b.metric AS val, b.match_id, b.pid, b.opp, b.cards, NULL AS cards2
               FROM best b
-              JOIN matches mm ON mm.id = b.match_id
               JOIN players p ON p.id = b.pid AND p.deleted_at IS NULL
-              LEFT JOIN players op ON op.id = b.opp
-              LEFT JOIN glicko_ratings gr ON gr.player_id = p.id
-              LEFT JOIN shop_items si ON si.id = p.active_title_id
-             ORDER BY b.metric DESC LIMIT :lim
+             ORDER BY b.metric DESC, b.ended_at, b.match_id LIMIT :lim
         """
     elif board == "avg_dps":
         q = f"""
@@ -16004,23 +15981,10 @@ async def get_records_board(
                 SELECT DISTINCT ON (q.pid) q.*
                   FROM qual q ORDER BY q.pid, q.dps10 DESC, q.ended_at ASC
             )
-            SELECT ROUND(b.dps10)::int AS val, b.ended_at, b.cards, b.match_id,
-                   COALESCE(mm.duration_seconds, mm.match_duration) AS dur,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p1_rounds_won ELSE mm.p2_rounds_won END AS my_r,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p1_points_total ELSE mm.p2_points_total END AS my_p,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p2_rounds_won ELSE mm.p1_rounds_won END AS op_r,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p2_points_total ELSE mm.p1_points_total END AS op_p,
-                   p.id AS player_id, p.display_name, p.steam_id,
-                   gr.rating, si.name AS title, si.preview_color AS title_color,
-                   si.sku AS title_sku, op.display_name AS opp_name,
-                   op.steam_id AS opp_steam
+            SELECT ROUND(b.dps10)::int AS val, b.match_id, b.pid, b.opp, b.cards, NULL AS cards2
               FROM best b
-              JOIN matches mm ON mm.id = b.match_id
               JOIN players p ON p.id = b.pid AND p.deleted_at IS NULL
-              LEFT JOIN players op ON op.id = b.opp
-              LEFT JOIN glicko_ratings gr ON gr.player_id = p.id
-              LEFT JOIN shop_items si ON si.id = p.active_title_id
-             ORDER BY b.dps10 DESC LIMIT :lim
+             ORDER BY b.dps10 DESC, b.ended_at, b.match_id LIMIT :lim
         """
     elif board == "rarest_hand":
         # Renamed from "luckiest" (Sid, Aug 18): this is the rarest hand
@@ -16050,23 +16014,10 @@ async def get_records_board(
                 SELECT DISTINCT ON (q.pid) q.*
                   FROM qual q ORDER BY q.pid, q.pct DESC, q.n DESC, q.ended_at ASC
             )
-            SELECT ROUND(b.pct)::int AS val, b.ended_at, b.cards, b.match_id,
-                   COALESCE(mm.duration_seconds, mm.match_duration) AS dur,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p1_rounds_won ELSE mm.p2_rounds_won END AS my_r,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p1_points_total ELSE mm.p2_points_total END AS my_p,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p2_rounds_won ELSE mm.p1_rounds_won END AS op_r,
-                   CASE WHEN mm.player1_id = b.pid THEN mm.p2_points_total ELSE mm.p1_points_total END AS op_p,
-                   p.id AS player_id, p.display_name, p.steam_id,
-                   gr.rating, si.name AS title, si.preview_color AS title_color,
-                   si.sku AS title_sku, op.display_name AS opp_name,
-                   op.steam_id AS opp_steam
+            SELECT ROUND(b.pct)::int AS val, b.match_id, b.pid, b.opp, b.cards, NULL AS cards2
               FROM best b
-              JOIN matches mm ON mm.id = b.match_id
               JOIN players p ON p.id = b.pid AND p.deleted_at IS NULL
-              LEFT JOIN players op ON op.id = b.opp
-              LEFT JOIN glicko_ratings gr ON gr.player_id = p.id
-              LEFT JOIN shop_items si ON si.id = p.active_title_id
-             ORDER BY b.pct DESC, b.n DESC LIMIT :lim
+             ORDER BY b.pct DESC, b.n DESC, b.ended_at, b.match_id LIMIT :lim
         """
     elif board == "luckiest":
         # Rarest hand DRAWN (Sid, Aug 18): per (game, player), the share of
@@ -16165,23 +16116,10 @@ async def get_records_board(
                  WHERE os.n >= 8 AND os.rares > 0
                    AND {_RECORDS_EXCL_SEAT}
             )
-            SELECT ROUND(q.pct)::int AS val, q.ended_at, q.cards, q.match_id,
-                   COALESCE(mm.duration_seconds, mm.match_duration) AS dur,
-                   CASE WHEN mm.player1_id = q.pid THEN mm.p1_rounds_won ELSE mm.p2_rounds_won END AS my_r,
-                   CASE WHEN mm.player1_id = q.pid THEN mm.p1_points_total ELSE mm.p2_points_total END AS my_p,
-                   CASE WHEN mm.player1_id = q.pid THEN mm.p2_rounds_won ELSE mm.p1_rounds_won END AS op_r,
-                   CASE WHEN mm.player1_id = q.pid THEN mm.p2_points_total ELSE mm.p1_points_total END AS op_p,
-                   p.id AS player_id, p.display_name, p.steam_id,
-                   gr.rating, si.name AS title, si.preview_color AS title_color,
-                   si.sku AS title_sku, op.display_name AS opp_name,
-                   op.steam_id AS opp_steam
+            SELECT ROUND(q.pct)::int AS val, q.match_id, q.pid, q.opp, q.cards, NULL AS cards2
               FROM qual q
-              JOIN matches mm ON mm.id = q.match_id
               JOIN players p ON p.id = q.pid AND p.deleted_at IS NULL
-              LEFT JOIN players op ON op.id = q.opp
-              LEFT JOIN glicko_ratings gr ON gr.player_id = p.id
-              LEFT JOIN shop_items si ON si.id = p.active_title_id
-             ORDER BY q.pct DESC, q.n DESC, q.ended_at ASC LIMIT :lim
+             ORDER BY q.pct DESC, q.n DESC, q.ended_at, q.match_id LIMIT :lim
         """
     else:
         # longest_game / shortest_game — MATCH rows, both participants shown.
@@ -16193,25 +16131,13 @@ async def get_records_board(
         q = f"""
             WITH {_RECORDS_CARDS_CTE}
             SELECT COALESCE(m.duration_seconds, m.match_duration) AS val,
-                   COALESCE(m.duration_seconds, m.match_duration) AS dur,
-                   m.p1_rounds_won AS my_r, m.p1_points_total AS my_p,
-                   m.p2_rounds_won AS op_r, m.p2_points_total AS op_p,
-                   m.ended_at, m.id AS match_id,
-                   p1.id AS player_id, p1.display_name, p1.steam_id,
-                   gr.rating, si.name AS title, si.preview_color AS title_color,
-                   si.sku AS title_sku,
-                   p2.display_name AS opp_name,
-                   p2.steam_id AS opp_steam,
-                   cp1.cards AS cards, cp2.cards AS cards2,
-                   gr2.rating AS rating2
+                   m.id AS match_id, m.player1_id AS pid, m.player2_id AS opp,
+                   cp1.cards AS cards, cp2.cards AS cards2
               FROM matches m
               JOIN players p1 ON p1.id = m.player1_id AND p1.deleted_at IS NULL
               JOIN players p2 ON p2.id = m.player2_id AND p2.deleted_at IS NULL
               LEFT JOIN cards_per cp1 ON cp1.match_id = m.id AND cp1.player_id = m.player1_id
               LEFT JOIN cards_per cp2 ON cp2.match_id = m.id AND cp2.player_id = m.player2_id
-              LEFT JOIN glicko_ratings gr ON gr.player_id = p1.id
-              LEFT JOIN glicko_ratings gr2 ON gr2.player_id = p2.id
-              LEFT JOIN shop_items si ON si.id = p1.active_title_id
              WHERE m.invalidated_at IS NULL AND m.winner_id IS NOT NULL
                AND COALESCE(m.duration_seconds, m.match_duration) >= :floor
                /* r3 f1: 6h ceiling — the longest honest 1v1 on record is
@@ -16224,10 +16150,84 @@ async def get_records_board(
                        AND (re.board = :board OR re.board = '*')
                        AND (re.player_id IS NULL
                             OR re.player_id IN (m.player1_id, m.player2_id)))
-             ORDER BY val {order}, m.ended_at ASC LIMIT :lim
+             ORDER BY val {order}, m.ended_at ASC, m.id LIMIT :lim
         """
 
     rows = (await db.execute(text(q), params)).mappings().all()
+    return tuple((r["val"], r["match_id"], r["pid"], r["opp"], r["cards"], r["cards2"]) for r in rows)
+
+
+# The second half: what may have changed since, for the kept games in their
+# order (k.n). A game voided, a record removed and a player deleted since are
+# out; on the game-length boards the opponent counts as the player does.
+_RECORDS_SHOW = """
+    SELECT k.n, mm.id AS match_id, mm.ended_at,
+           COALESCE(mm.duration_seconds, mm.match_duration) AS dur,
+           CASE WHEN mm.player1_id = k.pid THEN mm.p1_rounds_won ELSE mm.p2_rounds_won END AS my_r,
+           CASE WHEN mm.player1_id = k.pid THEN mm.p1_points_total ELSE mm.p2_points_total END AS my_p,
+           CASE WHEN mm.player1_id = k.pid THEN mm.p2_rounds_won ELSE mm.p1_rounds_won END AS op_r,
+           CASE WHEN mm.player1_id = k.pid THEN mm.p2_points_total ELSE mm.p1_points_total END AS op_p,
+           p.id AS player_id, p.display_name, p.steam_id,
+           gr.rating, si.name AS title, si.preview_color AS title_color,
+           si.sku AS title_sku, op.display_name AS opp_name, op.steam_id AS opp_steam,
+           CASE WHEN CAST(:both AS boolean) THEN gr2.rating END AS rating2
+      FROM UNNEST(CAST(:ns AS int[]), CAST(:games AS uuid[]), CAST(:pids AS uuid[]),
+                  CAST(:opps AS uuid[])) AS k(n, match_id, pid, opp)
+      JOIN matches mm ON mm.id = k.match_id AND mm.invalidated_at IS NULL
+      JOIN players p ON p.id = k.pid AND p.deleted_at IS NULL
+      LEFT JOIN players op ON op.id = k.opp
+      LEFT JOIN glicko_ratings gr ON gr.player_id = k.pid
+      LEFT JOIN glicko_ratings gr2 ON gr2.player_id = k.opp
+      LEFT JOIN shop_items si ON si.id = p.active_title_id
+     WHERE (NOT CAST(:both AS boolean) OR op.deleted_at IS NULL)
+       AND NOT EXISTS (
+            SELECT 1 FROM record_exclusions re
+             WHERE re.match_id = k.match_id
+               AND (re.board = :board OR re.board = '*')
+               AND (re.player_id IS NULL OR re.player_id = k.pid
+                    OR (CAST(:both AS boolean) AND re.player_id = k.opp)))
+     ORDER BY k.n LIMIT :lim
+"""
+
+
+@app.get("/api/v1/records", response_model=RecordsBoardResponse, tags=["Players"])
+async def get_records_board(
+    board: str = Query("single_hit"),
+    limit: int = Query(10, ge=1, le=25),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record mini-leaderboards for Leaderboard > Compare > Records.
+
+    Match-derived (Aug 17): every row is a concrete game, so it carries the
+    date, the holder's cards that game, and the opponent. Seat boards
+    (single_hit / max_health / bounce_kill / avg_dps / rarest_hand) dedupe
+    to each player's best game; LUCKIEST deliberately does NOT dedupe — one
+    player may hold several placements, and that repetition is the signal
+    (r4 f4: the old text promised unique holders). The game-length boards
+    are match rows with both participants. Every seat-grain row is
+    REPORTER-SEAT-ONLY (r3): only the seat whose own client reported the
+    match can place. Single-hit and health keep the write-path qualification
+    (<= 5 cards, no growth card — Sid's rule, mirrored from submit_match);
+    avg_dps excludes growth builds only (a full build is the normal case for
+    whole-game DPS, but Grow damage is frame-rate-shaped, #320).
+    NULL telemetry = not recorded (#257) — such games simply cannot hold a
+    record. Public read, same exposure as the main leaderboard.
+
+    The games of a board are kept (_records_rows): a new record can show up to
+    _RECORDS_KEEP_S late, ten minutes and one request behind them while people
+    ask. What _RECORDS_SHOW reads is of the moment."""
+    if board not in _RECORDS_SEAT_BOARDS and board not in _RECORDS_OTHER_BOARDS:
+        raise HTTPException(400, "unknown records board")
+
+    async def work(session):
+        return await _records_rows(session, board)
+
+    kept = await _shared_answer(f"records {board}", work, _RECORDS_KEEP_S)
+    rows = [{**r, "val": kept[r["n"]][0], "cards": kept[r["n"]][4], "cards2": kept[r["n"]][5]}
+            for r in (await db.execute(text(_RECORDS_SHOW), {
+                "ns": list(range(len(kept))), "games": [k[1] for k in kept],
+                "pids": [k[2] for k in kept], "opps": [k[3] for k in kept],
+                "both": board in _RECORDS_LENGTH_BOARDS, "board": board, "lim": limit})).mappings().all()]
 
     _colors = await _rank_colors(db)
     _pmap, _pmap2, _pmapf = await _podium_maps_for(db, (r["title_sku"] for r in rows))
@@ -94671,7 +94671,7 @@ def _bigint_pairs(ids: list, claims: list) -> dict:
 # a rating or a prize may ask here. The keys are the few written below, never a
 # request's text, so the maps stay small.
 SHARED_FRESH_S = 600.0    # younger than this: given, and nothing else happens
-SHARED_KEEP_S = 86400.0   # as old as this: not given any more, the caller waits
+SHARED_KEEP_S = 86400.0   # as old as this: not given any more, the caller waits (a call may name less)
 SHARED_RETRY_S = 60.0     # from a failed work to the next one behind a kept answer
 _shared_kept: dict = {}     # key -> (when its work began, value)
 _shared_failed: dict = {}   # key -> when its last work failed
@@ -94684,18 +94684,18 @@ def _shared_clock() -> float:
     return time.monotonic()
 
 
-async def _shared_answer(key: str, work):
+async def _shared_answer(key: str, work, keep_s: float = SHARED_KEEP_S):
     """The value of `await work(session)` for `key`. Every caller gets the
     same object and changes nothing in it. `work` never asks here itself: it
     runs with the one turn taken.
 
-    Kept and younger than SHARED_KEEP_S: given at once; from SHARED_FRESH_S on
+    Kept and younger than `keep_s`: given at once; from SHARED_FRESH_S on
     one renewal runs behind it. Otherwise the caller waits for the work, with
     all who ask for the same key meanwhile, and an error of the work reaches
     them all. The shield: a caller who goes away does not end the work."""
     now = _shared_clock()
     kept, task = _shared_kept.get(key), _shared_tasks.get(key)
-    if kept is not None and now - kept[0] < SHARED_KEEP_S:
+    if kept is not None and now - kept[0] < keep_s:
         failed = _shared_failed.get(key)
         if (now - kept[0] >= SHARED_FRESH_S and task is None
                 and (failed is None or now - failed >= SHARED_RETRY_S)):
