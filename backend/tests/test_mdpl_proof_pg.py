@@ -300,7 +300,7 @@ async def _ack_first(env, *, pass_off):
     at = _parks(env)
     spot = at(SETTLE_MARK, "after")
     ctx = (env.rewriting("ORDER BY id FOR NO KEY UPDATE", "ORDER BY id LIMIT 0",
-                         where="id::text = ANY(CAST(") if pass_off else contextlib.nullcontext([]))
+                         where="FROM pending_dms WHERE id = ANY(CAST(") if pass_off else contextlib.nullcontext([]))
     with ctx as off:
         tb = asyncio.create_task(env.call(_ack(report)))
         await _parked(spot, tb)

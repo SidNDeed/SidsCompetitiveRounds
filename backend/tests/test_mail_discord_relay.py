@@ -2836,7 +2836,7 @@ def test_a_relayed_mail_survives_the_whole_queue_and_comes_back_answerable():
                 "SELECT relay_code FROM pending_dms WHERE id::text = $1", dm_id)
             assert mail_discord.RELAY_CODE_ANY_RE.fullmatch(code or ""), code
             await conn.execute(_pg(main._PENDING_DM_ACK_SQL, "und", "ids"),
-                               False, [dm_id])
+                               False, [int(dm_id)])
 
             # 3. The player replies quoting that code, and it resolves.
             pid = await conn.fetchval(
@@ -3250,9 +3250,9 @@ def test_a_dm_that_went_out_before_the_relay_was_turned_off_still_answers():
                 _pg(mail_discord.RELAY_OFF_CANCEL_SQL, "sid"), "1")
             # -- the bot's ACK: one accepted, one refused --
             await conn.execute(_pg(main._PENDING_DM_ACK_SQL, "und", "ids"),
-                               False, [ids["the DM body"]])
+                               False, [int(ids["the DM body"])])
             await conn.execute(_pg(main._PENDING_DM_ACK_SQL, "und", "ids"),
-                               True, [ids["refused relay"]])
+                               True, [int(ids["refused relay"])])
             pid = await conn.fetchval(
                 "SELECT id::text FROM players WHERE steam_id = '1'")
             hits = {}
@@ -3343,7 +3343,7 @@ def test_a_reply_to_a_thread_whose_mail_is_gone_is_told_it_was_deleted(monkeypat
             if [r["content"] for r in polled] != ["the DM body"]:
                 return {"poll": [r["content"] for r in polled]}, None
             await conn.execute(_pg(main._PENDING_DM_ACK_SQL, "und", "ids"),
-                               False, [str(polled[0]["dm_id"])])
+                               False, [int(polled[0]["dm_id"])])
             code = await conn.fetchval(
                 "SELECT relay_code FROM pending_dms WHERE mail_id = $1", MAIL)
             seen = {"live": await reply("d1", code),

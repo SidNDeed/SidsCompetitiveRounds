@@ -610,7 +610,7 @@ async def _sync_podium_holders(sku: str, player_ids: list) -> None:
                 "SELECT p.id, si.id, 0, 0, 0, TRUE "
                 "FROM players p "
                 "JOIN shop_items si ON si.sku = :sku "
-                "WHERE p.id::text = ANY(:pids) "
+                "WHERE p.id = ANY(CAST(:pids AS uuid[])) "
                 "ON CONFLICT (player_id, item_id) DO NOTHING"
             ), {"sku": sku, "pids": list(player_ids)})
             # Revoke the item from every holder no longer on this podium, and
@@ -16508,8 +16508,8 @@ async def get_gold_sources(
     team_bet_tax; ovt_xp/ovt_series_win/ovt_series_loss;
     ffa_xp/ffa_placement/ffa_bet_tax;
     booster_monthly; achievement; everything else positive -> other.
-    The xp-row match join is by reference_id string against matches.id::text
-    (reference_id can hold skus/months/keys — never cast it to uuid); xp rows
+    The xp-row match join casts reference_id only behind a CASE that asks for
+    its form (it can hold skus/months/keys, and a bare cast raises on them); xp rows
     whose reference doesn't resolve to a match land in 'other' by design."""
     pid = (await db.execute(
         select(Player.id).where(Player.steam_id == steam_id)
@@ -16533,7 +16533,7 @@ async def get_gold_sources(
                END AS bucket,
                SUM(gt.amount) AS total
           FROM gold_transactions gt
-          LEFT JOIN matches m ON gt.reason = 'xp' AND m.id::text = gt.reference_id
+          LEFT JOIN matches m ON m.id = CASE WHEN gt.reason = 'xp' AND gt.reference_id ~ CAST(:uuid_re AS text) THEN CAST(gt.reference_id AS uuid) END
          WHERE gt.player_id = :pid
            AND (gt.amount > 0 OR gt.reason = 'music_royalty_reversal')
            -- 'admin_reverse' (Aug 9, bet audit r1 find 10) and
@@ -16549,7 +16549,7 @@ async def get_gold_sources(
                                  'trade_gold_received', 'trade_gold_reversal')
          GROUP BY 1 HAVING SUM(gt.amount) > 0
          ORDER BY SUM(gt.amount) DESC
-    """), {"pid": pid})).mappings().all()
+    """), {"pid": pid, "uuid_re": _PC_TRADE_LEDGER_REF_RE})).mappings().all()
     return GoldSourcesResponse(
         buckets=[r["bucket"] for r in rows],
         amounts=[int(r["total"] or 0) for r in rows],
@@ -24765,7 +24765,7 @@ async def get_recent_series(
             "FROM bets b "
             "JOIN players bp ON bp.id = b.player_id "
             "JOIN players bo ON bo.id = b.bet_on_player_id "
-            "WHERE b.series_id::text = ANY(:ids) "
+            "WHERE b.series_id = ANY(CAST(:ids AS uuid[])) "
             "ORDER BY b.settled_at DESC NULLS LAST, b.created_at DESC"
         ), {"ids": series_ids})).mappings().all()
         for br in bet_rows:
@@ -24798,7 +24798,7 @@ async def get_recent_series(
     if series_ids:
         for gr in (await db.execute(text(
             "SELECT series_id::text AS sid, id FROM matches"
-            " WHERE series_id::text = ANY(:ids) AND invalidated_at IS NULL"
+            " WHERE series_id = ANY(CAST(:ids AS uuid[])) AND invalidated_at IS NULL"
             " ORDER BY ended_at ASC"
         ), {"ids": series_ids})).mappings().all():
             games_by_series.setdefault(gr["sid"], []).append(
@@ -24822,7 +24822,7 @@ async def get_recent_series(
                     "SELECT tm.series_id::text AS sid, tm.round, tm.bracket_side, t.kind"
                     "  FROM tournament_matches tm"
                     "  JOIN tournaments t ON t.id = tm.tournament_id"
-                    " WHERE tm.series_id::text = ANY(:ids)"
+                    " WHERE tm.series_id = ANY(CAST(:ids AS uuid[]))"
                 ), {"ids": series_ids})).mappings().all()
             for tr in _tourn_rows:
                 tourn_by_series[tr["sid"]] = (
@@ -26165,7 +26165,7 @@ async def get_recent_chat(
     Soft-deleted rows are excluded — the deleted_at column ships ahead of any
     removal UI (D16 groundwork) precisely so this filter exists from day one."""
     _want = [c for c in (channels or "").lower().split(",") if c in CHAT_CHANNELS_ALLOWED]
-    _chan_filter = "AND cm.channel = ANY(:chans) " if _want else ""
+    _chans = list(dict.fromkeys(_want or CHAT_CHANNELS_ALLOWED))   # each once: one arm of the read below for each
     # PER-CHANNEL FAIRNESS (Aug-3). The old query was one
     # `ORDER BY created_at DESC LIMIT :limit` across every requested channel,
     # so a busy `global` consumed the entire budget and a correctly-subscribed
@@ -26179,26 +26179,26 @@ async def get_recent_chat(
     #   * no channel can be starved — each gets ~limit/n rows when all are busy;
     #   * a quiet channel does NOT waste its slice — when es/ru have nothing,
     #     global simply keeps taking the next rank and the caller still gets a
-    #     full `limit` rows (which is why :per_channel is bound to `limit` and
-    #     not to limit/n — a smaller ceiling would cap global at its share and
-    #     return a short page).
-    # CTE, not LATERAL (learning #32: LATERAL is incompatible with asyncpg).
-    # The window is fed by ix_chat_messages_channel_created (channel,
-    # created_at DESC), and the row->player/rating/title joins now run only on
-    # the <= limit rows that survive `fair` rather than on the raw scan.
+    #     full `limit` rows (which is why each arm has the whole `limit` and
+    #     not limit/n: a smaller one would cap global at its share and return
+    #     a short page).
+    # One arm for each channel, joined by UNION ALL, not LATERAL (learning #32).
+    # An arm has its own LIMIT, so ix_chat_messages_channel_created (channel,
+    # created_at DESC) can serve it without reading the whole channel; one row
+    # number over all channels could not stop. The joins run on `fair` only.
     rows = (await db.execute(
         text(
             "WITH ranked AS ("
-            "  SELECT cm.id, cm.source, cm.steam_id, cm.discord_id, cm.display_name,"
-            "         cm.message, cm.created_at, cm.channel,"
-            "         ROW_NUMBER() OVER (PARTITION BY cm.channel"
-            "                            ORDER BY cm.created_at DESC, cm.id DESC) AS rn"
-            "    FROM chat_messages cm"
-            "   WHERE cm.deleted_at IS NULL "
-            + _chan_filter +
+            + " UNION ALL ".join(
+                "(SELECT q.*, ROW_NUMBER() OVER (ORDER BY q.created_at DESC, q.id DESC) AS rn"
+                "   FROM (SELECT cm.id, cm.source, cm.steam_id, cm.discord_id, cm.display_name,"
+                "                cm.message, cm.created_at, cm.channel"
+                "           FROM chat_messages cm"
+                f"          WHERE cm.deleted_at IS NULL AND cm.channel = :c{i}"
+                "           ORDER BY cm.created_at DESC, cm.id DESC LIMIT :limit) q)"
+                for i in range(len(_chans))) +
             "), fair AS ("
-            "  SELECT * FROM ranked WHERE rn <= :per_channel"
-            "   ORDER BY rn, created_at DESC, id DESC LIMIT :limit"
+            "  SELECT * FROM ranked ORDER BY rn, created_at DESC, id DESC LIMIT :limit"
             ") "
             "SELECT cm.id, cm.source, cm.steam_id, cm.discord_id, cm.display_name, cm.message, cm.created_at, "
             "       cm.channel, "
@@ -26210,10 +26210,10 @@ async def get_recent_chat(
             "   (cm.steam_id IS NULL AND cm.discord_id IS NOT NULL AND p.discord_id = cm.discord_id) "
             "LEFT JOIN glicko_ratings gr ON gr.player_id = p.id AND p.deleted_at IS NULL "
             "LEFT JOIN shop_items si ON si.id = p.active_title_id "
-            "ORDER BY cm.created_at DESC"
+            "ORDER BY cm.created_at DESC, cm.id DESC"
         ),
-        ({"limit": limit, "per_channel": limit, "chans": _want} if _want
-         else {"limit": limit, "per_channel": limit}),
+        {"limit": limit,
+         **{f"c{i}": c for i, c in enumerate(_chans)}},
     )).mappings().all()
     # Key order is LOAD-BEARING for the mod's manual parser (learning #25 /
     # CLAUDE.md): the client splits entries on the literal '{"source"' (so
@@ -42636,7 +42636,7 @@ async def get_active_series(db: AsyncSession = Depends(get_db)):
                     "SELECT tm.series_id::text AS sid, tm.round, tm.bracket_side, t.kind"
                     "  FROM tournament_matches tm"
                     "  JOIN tournaments t ON t.id = tm.tournament_id"
-                    " WHERE tm.series_id::text = ANY(:ids)"
+                    " WHERE tm.series_id = ANY(CAST(:ids AS uuid[]))"
                 ), {"ids": [str(s) for s in _tourn_sids]})).mappings().all()
             for tr in _tl_rows:
                 _tourn_label_by_sid[tr["sid"]] = (
@@ -42894,7 +42894,7 @@ async def get_active_team_series(db: AsyncSession = Depends(get_db)):
                 for c in (await db.execute(text(
                     "SELECT id::text AS sid, t1_color_name, t1_color_hex,"
                     "       t2_color_name, t2_color_hex FROM team_series"
-                    "  WHERE id::text = ANY(:sids)"
+                    "  WHERE id = ANY(CAST(:sids AS uuid[]))"
                 ), {"sids": [r["series_id"] for r in rows]})).mappings().all():
                     _tcolors[c["sid"]] = c
     except Exception:
@@ -48118,16 +48118,16 @@ async def ack_tournament_notices(
         # ack just means the row returns next poll until the new bot lands.
         res = await db.execute(text(
             "UPDATE tournament_notices SET notified_at = NOW() "
-            "WHERE id::text = ANY(:ids) AND notified_at IS NULL "
+            "WHERE id = ANY(CAST(:ids AS uuid[])) AND notified_at IS NULL "
             "  AND notice_type = 'availability_check'"
-        ), {"ids": plain})
+        ), {"ids": [i for i in plain if _is_uuid_text(i)]})
         acked += res.rowcount or 0
     for nid in ids:
-        if nid not in revs:
+        if nid not in revs or not _is_uuid_text(nid):
             continue
         res = await db.execute(text(
             "UPDATE tournament_notices SET notified_at = NOW() "
-            "WHERE id::text = :id AND notified_at IS NULL "
+            "WHERE id = CAST(:id AS uuid) AND notified_at IS NULL "
             "  AND COALESCE(payload::jsonb ->> 'match_id', '') = :rev"
         ), {"id": nid, "rev": str(revs[nid] or "")})
         acked += res.rowcount or 0
@@ -48372,7 +48372,7 @@ _PENDING_DM_ACK_SQL = (
     "UPDATE pending_dms SET delivered_at = NOW(), undeliverable = :und, "
     "cancelled_at = CASE WHEN CAST(:und AS boolean) THEN cancelled_at END, "
     "claim_id = NULL, claim_until = NULL "
-    "WHERE id::text = ANY(:ids) AND delivered_at IS NULL")
+    "WHERE id = ANY(CAST(:ids AS bigint[])) AND delivered_at IS NULL")
 
 # Settlement of a hand-out that produced NO delivery. Called once per charge
 # bucket: 1 for a row the bot reached and could not send, 0 for a row a
@@ -48384,15 +48384,15 @@ _PENDING_DM_ACK_SQL = (
 # report and a report arriving after the row was handed out again both hit,
 # and neither can touch the later hand-out's state.
 _PENDING_DM_ACK_LOCK_SQL = (
-    "SELECT id FROM pending_dms WHERE id::text = ANY(CAST(:ids AS TEXT[]))"
+    "SELECT id FROM pending_dms WHERE id = ANY(CAST(:ids AS bigint[]))"
     " ORDER BY id FOR NO KEY UPDATE")
 _PENDING_DM_SETTLE_SQL = (
     "UPDATE pending_dms u "
     "   SET claim_id = NULL, claim_until = NULL, "
     "       attempts = u.attempts + CAST(:charge AS INTEGER) "
-    "  FROM unnest(CAST(:ids AS TEXT[]), CAST(:claims AS UUID[])) "
+    "  FROM unnest(CAST(:ids AS bigint[]), CAST(:claims AS UUID[])) "
     "         AS s(sid, sclaim) "
-    " WHERE u.id::text = s.sid AND u.claim_id = s.sclaim "
+    " WHERE u.id = s.sid AND u.claim_id = s.sclaim "
     "   AND u.delivered_at IS NULL AND NOT u.undeliverable "
     "   AND u.cancelled_at IS NULL")
 
@@ -48507,20 +48507,20 @@ async def ack_pending_dms(
     # and the ack's UPDATEs take. The settles and the ack touch no other row.
     every = list(dict.fromkeys([*ids, *(i for _c, sids, _s in buckets for i in sids)]))
     if every:
-        await db.execute(text(_PENDING_DM_ACK_LOCK_SQL), {"ids": every})
+        await db.execute(text(_PENDING_DM_ACK_LOCK_SQL), {"ids": _bigint_ids(every)})
     settled = 0
     for charge, sids, sclaims in buckets:
         if not sids:
             continue
         r0 = await db.execute(text(_PENDING_DM_SETTLE_SQL),
-                              {"ids": sids, "claims": sclaims,
+                              {**_bigint_pairs(sids, sclaims),
                                "charge": charge})
         settled += r0.rowcount or 0
     if not ids:
         await db.commit()
         return {"acked": 0, "settled": settled}
     res = await db.execute(text(_PENDING_DM_ACK_SQL),
-                           {"ids": ids, "und": bool(body.undeliverable)})
+                           {"ids": _bigint_ids(ids), "und": bool(body.undeliverable)})
     await db.commit()
     return {"acked": res.rowcount or 0, "settled": settled}
 
@@ -48694,8 +48694,8 @@ async def ack_lfp_pings(
         return {"acked": 0}
     res = await db.execute(text(
         "UPDATE lfp_pings SET posted_at = NOW(), undeliverable = :und "
-        "WHERE id::text = ANY(:ids) AND posted_at IS NULL"
-    ), {"ids": ids, "und": bool(body.undeliverable)})
+        "WHERE id = ANY(CAST(:ids AS bigint[])) AND posted_at IS NULL"
+    ), {"ids": _bigint_ids(ids), "und": bool(body.undeliverable)})
     await db.commit()
     return {"acked": res.rowcount or 0}
 
@@ -52089,8 +52089,8 @@ async def ack_bug_report_events(
         return {"acked": 0}
     res = await db.execute(text(
         "UPDATE bug_report_events SET notified_at = NOW() "
-        "WHERE id::text = ANY(:ids) AND notified_at IS NULL"
-    ), {"ids": ids})
+        "WHERE id = ANY(CAST(:ids AS uuid[])) AND notified_at IS NULL"
+    ), {"ids": [i for i in ids if _is_uuid_text(i)]})
     await db.commit()
     return {"acked": res.rowcount or 0}
 
@@ -52108,8 +52108,8 @@ async def ack_bug_report_posted(
         raise HTTPException(status_code=403, detail="Invalid internal key")
     _query_text_or_422(report_id, "report_id"); res = await db.execute(text(  # noqa: E702 ZERO-BYTE-1: after the key check, before the UPDATE binds it
         "UPDATE bug_reports SET channel_posted_at = NOW() "
-        "WHERE id::text = :rid AND channel_posted_at IS NULL"
-    ), {"rid": report_id})
+        "WHERE id = CAST(:rid AS uuid) AND channel_posted_at IS NULL"
+    ), {"rid": report_id if _is_uuid_text(report_id) else None})
     await db.commit()
     return {"acked": res.rowcount or 0}
 
@@ -78665,7 +78665,7 @@ async def team_series_recent(minutes: int = Query(5, ge=1, le=60), db: AsyncSess
     if rows:
         for gr in (await db.execute(text(
             "SELECT series_id::text AS sid, id FROM team_matches"
-            " WHERE series_id::text = ANY(:ids) AND invalidated_at IS NULL"
+            " WHERE series_id = ANY(CAST(:ids AS uuid[])) AND invalidated_at IS NULL"
             " ORDER BY ended_at ASC"
         ), {"ids": [str(r["series_id"]) for r in rows]})).mappings().all():
             _codes.setdefault(gr["sid"], []).append(
@@ -78818,7 +78818,7 @@ async def team_all_series_paged(
                 for c in (await db.execute(text(
                     "SELECT id::text AS sid, t1_color_name, t1_color_hex,"
                     "       t2_color_name, t2_color_hex FROM team_series"
-                    "  WHERE id::text = ANY(:sids)"
+                    "  WHERE id = ANY(CAST(:sids AS uuid[]))"
                 ), {"sids": [str(r["series_id"]) for r in rows]})).mappings().all():
                     _tcolors[c["sid"]] = c
     except Exception:
@@ -94543,3 +94543,36 @@ async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, me
     if found is not None and _alerts_cache is None:
         await _alerts_load(db)
     return None if found is None else int(found)
+# SPEED-SERVER step 2: what an id of a request must be before a statement casts
+# it. It stands at the end of the file so that no line above it moves (main.py's
+# line keys stay put); the routes reach it only when they run.
+def _is_uuid_text(value: str) -> bool:
+    """True for the form in which the server prints a uuid: lower case, with
+    hyphens. UUID() alone also takes capitals, braces and no hyphens, and an id
+    sent in one of those forms has never matched a row."""
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def _bigint_id(value: str) -> int | None:
+    """The number of a BIGSERIAL id, or None for a text the server never prints
+    for one: int() alone also takes "007", "+7", " 7" and "7_0", and a number of
+    2**63 or more fits no bigint."""
+    if _re.fullmatch("[1-9][0-9]{0,18}", value) is None:
+        return None
+    number = int(value)
+    return number if number < 2 ** 63 else None
+
+
+def _bigint_ids(ids: list) -> list:
+    """The numbers of the ids that are one, in their order."""
+    return [n for n in map(_bigint_id, ids) if n is not None]
+
+
+def _bigint_pairs(ids: list, claims: list) -> dict:
+    """The settle's two binds, of one length: an id that is no number is left
+    out together with the claim that stands beside it."""
+    pairs = [(n, c) for n, c in zip(map(_bigint_id, ids), claims) if n is not None]
+    return {"ids": [n for n, _c in pairs], "claims": [c for _n, c in pairs]}

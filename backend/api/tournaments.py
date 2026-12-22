@@ -1753,7 +1753,7 @@ async def _enqueue_match_ready_notices(db: AsyncSession, t: "Tournament",
             for r in (await db.execute(text(
                 "SELECT ts.id::text AS sig_id, ts.player_id, p.steam_id, p.display_name "
                 "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
-                " WHERE ts.id::text = ANY(:ids)"),
+                " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"),
                 {"ids": [str(m.p1_signup_id), str(m.p2_signup_id)]})).mappings().all():
                 info[r["sig_id"]] = r
             a = info.get(str(m.p1_signup_id))
@@ -2517,7 +2517,7 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
             "SELECT ts.id::text AS sig_id, ts.player_id, ts.placed_rank, "
             "       p.steam_id, p.display_name "
             "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
-            " WHERE ts.id::text = ANY(:ids)"), {"ids": ids})).mappings().all():
+            " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})).mappings().all():
             sig_map[r["sig_id"]] = r
 
     def _name(sig_id) -> str:
