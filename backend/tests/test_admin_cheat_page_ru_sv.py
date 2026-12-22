@@ -310,3 +310,30 @@ def test_ru_36_no_stop_writes_the_whole_report_control(monkeypatch, capsys):
     out = capsys.readouterr().out.splitlines()
     assert code == 0 and outside == [] and given_back
     assert len(out) > 1 and out != [rc.cohort_cut_line("stopped")]
+
+
+# -- the binds of a sitting rule's page statement are the names the statement holds -------------------------------
+
+def _sit_step():
+    """A made-up step_ratio specification: 1 for each argument the case does not name."""
+    entry = rc.rm.REGISTRY["sitting.step_ratio"]
+    args = dict({n: 1 for n, _k in entry.args}, filters=[], window_days=9, num="reporter.observed_batches",
+                den="row.duration_s", min_den=60)
+    names = [args[n] for n, k in entry.args if k in ("side", "row", "reporter")]
+    return entry, args, {n: rc.rm.REGISTRY[n] for n in names}
+
+
+@pytest.mark.parametrize("kind", ["rate", "step"])
+def test_a_sitting_statements_binds_are_the_names_it_holds(kind):
+    from types import SimpleNamespace
+
+    import cp_active
+    spec = cp_active.sit_spec(days=9) if kind == "rate" else _sit_step()
+    sql, binds = cp.sitting_games_sql(SimpleNamespace(sitting=spec))
+    lag = rc.rm.CONTRACT_BOUNDS["ready_lag_s"]
+    want = {"window_days": 9, "lag_s": lag} if kind == "rate" else {"window_days": 9, "lag_s": lag, "min_den": 60}
+    assert binds == want, binds
+    built = rc.rm.sitting_binds(spec[0], spec[1])
+    assert set(built) > set(want)                    # the operator's other binds are left out: the statement has none
+    named = set(rc.rr._BIND.findall(sql))
+    assert named == set(want) | {"since", "now", "pid"}, named      # those three are the caller's
