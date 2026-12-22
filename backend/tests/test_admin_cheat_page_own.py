@@ -87,7 +87,7 @@ class _World(fa._World):
         if sql == cp.RULE_DAILY_SQL:
             out = {}
             for f in self.findings:
-                key = (f["rule_id"], f["ended_at"].date())
+                key = (f["rule_id"], (f["ended_at"] + dt.timedelta(minutes=p["off"])).date())
                 r = out.setdefault(key, {"rule_id": key[0], "day": key[1], "n": 0, "n_own": 0})
                 r["n_own" if f["id"] in p["own"] else "n"] += 1
             return list(out.values())
@@ -519,6 +519,84 @@ def test_a_sitting_checks_games_are_capped_and_the_cut_is_said(monkeypatch, game
     out = fa._run(cp.sitting_base(None, {rule.id: rule}, NOW, NOW, cut=got))
     assert (len(out["rjm"]), got) == (kept, cut) and out["rjm"] == [_mid(i) for i in range(kept)]
     assert sent[0].count("ORDER BY m.ended_at DESC, m.id LIMIT 4") == 1
+
+
+# -- the days of the reader's own clock --------------------------------------------------------------------------------
+
+LATE = dt.datetime(2026, 12, 21, 6, 31, tzinfo=dt.timezone.utc)            # 22:31 on the 20th, eight hours behind
+HERE = dt.datetime(2026, 12, 21, 1, tzinfo=dt.timezone(dt.timedelta(hours=-8)))
+THERE = HERE.astimezone(dt.timezone.utc)                                   # the same moment by the UTC clock
+
+
+def _late_world(cls=_World):
+    world = _World(findings=[_finding(1, BUILD, 1, ended_at=LATE), _finding(2, PLAIN, 2, ended_at=LATE)],
+                   seats=[_rec(1, fa.PA, OURS, on_roster=True)], listed=[OURS])
+    world.__class__, world.judged = cls, 8
+    return world
+
+
+def test_a_window_begins_at_midnight_of_the_reads_clock():
+    assert cp._since(7, HERE) == dt.datetime(2026, 12, 15, 8, tzinfo=dt.timezone.utc)
+    assert cp._since(7, THERE) == dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc)
+    assert [d.isoformat() for d in cp._day_list(2, HERE)] == ["2026-12-21", "2026-12-20"]
+    assert [cp.cp_day(LATE, n).day for n in (HERE, THERE, None)] == [20, 21, 21]
+    assert (cp.cp_offset(HERE), cp.cp_offset(THERE)) == (-480, 0)
+
+
+@pytest.mark.parametrize("now,at,off", [(HERE, 28, -480), (THERE, 29, 0)])
+def test_a_finding_stands_on_the_day_its_row_shows(loaded, now, at, off):
+    """The cheats read, the players' list, the overview and the play read put one finding on one day."""
+    loaded(_build_rule(), _plain_rule())
+    body = fa._run(cp.build_cheats(fa._DB(_late_world()), 7, now=now))
+    d = {x["rule_id"]: x for c in body["cheats"] for x in c["checks"]}
+    assert (d[PLAIN]["daily"][at], sum(d[PLAIN]["daily"])) == (d[BUILD]["daily_own"][at], 1) == (1, 1)
+    people = fa._run(cp.build_players(fa._DB(_late_world()), fa._Req(days="30"), now=now))
+    assert people["day_list"][at] == cp.cp_day(LATE, now).isoformat()
+    assert {p["daily"][at] for p in people["players"]} == {1}
+    head = fa._run(cp.build_overview(fa._DB(_late_world()), now=now))
+    assert [r["own_build_findings"] for r in head["days"][:2]] == ([0, 1] if off else [1, 0])
+    f = fa._run(pl._pl_findings_daily(fa._DB(_late_world(_PlayWorld)), fa.PA, A1, "loaded",
+                                      fa._RS([_build_rule(), _plain_rule()]), now))
+    assert [c["daily"][at] for c in f["checks"]] == [1]
+    assert {b["utc_offset_min"] for b in (body, people, head)} == {off}
+
+
+def test_the_heads_line_says_utc_only_of_utc_days(loaded):
+    loaded(_plain_rule())
+    lines = [fa._run(cp.build_overview(fa._DB(_late_world()), now=n))["head"]["1"]["line"] for n in (HERE, THERE)]
+    assert [x.split(":")[0] for x in lines] == ["Today", "Today (UTC)"]
+
+
+def test_the_days_of_a_plugin_go_by_the_reads_clock():
+    item = {"id": 1, "game": {"match_id": "g1", "ended_at": LATE.isoformat()}, "players": [{"steam_id": A1}],
+            "plugin": {"by_player": [{"steam_id": A1, "names": [fa.X]}]}}
+    assert [cp.player_plugins(A1, [item], n)[0]["last_day"] for n in (HERE, THERE, None)] == [
+        "2026-12-20", "2026-12-21", "2026-12-21"]
+
+
+def test_what_is_stored_per_utc_day_is_read_by_utc_days(loaded, monkeypatch):
+    """The play read's draws are sums per UTC day: they take the UTC days, its games the reader's."""
+    loaded(_plain_rule())
+    asked = []
+
+    async def luck(db, pid, state, rs, days, *a):
+        asked.append(days)
+    monkeypatch.setattr(pl, "_pl_luck", luck)
+    night = dt.datetime(2026, 12, 20, 20, tzinfo=HERE.tzinfo)              # 04:00 UTC on the 21st
+    world = _late_world()
+    body = fa._run(pl.build_play(fa._DB(world), {"id": A1, "days": 7}, now=night))
+    assert [d.isoformat() for d in (asked[0][0], asked[0][-1])] == ["2026-12-15", "2026-12-21"]
+    (binds,) = world.ran(pl.PL_GAMES_SQL)
+    assert (binds["off"], binds["since"].isoformat()) == (-480, "2026-12-14T00:00:00-08:00")
+    assert (body["findings_daily"]["days"][-1], body["utc_offset_min"]) == ("2026-12-20", -480)
+
+
+def test_a_note_that_is_a_finding_of_its_own_has_its_days(loaded):
+    """The day rule's note is in the count of findings, so it is in the days; it is still no counted check."""
+    note = fa._Rule(id="r0b0b0b0b", scope="sitting", sitting=cp_active.sit_spec(), effect="note")
+    loaded(note)
+    (d,) = [x for c in _cheats(_World(findings=[_finding(5, note.id, 1)]))["cheats"] for x in c["checks"]]
+    assert (d["counted"], d["open_findings"], d["daily"], d["daily_own"]) == (False, 1, [0] * 29 + [1], [0] * 30)
 
 
 def _walk(name):

@@ -2064,11 +2064,41 @@ def _days(request, default):
     return days
 
 
+CP_OFFSET_MIN = (-720, 840)          # the clocks there are: UTC-12:00 to UTC+14:00
+
+
+def cp_clock(request):
+    """The keyword arguments a builder gets for the clock its reader asked for: {} without `utc_offset_min` (UTC
+    days), else {"now": this moment in a clock that many whole minutes ahead of UTC, behind it when negative}. Every
+    day of the answer then begins at that clock's midnight, and the answer names the offset (`utc_offset_min`). ONE
+    offset for all its days, so each has 24 hours, on both sides of a change of the clock too."""
+    raw = _cp_arg(request, "utc_offset_min")
+    if raw is None:
+        return {}
+    digits = raw[1:] if raw.startswith("-") else raw
+    if not (digits.isascii() and digits.isdigit() and len(digits) <= 3) \
+            or not CP_OFFSET_MIN[0] <= int(raw) <= CP_OFFSET_MIN[1]:
+        raise _CpHTTPException(400, "bad_argument (utc_offset_min)")
+    return {"now": _cp_now().astimezone(_dt.timezone(_dt.timedelta(minutes=int(raw))))}
+
+
+def cp_offset(now):
+    """How many minutes the clock of `now` is ahead of UTC."""
+    off = now.utcoffset()
+    return int(off.total_seconds() // 60) if off else 0
+
+
+def cp_day(at, now=None):
+    """The day of `at` in the clock of `now`; without one, its UTC day."""
+    return at.astimezone((now.tzinfo if now is not None else None) or _dt.timezone.utc).date()
+
+
 def _since(days, now=None):
-    """The start of the UTC day `days - 1` days before today."""
+    """The start of the day `days - 1` days before today, in the clock of `now` (UTC unless the read asked for
+    another: cp_clock)."""
     now = now or _dt.datetime.now(_dt.timezone.utc)
     d0 = now.date() - _dt.timedelta(days=days - 1)
-    return _dt.datetime(d0.year, d0.month, d0.day, tzinfo=_dt.timezone.utc)
+    return _dt.datetime(d0.year, d0.month, d0.day, tzinfo=now.tzinfo or _dt.timezone.utc)
 
 
 def _day_list(days, now=None):
@@ -2688,10 +2718,10 @@ def _n_of(n, one):
     return "%d %s%s" % (n, one, "" if n == 1 else "s")
 
 
-def head_windows(day_rows):
+def head_windows(day_rows, utc=True):
     """The overview's `head`: per window of BOUNDS["DAYS"] the sums over the
     answer's own `days` rows (newest first), and one line that says them, the
-    findings from our own test builds apart."""
+    findings from our own test builds apart. `utc`: the days are UTC days."""
     out = {}
     for n in BOUNDS["DAYS"]:
         mine = day_rows[:n]
@@ -2701,7 +2731,7 @@ def head_windows(day_rows):
         out[str(n)] = {"days": n, "games_checked": games, "findings": found, "own_build_findings": own,
                        "open_findings": found - own,
                        "line": "%s: %s checked, %s%s." % (
-                           "Today (UTC)" if n == 1 else "Last %d days" % n, _n_of(games, "game"),
+                           ("Today (UTC)" if utc else "Today") if n == 1 else "Last %d days" % n, _n_of(games, "game"),
                            _n_of(found, "finding"), ", %d of them from our own test builds" % own if own else "")}
     return out
 
@@ -2775,10 +2805,11 @@ async def build_overview(db, now=None):
     look = await own_look(db, rs, rules_by_id, _since(days, now), now)
     own_by_day = {}
     for r in look["rows"]:
-        d = r["ended_at"].astimezone(_dt.timezone.utc).date()
+        d = cp_day(r["ended_at"], now)
         own_by_day[d] = own_by_day.get(d, 0) + 1
     by_day = {r["day"]: r for r in await _cp_rows(
-        db, DAYS_SQL, dict(base_binds(rules_by_id, sit=sit), since=_since(days, now), now=now, rev=rev))}
+        db, DAYS_SQL, dict(base_binds(rules_by_id, sit=sit), since=_since(days, now), now=now, rev=rev,
+                           off=cp_offset(now)))}
     hist = (await _cp_rows(db, HISTORY_SQL, {"rev": rev}))
     hist = hist[0] if hist else {}
     history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0),
@@ -2818,7 +2849,8 @@ async def build_overview(db, now=None):
     judged = _tm.tm_judged(team_games)
     summary += await mode_sign(db, all_rules, days, now, listed, judged)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
-            "head": head_windows(day_rows), "own_builds": own_block(look, "beside"),
+            "utc_offset_min": cp_offset(now),
+            "head": head_windows(day_rows, cp_offset(now) == 0), "own_builds": own_block(look, "beside"),
             "sitting_checks_cut": len(cut),
             "findings_all_time": findings_all_time,
             "findings_in_window": sum(d["findings"] for d in day_rows),
@@ -2925,12 +2957,16 @@ JUDGED_ALL = "(" + JUDGED_ANY + " OR s_any.id IS NOT NULL)"
 JUDGED_ALL_JOINS = JUDGED_JOINS + " LEFT JOIN s_any ON s_any.id = m.id"
 
 
+# The day a game ended, in the clock of the read's `now`: :off is how many minutes it is ahead of UTC (cp_offset).
+GAME_DAY = "((m.ended_at AT TIME ZONE 'UTC') + make_interval(mins => CAST(:off AS int)))::date"
+
+
 def _days_sql():
-    """The overview's rows, one per UTC day. `n_in`: the day's findings whose
-    game is in their own check's base (in_base_test)."""
+    """The overview's rows, one per day (GAME_DAY). `n_in`: the day's findings
+    whose game is in their own check's base (in_base_test)."""
     counts = ", ".join("count(j_%s.id) j_%s" % (l, l) for l in LANES)
     return ("WITH " + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at, "
-                                 "(m.ended_at AT TIME ZONE 'UTC')::date AS day") + ", "
+                                 + GAME_DAY + " AS day") + ", "
             + BASE_CTES + ", " + SITTING_ANY + ", "
             "fd AS (SELECT f.match_id id, count(*) n, count(*) FILTER (WHERE f.flag_id IS NOT NULL) nf, "
             "              count(*) FILTER (WHERE " + in_base_test("f.rule_id", "f.match_id") + ") n_in "
@@ -2994,13 +3030,13 @@ SELECT CAST('all' AS text), CAST('all' AS text), count(*), CAST(NULL AS bigint),
   FROM m """ + JUDGED_ALL_JOINS + """
  WHERE """ + JUDGED_ALL
 RULE_DAILY_SQL = """
-SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day,
+SELECT f.rule_id, """ + GAME_DAY + """ AS day,
        count(*) FILTER (WHERE NOT (f.id = ANY(CAST(:own AS bigint[])))) n,
        count(*) FILTER (WHERE f.id = ANY(CAST(:own AS bigint[]))) n_own
   FROM seat_evidence_findings f JOIN matches m ON m.id = f.match_id
  WHERE """ + WINDOW_GAME + """
    AND f.rules_rev = CAST(:rev AS varchar)
- GROUP BY f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date"""
+ GROUP BY 1, 2"""
 
 
 def rule_base(rule):
@@ -3192,7 +3228,7 @@ async def build_cheats(db, days, now=None):
          "all": judged_all}[r["kind"]][r["k"]] = r
     daily, daily_own = {}, {}
     for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev,
-                                                 "own": daily_look["ids"]}):
+                                                 "own": daily_look["ids"], "off": cp_offset(now)}):
         daily.setdefault(r["rule_id"], {})[r["day"]] = int(r["n"])
         daily_own.setdefault(r["rule_id"], {})[r["day"]] = int(r.get("n_own") or 0)
     days_old_first = list(reversed(_day_list(BOUNDS["DAILY_DAYS"], now)))
@@ -3246,9 +3282,10 @@ async def build_cheats(db, days, now=None):
             "little_data": n_rev is not None and n_rev < BOUNDS["LITTLE_DATA_GAMES"],
             "counted": counted,
             "counted_words": note_words(rule),
-            # per day the open findings, and beside them those about our own test builds
-            "daily": ([daily.get(rule.id, {}).get(d, 0) for d in days_old_first] if counted else None),
-            "daily_own": ([daily_own.get(rule.id, {}).get(d, 0) for d in days_old_first] if counted else None),
+            # per day the open findings, and beside them those about our own test builds, of every check whose
+            # hits are findings of their own (stored_alone), as the counts of findings above
+            "daily": ([daily.get(rule.id, {}).get(d, 0) for d in days_old_first] if kept else None),
+            "daily_own": ([daily_own.get(rule.id, {}).get(d, 0) for d in days_old_first] if kept else None),
         })
         groups[doc["cheat"]].append(doc)
     # one rule set at a time: every row above is of the loaded revision;
@@ -3268,6 +3305,7 @@ async def build_cheats(db, days, now=None):
                        "games_judged_by_checks": int((cheat_judged.get(key) or {}).get("n") or 0),
                        "checks": groups[key]})
     body = {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
+            "utc_offset_min": cp_offset(now),
             "own_builds": own_block(look, "beside"), "daily_own_partial": daily_look["partial"],
             "sitting_checks_cut": len(cut),
             "games_judged": {l: int((judged.get(l) or {}).get("n") or 0) for l in LANES},
@@ -4655,6 +4693,7 @@ async def build_findings(db, request, now=None, args=None):
     n_own = sum(1 for r in look["rows"] if (rules is None or r["rule_id"] in rules)
                 and r["rule_id"] not in (not_rules or ()) and (not flags_only or r["flag_id"] is not None))
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
+            "utc_offset_min": cp_offset(now),
             "own_builds": own_block(look, "shown" if shown else "hidden", n_own, shown=shown),
             "next_before": items[-1]["id"] if more else None, "items": items, **GENERAL_NOTES}
     if before is None:       # the last statements and the last keys; a later page of the 1v1 list does not say them again
@@ -5543,11 +5582,11 @@ def _marks_with_plugin(it, steam):
         b.get("steam_id") == steam and b.get("names") for b in plugin.get("by_player") or ())
 
 
-def player_plugins(steam, items):
+def player_plugins(steam, items, now=None):
     """What the player view puts FIRST: each set of plugin names found on
     this player's client (the player's OWN names: by_player, N2), with its
-    games and the first and last day seen (game end days, UTC), newest last
-    day first."""
+    games and the first and last day seen (game end days, in the clock of
+    `now`; UTC without one), newest last day first."""
     groups = {}
     for it in items:
         if not _marks_with_plugin(it, steam):
@@ -5560,7 +5599,8 @@ def player_plugins(steam, items):
         g["finding_ids"].append(it["id"])
         if it["game"]:
             g["games"].add(it["game"]["match_id"])
-            g["days"].add(it["game"]["ended_at"][:10])
+            ended = it["game"]["ended_at"]
+            g["days"].add(ended[:10] if now is None else cp_day(_dt.datetime.fromisoformat(ended), now).isoformat())
     out = []
     for g in groups.values():
         days = sorted(g["days"])
@@ -5572,7 +5612,7 @@ def player_plugins(steam, items):
     return out
 
 
-def _player_counts(player_id, steam, rows, rules_by_id, orders, declared):
+def _player_counts(player_id, steam, rows, rules_by_id, orders, declared, now=None):
     """(by cheat, split, plugins, the rows of the findings shown) of the
     player read, over every finding read."""
     every = _facts_of(rows, rules_by_id, orders, declared)
@@ -5580,7 +5620,7 @@ def _player_counts(player_id, steam, rows, rules_by_id, orders, declared):
                      fired_ids(rows, rules_by_id))
     # a plugin finding whose names this player's own record listed stands first, then newest first
     first = sorted(zip(every, rows), key=lambda x: 0 if _marks_with_plugin(x[0], steam) else 1)
-    return by, games_split(steam, every), player_plugins(steam, every), \
+    return by, games_split(steam, every), player_plugins(steam, every, now), \
         [r for _it, r in first[:BOUNDS["PLAYER_FINDINGS"]]]
 
 
@@ -5613,7 +5653,7 @@ async def build_player(db, request, actor, now=None, args=None):
     orders = await seat_orders(db, rows, rules_by_id)
     declared = await declared_cheats(db, rev)
     by, split, plugins, shown = await _cp_off_loop(_player_counts, p["id"], steam, rows, rules_by_id, orders,
-                                                   declared)
+                                                   declared, now)
     builds = await build_blocks(db, shown, rules_by_id, look["ready"])
     items = await _cp_off_loop(_items_of, shown, rules_by_id, rs, orders, declared, builds)
     frows = await _cp_rows(db, PLAYER_FLAGS_SQL, {"steams": [steam], "since": since, "now": now,
@@ -5628,6 +5668,7 @@ async def build_player(db, request, actor, now=None, args=None):
     await flags_now(db, all_rules, now, flags, items)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "player": {"steam_id": steam, "name": _cp_name(p["display_name"])},
+            "utc_offset_min": cp_offset(now),
             "own_builds": own_block(look, "left_out"), "sitting_checks_cut": len(cut),
             "games_played": counts.get("games", 0),
             "games_judged": {l: counts.get(l, 0) for l in LANES},
@@ -5691,11 +5732,11 @@ SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.details_tex
  LIMIT CAST(:scan AS int)"""
 
 
-def players_rows(rows, rules_by_id, orders, declared, limit, day_list=()):
+def players_rows(rows, rules_by_id, orders, declared, limit, day_list=(), now=None):
     """(the first `limit` players of `rows` (PLAYERS_SQL's) in the answer's
     order (players_order), how many players the rows hold). Words are made
-    for the players returned only. `day_list`: the window's UTC days, oldest
-    first, that each player's `daily` counts the findings over."""
+    for the players returned only. `day_list`: the window's days in the clock
+    of `now`, oldest first, that each player's `daily` counts the findings over."""
     days_at = {d: i for i, d in enumerate(day_list)}
     acc = {}
     fires = fired_ids(rows, rules_by_id)
@@ -5704,7 +5745,7 @@ def players_rows(rows, rules_by_id, orders, declared, limit, day_list=()):
         rule = rules_by_id.get(r["rule_id"])
         cheat = filed_cheat(declared, r["rule_id"])
         ended = r.get("ended_at")
-        on_day = days_at.get(ended.astimezone(_dt.timezone.utc).date()) if ended is not None else None
+        on_day = days_at.get(cp_day(ended, now)) if ended is not None else None
         details = read_details(row_details(r))
         # the finding's about state; `state` stays the rule set's word (rules_words)
         about, marked, witness = "unknown", None, None
@@ -5785,8 +5826,9 @@ async def build_players(db, request, now=None):
     rows = rows[:scan]
     orders = await seat_orders(db, rows, rules_by_id)
     day_list = list(reversed(_day_list(days, now)))
-    players, found = await _cp_off_loop(players_rows, rows, rules_by_id, orders, declared, limit, day_list)
+    players, found = await _cp_off_loop(players_rows, rows, rules_by_id, orders, declared, limit, day_list, now)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
+            "utc_offset_min": cp_offset(now),
             "own_builds": own_block(look, "left_out"), "sitting_checks_cut": len(cut),
             "limit": limit, "scan_capped": scan_capped, "day_list": [d.isoformat() for d in day_list], "players": players,
             # rt T12, T26: two facts, apart. `players_total` is every eligible player the scan

@@ -187,9 +187,10 @@ async def cheat_tab_overview(request: _CtRequest, admin_steam_id: str = _CtQuery
     actor = await _ct_door(request, db, "overview", admin_steam_id, hmac_signature)
     # the page's overview takes no window (its windows are fixed); `days` is
     # held to the page's bounds all the same, so a bad one is 400
-    _ct_cp._days(_ct_page_view(request, "overview"), 7)
+    view = _ct_page_view(request, "overview")
+    _ct_cp._days(view, 7)
     await _ct_cp.page_read(request, db, "overview", actor)
-    return await _ct_answer(db, await _ct_cp.build_overview(db))
+    return await _ct_answer(db, await _ct_cp.build_overview(db, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/cheats", tags=["Admin"])
@@ -197,7 +198,8 @@ async def cheat_tab_cheats(request: _CtRequest, admin_steam_id: str = _CtQuery(.
                            hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "cheats", admin_steam_id, hmac_signature)
     await _ct_cp.page_read(request, db, "cheats", actor)
-    return await _ct_answer(db, await _ct_cp.build_cheats(db, _ct_cp._days(_ct_page_view(request, "cheats"), 30)))
+    view = _ct_page_view(request, "cheats")
+    return await _ct_answer(db, await _ct_cp.build_cheats(db, _ct_cp._days(view, 30), **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/findings", tags=["Admin"])
@@ -206,7 +208,7 @@ async def cheat_tab_findings(request: _CtRequest, admin_steam_id: str = _CtQuery
     actor = await _ct_door(request, db, "findings", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "findings")
     args = await _ct_audited(view, db, "findings", actor)
-    return await _ct_answer(db, await _ct_cp.build_findings(db, view, args=args))
+    return await _ct_answer(db, await _ct_cp.build_findings(db, view, args=args, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/players", tags=["Admin"])
@@ -214,7 +216,8 @@ async def cheat_tab_players(request: _CtRequest, admin_steam_id: str = _CtQuery(
                             hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "players", admin_steam_id, hmac_signature)
     await _ct_cp.page_read(request, db, "players", actor)
-    return await _ct_answer(db, await _ct_cp.build_players(db, _ct_page_view(request, "players")))
+    view = _ct_page_view(request, "players")
+    return await _ct_answer(db, await _ct_cp.build_players(db, view, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/player", tags=["Admin"])
@@ -223,7 +226,7 @@ async def cheat_tab_player(request: _CtRequest, admin_steam_id: str = _CtQuery(.
     actor = await _ct_door(request, db, "player", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "player")
     args = await _ct_audited(view, db, "player", actor)
-    return await _ct_answer(db, await _ct_cp.build_player(db, view, actor, args=args))
+    return await _ct_answer(db, await _ct_cp.build_player(db, view, actor, args=args, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/game", tags=["Admin"])
@@ -242,8 +245,9 @@ async def cheat_tab_game(request: _CtRequest, admin_steam_id: str = _CtQuery(...
 async def cheat_tab_play(request: _CtRequest, admin_steam_id: str = _CtQuery(...),
                          hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "play", admin_steam_id, hmac_signature)
-    args = await _ct_audited(_ct_page_view(request, "play"), db, "play", actor)
-    return await _ct_answer(db, await _ct_pl.build_play(db, args))
+    view = _ct_page_view(request, "play")
+    args = await _ct_audited(view, db, "play", actor)
+    return await _ct_answer(db, await _ct_pl.build_play(db, args, **_ct_cp.cp_clock(view)))
 
 
 def _ct_own_args(finding_id, own, note):

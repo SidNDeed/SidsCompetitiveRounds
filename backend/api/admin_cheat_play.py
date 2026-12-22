@@ -27,8 +27,9 @@ window and stand (admin_cheat_page._PLAYER_WINDOW), the newest PL_GAMES_MAX of
 them (`games_capped` says when there were more). A record is a game's by the
 lane's own attachment, as _records_sql of that module states it. Two blocks
 have another window and say so: `build.all_time`, and `findings_daily` (the
-cheats read's fixed days). `luck` reads the per-day sums of the same UTC days;
-those sums are kept per day, not per game, so a game invalidated later is
+cheats read's fixed days). `luck` reads the per-day sums of the window's UTC
+days, whatever clock the read's own days go by (admin_cheat_page.cp_clock);
+those sums are kept per UTC day, not per game, so a game invalidated later is
 still in them.
 
 `games` lists the newest of those games with a few values each, and
@@ -56,7 +57,7 @@ PL_TIERS = PL_RARITIES + ("unknown",)
 
 
 PL_GAMES_SQL = ("WITH " + _pl_cp._PLAYER_WINDOW + """
-SELECT m.id, m.ended_at, (m.ended_at AT TIME ZONE 'UTC')::date AS day,
+SELECT m.id, m.ended_at, """ + _pl_cp.GAME_DAY + """ AS day,
        CASE WHEN m.player1_id = CAST(:pid AS uuid) THEN m.p1_blocks_activated
             ELSE m.p2_blocks_activated END used,
        CASE WHEN m.player1_id = CAST(:pid AS uuid) THEN m.p1_bullets_fired
@@ -267,7 +268,7 @@ def _pl_block_sums(games, shots, refused, causes):
 
 
 def pl_blocking(games, day_list, shots, refused, causes=None):
-    """The window's sums and one row per UTC day of `day_list`, oldest first."""
+    """The window's sums and one row per day of `day_list`, oldest first."""
     by_day = {}
     for g in games:
         by_day.setdefault(g["day"], []).append(g)
@@ -709,7 +710,7 @@ def pl_build(rows):
 
 async def _pl_findings_daily(db, pid, steam, rules_state, rs, now, named=None):
     """The cheats read's daily series, for this player: per counted check, its
-    findings per UTC day of the game over BOUNDS["DAILY_DAYS"] days, oldest
+    findings per day of the game over BOUNDS["DAILY_DAYS"] days, oldest
     first. A finding that names the other player is not this player's, as in
     the player read. What was cut is said: `partial` when findings were left
     out (`findings_cut`: the counts may be too low) or the look for those about
@@ -753,7 +754,7 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now, named=None):
             continue
         c = checks.setdefault(rule.id, {"rule_id": rule.id, "label": _pl_cp.rule_label(rule),
                                         "cheat": it["check"]["cheat"], "daily": [0] * n_days})
-        c["daily"][at[it["game"]["ended_at"][:10]]] += 1
+        c["daily"][at[_pl_cp.cp_day(row["ended_at"], now).isoformat()]] += 1
     total, cut_rows = sum(sum(c["daily"]) for c in checks.values()), len(rows) > scan
     out.update(games_judged=judged["all"], partial=cut_rows or look["partial"], findings_cut=cut_rows,
                own_builds_partial=look["partial"])
@@ -811,8 +812,12 @@ async def build_play(db, args, now=None):
     word, rs, _why = _pl_cp.loaded_rules()
     rules_state, rev = _pl_cp.rules_words(word, rs)
     day_list = list(reversed(_pl_cp._day_list(days, now)))
+    # what is stored per UTC day (the draws, the aim band's days) or held for every reader (the usual ranges)
+    # is read by the UTC clock
+    utc = now.astimezone(_pl_cp._dt.timezone.utc)
+    utc_days = list(reversed(_pl_cp._day_list(days, utc)))
     window = {"pid": pid, "since": _pl_cp._since(days, now), "now": now}
-    games = await _pl_cp._cp_rows(db, PL_GAMES_SQL, dict(window, lim=PL_GAMES_MAX))
+    games = await _pl_cp._cp_rows(db, PL_GAMES_SQL, dict(window, lim=PL_GAMES_MAX, off=_pl_cp.cp_offset(now)))
     played = int(games[0]["total"]) if games else 0
     # `read`: the games every measure below is out of (games_played of each block)
     read, mine = len(games), {"pid": pid, "ids": [str(g["id"]) for g in games]}
@@ -838,17 +843,18 @@ async def build_play(db, args, now=None):
 
     causes, shots, aim, blocking, offers = await _pl_cp._cp_off_loop(from_records)
     # no record of the player's own aim, no version to compare it in
-    aim["aim_normal"] = (await _pl_an.aim_normal(db, aim["consts_version"], day_list[-1], rows=_pl_cp._cp_rows)
+    aim["aim_normal"] = (await _pl_an.aim_normal(db, aim["consts_version"], utc_days[-1], rows=_pl_cp._cp_rows)
                          if aim["consts_version"] is not None else _pl_an.an_missing(None, "not_recorded"))
     # no shot recorded for the player, nothing to hold against the range
-    blocking["usual"] = await pl_usual_blocks(db, now) if shots else pl_usual_answer(PL_MISSING, "not_recorded", None)
+    blocking["usual"] = await pl_usual_blocks(db, utc) if shots else pl_usual_answer(PL_MISSING, "not_recorded", None)
     named = {}
     body = {"generated_at": _pl_cp._ae._iso(now), "rules_state": rules_state, "rules_rev": rev, "days": days,
+            "utc_offset_min": _pl_cp.cp_offset(now),
             "mode": "ranked_1v1", "player": {"steam_id": steam, "name": _pl_cp._cp_name(p["display_name"])},
             "games_played": played, "games_read": read, "games_capped": played > read,
             "blocking": blocking,
             "aim": aim,
-            "luck": await _pl_luck(db, pid, rules_state, rs, day_list, causes, hands),
+            "luck": await _pl_luck(db, pid, rules_state, rs, utc_days, causes, hands),
             "offers_vs_taken": offers,
             "build": pl_build(await _pl_cp._cp_rows(db, PL_BUILD_SQL, dict(window, lim=PL_CARD_NAMES_MAX + 1))),
             "findings_daily": await _pl_findings_daily(db, pid, steam, rules_state, rs, now, named)}
@@ -859,5 +865,5 @@ async def build_play(db, args, now=None):
     cut = body["findings_daily"]["partial"]
     body.update(games=await _pl_cp._cp_off_loop(pl_games, newest, shots, combat, judged, named, cut),
                 games_findings_partial=cut, games_cut=played > len(newest),
-                games_usual=await pl_games_usual(db, now) if newest else None)
+                games_usual=await pl_games_usual(db, utc) if newest else None)
     return _pl_cp.cp_whole(db, body)

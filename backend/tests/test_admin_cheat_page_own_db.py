@@ -5,7 +5,7 @@ SEAT_EVIDENCE_TEST_PG_OPTOUT=1."""
 import json
 import os
 import sys
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 import pytest
 
@@ -136,6 +136,28 @@ def test_a_marked_build_of_twenty_days_ago_is_out_of_the_days_of_a_seven_day_rea
         _file(live, "rollback_485_own_test_builds.sql")
         body, daily, own = days()
         assert (sum(daily), sum(own), body["own_builds"]["ready"]) == (3, 0, False)
+
+
+@pytest.mark.parametrize("off", [0, -480, 330, 840])
+def test_a_games_day_goes_by_the_reads_clock(live, table, off):
+    """One game a minute before the clock's midnight and one at it: two days, in every statement with a day."""
+    s, admin, lo = table, live.ids["admin"], live.ids["lo"]
+    now = s.now.astimezone(timezone(timedelta(minutes=off)))
+    midnight = now.replace(hour=0, minute=0, second=0)
+    _game(s, "clk1", admin, OTHER, lo, RELEASED, ended=midnight - timedelta(minutes=1))
+    _game(s, "clk2", admin, OTHER, lo, RELEASED, ended=midnight)
+
+    async def both():
+        async with live.sm() as db:
+            return await cp.build_cheats(db, 30, now=now), await cp.build_overview(db, now=now)
+    with _rules(live, BUILD):
+        cheats, head = live.run(both())
+    assert _docs(cheats)[R_BUILD]["daily"] == [0] * 28 + [1, 1]
+    want = [now.date().isoformat(), (now.date() - timedelta(days=1)).isoformat()]
+    assert [(r["day"], r["games_ended"], r["findings"]) for r in head["days"][:2]] == [(d, 1, 1) for d in want]
+    games = _run_on(live, lambda run: run(pl.PL_GAMES_SQL, {
+        "pid": str(admin), "since": cp._since(7, now), "now": now, "lim": 10, "off": off}))
+    assert [g["day"].isoformat() for g in games] == want
 
 
 def _by_day(live, steam, pid):
