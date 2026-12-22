@@ -7,6 +7,7 @@ bound -- and, in range mode, one that lived only in an earlier commit.
 Every planted value is synthetic. Each mutant runs against a copy of the
 review modules, with the unaltered copy as its negative control."""
 
+import ast
 import os
 import shutil
 import subprocess
@@ -51,6 +52,18 @@ def _classes(repo):
 def test_a10_the_real_tree_is_clean():
     findings, n = g.tree_mode(REPO)
     assert findings == [] and n == 1
+
+
+@pytest.mark.parametrize("mod,name", [("team_evidence", "OTHERS_MAX"), ("team_evidence", "CARD_SCHEMAS"),
+                                      ("seat_evidence", "LIST_RETENTION_DAYS")])
+def test_a_pin_the_guard_does_not_compare_is_the_live_value(mod, name):
+    """The guard compares a pin with the module's text only where the module's
+    own judged code reaches the name. These are read from another module alone."""
+    with open(os.path.join(API, mod + ".py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    live = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+            and name in [t.id for t in n.targets if isinstance(t, ast.Name)]]
+    assert live == [g.PINNED[mod, name]]
 
 
 def test_the_copied_tree_is_clean(tmp_path):
@@ -616,7 +629,8 @@ def test_m2_the_dynamic_exemption_is_per_function_and_per_form(tmp_path):
     assert _classes(repo)[0] == []                                  # control: the real loader
     assert set(g.DYNAMIC_ALLOWED) == {("review_boot", "SourceOnly.exec_module"),
                                       ("review_boot", "SourceOnly.find_spec"),
-                                      ("review_boot", "executed_elsewhere")}
+                                      ("review_boot", "executed_elsewhere"),
+                                      ("mode_evidence", "_was_cut")}
     # an exempt form in ANOTHER method of the same class is refused
     repo3, dst3 = _copy(tmp_path / "three")
     _edit(dst3, "review_boot", "    def create_module(self, spec):\n",

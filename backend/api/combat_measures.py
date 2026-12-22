@@ -2581,7 +2581,7 @@ def measure_relayed(subject, name, account=None) -> bool:
     false, which is no proof of the player's own record."""
     about = measure_about(subject, name)
     seen = subject in SEEN_SUBJECTS or name in SEEN_MEASURES or (subject in ACCOUNT_SUBJECTS and account == "meas")
-    return about == "other" or (about == "row" and seen)
+    return {"other": True, "row": seen}.get(about, False)
 
 
 def about_is_lo(ctx, about):

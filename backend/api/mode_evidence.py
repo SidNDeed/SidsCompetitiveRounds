@@ -31,6 +31,7 @@ MODE_POSTS = ()
 STEP_S = 120                   # the step's statements together, the purge's among them
 PURGE_S = 30                   # the purge's
 STATEMENT_S = 60               # one statement
+CUT_STATE = "57014"            # the server's code for a statement it ended at its time limit (query_canceled)
 KEEP_S = 5                     # what a rule's second reading leaves of the step: time to store, mark and commit
 LIMIT_SQL = text("SELECT set_config('statement_timeout', CAST(:ms AS text), true)")
 _clock = time.monotonic
@@ -160,7 +161,7 @@ async def _day_rows(timed, rs, rule, days_back, opened):
 async def _answered_days(timed, rs, rule, days) -> tuple:
     """The keys of the rule's flagged findings on the days of `days` (the binds
     of the removal) that the run did not produce and that its statement could
-    judge, and how many second readings failed: 0 or 1. The statement, run once
+    judge, and how many second readings failed (one at most). The statement, run once
     more with its levels open (seat_evidence.LEVELS_OPEN), returns such a key:
     its player's day was judged and did not fire. A key it does not return is a
     day that could not be judged. With no such finding nothing further is read.
@@ -194,7 +195,7 @@ class _Timed:
 
     async def execute(self, sql, params=None):
         left = int(min(STATEMENT_S, self.end - _clock()) * 1000)
-        if left < 1:
+        if left <= 0:
             raise OutOfTime()
         await self.db.execute(LIMIT_SQL, {"ms": str(left)})
         return await self.db.execute(sql, params or {})
@@ -205,7 +206,7 @@ def _was_cut(exc) -> bool:
     todo = [exc]
     while todo:
         e = todo.pop()
-        if isinstance(e, OutOfTime) or getattr(e, "sqlstate", None) == "57014":
+        if isinstance(e, OutOfTime) or getattr(e, "sqlstate", None) == CUT_STATE:
             return True
         todo += [x for x in (getattr(e, "orig", None), getattr(e, "__cause__", None)) if x is not None]
     return False
@@ -256,7 +257,7 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
     first = next((i for i, r in enumerate(rules) if r.id == _TURN["next"]), 0)
     order, waiting = rules[first:] + rules[:first], []
     for rule in order:
-        if end - _clock() < 0.001:
+        if int((end - _clock()) * 1000) <= 0:
             stats["not_run"] += 1
             waiting.append(rule)
             continue

@@ -127,9 +127,9 @@ class Stopped(Exception):
 def _slot(v, k: int, slot):
     """The 1v1 role of slot `v` in the pair (0, slot): 0, 1, -1 for unknown,
     or None for a third player. A value outside the record's slots raises."""
-    if isinstance(v, bool) or not isinstance(v, int) or not -1 <= v <= k:
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v + 1 <= k + 1:
         raise ValueError("slot")
-    if v < 1:
+    if v <= 0:
         return v
     return 1 if v == slot else None
 
@@ -138,24 +138,16 @@ def rebuild_combat(rec: dict, slot: int) -> dict:
     """The 1v1 combat record of this seat and its slot `slot` (1 to k), checked
     against the 1v1 layout. Raises on a record that does not hold it."""
     s, k = rec["s"], len(rec["o"])
-    if not 1 <= slot <= k:
+    if not 0 < slot <= k:
         raise ValueError("slot")
     o = rec["o"][slot - 1]
     amend = cbm.amended(s)
     out = {}
     for key in cbm.KEYS:
-        if key in te.COMBAT_SPLIT:
-            row = [None] * len(cbm.SPEC[key][1])
-            for part, (name, places) in zip((s, o), te.COMBAT_SPLIT[key]):
-                if len(part[name]) != len(places):
-                    raise ValueError(name)
-                for place, v in zip(places, part[name]):
-                    row[place] = v
-            out[key] = row
-        elif key == "omit":
+        if key == "omit":
             out[key] = {name: s[key][name] + o[key][name] for name in cbm.OMIT_KEYS}
         else:
-            out[key] = (s if key in te.COMBAT_SELF else o)[key]
+            out[key] = te.combat_row(key, s, o)
     for key in cbm.added_keys(s):
         out[key] = te.combat_row(key, s, o)
     out["bsel"] = _bounce_rows(out, k, slot)
@@ -168,7 +160,8 @@ def rebuild_combat(rec: dict, slot: int) -> dict:
 def _bounce_rows(out: dict, k: int, slot: int) -> list:
     """`bsel` for the pair: its target is a slot plus one (0: none). With
     several others, a row whose target is not the pair's other player holds
-    the distance and sight of some other it does not name, so both read -1."""
+    the distance and sight of some other it does not name, so both are set to
+    unknown (-1)."""
     ix, rows = cbm.IX["bsel"], []
     for row in out["bsel"]:
         target = _slot(row[ix["target"]] - 1, k, slot)
@@ -177,7 +170,7 @@ def _bounce_rows(out: dict, k: int, slot: int) -> list:
             continue
         row = list(row)
         row[ix["target"]] = target + 1
-        if k > 1 and target != 1:
+        if k != 1 and target != 1:
             row[ix["d_other"]] = row[ix["los_other"]] = -1
         rows.append(row)
     return rows
@@ -200,11 +193,12 @@ def _death_rows(out: dict, key: str, k: int, slot: int) -> list:
 
 def rebuild_card(rec: dict, slot, uncounted=()) -> dict:
     """The 1v1 card record of this seat and its slot `slot` (1 to k), or with
-    `slot` None of this seat alone; checked against the 1v1 layout. A schema 2
-    row's added last value is dropped: the 1v1 layout has no place for it.
+    `slot` None of this seat alone; checked against the 1v1 layout. A row of
+    the second schema has one more value at its end, which is dropped: the 1v1
+    layout has no place for it.
     Raises on a record that does not hold it."""
     k, schema = len(rec["held0"]) - 1, rec["schema"]
-    if schema not in te.CARD_SCHEMAS or not (slot is None or 1 <= slot <= k):
+    if schema not in te.CARD_SCHEMAS or not (slot is None or 0 < slot <= k):
         raise ValueError("schema or slot")
     out = {key: rec[key] for key in cm.W["keys"] if key not in cm.W["optional"] or key in rec}
     out["schema"] = cm.W["schema"]
@@ -320,7 +314,7 @@ def _judge_pair(kind: str, pair: tuple, records: list, listed: list, rs, registr
     rows = _subjects(kind, records, rs, registry)
     whole = _tally(rows, listed, rs, swap)
     alone = {r["seat"]: _tally(_subjects(kind, [r], rs, registry), listed, rs, swap)
-             if len(records) > 1 else whole for r in records}
+             if len(records) != 1 else whole for r in records}
     sides = {side: _tally(_one_side(rows, side), listed, rs, swap) for side in SIDES}
     nothing = [0, 0, []]
     for rule, about, _need in listed:
@@ -386,15 +380,14 @@ def _merge(kind: str, players: list, listed: list, seen: dict, most, out: dict) 
             answer.update(asked=sorted(c["asked"] - set(turned)), own=c["own"],
                           witnesses=sorted(c["witnesses"] - set(turned)), own_asked=c["own_asked"])
             if answer["witnesses"] or c["own"]:
-                result = "finding" if len(answer["witnesses"]) >= need else "below_need"
+                answer["result"] = "finding" if len(answer["witnesses"]) >= need else "below_need"
             elif fired:
-                result = "turned"
-            else:
-                result = "none" if answer["asked"] or c["own_asked"] else "not_run"
-            answer["result"] = result
-            if result in out["counts"]:
-                out["counts"][result] += 1
-            if result == "finding":
+                answer["result"] = "turned"
+            elif answer["asked"] or c["own_asked"]:
+                answer["result"] = "none"
+            if answer["result"] in out["counts"]:
+                out["counts"][answer["result"]] += 1
+            if answer["result"] == "finding":
                 kept = [it for it in c["items"] if it[0] not in turned] or c["items"]
                 finding = {key: v for key, v in answer.items() if key != "result"}
                 items = _items(kept)
@@ -443,14 +436,11 @@ def _listed(rules, mode: str, rs, out: dict) -> dict:
         rule_id, kind = entry.get("rule_id"), entry.get("kind")
         about, need = entry.get("about"), entry.get("need")
         rule = rs.rule(rule_id) if rs is not None else None
-        word = None
-        if (kind not in KINDS or about not in ABOUT or isinstance(need, bool)
-                or not isinstance(need, int) or need < 0 or rule_id in taken):
-            word = "rule.entry"
-        elif rule is None or rule.scope != kind or rule.effect != "flag":
-            word = "rule.not_in_set"
-        if word is not None:
-            out["faults"].append({"word": word, "rule": _plain(rule_id)})
+        malformed = (kind not in KINDS or about not in ABOUT or isinstance(need, bool)
+                     or not isinstance(need, int) or need < 0 or rule_id in taken)
+        if malformed or rule is None or rule.scope != kind or rule.effect != "flag":
+            out["faults"].append({"word": "rule.entry" if malformed else "rule.not_in_set",
+                                  "rule": _plain(rule_id)})
             continue
         taken.add(rule_id)
         by_kind[kind].append((rule, about, need))
@@ -493,10 +483,11 @@ def _missing(players: list, absent, out: dict) -> None:
         for p in players:
             if out["records"][p][kind] != "missing":
                 continue
-            cause = absent.get(p, {}).get(kind, "not_known")
-            if not isinstance(cause, str) or cause not in ABSENT:
+            said = absent.get(p, {}).get(kind, "not_known")
+            known = isinstance(said, str) and said in ABSENT
+            if not known:
                 out["faults"].append({"word": "absent.entry", "kind": kind, "player": p})
-                cause = "not_known"
+            cause = said if known else "not_known"
             out["missing"].append({"kind": kind, "player": p, "cause": cause,
                                    "possible": list(ABSENT[cause])})
             tally[cause] = tally.get(cause, 0) + 1
@@ -516,8 +507,9 @@ def _pair_record(taken: dict, kind: str, seat: str, other, uncounted, state: dic
         if len(others) != (len(rec["o"]) if kind == "combat" else len(rec["held0"]) - 1):
             raise ValueError("others")
         if other is None:
-            slot = 1 if len(others) == 1 else None
-            other = others[0] if slot else None
+            lone = len(others) == 1
+            slot = 1 if lone else None
+            other = others[0] if lone else None
         elif other in others:
             slot = others.index(other) + 1
         else:
@@ -541,7 +533,7 @@ def judge_game(mode, players, records, rs, rules, *, most, teams=None, registry=
     taken = _take_records(records, out)
     if mode not in MODES:
         out["faults"].append({"word": "mode"})
-    elif not 1 < len(players) <= PLAYERS_MAX:
+    elif not 0 < len(players) - 1 < PLAYERS_MAX:
         out["faults"].append({"word": "players"})
     else:
         _missing(players, absent, out)

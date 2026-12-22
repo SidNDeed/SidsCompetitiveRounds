@@ -877,7 +877,7 @@ def _tally_broken(tally, rule):
         tally[rule.id] = {"rows": 0, "answered": 0, "broken": 1}
 
 
-def _about(node, word, turned=False):
+def _about(node, word, turned):
     """Whom a loaded condition speaks about, in combat_measures' words (`word`
     gives them for a measure's name): row or other where every part of it that
     speaks about a player says the same, none where no part does, open in every
@@ -904,10 +904,10 @@ def rule_about(rule) -> str:
     """Whom a check judged by the game speaks about on a row: row (the player
     the row names), other, open or none."""
     if rule.scope == "combat":
-        return _about(rule.when, lambda name: cbm.measure_about(rule.subject, name))
+        return _about(rule.when, lambda name: cbm.measure_about(rule.subject, name), False)
     words = (cm.MEASURE_ABOUT if rule.scope == "card" else
              icm.MEASURE_ABOUT if rule.scope == "identity" else rm.MEASURE_ABOUT)
-    return _about(rule.when, lambda name: words.get(name, "open"))
+    return _about(rule.when, lambda name: words.get(name, "open"), False)
 
 
 def row_side(rule, ctx):

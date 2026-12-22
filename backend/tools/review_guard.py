@@ -217,6 +217,12 @@ SELECTOR_PROVENANCE = frozenset({
     ("card_measures", "WINDOW_SUBJECT"),
     ("combat_evidence", "SWITCHES"),
     ("review_measures", "COMBAT_SUBJECTS"),
+    # whose record a combat measure stands in: two lists of combat subjects
+    ("combat_measures", "SEEN_SUBJECTS"),
+    ("combat_measures", "ACCOUNT_SUBJECTS"),
+    # the pair lane: the keys an entry of the list has, and the fault words that are an error
+    ("rule_pair", "ENTRY_KEYS"),
+    ("team_attach", "NO_ANSWER"),
 })
 
 # Contract bounds and scheduling: pinned BY VALUE. A deciding value added to
@@ -261,6 +267,12 @@ PINNED = {
     ("mode_evidence", "MODE_POSTS"): (),
     # what a day rule's second reading leaves of the pass's step: time to store, mark and commit
     ("mode_evidence", "KEEP_S"): 5,
+    # how long the pass's step, its purge and one of its statements may run
+    ("mode_evidence", "STEP_S"): 120,
+    ("mode_evidence", "PURGE_S"): 30,
+    ("mode_evidence", "STATEMENT_S"): 60,
+    # PostgreSQL's own code for a statement it ended at its time limit (query_canceled)
+    ("mode_evidence", "CUT_STATE"): "57014",
     # the pair lane: the start-time rule of a 2v2 game, terms, time shares and sizes
     ("team_attach", "START_APART_S"): 5,
     ("team_attach", "GAME_DAYS"): 14,
@@ -279,7 +291,15 @@ PINNED = {
     ("team_attach", "DETAILS_MAX_BYTES"): 4096,
     ("team_attach", "FAULTS_KEPT"): 20,
     ("team_attach", "MARGIN_S"): 300,
-    ("team_pairs", "PLAYERS_MAX"): 10,
+    # how many other players one record can hold, and the two shapes of a card record. team_evidence
+    # decides nothing about a finding and is not judged here, so test_review_guard holds these equal to it
+    ("team_evidence", "OTHERS_MAX"): 9,
+    ("team_evidence", "CARD_SCHEMAS"): (1, 2),
+    # where a card row holds its slots (the wire's order of a row)
+    ("team_pairs", "CARD_SLOTS"): {"ph": (1,), "hd": (2, 3), "ap": (0,)},
+    # after how many days a record's raw lists are deleted; team_attach reads it from seat_evidence, whose
+    # own judged code does not, so test_review_guard holds it equal too
+    ("seat_evidence", "LIST_RETENTION_DAYS"): 120,
     ("team_pairs", "TURNED_LEAST"): 2,
     ("main", "REVIEW_PASS_S"): 600,
     ("main", "REVIEW_FIRST_PASS_S"): 90,
@@ -407,14 +427,17 @@ SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge
             "card_evidence_accept", "card_evidence_worker", "card_evidence_purge",
             "combat_evidence_accept", "combat_evidence_worker", "combat_evidence_purge"}
 SETTINGS_READERS = {("seat_evidence", "setting"), ("identity_clock_evidence", "ice_setting"),
-                    ("card_evidence", "setting"), ("combat_evidence", "setting")}
+                    ("card_evidence", "setting"), ("combat_evidence", "setting"),
+                    # whether the intake was off when a game ended: the cause of a missing record, never a finding
+                    ("team_attach", "_intake_was_off")}
 ENV_KEYS = {"SCR_REVIEW_ROOT", "SYSTEMROOT"}
 
 # Identifiers that carry a digit and decide nothing: match-row columns of the
 # two seats, their SQL aliases, digest and encoding names, the Windows
 # system library the non-following open calls, the names of the team mode and
 # of its four seats' columns, the combat wire's own key
-# names (a closed list) and its public vocabulary names (the dotted b-family
+# names (a closed list, with b5_vol, the section name of two contact measures)
+# and its public vocabulary names (the dotted b-family
 # names).
 _SAFE_TEXT = re.compile(
     r"\bp[12]_\w+|\bplayer[12](?:_id)?\b|\b[ps][12]\b|sha256\b|\butf-8\b|\bint(?:32|64)\b"
@@ -422,7 +445,7 @@ _SAFE_TEXT = re.compile(
     r"|\bb4(?:\.[a-z_]*)*|\bheld0\b"
     r"|\bnoqa: ?[A-Z]+\d+(?:, ?[A-Z]+\d+)*"
     r"|\bt0(?:_src)?\b|\bframe_p50_us\b|\ba1(?:s|p|m|n|sum)\b"
-    r"|\bp3(?:n|dp0|an0|dp1|an1|hm|self|top|tb|ht)\b|\bb5_(?:tot|s|o|h|c|r)\b|\b(?:s0|pid0|b[135])\b"
+    r"|\bp3(?:n|dp0|an0|dp1|an1|hm|self|top|tb|ht)\b|\bb5_(?:tot|vol|s|o|h|c|r)\b|\b(?:s0|pid0|b[135])\b"
     r"|\bb[1235](?:\.[a-z_]+)+")
 _STANDALONE = re.compile(r"(?<![\w.])[01](?![\w.])")
 _DIGIT = re.compile(r"\d")
@@ -433,13 +456,16 @@ _DYNAMIC_MODULES = {"base64", "codecs", "importlib", "binascii", "pickle", "mars
 # The one place dynamic forms are the mechanism rather than a disguise: the
 # source-only loading path compiles and executes a closure module's source
 # bytes (exec, compile, vars), names its import spec (importlib), and reads a
-# module table entry's file name, which any object may lack (getattr). Each
+# module table entry's file name, which any object may lack (getattr). The day
+# pass of the modes reads the database's code of an error and the error under
+# it, which not every error has (getattr); it only counts what ran out of time. Each
 # exemption names ONE function and the forms it may use; the same form
 # anywhere else is still refused (test_review_guard).
 DYNAMIC_ALLOWED = {
     ("review_boot", "SourceOnly.exec_module"): frozenset({"exec", "compile", "vars"}),
     ("review_boot", "SourceOnly.find_spec"): frozenset({"importlib"}),
     ("review_boot", "executed_elsewhere"): frozenset({"getattr"}),
+    ("mode_evidence", "_was_cut"): frozenset({"getattr"}),
 }
 # A value with no runtime input that the guard cannot evaluate (a closed input
 # into code it does not follow, a comprehension over constants): refused

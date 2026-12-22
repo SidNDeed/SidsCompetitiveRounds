@@ -1286,8 +1286,6 @@ def _names_read(path):
 # A further reader, and a name of this list that is no longer read, are both red below.
 TEAM_READERS = {
     "CARD_SCHEMAS": ["team_pairs.py"],
-    "COMBAT_SELF": ["team_pairs.py"],
-    "COMBAT_SPLIT": ["team_pairs.py"],
     "OTHERS_MAX": ["team_pairs.py"],
     "SWITCH": ["team_attach.py"],
     "TEAM_KINDS": ["team_attach.py"],

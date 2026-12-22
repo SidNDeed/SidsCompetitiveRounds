@@ -155,9 +155,10 @@ GAME_FFA = text(
 
 
 def _game(mode: str, r) -> dict:
-    """One game's facts with every id as text. `team` is empty for FFA."""
+    """One game's facts with every id as text. `team` is each player's side, and
+    empty for FFA."""
     if mode == "2v2":
-        team = {str(r["t1a_id"]): 1, str(r["t1b_id"]): 1, str(r["t2a_id"]): 2, str(r["t2b_id"]): 2}
+        team = {str(r[c]): c[:2] for c in ("t1a_id", "t1b_id", "t2a_id", "t2b_id")}
         players, gone = sorted(team), []
     else:
         team, players, gone = {}, sorted(str(p) for p in r["players"]), [str(p) for p in r["gone"]]
@@ -234,7 +235,7 @@ def choose(game: dict, fits: list) -> tuple:
         if r["match_id"] in (None, game["id"]):
             by.setdefault((r["kind"], r["seat"]), []).append(r)
     return ([rs[0] for _k, rs in sorted(by.items()) if len(rs) == 1],
-            sorted(k for k, rs in by.items() if len(rs) > 1))
+            sorted(k for k, rs in by.items() if len(rs) != 1))
 
 
 # -- the records that are not there -----------------------------------------------------
@@ -339,10 +340,15 @@ VISITED = text(
     "       signature = COALESCE(CAST(:sig AS varchar), signature), processed_at = now(), "
     "       finalized_at = CASE WHEN CAST(:final AS boolean) THEN now() END "
     " WHERE mode = CAST(:mode AS varchar) AND game_id = CAST(:g AS uuid)")
-INTAKE_SQL = text(
-    "SELECT value <> '1' AND updated_at <= (SELECT ended_at FROM team_evidence_games "
-    "        WHERE mode = CAST(:mode AS varchar) AND game_id = CAST(:g AS uuid)) AS was_off "
-    "  FROM runtime_settings WHERE key = CAST(:k AS varchar)")
+
+
+async def _intake_was_off(db, key) -> bool:
+    """Whether the server took no team records when the game of `key` ended: the
+    switch is off, and nobody has changed it since then."""
+    return bool((await db.execute(text(
+        "SELECT value <> '1' AND updated_at <= (SELECT ended_at FROM team_evidence_games "
+        "        WHERE mode = CAST(:mode AS varchar) AND game_id = CAST(:g AS uuid)) AS was_off "
+        "  FROM runtime_settings WHERE key = CAST(:k AS varchar)"), dict(key, k=te.SWITCH))).scalar())
 
 
 def _record(r) -> dict:
@@ -386,8 +392,8 @@ async def attach_game(db, mode: str, game_id) -> dict:
         await db.execute(TIE_SLOTS, {"players": game["players"], "ids": ids})
         for r in records:
             r["match_id"] = str(game_id) if r["id"] in ids else r["match_id"]
-    off = (await db.execute(INTAKE_SQL, dict(key, k=te.SWITCH))).scalar()
-    states = record_states(game, given, twice, seen=se._jsonv(row["seen"]) or {}, intake_off=bool(off),
+    off = await _intake_was_off(db, key)
+    states = record_states(game, given, twice, seen=se._jsonv(row["seen"]) or {}, intake_off=off,
                            loose=loose_records(mode, game, games, records, twice),
                            sent={(r["kind"], r["seat"]) for r in records})
     faults = [{"word": "record.twice", "kind": kind, "player": p} for kind, p in twice]
@@ -490,7 +496,8 @@ async def load_game(db, mode: str, game_id):
             digests.add(rec["pool"][1])
     registry = await cev._registry(db, digests, known)
     # team_pairs reads neither of two records of one player and kind
-    records += [{"kind": kind, "seat": p, "others": [], "rec": None} for kind, p in sorted(twice)] * 2
+    both = [{"kind": kind, "seat": p, "others": [], "rec": None} for kind, p in sorted(twice)]
+    records += both + both
     absent = {p: {kind: word for kind, word in kinds.items() if word in tp.ABSENT} for p, kinds in states.items()}
     return {"mode": mode, "id": str(game_id), "game": game, "records": records, "registry": registry,
             "signature": row["signature"], "late_over": row["late_over"], "absent": absent,
@@ -526,8 +533,7 @@ def finding_details(finding: dict, used: list, one_sided: bool) -> dict:
     `subject_is_lo` is not taken over: it compares the two ids of one 1v1 pair,
     these items come from several pairs, and `player` says whom they are about."""
     items, lows = list(finding["items"]), list(finding.get("at_least") or [])
-    if len(lows) != len(items):
-        lows = []                            # such a list does not say which item it means
+    paired = len(lows) == len(items)         # a list of another length does not say which item it means
     out = {"player": finding["player"], "kind": finding["kind"], "asked": finding["asked"],
            "witnesses": finding["witnesses"], "own": finding["own"], "own_asked": finding["own_asked"],
            "records": used, "one_sided": one_sided, "items": items[:ITEMS_MAX]}
@@ -536,7 +542,7 @@ def finding_details(finding: dict, used: list, one_sided: bool) -> dict:
         if cut:
             out["items_cut"] = cut
         out.pop("at_least", None)
-        if out["items"] and lows:
+        if out["items"] and paired:
             out["at_least"] = lows[:len(out["items"])]
         if not out["items"] or len(json.dumps(out)) <= DETAILS_MAX_BYTES:
             return out

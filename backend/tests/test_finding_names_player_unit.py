@@ -204,7 +204,7 @@ OWN, SEEN, MADE, OPEN = cond("x.own"), cond("x.seen"), cond("x.made"), cond("x.u
     (("any", [("all", [OWN, MADE]), OWN]), "row")])
 def test_a_condition_names_a_player_only_where_every_part_says_the_same_one(when, about):
     words = {"x.own": "row", "x.seen": "other", "x.made": "none"}
-    assert rr._about(when, lambda name: words.get(name, "open")) == about
+    assert rr._about(when, lambda name: words.get(name, "open"), False) == about
 
 
 def test_an_arm_that_names_nobody_opens_an_any_in_every_lane():
@@ -603,7 +603,7 @@ def test_a_days_sides_are_turned_where_the_check_is_about_the_opponent(name, sid
     rule = types.SimpleNamespace(sitting=(types.SimpleNamespace(name=name), {}))
     det = {"items": [{"subject_is_lo": True}, {"subject_is_lo": False}, {"n": 1}]}
     assert se.flag_sides(rule, det) == sides + [None]
-    assert ("the games counted" in se.about_words(rule, LOWER)) is (sides == [False, True])
+    assert ("the games counted" in se.about_words(rule, LOWER, False)) is (sides == [False, True])
 
 
 def test_the_page_and_the_flags_agree_whom_a_day_check_is_about():

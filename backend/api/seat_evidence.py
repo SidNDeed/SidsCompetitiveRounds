@@ -575,7 +575,9 @@ def whom_named(details):
     items is cut or an item does not say it: the finding may then be about
     either player. In a day's finding the word means the player whose games were
     counted, and so do the statement's rows it is held against."""
-    stored = dict(_jsonv(details) or {})
+    stored = _jsonv(details)
+    if not stored:
+        return None
     items = list(stored.get("items") or [])
     said = list(stored.get("subject_is_lo") or [it.get("subject_is_lo") for it in items])
     if not items or stored.get("truncated") or len(said) != len(items):
@@ -716,16 +718,14 @@ def with_unanswered(stored, det, answered, same_rev) -> dict:
     it is cut."""
     was = dict(_jsonv(stored) or {})
     items, sides, now = list(was.get("items") or []), _item_sides(was), set(_item_sides(det))
-    keep = set()
-    if same_rev:
-        keep = {s for s in set(sides) - now if isinstance(s, bool) and not answered(s)}
+    keep = {s for s in set(sides) - now if same_rev and isinstance(s, bool) and not answered(s)}
     at = [j for j, side in enumerate(sides) if side in keep]
     if not at:
         return det
     new = list(det["items"])
     out = dict(det, items=new + [items[j] for j in at], notes=list(det.get("notes") or []) + [KEPT_NOTE],
                kept=[False] * len(new) + [True] * len(at))
-    if "subject_is_lo" in det:                         # a sitting's items hold the word themselves
+    if det.get("subject_is_lo") is not None:           # a sitting's items hold the word themselves
         out["subject_is_lo"] = list(det["subject_is_lo"]) + [sides[j] for j in at]
     for name, none in (("at_least", []), ("relayed", False)):
         if was.get(name) or det.get(name):
@@ -788,11 +788,12 @@ def flag_sides(rule, details) -> list:
     player whose games were counted; where the check is about their opponent
     (review_measures.SITTING_ABOUT) it is turned round here."""
     about = "subject" if rule.sitting is None else rm.SITTING_ABOUT.get(rule.sitting[0].name)
-    return [side == (about == "subject") if about and isinstance(side, bool) else None
+    same = {"subject": True, "opponent": False}.get(about)
+    return [side == same if same is not None and isinstance(side, bool) else None
             for side in _item_sides(details)]
 
 
-def about_words(rule, steam_id, seen=False, hands=None) -> str:
+def about_words(rule, steam_id, seen, hands=None) -> str:
     """What a flag's line says of an item: whom it is about, and that a figure of
     it is the other player's where the check, or the item (`seen`), shows that
     one is. `hands`: the player whose card hands a window counted. A window is a
@@ -804,7 +805,7 @@ def about_words(rule, steam_id, seen=False, hands=None) -> str:
         either = kind in rm.SITTING_ABOUT and rm.SITTING_ABOUT[kind] is None
         return EITHER_LINE if either else "about both players, or not known which"
     if kind is not None:
-        turned = rm.SITTING_ABOUT.get(kind) == "opponent"
+        turned = {"opponent": True}.get(rm.SITTING_ABOUT.get(kind), False)
         return "about player %s%s" % (steam_id, "; the games counted are the other player's" if turned else "")
     return "about player %s%s" % (steam_id, "; a value is from the other player's record" if seen else "")
 
@@ -844,7 +845,7 @@ def review_flag_payload(rs, rule, finding_id, details, pair=None, hands=None) ->
     beside = {k: list(details[k]) for k in BESIDE if details.get(k) and len(details[k]) == len(items)}
     marked = _with_marks(items, beside.get("at_least"))
     kept, sides = beside.get("kept") or [False] * len(items), flag_sides(rule, details) if pair is not None else []
-    if pair is None and True not in kept:
+    if pair is None and not any(kept):
         line = rs.render_line(rule, marked)
     else:
         heads = [[KEPT_WORDS] if k else [] for k in kept]
@@ -884,15 +885,15 @@ async def post_finding(db, finding_id: int, rs) -> str:
     if rule is None or rule.effect != "flag" or not rule.post:
         return "shadow"
     m = (await db.execute(text(
-        "SELECT m.series_id, m.ended_at, p1.steam_id s1, p2.steam_id s2, p1.id i1, p2.id i2 FROM matches m "
+        "SELECT m.series_id, m.ended_at, p1.steam_id s1, p2.steam_id s2, p1.id p1_id, p2.id p2_id FROM matches m "
         "JOIN players p1 ON p1.id = m.player1_id JOIN players p2 ON p2.id = m.player2_id "
         "WHERE m.id = :m"), {"m": f["match_id"]})).mappings().first()
     if m is None:
         return "no_match"
     if rule.post_since is not None and m["ended_at"] < rule.post_since:
         return "shadow"
-    pair = (m["s1"], m["s2"]) if str(m["i1"]) < str(m["i2"]) else (m["s2"], m["s1"])
-    hands = {str(m["i1"]): m["s1"], str(m["i2"]): m["s2"]}.get(window_player(f["dedup_key"]))
+    pair = (m["s1"], m["s2"]) if str(m["p1_id"]) < str(m["p2_id"]) else (m["s2"], m["s1"])
+    hands = {str(m["p1_id"]): m["s1"], str(m["p2_id"]): m["s2"]}.get(window_player(f["dedup_key"]))
     det = _dumps(review_flag_payload(rs, rule, f["id"], dict(_jsonv(f["details"]) or {}), pair, hands))
     if f["flag_id"] is not None:
         # A reviewed flag keeps the details its verdict was given on. A change
@@ -1124,7 +1125,7 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
                 "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
                 "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
                 {"k": dedup, "ids": sorted(produced) or [""]})
-        judged = () if errors else judged_rules(rs, flag_rule_ids(rs, "game"), tally, stored, produced, rows_of)
+        judged = () if raised else judged_rules(rs, flag_rule_ids(rs, "game"), tally, stored, produced, rows_of)
         await settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev, judged, errors)
         evaluated = rev
     await db.execute(text(

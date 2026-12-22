@@ -842,7 +842,7 @@ MUTANTS = [
     ("invalid-judged", "if row is None or game is None or not game[\"valid\"]:", "if row is None or game is None:",
      "an_invalid_game_is_not_judged_and_keeps_its_findings"),
     ("moved-stored", "row[\"signature\"] != load[\"signature\"]", "False", "an_answer_over_other_records_is_dropped"),
-    ("twice-reads-missing", "for kind, p in sorted(twice)] * 2", "for kind, p in sorted(twice)] * 0",
+    ("twice-reads-missing", "records += both + both", "records += []",
      "two_records_of_one_player_are_not_read"),
     ("on-the-loop", "await asyncio.to_thread(judge_load, load, rs, entries,", "judge_load(load, rs, entries,",
      "the_judging_runs_off_the_event_loop"),

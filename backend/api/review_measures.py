@@ -764,9 +764,10 @@ def _pop(filters, R):
 
 def _scope(mode):
     """The days a statement returns, by the caller's word for them: there is one."""
-    if mode != "days_back":
+    days = {"days_back": SCOPE_DAYS_BACK}.get(mode)
+    if days is None:
         raise ValueError("unknown days")
-    return SCOPE_DAYS_BACK
+    return days
 
 
 @sitting_operator("sitting.rate_vs_own",

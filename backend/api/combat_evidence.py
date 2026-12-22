@@ -408,7 +408,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                     "DELETE FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
                     "AND dedup_key = :k AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
                     {"k": dedup, "ids": sorted(produced) or [""]})
-            judged = () if errors else _sev.judged_rules(
+            judged = () if raised else _sev.judged_rules(
                 rs, _sev.flag_rule_ids(rs, "combat"), tally, stored, produced, rows_of)
             await _sev.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
                                       judged, errors)

@@ -92,7 +92,7 @@ def check_list(doc: dict, rs) -> list:
             raise RulePairRefused("mode_or_about")
         if not isinstance(e["need"], int) or isinstance(e["need"], bool) or not 0 <= e["need"] <= NEED_MAX:
             raise RulePairRefused("need")
-        if not _number(e["most"]) or not 0 < e["most"] <= 1:
+        if not _number(e["most"]) or not 0 < e["most"] or 1 - e["most"] < 0:
             raise RulePairRefused("most")
         if most.setdefault((e["mode"], e["kind"]), float(e["most"])) != float(e["most"]):
             raise RulePairRefused("most_differs")
