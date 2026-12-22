@@ -735,3 +735,62 @@ def test_pg_k5_control_a_room_the_server_named_is_refused_by_its_name_at_any_age
                     await _exec(sm, f"UPDATE {SEATS[mode][0]} SET photon_room_id = NULL WHERE id = :i", i=sid)
                 return _verdict(await _report(sm, room + "_083015_r7", ranked=True))
         assert live._run(_go()) == (400, detail), stored
+
+
+# -- K3, the row still open: the series is decided, the bracket did not advance --
+
+async def _after_a_failed_advance(monkeypatch, reports):
+    """A timed match played to its end while the bracket's advance fails: the
+    series is completed, the match row stays ready. Then `reports` =
+    [(suffix, ranked)] from the same room, each won by P1. Returns their
+    verdicts, the tables they changed, and every recorded game."""
+    import tournaments
+
+    async def _fails(_db, _series_id):
+        raise RuntimeError("planted: the advance fails")
+
+    async with live._case() as (schema, sm):
+        ids = await _players(sm)
+        tour = await _bracket(sm, "sync", ids[P1], ids[P2])
+        with monkeypatch.context() as mp:
+            mp.setattr(tournaments, "advance_tournament_match", _fails)
+            played = [_verdict(await _report(sm, tour["room"] + s, ranked=True))
+                      for s in ("_120000_r1", "_120500_r2")]
+        assert played == [(200, "active"), (200, "completed")], played
+        assert await _match_row(sm, tour) == ("ready", None)
+        before = await _tables(schema)
+        got = [_verdict(await _report(sm, tour["room"] + s, ranked=ranked)) for s, ranked in reports]
+        return got, _changed(before, await _tables(schema)), await _games(sm)
+
+
+def test_pg_k3_another_game_after_the_deciding_one_is_refused_while_the_row_is_open(opened, monkeypatch):
+    """RED BEFORE: both are recorded as ranked games of a new ordinary series."""
+    live._require_live_pg()
+    got, changed, games = live._run(_after_a_failed_advance(
+        monkeypatch, [("_121000_r3", False), ("_121500_r4", True)]))
+    assert got == [CLOSED, CLOSED] and changed == {} and len(games) == 2, (got, changed, games)
+
+
+def test_pg_k3_control_the_deciding_game_again_is_already_recorded_while_the_row_is_open(opened, monkeypatch):
+    """CONTROL: answered as recorded on both trees, whichever kind it names."""
+    live._require_live_pg()
+    got, changed, games = live._run(_after_a_failed_advance(
+        monkeypatch, [("_120500_r2", True), ("_120500_r2", False)]))
+    assert got == [(200, "duplicate")] * 2 and changed == {} and len(games) == 2, (got, changed, games)
+
+
+@pytest.mark.parametrize("ranked", (False, True))
+def test_pg_k3_mutant_the_rows_own_status_alone_records_another_game(opened, monkeypatch, ranked):
+    import inspect
+    import textwrap
+    live._require_live_pg()
+    src = textwrap.dedent(inspect.getsource(main._lock_room_bracket_match))
+    old = "CASE WHEN rs.status = 'completed' THEN 'completed' ELSE tm.status END"
+    assert src.count(old) == 1, src.count(old)
+    ns = dict(vars(main))
+    exec(compile(src.replace(old, "tm.status"), "<mutant>", "exec"), ns)
+    monkeypatch.setattr(main, "_lock_room_bracket_match", ns["_lock_room_bracket_match"])
+    got, _changed_tables, games = live._run(_after_a_failed_advance(
+        monkeypatch, [("_121000_r3", ranked)]))
+    assert got == [(200, "active")] and len(games) == 3 and games[2][1] is True, (got, games)
+    assert games[2][2] not in (None, games[0][2]), games

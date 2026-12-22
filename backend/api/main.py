@@ -2180,10 +2180,10 @@ async def _lock_room_bracket_match(db, room_id):
     later lock on the same row is a self-held no-op, never an upgrade).
 
     Returns the POST-LOCK match status, or None when the room maps to no
-    bracket match (the overwhelmingly common case — one SELECT and out;
-    honestly a sequential scan, the room predicate is an expression over a
-    table that grows ~31 rows per tournament, so add an expression index
-    only if that ever changes). A room matching MORE than one bracket row
+    bracket match (the common case: one SELECT, a sequential scan over ~31
+    rows per tournament; index the expression if that changes). 'completed'
+    also for an open row whose series is completed: the bracket advances in a
+    later transaction, which can fail. A room matching MORE than one bracket row
     is ambiguous identity and raises the closed-match 409 itself (r4
     find 1). A terminal return means the caller must refuse the report; an
     open return means the caller proceeds WHILE HOLDING these locks, so the
@@ -2225,9 +2225,9 @@ async def _lock_room_bracket_match(db, room_id):
         await db.execute(text(
             "SELECT 1 FROM ranked_series WHERE id = :sid FOR NO KEY UPDATE"),
             {"sid": str(row.series_id)})
-    return (await db.execute(text(
-        "SELECT status FROM tournament_matches WHERE id = :mid FOR UPDATE"),
-        {"mid": str(row.id)})).scalar_one_or_none()
+    return (await db.execute(text("SELECT CASE WHEN rs.status = 'completed' THEN 'completed' ELSE tm.status END"
+        " FROM tournament_matches tm LEFT JOIN ranked_series rs ON rs.id = tm.series_id"
+        " WHERE tm.id = :mid FOR UPDATE OF tm"), {"mid": str(row.id)})).scalar_one_or_none()
 
 
 async def _room_issued_to_pair(db, room_id, pid_a, pid_b, bracket_room: bool):
