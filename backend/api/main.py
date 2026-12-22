@@ -47926,16 +47926,16 @@ async def ack_tournament_notices(
         # ack just means the row returns next poll until the new bot lands.
         res = await db.execute(text(
             "UPDATE tournament_notices SET notified_at = NOW() "
-            "WHERE id::text = ANY(:ids) AND notified_at IS NULL "
+            "WHERE id = ANY(CAST(:ids AS uuid[])) AND notified_at IS NULL "
             "  AND notice_type = 'availability_check'"
-        ), {"ids": plain})
+        ), {"ids": [i for i in plain if _is_uuid_text(i)]})
         acked += res.rowcount or 0
     for nid in ids:
-        if nid not in revs:
+        if nid not in revs or not _is_uuid_text(nid):
             continue
         res = await db.execute(text(
             "UPDATE tournament_notices SET notified_at = NOW() "
-            "WHERE id::text = :id AND notified_at IS NULL "
+            "WHERE id = CAST(:id AS uuid) AND notified_at IS NULL "
             "  AND COALESCE(payload::jsonb ->> 'match_id', '') = :rev"
         ), {"id": nid, "rev": str(revs[nid] or "")})
         acked += res.rowcount or 0
@@ -51897,8 +51897,8 @@ async def ack_bug_report_events(
         return {"acked": 0}
     res = await db.execute(text(
         "UPDATE bug_report_events SET notified_at = NOW() "
-        "WHERE id::text = ANY(:ids) AND notified_at IS NULL"
-    ), {"ids": ids})
+        "WHERE id = ANY(CAST(:ids AS uuid[])) AND notified_at IS NULL"
+    ), {"ids": [i for i in ids if _is_uuid_text(i)]})
     await db.commit()
     return {"acked": res.rowcount or 0}
 
@@ -51916,8 +51916,8 @@ async def ack_bug_report_posted(
         raise HTTPException(status_code=403, detail="Invalid internal key")
     _query_text_or_422(report_id, "report_id"); res = await db.execute(text(  # noqa: E702 ZERO-BYTE-1: after the key check, before the UPDATE binds it
         "UPDATE bug_reports SET channel_posted_at = NOW() "
-        "WHERE id::text = :rid AND channel_posted_at IS NULL"
-    ), {"rid": report_id})
+        "WHERE id = CAST(:rid AS uuid) AND channel_posted_at IS NULL"
+    ), {"rid": report_id if _is_uuid_text(report_id) else None})
     await db.commit()
     return {"acked": res.rowcount or 0}
 
@@ -94296,3 +94296,16 @@ _CHEAT_TAB_BUILD = 1
 # build before it, which has no such route.
 # At the end of the file, so that no line key of this module moves.
 _PLAYER_REPORTS_BUILD = 1
+
+
+# SPEED-SERVER step 2: what an id of a request must be before a statement casts
+# it. It stands at the end of the file so that no line above it moves (main.py's
+# line keys stay put); the routes reach it only when they run.
+def _is_uuid_text(value: str) -> bool:
+    """True for the form in which the server prints a uuid: lower case, with
+    hyphens. UUID() alone also takes capitals, braces and no hyphens, and an id
+    sent in one of those forms has never matched a row."""
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False

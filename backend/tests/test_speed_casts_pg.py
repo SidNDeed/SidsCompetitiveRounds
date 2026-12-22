@@ -307,3 +307,125 @@ def test_both_players_of_a_match_get_their_notice(monkeypatch, which):
         conds = await _index_conditions(env, *sent[0])
         assert any("ANY" in c for c in conds), conds
     inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+# == commit 3: uuids from the request =========================================================
+
+def _bad_uuids(good):
+    """Texts that are no id in the form the server prints. Four of them name
+    `good`'s row to UUID()."""
+    g = str(good)
+    return ["r1", g.upper(), "{%s}" % g, g.replace("-", ""), "urn:uuid:" + g, g + " ", g[:-1]]
+
+
+async def _changed(env, table, column, statement, *args):
+    """The rows whose `column` the former statement would set, by id; the
+    transaction is rolled back."""
+    await env.conn.execute("BEGIN")
+    try:
+        await env.conn.execute(statement, *args)
+        return await _set(env, table, column)
+    finally:
+        await env.conn.execute("ROLLBACK")
+
+
+async def _set(env, table, column):
+    return {r["id"] for r in await env.conn.fetch("SELECT id FROM %s WHERE %s IS NOT NULL" % (table, column))}
+
+
+def test_the_notices_a_bad_id_beside_good_ones_marks_nothing_and_stops_nothing(monkeypatch):
+    """Two acknowledgements: the plain ones and those with a revision. A
+    revision is found by the TEXT of the request."""
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        ps = await env.players(5)
+        now = dt.datetime.now(dt.timezone.utc)
+        async with env.sm() as db:
+            db.add(models.Tournament(id=_u(1), kind="sync", status="running", default_start_ts=now, lock_at=now))
+            await db.commit()
+        for n, (kind, match) in enumerate((("availability_check", None), ("availability_check", None),
+                                           ("match_ready", "m1"), ("match_ready", "m2"), ("match_ready", "m3"))):
+            await env.conn.execute(
+                "INSERT INTO tournament_notices (id, tournament_id, player_id, notice_type, payload)"
+                " VALUES ($1, $2, $3, $4, $5)", _u(70 + n), _u(1), ps[n].id, kind, json.dumps({"match_id": match}))
+        plain = _bad_uuids(_u(71)) + [str(_u(70)), str(_u(74))]     # 74 is no availability row: a bare id leaves it
+        revised = _bad_uuids(_u(73)) + [str(_u(72))]
+        revs = {**{i: "m2" for i in _bad_uuids(_u(73)) if i != "r1"}, str(_u(72)): "m1"}
+        want = await _changed(
+            env, "tournament_notices", "notified_at",
+            "UPDATE tournament_notices SET notified_at = NOW() WHERE notified_at IS NULL AND ("
+            " (id::text = ANY($1::text[]) AND notice_type = 'availability_check')"
+            " OR (id::text = ANY($2::text[]) AND COALESCE(payload::jsonb ->> 'match_id', '') = 'm1'))",
+            plain, [i for i in revised if i in revs])
+        assert want == {_u(70), _u(72)}
+        req = main._TournamentNoticeAck(notice_ids=plain + revised, revisions=revs)
+        for acked in (2, 0):                                        # the second time nothing is left to mark
+            ans = await env.ok(lambda db: main.ack_tournament_notices(req, x_internal_key=KEY, db=db))
+            assert ans.body == {"acked": acked}
+            assert await _set(env, "tournament_notices", "notified_at") == want
+        stale = main._TournamentNoticeAck(notice_ids=[str(_u(73))], revisions={str(_u(73)): "m1"})
+        ans = await env.ok(lambda db: main.ack_tournament_notices(stale, x_internal_key=KEY, db=db))
+        assert ans.body == {"acked": 0}, "another match's revision marked the row"
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+async def _reports(env):
+    for n in (80, 81):
+        await env.conn.execute(
+            "INSERT INTO bug_reports (id, description, bug_number) VALUES ($1, 'text', $2)", _u(n), 900000 + n)
+
+
+def test_the_report_events_a_bad_id_beside_good_ones_marks_nothing_and_stops_nothing(monkeypatch):
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        await _reports(env)
+        for n in (90, 91, 92):
+            await env.conn.execute(
+                "INSERT INTO bug_report_events (id, bug_report_id, actor_name, event_type)"
+                " VALUES ($1, $2, 'Sid', 'comment')", _u(n), _u(80))
+        ids = _bad_uuids(_u(91)) + [str(_u(90)), str(_u(92))]
+        want = await _changed(env, "bug_report_events", "notified_at",
+                              "UPDATE bug_report_events SET notified_at = NOW()"
+                              " WHERE id::text = ANY($1::text[]) AND notified_at IS NULL", ids)
+        assert want == {_u(90), _u(92)}
+        for sent, acked in ((ids, 2), (ids, 0), (_bad_uuids(_u(91)), 0)):
+            req = main._BugEventAck(event_ids=sent)
+            ans = await env.ok(lambda db: main.ack_bug_report_events(req, x_internal_key=KEY, db=db))
+            assert ans.body == {"acked": acked}
+            assert await _set(env, "bug_report_events", "notified_at") == want
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+def test_a_posted_report_is_marked_by_its_id_in_the_servers_form_only(monkeypatch):
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        await _reports(env)
+        for bad in _bad_uuids(_u(81)):
+            ans = await env.ok(lambda db: main.ack_bug_report_posted(bad, x_internal_key=KEY, db=db))
+            assert ans.body == {"acked": 0}, bad
+        assert await _set(env, "bug_reports", "channel_posted_at") == set()
+        for acked in (1, 0):
+            ans = await env.ok(lambda db: main.ack_bug_report_posted(str(_u(80)), x_internal_key=KEY, db=db))
+            assert ans.body == {"acked": acked}
+            assert await _set(env, "bug_reports", "channel_posted_at") == {_u(80)}
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+@pytest.mark.parametrize("mark,call", [
+    ("UPDATE tournament_notices", lambda db: main.ack_tournament_notices(
+        main._TournamentNoticeAck(notice_ids=[str(_u(70))]), x_internal_key=KEY, db=db)),
+    ("UPDATE tournament_notices", lambda db: main.ack_tournament_notices(
+        main._TournamentNoticeAck(notice_ids=[str(_u(70))], revisions={str(_u(70)): "m"}), x_internal_key=KEY, db=db)),
+    ("UPDATE bug_report_events", lambda db: main.ack_bug_report_events(
+        main._BugEventAck(event_ids=[str(_u(70))]), x_internal_key=KEY, db=db)),
+    ("UPDATE bug_reports", lambda db: main.ack_bug_report_posted(str(_u(70)), x_internal_key=KEY, db=db)),
+], ids=["notices", "notices with a revision", "events", "report"])
+def test_an_acknowledgement_by_uuid_asks_the_key(monkeypatch, mark, call):
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        with _recording(env, mark) as sent:
+            assert (await env.ok(call)).body == {"acked": 0}
+        assert len(sent) == 1, sent
+        conds = await _index_conditions(env, *sent[0])
+        assert any(re.match(r"\(id = ", c) for c in conds), conds
+    inv_pg.case(monkeypatch, body, prefix="spd")
