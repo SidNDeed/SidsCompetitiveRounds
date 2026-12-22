@@ -2265,6 +2265,32 @@ async def _room_issued_to_pair(db, room_id, pid_a, pid_b, bracket_room: bool):
     return any({str(r[0]), str(r[1])} == want for r in pairs), record
 
 
+async def _open_bracket_match_id(db, series, room_id):
+    """The bracket match whose games the pair's CURRENT series counts, while
+    that match is open: `series` (what _find_current_active_series answered
+    for the pair in this room) is a tournament series, still active and not
+    voided, and its match is `ready` or `scheduled`. None otherwise.
+
+    An open bracket match is the pair's consent to that match's games, whatever
+    their Ranked settings say; the deciding win completes the series, and the
+    next game finds nothing here. The state is read again, not taken from
+    `series`: a caller may have waited for its row locks since it was loaded.
+    A timed (non-async) match is played in its own room only, and a caller that
+    names no room cannot say it is that room."""
+    if series is None or not series.is_tournament:
+        return None
+    row = (await db.execute(text(
+        "SELECT tm.id, t.kind FROM tournament_matches tm "
+        "JOIN ranked_series rs ON rs.id = tm.series_id "
+        "JOIN tournaments t ON t.id = tm.tournament_id "
+        "WHERE rs.id = :sid AND rs.status = 'active' AND rs.invalidated_at IS NULL "
+        "  AND tm.status IN ('ready', 'scheduled') LIMIT 1"),
+        {"sid": series.id})).first()
+    if row is None or (row.kind != "async" and not room_id):
+        return None
+    return row.id
+
+
 async def _acquire_tournament_report_action_gate(
     db: AsyncSession,
     series: RankedSeries,
@@ -9801,8 +9827,9 @@ async def _apply_series_rating_pass(db: AsyncSession, series, p1, p2) -> bool:
     return True
 
 
-async def _take_early_series_lock(db: AsyncSession, p1_id, p2_id, room_id) -> None:
+async def _take_early_series_lock(db: AsyncSession, p1_id, p2_id, room_id):
     """Take the pair's current-series row lock at the top of a match report.
+    Returns that series, or None when the pair has none.
 
     Lock-only: the authoritative load happens later in the report, and holding
     the row means it cannot change underneath that load. Taking it here, the
@@ -9852,6 +9879,7 @@ async def _take_early_series_lock(db: AsyncSession, p1_id, p2_id, room_id) -> No
                 # the action gate. Never award/rate a closed bracket row.
                 await _assert_tournament_report_match_open(
                     db, _pre_tournament_match_id)
+        return _pre_series
     except HTTPException:
         # Already a decided answer (409 on a closed bracket row) — pass it
         # through rather than restating it as an availability problem.
@@ -11016,7 +11044,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # the upgrade path would then run all its work before any lock. Locking an
     # existing current series for this pair is harmless when the report really
     # is casual (the row is simply left alone).
-    await _take_early_series_lock(db, p1.id, p2.id, report.photon_room_id)
+    _early_series = await _take_early_series_lock(db, p1.id, p2.id, report.photon_room_id)
     # Bans part 2a (FIX-2 class I a): a game of a sitting the ban void ended is
     # refused here, before any match row or payment, as the other modes'
     # cores refuse a write onto a record the void ended (409
@@ -11088,6 +11116,18 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
                   f"{p1.steam_id if not p1.ranked_enabled else ''} {p2.steam_id if not p2.ranked_enabled else ''} "
                   f"(room={report.photon_room_id})")
             report.is_ranked = False
+    elif not report.is_ranked and not _mod_room and (
+            _open_match := await _open_bracket_match_id(
+                db, _early_series, report.photon_room_id)) is not None:
+        # An open bracket match of exactly this pair is the consent to that
+        # match's games, played in any room (an async tournament has no room of
+        # its own), so one player's Ranked setting does not leave the bracket
+        # standing. The series is the one this report locked above and will
+        # advance below; the settings themselves are not written.
+        print(f"[MATCH] ranked by the pair's open tournament match {_open_match}; "
+              f"the client reported casual (room={report.photon_room_id} "
+              f"reporter={report.reported_by_steam_id})")
+        report.is_ranked = _kind_raised = True
     elif not report.is_ranked and not _mod_room:
         # (Round-19 find 3's ban term is gone from this condition: a report
         # naming an actively banned account is refused above, so the upgrade
@@ -42980,7 +43020,20 @@ async def series_preflight(
     # itself the opt-in and queue join already set the flag.
     rl = (room_id or "").lower()
     _mod_room = rl.startswith("ranked_") or rl.startswith("sct-")
-    if not _mod_room and (not p1.ranked_enabled or not p2.ranked_enabled):
+    # An OPEN bracket match of exactly this pair is the consent to that match's
+    # games (the match report asks the same question): the answer below is then
+    # its series, held here so that it is not looked up a second time after the
+    # settings were passed over for it.
+    _consent_series = None
+    _opted_out = not _mod_room and (not p1.ranked_enabled or not p2.ranked_enabled)
+    if _opted_out:
+        _cand = await _find_current_active_series(db, p1.id, p2.id, room_id=room_id)
+        _open_match = await _open_bracket_match_id(db, _cand, room_id)
+        if _open_match is not None:
+            _consent_series = _cand
+            print(f"[PREFLIGHT-DIAG] ranked by the pair's open tournament match {_open_match} "
+                  f"(a player has ranked disabled; room={room_id or '?'})")
+    if _opted_out and _consent_series is None:
         who = " ".join(s for s, en in ((p1_steam_id, p1.ranked_enabled), (p2_steam_id, p2.ranked_enabled)) if not en)
         print(f"[PREFLIGHT-DIAG] not_ranked: opted-out player(s) {who} (room={room_id or '?'})")
         await db.commit()
@@ -42991,7 +43044,7 @@ async def series_preflight(
     # activity-based recency so an interrupted BO3 resumes when the pair
     # reconnects, and tournament series are always reused). A stale abandoned
     # 'active' row is still excluded, so a fresh sit-down starts fresh.
-    existing = await _find_current_active_series(db, p1.id, p2.id, room_id=room_id)
+    existing = _consent_series or await _find_current_active_series(db, p1.id, p2.id, room_id=room_id)
     if existing is not None:
         print(f"[PREFLIGHT-DIAG] reuse: existing active series {existing.id} for {p1_steam_id} vs {p2_steam_id} "
               f"(score {existing.p1_series_wins}-{existing.p2_series_wins})")

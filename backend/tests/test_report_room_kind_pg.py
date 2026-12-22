@@ -425,3 +425,195 @@ def test_pg_k3_control_another_game_in_the_closed_room_is_refused(opened):
     live._require_live_pg()
     _last, _again, _c, other, changed = live._run(_closed_by_play())
     assert other == CLOSED and changed == {}, (other, changed)
+
+
+# -- K4: an open bracket match of the pair is the consent -----------------------
+
+ROOM = "KQZRWA"
+
+
+def test_pg_k4_an_open_async_match_makes_its_games_ranked_and_no_more(opened):
+    """RED BEFORE: the first two games are stored casual and the match stays
+    ready. The third game, after the deciding one, is casual on both trees, and
+    the player's setting is not written."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "async", ids[P1], ids[P2])
+            await _ranked_off(sm, ids[P2])
+            ratings0, _n = await _ratings(schema)
+            res = [await _report(sm, ROOM + s) for s in ("_120000_r1", "_120500_r2")]
+            ratings, history = await _ratings(schema)
+            row = await _match_row(sm, tour)
+            third = _verdict(await _report(sm, ROOM + "_121000_r3"))
+            setting = await _rows(sm, "SELECT ranked_enabled FROM players WHERE id = :p", p=ids[P2])
+            return res, (ratings0, ratings, history), row, third, await _games(sm), setting, tour, ids
+    res, (r0, r1, history), row, third, games, setting, tour, ids = live._run(_go())
+    assert [_verdict(r) for r in res] == [(200, "active"), (200, "completed")], res
+    assert all(any(str(tour["match"]) in ln for ln in r[2]) for r in res), "no line names the match"
+    sid = str(tour["series"])
+    assert [(g[1], g[2]) for g in games] == [(True, sid), (True, sid), (False, None)], games
+    assert r1[P1] > r0[P1] and r1[P2] < r0[P2] and history == 2, (r0, r1, history)
+    assert row == ("completed", tour["sig"][ids[P1]]), row
+    assert third == (200, "none") and setting == [(False,)], (third, setting)
+
+
+def test_pg_k4_a_scheduled_match_is_open_too(opened, monkeypatch):
+    """RED BEFORE: stored casual, and the preflight answers not_ranked."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "async", ids[P1], ids[P2], status="scheduled")
+            await _ranked_off(sm, ids[P1])
+            pre = await _preflight(sm, monkeypatch, ROOM)
+            await _report(sm, ROOM + "_120000_r1")
+            return pre, await _games(sm), str(tour["series"])
+    pre, games, sid = live._run(_go())
+    assert (pre["status"], pre["series_id"]) == ("exists", sid), pre
+    assert [(g[1], g[2]) for g in games] == [(True, sid)], games
+
+
+def test_pg_k4_the_preflight_answers_with_the_open_matchs_series(opened, monkeypatch):
+    """RED BEFORE: not_ranked. No series is made."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "async", ids[P1], ids[P2])
+            await _ranked_off(sm, ids[P2])
+            pre = await _preflight(sm, monkeypatch, ROOM)
+            return pre, str(tour["series"]), await _rows(sm, "SELECT CAST(id AS text) FROM ranked_series")
+    pre, sid, series = live._run(_go())
+    assert (pre["status"], pre["series_id"], pre["tournament"]) == ("exists", sid, True), pre
+    assert series == [(sid,)], series
+
+
+def test_pg_k4_a_match_that_closes_during_the_preflight_makes_no_ordinary_series(opened, monkeypatch):
+    """The helper is new, so on the tree before it this fails for its absence.
+    Another session closes the match right after the preflight found it open:
+    the answer is still that match's series, and no series is made for the
+    pair, one of whom has ranked switched off."""
+    live._require_live_pg()
+    real = main._open_bracket_match_id
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "async", ids[P1], ids[P2])
+            await _ranked_off(sm, ids[P2])
+            found = []
+
+            async def _then_closed(db, series, room_id):
+                found.append(await real(db, series, room_id))
+                await _exec(sm, "UPDATE tournament_matches SET status = 'forfeit' WHERE id = :m",
+                            m=tour["match"])
+                return found[-1]
+            monkeypatch.setattr(main, "_open_bracket_match_id", _then_closed)
+            pre = await _preflight(sm, monkeypatch, ROOM)
+            return (found == [tour["match"]], pre, str(tour["series"]),
+                    await _rows(sm, "SELECT CAST(id AS text) FROM ranked_series"))
+    found, pre, sid, series = live._run(_go())
+    assert found and (pre["status"], pre["series_id"]) == ("exists", sid), (found, pre)
+    assert series == [(sid,)], series
+
+
+async def _no_consent(monkeypatch, world, room=ROOM):
+    """`world(sm, ids)` with P2's setting off: what the preflight answers and
+    how a casual report is stored."""
+    async with live._case() as (_schema, sm):
+        ids = await _players(sm)
+        await _ranked_off(sm, ids[P2])
+        await world(sm, ids)
+        before = await _rows(sm, "SELECT count(*) FROM ranked_series")
+        pre = await _preflight(sm, monkeypatch, room)
+        res = await _report(sm, ROOM + "_120000_r1")
+        assert res[1] is None, res
+        after = await _rows(sm, "SELECT count(*) FROM ranked_series")
+        return pre["status"], [(g[1], g[2]) for g in await _games(sm)], before == after
+
+
+NOTHING = ("not_ranked", [(False, None)], True)
+
+
+def test_pg_k4_control_without_an_open_match_nothing_changes(opened, monkeypatch):
+    """CONTROL: no tournament at all; an open match of P1 with someone else;
+    a running ordinary series of the pair."""
+    live._require_live_pg()
+
+    async def none(sm, ids):
+        return None
+
+    async def other_pair(sm, ids):
+        await _bracket(sm, "async", ids[P1], ids[P3])
+
+    async def ordinary(sm, ids):
+        await _series(sm, ids[P1], ids[P2])
+    got = [live._run(_no_consent(monkeypatch, w)) for w in (none, other_pair, ordinary)]
+    assert got == [NOTHING, NOTHING, NOTHING], got
+
+
+def test_pg_k4_control_a_decided_match_is_no_consent(opened, monkeypatch):
+    """CONTROL: a match that ended without play leaves its series active."""
+    live._require_live_pg()
+
+    def ended(status):
+        async def world(sm, ids):
+            await _bracket(sm, "async", ids[P1], ids[P2], status=status)
+        return world
+    got = [live._run(_no_consent(monkeypatch, ended(s))) for s in ("completed", "forfeit", "double_forfeit")]
+    assert got == [NOTHING, NOTHING, NOTHING], got
+
+
+def test_pg_k4_control_a_timed_match_counts_in_its_own_room_only(opened, monkeypatch):
+    """CONTROL: an open timed match of the pair, a game in a private room; the
+    preflight names that room, or none (an older client)."""
+    live._require_live_pg()
+
+    async def timed(sm, ids):
+        await _bracket(sm, "sync", ids[P1], ids[P2])
+    got = [live._run(_no_consent(monkeypatch, timed, room=r)) for r in (ROOM, None)]
+    assert got == [NOTHING, NOTHING], got
+
+
+def test_pg_k4_control_both_settings_on_a_ranked_report_binds_to_the_match(opened, monkeypatch):
+    """CONTROL."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "async", ids[P1], ids[P2])
+            pre = await _preflight(sm, monkeypatch, ROOM)
+            await _report(sm, ROOM + "_120000_r1", ranked=True)
+            return pre, await _games(sm), str(tour["series"])
+    pre, games, sid = live._run(_go())
+    assert (pre["status"], pre["series_id"]) == ("exists", sid), pre
+    assert [(g[1], g[2]) for g in games] == [(True, sid)], games
+
+
+def test_pg_k4_the_state_is_read_again_after_the_series_was_loaded(opened):
+    """The helper is new, so on the tree before it this fails for its absence.
+    One session loads the pair's series, another then closes the match,
+    completes the series or voids it: the first finds no consent. The control
+    is the first answer, before each change."""
+    live._require_live_pg()
+    changes = ("UPDATE tournament_matches SET status = 'forfeit' WHERE series_id = :s",
+               "UPDATE ranked_series SET status = 'completed' WHERE id = :s",
+               "UPDATE ranked_series SET invalidated_at = NOW() WHERE id = :s")
+
+    async def _one(change):
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "async", ids[P1], ids[P2])
+            async with sm() as db:
+                series = await main._find_current_active_series(db, ids[P1], ids[P2], room_id=ROOM)
+                first = await main._open_bracket_match_id(db, series, ROOM)
+                await _exec(sm, change, s=tour["series"])
+                return first == tour["match"], await main._open_bracket_match_id(db, series, ROOM)
+    got = [live._run(_one(c)) for c in changes]
+    assert got == [(True, None)] * 3, got
