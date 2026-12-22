@@ -213,7 +213,10 @@ def _census_line(rows):
 # their pinned digests and the line below did not move.
 # The Cheats tab's play view (22 Dec 2026) brings one place, aim_normal._an_rows:163, the default runner of the normal
 # aim band: remaining 14 -> 15 (J16 below judges it). The other four counts stay, as measured on a tree that holds it.
-CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 15}
+# Small batch 1 (22 Dec 2026) brings one place, main._room_issued_to_pair, whose text names _TM_ROOM_MATCH_SQL:
+# read 123 -> 124. Its other new statements are plain literals. The other four counts stay.
+# Read from the code; the ban census' row measures these numbers before the seal.
+CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 124, "remaining": 15}
 
 
 def test_the_census_line_is_as_measured(base):
