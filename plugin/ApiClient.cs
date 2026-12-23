@@ -21998,8 +21998,7 @@ namespace CompetitiveRounds
                 else if (!queueLeaveIntent) queueLeaveSeriesId = null;   // fresh unfenced intent
                 if (!queueLeaveIntent) queueLeaveAttempts = 0;   // fresh intent = fresh budget
                 queueLeaveIntent = true;
-                // Three tries take 34 s at most; after this bound no answer comes.
-                if (queueLeaveInFlight && Time.realtimeSinceStartup - queueLeaveAt > LEAVE_STUCK_TIMEOUT)
+                if (queueLeaveInFlight && Time.realtimeSinceStartup - queueLeaveAt > 30f)
                     queueLeaveInFlight = false;
                 if (queueLeaveInFlight) return;
                 if (queueLeaveAttempts >= 10)
@@ -22092,10 +22091,8 @@ namespace CompetitiveRounds
                     }
                     // Codex r1 f5: a standing queue-leave intent (Start
                     // converted the seat mid-leave) retries here — the request
-                    // coroutine may have died with its host (#249), and then
-                    // nothing but the bound ends its mark.
-                    if (queueLeaveIntent
-                        && !(queueLeaveInFlight && Time.realtimeSinceStartup - queueLeaveAt <= LEAVE_STUCK_TIMEOUT)
+                    // coroutine may have died with its host (#249).
+                    if (queueLeaveIntent && !queueLeaveInFlight
                         && Time.realtimeSinceStartup >= queueLeaveRetryAt)
                         DirectQueueLeave();
                     // Codex r2 f4: a queued prefs write whose request failed
