@@ -49,8 +49,12 @@ async def _bets(env):
     """A live 1v1 series: (the call for a bettor, the bets table)."""
     a, b = await _rated(env, 2, "glicko_ratings")
     sid = str(await env.conn.fetchval(
-        "INSERT INTO ranked_series (id, player1_id, player2_id, status, created_at)"
-        " VALUES ($1, $2, $3, 'active', NOW()) RETURNING id", uuid.uuid4(), a.id, b.id))
+        # The model makes this table, and its zeros and falses are the ORM's own: a
+        # row written by hand names each of them.
+        "INSERT INTO ranked_series (id, player1_id, player2_id, status, p1_series_wins, p2_series_wins,"
+        " live_p1_points, live_p2_points, is_tournament, is_private, created_at)"
+        " VALUES ($1, $2, $3, 'active', 0, 0, 0, 0, FALSE, FALSE, NOW()) RETURNING id",
+        uuid.uuid4(), a.id, b.id))
     return lambda who, kw: lambda db: main.place_bet(
         steam_id=who.sid, series_id=sid, bet_on_steam_id=a.sid, amount=STAKE,
         sig=_sig("bet:%s:%s:%s:%d" % (who.sid, sid, a.sid, STAKE)),
