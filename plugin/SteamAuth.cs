@@ -70,13 +70,6 @@ namespace CompetitiveRounds
             !string.IsNullOrEmpty(SessionToken)
             && Time.realtimeSinceStartup < _sessionExpiresAt - 3600f;   // refresh 1h before expiry
 
-        /// <summary>A session is held that still counts, until a minute before its end.
-        /// A waiting match report asks this, not HasFreshToken, so a renewal that fails
-        /// in the last hour does not hold it back.</summary>
-        internal static bool HasUsableToken =>
-            !string.IsNullOrEmpty(SessionToken)
-            && Time.realtimeSinceStartup < _sessionExpiresAt - 60f;
-
         /// <summary>Ticked from ApiClient's loops (SteamAuthLoop every 3 s, the
         /// presence loop, the portal's session wait). Requests a ticket whenever
         /// no fresh session is held and the api would exchange it: 4 s apart

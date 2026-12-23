@@ -403,7 +403,7 @@ def test_a_restored_retry_goes_out_only_with_the_session_and_a_tokenless_one_spe
     is spent (OutboxAnswerFor since round 4; harness O4, O8), so the drop rule
     is reached by authenticated attempts only."""
     body = code_of(API, "private static IEnumerator OutboxPass()")
-    gate = ("if (SecureRouteRules.OutboxSendGate(CredentialedTransportAllowed(target), SteamAuth.HasUsableToken)\n"
+    gate = ("if (SecureRouteRules.OutboxSendGate(CredentialedTransportAllowed(target), SteamAuth.HasFreshToken)\n"
             "                    == SecureRouteRules.OutboxGate.WaitForSession)")
     assert body.count(gate) == 1, body
     resolve = body.index("string target = OutboxSendUrl(p.url);")
