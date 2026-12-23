@@ -9559,7 +9559,7 @@ namespace CompetitiveRounds
                                     callback(false);
                                     return;
                                 }
-                                Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
+                                Plugin.Log.LogWarning("[BAN] Opponent is mod-banned — leaving match");
                                 CompetitiveUI.ShowNotification(
                                     "Your opponent is banned from the mod - leaving match.",
                                     new Color(1f, 0.3f, 0.3f), 8f);
@@ -13483,15 +13483,17 @@ namespace CompetitiveRounds
         // stands after the wait, never the one of the press.
         private static IEnumerator RetryToggleRanked(string steamId, int attempt, int press, float wait)
         {
-            if (wait > 0f) yield return new WaitForSecondsRealtime(wait);
-            else
-            {
-                float t = 0f;
-                while (t < 6f && !SteamAuth.HasFreshToken) { t += 0.5f; yield return new WaitForSeconds(0.5f); }
-                yield return new WaitForSeconds(0.3f);
-            }
-            if (press != _rankedPress || steamId != MatchTracker.LocalSteamId || !Plugin.DataConsentGranted) yield break;
-            ToggleRanked(steamId, Plugin.RankedEnabled.Value, attempt, press: press);
+            return RankedRepeat.After(wait > 0f ? new WaitForSecondsRealtime(wait) : (object)WaitForRankedSession(),
+                () => RankedRepeat.Fits(press, _rankedPress, steamId, MatchTracker.LocalSteamId, Plugin.DataConsentGranted),
+                () => Plugin.RankedEnabled.Value,
+                setting => ToggleRanked(steamId, setting, attempt, press: press));
+        }
+
+        private static IEnumerator WaitForRankedSession()
+        {
+            float t = 0f;
+            while (t < 6f && !SteamAuth.HasFreshToken) { t += 0.5f; yield return new WaitForSeconds(0.5f); }
+            yield return new WaitForSeconds(0.3f);
         }
 
         // ── Ranked Queue ──────────────────────────────────────
