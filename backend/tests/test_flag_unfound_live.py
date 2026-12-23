@@ -665,6 +665,7 @@ def test_a_failed_game_is_asked_again_within_the_promised_passes(live, pair, fre
 
     async def go():
         sm = live.sm
+        await round_of(sm, 100000)                          # every game there is has been visited now
         first, *others = await _first_games(sm, lane, pair.lo, pair.hi, 20, 4)
         failing.add(first)
         passes = -(-await _waiting(sm, lane) // 2)
