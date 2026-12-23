@@ -3988,10 +3988,7 @@ namespace CompetitiveRounds
                 if ((photonRoomId ?? "").StartsWith("ovt_"))
                 {
                     // Told BEFORE the id goes: the leave names the series by it.
-                    // isTracking stands from the first battle of a game.
-                    bool ovtLost = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out _);
-                    string ovtCause = OvtExitRule.CauseAtExit(photonRoomId, ApiClient.ActiveOvt1v2SeriesId,
-                        isTracking && !gameOverReported, ovtLost, ApiClient.ServerAcceptsInvoluntaryFfaCause);
+                    string ovtCause = OvtExitRule.CauseAtExit(photonRoomId, ApiClient.ActiveOvt1v2SeriesId);
                     Plugin.Log.LogInfo("[1v2-EXIT] leave cause=" + (ovtCause ?? "none"));
                     if (ovtCause != null) { try { ApiClient.OvtLeaveQueue(ovtCause); } catch { } }
                     ApiClient.ActiveOvt1v2SeriesId = null;

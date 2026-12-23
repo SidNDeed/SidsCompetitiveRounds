@@ -5097,9 +5097,6 @@ namespace CompetitiveRounds
                 });
             }
             catch { held = false; }
-            // Report 481: the base game now ends a 1v2 room for the two who stayed.
-            // A held seat is no leave yet: its expiry says it (TeamHoldExpiry).
-            try { if (!held && !leaverIsSpectator) OvtExitRule.NoteOtherLeft(PhotonNetwork.CurrentRoom?.Name, ApiClient.ActiveOvt1v2SeriesId); } catch { }
             if (held || !diagActive) return;
             try { ExecuteDcPlan(BuildDcPlan(p, leaverIsSpectator)); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[2v2-DC] report error: {ex.Message}"); }
@@ -5840,7 +5837,6 @@ namespace CompetitiveRounds
             // edge inherited by the next room). Same for a silence notice left
             // on screen from the previous room.
             try { TransportExit.ResetAll(); } catch { }
-            OvtExitRule.NoteJoined();
             // Bug 235 diagnostics bind to the reliable Photon room edge so a
             // fast leave+rejoin cannot merge two sittings' counters/budgets.
             try { NetworkReplicaDiagnostics.OnRoomJoined(); } catch { }
