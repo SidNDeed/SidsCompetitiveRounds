@@ -213,6 +213,8 @@
     <Compile Include="SteamIdRulesSelfTest.cs" />
     <Compile Include="../../plugin/GuardedSteps.cs" />
     <Compile Include="GuardedStepsSelfTest.cs" />
+    <Compile Include="../../plugin/DateRules.cs" />
+    <Compile Include="DateRulesSelfTest.cs" />
   </ItemGroup>
 
 </Project>

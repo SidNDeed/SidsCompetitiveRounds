@@ -25,8 +25,8 @@ namespace CompetitiveRounds
             catch { return "MDY"; }
         }
 
-        /// <summary>Month+day only, for cells too narrow to carry a year
-        /// (the Records date chip): 8/23 | 23/8 | 08-23.</summary>
+        /// <summary>Month+day only, for a caller that has looked at the year
+        /// itself: 8/23 | 23/8 | 08-23. Everything else wants Short.</summary>
         public static string MonthDay(DateTime d)
         {
             switch (Order())
@@ -62,9 +62,11 @@ namespace CompetitiveRounds
         }
 
         /// <summary>Short month/day form: 8/23 | 23/8 | 08-23 (YMD's
-        /// month-first order preserved with its dash style).</summary>
+        /// month-first order preserved with its dash style). A day of another
+        /// year carries its year (DateRules).</summary>
         public static string Short(DateTime d)
         {
+            if (DateRules.NamesYear(d, DateTime.Now, DateTime.UtcNow)) return FullShortYear(d);
             switch (Order())
             {
                 case "DMY": return d.ToString("d/M", Inv);
