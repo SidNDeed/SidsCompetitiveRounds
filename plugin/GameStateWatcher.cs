@@ -4759,7 +4759,7 @@ namespace CompetitiveRounds
             try
             {
                 CSteamID steamId = SteamUser.GetSteamID();
-                if (steamId.m_SteamID != 0)
+                if (SteamIdRules.Pick(localSteamId, steamId.m_SteamID) == SteamIdRules.Source.Steam)
                 {
                     localSteamId = steamId.m_SteamID.ToString();
                     // Steam is not always ready this early: GetPersonaName can
@@ -4777,6 +4777,17 @@ namespace CompetitiveRounds
                 }
             }
             catch { }
+
+            // Steam did not answer now, and an id of it is known: a report that
+            // carries Photon's name for the player, or "unknown", is refused. The id
+            // and the display name stay as they are.
+            if (SteamIdRules.Pick(localSteamId, 0) == SteamIdRules.Source.Known)
+            {
+                Plugin.Log?.LogInfo("[POLL] Steam gave no id just now; the known one stays.");
+                NoteIdentityTransition(prevId, localSteamId);   // Steam may have given the id above and failed at the name
+                MaybeSyncRankedStateOnce();
+                return;
+            }
 
             try
             {
