@@ -13414,9 +13414,12 @@ namespace CompetitiveRounds
             }));
         }
 
+        private static int _rankedPress;   // the newest press; an older one's answers and repeats are void
+
         public static void ToggleRanked(string steamId, bool enabled, int attempt = 1,
-                                       string displayName = null)
+                                       string displayName = null, int press = 0)
         {
+            if (attempt == 1) press = ++_rankedPress;
             // The launch-time ranked sync is the FIRST server contact for a new
             // install and it auto-registers the player, so it must carry the
             // display name or the row is created under the raw Steam ID. Not
@@ -13450,6 +13453,8 @@ namespace CompetitiveRounds
                 "",
                 (success, response) =>
                 {
+                    if (press != _rankedPress) return;
+                    long status = success ? 200 : ExtractHttpStatus(response);
                     if (success)
                     {
                         Plugin.Log.LogInfo($"Ranked mode set to {enabled}");
@@ -13458,28 +13463,43 @@ namespace CompetitiveRounds
                             enabled ? Color.green : Color.yellow
                         );
                     }
-                    else if ((response ?? "").Contains("401") && attempt < 3)
+                    else if (status == 401 && attempt < 3)
                     {
                         // July 22: the Steam session may still be minting in the
                         // startup window — HandleSessionReject already re-armed
                         // it; retry once it lands so the toggle isn't dropped.
                         Plugin.Log.LogWarning($"[RANKED] toggle got 401 (attempt {attempt}) — retrying after session establishes");
-                        Plugin.Instance.StartCoroutine(RetryToggleRanked(steamId, enabled, attempt + 1));
+                        Plugin.Instance.StartCoroutine(RetryToggleRanked(steamId, attempt + 1, press, 0f));
                     }
                     else
                     {
-                        Plugin.Log.LogError($"Failed to toggle ranked: {response}");
+                        if (attempt < 5) Plugin.Log.LogError($"Failed to toggle ranked: {response}");
+                        // Not taken: no answer, a server error or still no session. Any
+                        // other refusal is an answer, and so are the client's own two.
+                        if (status == 401 || status >= 500
+                            || (status == 0 && response != "no-consent" && response != "outdated"))
+                        {
+                            float wait = attempt == 1 ? 5f : attempt == 2 ? 15f : attempt == 3 ? 45f : 60f;
+                            Plugin.Instance.StartCoroutine(RetryToggleRanked(steamId, attempt + 1, press, wait));
+                        }
                     }
                 }
             ));
         }
 
-        private static IEnumerator RetryToggleRanked(string steamId, bool enabled, int attempt)
+        // wait 0: after a 401, until the session is there. The setting is the one that
+        // stands after the wait, never the one of the press.
+        private static IEnumerator RetryToggleRanked(string steamId, int attempt, int press, float wait)
         {
-            float t = 0f;
-            while (t < 6f && !SteamAuth.HasFreshToken) { t += 0.5f; yield return new WaitForSeconds(0.5f); }
-            yield return new WaitForSeconds(0.3f);
-            ToggleRanked(steamId, enabled, attempt);
+            if (wait > 0f) yield return new WaitForSecondsRealtime(wait);
+            else
+            {
+                float t = 0f;
+                while (t < 6f && !SteamAuth.HasFreshToken) { t += 0.5f; yield return new WaitForSeconds(0.5f); }
+                yield return new WaitForSeconds(0.3f);
+            }
+            if (press != _rankedPress || steamId != MatchTracker.LocalSteamId || !Plugin.DataConsentGranted) yield break;
+            ToggleRanked(steamId, Plugin.RankedEnabled.Value, attempt, press: press);
         }
 
         // ── Ranked Queue ──────────────────────────────────────
