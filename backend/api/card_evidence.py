@@ -307,7 +307,7 @@ _CANDIDATES = text(
     " ORDER BY seen NULLS FIRST, f.rx LIMIT CAST(:lim AS int)")
 
 _MATCH = text(
-    "SELECT m.id, m.ended_at, m.created_at, m.photon_room_id, "
+    "SELECT m.id, m.ended_at, m.photon_room_id, "
     "       CASE WHEN jsonb_typeof(s.rules -> 'sc') = 'boolean' "
     "            THEN CASE WHEN (s.rules ->> 'sc')::boolean THEN 'on' ELSE 'off' END END AS sc "
     "  FROM matches m LEFT JOIN ranked_series s ON s.id = m.series_id "
@@ -417,7 +417,7 @@ async def _recompute_daily(db, keys) -> None:
             "HAVING count(*) > 0"), b)
 
 
-async def _write_contrib(db, key, lo, hi, view, rs, match, named, first_seen) -> list:
+async def _write_contrib(db, key, lo, hi, view, rs, match) -> list:
     """Replace this game's contributions -- those of every revision, so
     nothing an earlier revision derived from the game outlives its
     re-evaluation -- and recompute every daily row they touched, before and
@@ -426,21 +426,20 @@ async def _write_contrib(db, key, lo, hi, view, rs, match, named, first_seen) ->
     either side of the change is evaluated (and its findings cleaned)
     again.
 
-    `computed_at` is the time from which the contribution counts. One that was
-    not there is new, and so is one that has a hand for the first time. That is so
-    too where the rule set before did not weigh the profile and so wrote none: the
-    next one that weighs it again finds the same games new, and a window that was
-    posted before is posted once more. One that
-    is written again, of the same record for the same dealer, source, coverage
-    and profile, keeps its time under the rule set that wrote it. Written by
-    another rule set it is dated no later than the moment all of it was there to
-    be judged: the game's first visit (`first_seen`), its match's row, the ready
-    lag behind its end and the records the match names (`named`), the last of
-    them. For the judging behind that time may have been an earlier api's, which
-    gave a new time to the same evidence at every judging; no rule set is judged
-    by both (review_rules: a set is bound to the code). The first judging can come
-    a pass later than that moment: a flag posted in between, whose check then
-    fires for the first time under a further rule set, stays posted."""
+    `computed_at` is the time from which the contribution counts: one that is
+    written again, of the same record for the same dealer, source, coverage and
+    profile, keeps its time, whichever rule set writes it. One that had no hand
+    before and has one now is new, as is one that was not there; so is that of a
+    game whose profile the rule set before did not weigh, which wrote none.
+
+    One that an api before this one wrote last has the time of its last judging
+    there, which may lie behind a post that held it. The times that are stored do
+    not tell that from new evidence (a record's own time is that of its
+    transaction's start, which may lie before a post that did not hold it), so it
+    counts as new: a window that such an api judged again after its post can be
+    posted once more, when a rule set after that finds it here. After that post
+    the kept times lie before it: once for each flag, unless such an api judges
+    the games again."""
     rev = rs.rev
     day = match["ended_at"].astimezone(timezone.utc).date()
     old = (await db.execute(text(
@@ -449,22 +448,15 @@ async def _write_contrib(db, key, lo, hi, view, rs, match, named, first_seen) ->
         "          recorder_player_id, hands, computed_at"),
         {"k": key, "lo": lo, "hi": hi})).all()
     touched = {(str(r[0]), r[1], r[2], r[3], r[4], r[5]) for r in old}
-    since = {(str(r[6]), str(r[0]), r[2], r[3], r[4]): (r[7], r[8], r[5]) for r in old}
-    whole = max([first_seen, match["created_at"], match["ended_at"] + timedelta(seconds=se.READY_LAG_S)]
-                + [r["received_at"] for r in named])
+    since = {(str(r[6]), str(r[0]), r[2], r[3], r[4]): (r[7], r[8]) for r in old}
     fresh = (await db.execute(text("SELECT clock_timestamp()"))).scalar()     # one time for all that is new here
     for c in cm.contributions(view):
-        hands, at, wrote = since.get((c["recorder"], c["subject"], c["source"], c["coverage"], c["profile"]),
-                                     (0, None, None))
-        if at is None or (c["hands"] and not hands):
-            at = fresh
-        elif wrote != rev:
-            at = min(at, whole)
+        was = since.get((c["recorder"], c["subject"], c["source"], c["coverage"], c["profile"]))
         vals = {"k": key, "lo": lo, "hi": hi, "r": c["recorder"], "s": c["subject"],
                 "src": c["source"], "cov": c["coverage"], "p": c["profile"], "rev": rev, "d": day,
                 "m": match["id"], "hands": c["hands"], "slots": c["slots"],
                 "notrun_hands": c["notrun_hands"],
-                "at": at}
+                "at": was[1] if was is not None and (was[0] or not c["hands"]) else fresh}
         for part in ("obs", "exp", "var"):
             for i, name in enumerate(cm.RARITIES):
                 vals[part + "_" + name] = c[part][i]
@@ -579,9 +571,9 @@ async def upsert_card_finding(db, scope, dedup_key, rule_id, rules_rev, match_id
 
 
 # A contribution to one window that counts only from after the flag's last post
-# on. The rows read are those this rule set wrote, so each has the time that
-# _write_contrib gives it, whichever api judged the game before. Both times are
-# the database's.
+# on: _write_contrib keeps its time when it is written again, whichever way its
+# game became final, and says what the time of one from an earlier api is. Both
+# times are the database's.
 _JUDGED_SINCE = text(
     "SELECT EXISTS (SELECT 1 FROM card_contrib c "
     " WHERE c.subject_player_id = CAST(:s AS uuid) AND c.source = :src AND c.coverage = :cov "
@@ -807,7 +799,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
                 fault = type(exc).__name__
             if view is not None:
                 await _write_outside(db, key, lo, hi, view, rev)
-                touched = await _write_contrib(db, key, lo, hi, view, rs, match, named, g["first_seen_at"])
+                touched = await _write_contrib(db, key, lo, hi, view, rs, match)
                 fired, errors = await _evaluate(db, rs, view, touched, key, lo, hi, match["id"], same)
                 evaluated = rev
     # a game is stamped with the revision that judged it, and only then: a visit
