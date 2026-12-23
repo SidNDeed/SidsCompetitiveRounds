@@ -195,7 +195,8 @@ def extract_fps_wire(tag, overrides):
     wire = raw[start:end]
     methods = [method_text(raw, "private static string ClampTimeline(string t, int max = 512)"),
                method_text(raw, "private static string ClampTimeline(string t, int max, out int[] retainedIndices)"),
-               method_text(raw, "private static string Escape(string s)")]
+               method_text(raw, "private static string Escape(string s)"),
+               method_text(raw, "private static string JsonEscapeFull(string s)")]
     text = ("using System;\nusing System.Collections.Generic;\nusing System.Text;\n"
             "namespace CompetitiveRounds { internal static class FpsWireProduction {\n"
             "internal static string Wire(string localFpsTimeline, string localFpsFocusTimeline, string oppFpsTimeline = \"\") {\n"

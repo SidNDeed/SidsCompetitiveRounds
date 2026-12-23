@@ -26418,16 +26418,13 @@ namespace CompetitiveRounds
 
         private static string Escape(string s)
         {
-            if (string.IsNullOrEmpty(s)) return "";
-            return s.Replace("\\", "\\\\")
-                    .Replace("\"", "\\\"")
-                    .Replace("\n", "\\n")
-                    .Replace("\r", "\\r");
+            // Names and timelines too: a raw control character in one made the
+            // server refuse the whole request, a match report among them.
+            return JsonEscapeFull(s);
         }
 
-        // Full JSON string escaping — every control char < 0x20 gets \uXXXX'd.
-        // Escape() above only covers \ " \n \r, which is fine for our own clean
-        // strings but NOT for log files: a raw TAB, NUL, or console ESC byte in
+        // Full JSON string escaping — every control char < 0x20 gets \uXXXX'd:
+        // a raw TAB, NUL, or console ESC byte in
         // a log embedded as a JSON literal makes the server's (strict) JSON
         // parser reject the whole request with 422 BEFORE validation runs —
         // that's why one player's log attach failed on every submit (#31) while
