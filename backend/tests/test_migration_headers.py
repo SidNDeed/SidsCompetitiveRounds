@@ -63,6 +63,8 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # not a subject of the omission arm.
 # 501 (the ping numbers out of ffa_lobbies.region_detail, a data migration
 # that follows its api) likewise.
+# 502 (three indexes dropped, each CONCURRENTLY in a statement of its own,
+# behind a transaction that only reads the catalog) likewise, as 495.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -86,6 +88,7 @@ OWNED = ("331_animal_title_ladders.sql",
          "492_player_reports_open.sql",
          "495_player_and_feed_indexes.sql",
          "501_region_detail_without_pings.sql",
+         "502_indexes_once.sql",
          "507_min_version_hold.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
