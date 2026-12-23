@@ -151,7 +151,7 @@ def rebuild_combat(rec: dict, slot: int) -> dict:
     for key in cbm.added_keys(s):
         out[key] = te.combat_row(key, s, o)
     out["bsel"] = _bounce_rows(out, k, slot)
-    for key in (cbm.DEATH_LISTS if amend else ()):
+    for key in (tuple(cbm.DEATH_LISTS) if amend else ()):
         out[key] = _death_rows(out, key, k, slot)
     cbm.check_record(out)
     return out
@@ -217,7 +217,7 @@ def rebuild_card(rec: dict, slot, uncounted=()) -> dict:
             width = cm.WIDTH[key]
             if len(row) != width + (schema - 1 if key in ("ph", "hd") else 0):
                 raise ValueError(key)
-            row = list(row[:width])
+            row = list(row[: int(width)])
             for place in places:
                 row[place] = _slot(row[place], k, slot)
             if any(row[place] is None for place in places):

@@ -137,7 +137,7 @@ def rplay_json(v):
 def rplay_field(rec, key, field):
     """One named field of a combat record's fixed row, or None."""
     import combat_measures
-    at = (combat_measures.IX.get(key) or {}).get(field)
+    at = (dict(combat_measures.IX).get(key) or {}).get(field)
     row = rec.get(key) if isinstance(rec, dict) else None
     if at is None or not isinstance(row, list) or at >= len(row):
         return None

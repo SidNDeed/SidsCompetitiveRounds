@@ -651,7 +651,7 @@ def combat_record_fault(rec):
     if amend:
         checks += [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in cm.added_keys(rec)]
     if cm.aim_source(rec):
-        checks = [(k, cm.aim_caps_ok if k == "caps" else check) for k, check in checks]
+        checks = [(k, (lambda v: cm.aim_caps_ok(v)) if k == "caps" else check) for k, check in checks]
 
     def rules(full):
         if amend:

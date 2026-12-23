@@ -786,7 +786,7 @@ def flag_sides(rule, details) -> list:
     id), None where that is both players or not known. A day's item holds the
     player whose games were counted; where the check is about their opponent
     (review_measures.SITTING_ABOUT) it is turned round here."""
-    about = "subject" if rule.sitting is None else rm.SITTING_ABOUT.get(rule.sitting[0].name)
+    about = "subject" if rule.sitting is None else dict(rm.SITTING_ABOUT).get(rule.sitting[0].name)
     same = {"subject": True, "opponent": False}.get(about)
     return [side == same if same is not None and isinstance(side, bool) else None
             for side in _item_sides(details)]
@@ -804,7 +804,7 @@ def about_words(rule, steam_id, seen, hands=None) -> str:
         either = kind in rm.SITTING_ABOUT and rm.SITTING_ABOUT[kind] is None
         return EITHER_LINE if either else "about both players, or not known which"
     if kind is not None:
-        turned = {"opponent": True}.get(rm.SITTING_ABOUT.get(kind), False)
+        turned = {"opponent": True}.get(dict(rm.SITTING_ABOUT).get(kind), False)
         return "about player %s%s" % (steam_id, "; the games counted are the other player's" if turned else "")
     return "about player %s%s" % (steam_id, "; a value is from the other player's record" if seen else "")
 
@@ -860,7 +860,7 @@ def review_flag_payload(rs, rule, finding_id, details, pair=None, hands=None) ->
                 for head, it in zip(heads, marked)]
         order = _line_order(sides or _item_sides(details), kept)
         lead = [CUT_WORDS if hands is None else CUT_WINDOW] if pair is not None and details.get("truncated") else []
-        line = "\n".join(lead + [said[j] for j in order[: rr._BOUNDS["render_items_max"]]])
+        line = "\n".join(lead + [said[j] for j in order[: int(rr._BOUNDS["render_items_max"])]])
     notes = details.get("notes") or []
     if notes:
         line = "\n".join([line] + [n for n in notes if n])

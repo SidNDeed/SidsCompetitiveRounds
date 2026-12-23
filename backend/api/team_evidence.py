@@ -478,7 +478,7 @@ COMBAT_A1_OTHER = ("a1_tot",)
 COMBAT_ADDED_SELF = COMBAT_A1_SELF + ("bsrc",)
 
 
-def _combat_order(part: str, keys=_tcbm.KEYS) -> list:
+def _combat_order(part: str, keys=tuple(_tcbm.KEYS)) -> list:
     """What `part` ("s" or "o") holds of the 1v1 keys `keys`, in their order, a
     split row in its 1v1 place. `omit` stands in both parts."""
     own, names = part == "s", []
@@ -523,9 +523,10 @@ def _combat_roles(part: dict, amend: bool, k: int) -> dict:
     out = dict(part)
     if "bsel" in out:
         out["bsel"] = _as_other(out["bsel"], (_tcbm.IX["bsel"]["target"],), 2, k)
-    for key in (_tcbm.DEATH_LISTS if amend else ()):
+    for key in (tuple(_tcbm.DEATH_LISTS) if amend else ()):
         if key in out:
-            senders = [_tcbm.IX_A1[key]["f%d_snd" % (n + 1)] for n in range(_tcbm.FORCE_SLOTS)]
+            row = dict(_tcbm.IX_A1[key])
+            senders = [row["f%d_snd" % (n + 1)] for n in range(_tcbm.FORCE_SLOTS)]
             out[key] = _as_other(out[key], senders, 1, k)
     return out
 
@@ -598,7 +599,8 @@ def _card_checks(k: int, schema: int) -> dict:
     big, om, ixm = CW["big"], CW["ord_max"], CW["ix_max"]
     width = CW["widths"]
     caps = CW["caps"]
-    plo, phi = CW["picks"]
+    pick_range = CW["picks"]
+    plo, phi = pick_range[0], pick_range[1]
     rmax = CW["rounds_max"]
     i32_hi = CW["int32"][1]
 
