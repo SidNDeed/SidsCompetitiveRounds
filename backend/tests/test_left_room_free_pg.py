@@ -9,6 +9,9 @@ main.py and match_hold.py on a case schema (inv_pg), with real session rows
 and the real session check: the beats come through the beat route, the pings
 through the presence route, the held seat through open and claim.
 
+  0  OFF: this build ships the step off (main._LEFT_ROOM_ON). Nobody is freed, a
+     refusal says what it said before, nothing else reads the switch. Sections 1
+     to 9 run with it on.
   1  LEFT: a flagged room, the last beat 26 s old. Every route succeeds at once:
      a lobby made and a lobby joined in each mode, each of the four queues, an
      invite accepted, a challenge sent. The caller holds the new lease alone (a
@@ -91,15 +94,17 @@ class SReq(Req):
             self.headers = {"X-Session-Token": token}
 
 
-def room_case(monkeypatch, body, prefix, secret=hold_test.SECRET):
+def room_case(monkeypatch, body, prefix, secret=hold_test.SECRET, on=True):
     """inv_pg's case with the REAL session check back in place, enforcement not
     armed (a request without a current session reaches the route, as it does
-    today), the signing secret set, and an aged process."""
+    today), the signing secret set, and an aged process. `on`: the step as it is
+    meant to run; this build ships it off (section 0)."""
     async def wrapped(env):
         monkeypatch.setattr(main, "_check_steam_session", REAL_SESSION_CHECK)
         monkeypatch.delenv("STEAM_WEB_API_KEY", raising=False)
         monkeypatch.delenv("STEAM_AUTH_ENFORCE", raising=False)
         monkeypatch.setattr(main, "MATCH_HMAC_SECRET", secret)
+        monkeypatch.setattr(main, "_LEFT_ROOM_ON", on)      # shipped False: section 0
         monkeypatch.setattr(main, "_in_match_seen", {})
         monkeypatch.setattr(main, "_PROCESS_STARTED_AT",
                             time.monotonic() - 3 * main.IN_MATCH_TTL_SEC)
@@ -275,6 +280,65 @@ async def freed(env, w, tag, mode=None, token=None):
     assert ans.status == 200, (tag, ans)
     await holds_only(env, w.me, mode, uuid.UUID(ans["lobby_id"]), tag)
     assert await nothing_else(env, w) == before, (tag, "another row moved")
+
+
+# == 0. THE STEP IS OFF IN THIS BUILD ================================================
+
+SHIPPED_ON = main._LEFT_ROOM_ON       # read before any case sets it
+
+
+async def sc_off(env, mode):
+    """Whoever has left is refused as before the step: his lease stands, no row
+    moves, and the words are the ones the server used before it."""
+    w = await left(env, mode)
+    left_s, window_s = await env.conn.fetchrow(
+        "SELECT EXTRACT(EPOCH FROM (expires_at - clock_timestamp())),"
+        "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) FROM queue_leases WHERE player_id = $1", w.me.id)
+    before = main._held_seat_text("", main._held_seat_minutes(left_s, window_s))
+    assert "if a round had just started" in before, ("the case", before)
+    await kept(env, w, before, "OFF")
+    await kept(env, w, before, "OFF at a queue", call=queue("ranked", w.me, w.token))
+
+
+def test_the_build_ships_the_step_off():
+    assert SHIPPED_ON is False
+
+
+def reads_of(tree, name):
+    """Every function that reads the module's `name`, once for each read."""
+    return sorted(fn.name for fn in ast.walk(tree)
+                  if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  for n in ast.walk(fn)
+                  if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load))
+
+
+def test_nothing_else_reads_whether_the_step_is_on():
+    """The switch stands in the step and in the refusal's words, nowhere else in
+    the api: with it off, no other route or pass can answer differently."""
+    want = ["_held_seat_refusal", "_held_seat_refusal", "_left_room_free"]
+    with open(MAIN_PY, encoding="utf-8") as fh:
+        src = fh.read()
+    assert reads_of(ast.parse(src), "_LEFT_ROOM_ON") == want
+    api = os.path.dirname(MAIN_PY)
+    others = [f for f in sorted(os.listdir(api)) if f.endswith(".py") and f != "main.py"]
+    assert others
+    for name in others:
+        with open(os.path.join(api, name), encoding="utf-8") as fh:
+            assert "_LEFT_ROOM_ON" not in fh.read(), name
+    # control: one more reader is seen
+    planted = src + "\n\nasync def _planted():\n    return _LEFT_ROOM_ON\n"
+    assert reads_of(ast.parse(planted), "_LEFT_ROOM_ON") == sorted(want + ["_planted"])
+
+
+@pytest.mark.parametrize("mode", ["ovt", "team"])
+def test_off_nobody_is_freed_and_the_words_are_the_old_ones(monkeypatch, mode):
+    async def body(env):
+        await sc_off(env, mode)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(main, "_LEFT_ROOM_ON", True)
+            assert await lf.red_at("OFF", sc_off, env, mode), "not red with the step on"
+        await sc_off(env, mode)                                      # control
+    room_case(monkeypatch, body, "lrfo%s" % mode[0], on=SHIPPED_ON)
 
 
 # == 1. LEFT ======================================================================
@@ -874,14 +938,14 @@ SQL_MUTANTS = (
     ("a hold past its end does not count", " AND _h.held_until > clock_timestamp()", "", ONLY_A,
      sc_held_seat, "FREED the hold is past its end"),
 )
-STRICT_A = "if await _strict_steam_session_ok(request, steam_id, db):"
+STRICT_A = "await _strict_steam_session_ok(request, steam_id, db):"
 AWAY = "n = min(n, max(1, LF_AWAY_PINGS_RELEASE - row[\"away_pings\"]))"
 YOUNG = "if row[\"left_but_age\"] and await _strict_steam_session_ok(request, row[\"steam_id\"], db):"
 CODE_MUTANTS = (
     # (rule taken out, function, old, new, case, marker)
     ("the session is current", "_left_room_free", STRICT_A,
-     "if await _session_seat(request, db) == steam_id:", sc_lapsed_session, "KEPT lapsed session"),
-    ("the session is his", "_left_room_free", STRICT_A, "if True:", sc_another_session,
+     "await _session_seat(request, db) == steam_id:", sc_lapsed_session, "KEPT lapsed session"),
+    ("the session is his", "_left_room_free", STRICT_A, "True:", sc_another_session,
      "KEPT another session"),
     ("the words for a young beat", "_held_seat_refusal", YOUNG, "if False:", sc_young_beat,
      "KEPT young beat"),

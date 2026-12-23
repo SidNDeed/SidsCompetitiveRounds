@@ -92870,9 +92870,9 @@ async def ban_appeal_thread(request: Request, cursor: str = Query(""),
 #     series of a room the client's beats still name the first one;
 #   - that beat is older than _LEFT_ROOM_QUIET_S;
 #   - no live held seat of his (_S2_LIVE_HOLD_SQL): the others wait for him.
-# What the proof does not cover is refused as before, and the away rule goes on
-# counting: a client that sends no beats, and an in-match ping that came after
-# the last beat.
+# What the proof does not cover is refused as before; the away rule goes on.
+# OFF IN THIS BUILD: silence alone does not prove it yet (an api restart loses beats).
+_LEFT_ROOM_ON = False            # False: no seat is freed here, and a refusal says what it said before
 _LEFT_ROOM_QUIET_S = 25
 _LEFT_ROOM_PROOF_SQL = (
     "EXISTS (SELECT 1"
@@ -92917,7 +92917,7 @@ async def _left_room_free(request, db: AsyncSession, steam_id: str) -> None:
     A ban or a deleted account found at the key is the route's own refusal and
     is raised. Any other failure is rolled back and logged, and the route goes
     on as before: the seat keeps its expiry and the away rule."""
-    if await _strict_steam_session_ok(request, steam_id, db):
+    if _LEFT_ROOM_ON and await _strict_steam_session_ok(request, steam_id, db):
         keys = {"sid": steam_id, "quiet_s": _LEFT_ROOM_QUIET_S}
         try:
             if (await db.execute(text(_LEFT_ROOM_READ_SQL), keys)).first() is not None:
@@ -92984,7 +92984,7 @@ async def _left_room_free(request, db: AsyncSession, steam_id: str) -> None:
 # window (expires_at - renewed_at) is above LEASE_TTL_POLLING: a game lease.
 # A seat lease and every ranked lease answer the site's base text unchanged.
 #
-# A 1v2 or 2v2 SERIES seat says more, for there the server knows more (report
+# With _LEFT_ROOM_ON a 1v2 or 2v2 SERIES seat says more, for there it knows more (report
 # 481; the lease's group is a series, not a lobby):
 #  - a live held seat of his: the others wait for him, and the text says so,
 #    with no number;
@@ -93066,7 +93066,7 @@ async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str,
         if not game:
             return first + tail
         n = _held_seat_minutes(row["left_s"], row["window_s"])
-        if row["in_series"]:
+        if row["in_series"] and _LEFT_ROOM_ON:
             if row["held"]:
                 print(f"[HELD-SEAT] game waits mode={row['mode']}")
                 return (f"{first}. Your game is still waiting for you - rejoin it,"
@@ -93080,7 +93080,7 @@ async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str,
     except Exception as ex:
         print(f"[LEASE] held-seat wait read failed (answering the base text): {ex}")
         return first + tail
-    return _held_seat_text(first, n, row["in_series"])
+    return _held_seat_text(first, n, row["in_series"] and _LEFT_ROOM_ON)
 
 
 # -- Held match reports of a deleted account (item 43) -------------------------
