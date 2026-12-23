@@ -4388,3 +4388,18 @@ LENGTH_COUNT = 1
 for _k, _v in LENGTH_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + LENGTH_COUNT
+# Server batch 2 (23 Dec 2026): one coarse form of api/main.py. _ranked_in_order imports the ORM's set_committed_value
+# and calls it once, with the player row that it has just read under its lock: the stored setting takes the place of the
+# value loaded before the wait, on the object alone. The census reads every import whose root is a driver's name; this
+# helper writes no statement, opens no connection and names no database address, user or role. Frozen by hand, not by a
+# re-derivation; FROZEN_COUNT is 928 after this block (927 before it).
+RANKED_ORDER_FROZEN = {
+    'api/main.py': [
+        # _ranked_in_order: the setting read under the lock replaces the one read before the wait
+        ('import', 'from sqlalchemy.orm.attributes import set_committed_value'),
+    ],
+}
+RANKED_ORDER_COUNT = 1
+for _k, _v in RANKED_ORDER_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + RANKED_ORDER_COUNT

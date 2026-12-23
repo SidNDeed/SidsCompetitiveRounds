@@ -1417,6 +1417,21 @@
    "keys": [],
    "phases": []
   },
+  "_ranked_in_order | SELECT ranked_enabled FROM players WHERE id = CAST(:pid AS uuid) FOR NO  | 0": {
+   "class": "KEY",
+   "entries": [
+    "toggle_ranked"
+   ],
+   "held": [
+    "players"
+   ],
+   "keys": [
+    "_player_deletion_key_shared_bounded | SELECT pg_advisory_xact_lock_shared(CAST(:cls AS integer), hashtext(CAST | 0"
+   ],
+   "phases": [
+    "A"
+   ]
+  },
   "_rdm_attempt | INSERT INTO ffa_readmit_attempts (lobby_id, player_id, n, attempt_no, ki | 0": {
    "class": "READ",
    "entries": [

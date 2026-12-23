@@ -222,7 +222,9 @@ def _census_line(rows):
 # Read from the code; the ban census' row measures these numbers before the seal.
 # The three-server landing (22 Dec 2026), measured by _measure on the joined tree: expanded 124 -> 123, remaining 15 -> 16. The public chat's
 # read has one arm a channel now, joined from a generator, which the resolver does not read exactly; its place is judged below.
-CENSUS_LINE = {"bounded": 32, "expanded": 123, "judged": 4, "read": 131, "remaining": 16}
+# Server batch 2 (24 Dec 2026), measured by _measure on the joined tree: read 131 -> 132. The card pages, the
+# record boards and the podium step ask by texts put together from closed parts; the old single texts are gone.
+CENSUS_LINE = {"bounded": 32, "expanded": 123, "judged": 4, "read": 132, "remaining": 16}
 
 
 def test_the_census_line_is_as_measured(base):

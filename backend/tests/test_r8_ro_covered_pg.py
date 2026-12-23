@@ -1495,6 +1495,8 @@ def test_census_complete_layer_frozen_whole():
         (fz.ASM_LAG_FROZEN, fz.ASM_LAG_COUNT, 1, 0),
         # LENGTH_FROZEN (22 Dec 2026): the one constructed form of api/schemas.py, the game length's validator.
         (fz.LENGTH_FROZEN, fz.LENGTH_COUNT, 0, 1),
+        # RANKED_ORDER_FROZEN (server batch 2): the one coarse import of main.py _ranked_in_order, the ORM's set_committed_value.
+        (fz.RANKED_ORDER_FROZEN, fz.RANKED_ORDER_COUNT, 1, 0),
     ]
     assert {f[0] for k, v in fz.OBS_NOT_RECORDED_FROZEN.items()
             if not k.endswith(ro_census.COMPLETE) for f in v} == {"opener"}
@@ -1515,6 +1517,8 @@ def test_census_complete_layer_frozen_whole():
         "card_evidence", "combat_evidence", "identity_clock_evidence", "seat_evidence")}
     assert {f[0] for v in fz.LENGTH_FROZEN.values() for f in v} == {"constructed"}
     assert set(fz.LENGTH_FROZEN) == {"api/schemas.py#complete"}
+    assert fz.RANKED_ORDER_FROZEN == {"api/main.py": [
+        ("import", "from sqlalchemy.orm.attributes import set_committed_value")]}
     for block, count, n_coarse, n_complete in BOTH_LAYER_BLOCKS:
         b_coarse = {k: v for k, v in block.items() if not k.endswith(ro_census.COMPLETE)}
         b_complete = {k: v for k, v in block.items() if k.endswith(ro_census.COMPLETE)}
