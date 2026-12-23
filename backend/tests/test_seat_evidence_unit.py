@@ -301,16 +301,58 @@ def _day(*sides, **more):
     (_day(True), _day(False), [False, True], True),
     (_day(None), _day(True, False), None, False),
     (_day(None, named_so_far=[True]), _day(False), [False, True], False),
-    (_day(True), _day(True, None), [True], False)],
+    (_day(True), _day(True, None), [True], False),
+    (_day(True, truncated=True), _day(False), [False, True], False),
+    (_day(True, truncated=True, named_so_far=[True]), _day(False), [False, True], True),
+    (_day(True), _day(True, False, truncated=True), [False, True], True)],
     ids=["the-same", "one-more-and-no-list", "one-goes", "the-list-stays", "one-comes-back", "another-one",
-         "stored-names-not-readable", "not-readable-beside-a-list", "new-names-not-readable"])
+         "stored-names-not-readable", "not-readable-beside-a-list", "new-names-not-readable",
+         "stored-names-cut-and-no-list", "stored-names-cut-beside-a-list", "new-names-cut"])
 def test_a_day_remembers_whom_its_rule_set_named(stored, now, written, new):
     """What the next finding of a day holds of the names before it: a list only where it is more than its own items
-    say. New is who stands in neither; where one of the two does not say whom it names, nobody is."""
+    say. New is who stands in neither; where the stored one does not say whom it named, nobody is."""
     out = se.with_named_so_far(json.dumps(stored), now)
     assert out == (now if written is None else dict(now, named_so_far=written))
     assert out is now or "named_so_far" not in now
     assert se._names_more(json.dumps(stored), now) is new
+
+
+def test_a_name_that_the_cut_takes_off_a_day_is_not_new_again():
+    """The round's example, with a line that has room for both players at nine games of the day and not at ten: both
+    are posted at nine, the tenth game's finding is cut behind the first, then a run names that one alone and the
+    next one both. The second player is not new to it. What is stored fits the limit each time."""
+    room = se.DETAILS_MAX_BYTES - len(se._dumps({"items": [{"v": "", "subject_is_lo": s} for s in (True, False)]}))
+
+    def run(stored, extra, *sides):
+        """One run's finding as sitting_pass stores it, and whether it names somebody new."""
+        det = {"items": [{"v": "x" * (room // 2 + extra), "subject_is_lo": s} for s in sides]}
+        new = stored is not None and se._names_more(stored, det)
+        det = se.bounded_details(se.with_named_so_far(stored, det) if stored is not None else det)
+        assert len(se._dumps(det)) <= se.DETAILS_MAX_BYTES
+        return json.dumps(det), new, det.get("truncated", False), len(det["items"]), det.get("named_so_far")
+    first = run(None, 0, True)
+    nine = run(first[0], 0, True, False)
+    ten = run(nine[0], 5, True, False)
+    alone = run(ten[0], 5, True)
+    both = run(alone[0], 0, True, False)
+    assert nine[1:] == (True, False, 2, None)                       # control: new, and whole
+    assert ten[1:] == (False, True, 1, [False, True])
+    assert alone[1:] == (False, False, 1, [False, True])
+    assert both[1:] == (False, False, 2, None)
+    # a game's finding, whose items do not say whose games were counted, holds no such list
+    assert "named_so_far" not in se.bounded_details({"items": [{"v": "x" * room}] * 2, "subject_is_lo": [True, False]})
+
+
+def test_a_day_cut_over_a_kept_item_says_whom_it_names():
+    """The first player's posted item is kept, for their games could not be judged, beside the second's, who is new:
+    together they do not fit. The second one is new all the same, and both are remembered."""
+    size = se.DETAILS_MAX_BYTES * 3 // 5
+    was, now = ({"items": [{"v": "x" * size, "subject_is_lo": s}]} for s in (True, False))
+    det = se.with_unanswered(json.dumps(was), now, lambda side: False, True)
+    assert det["truncated"] is True and [it["subject_is_lo"] for it in det["items"]] == [False]     # control: cut
+    assert se._names_more(json.dumps(was), det) is True
+    out = se.bounded_details(se.with_named_so_far(json.dumps(was), det))
+    assert out["named_so_far"] == [False, True] and len(se._dumps(out)) <= se.DETAILS_MAX_BYTES
 
 
 # -- A9: every statement of the lane and of the review modules ------------------

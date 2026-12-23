@@ -460,7 +460,8 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
 BESIDE = ("subject_is_lo", "at_least", "relayed", "kept")
 # And one key of a day's finding that is no list beside the items: the sides that
 # its rule set has named on that day so far, in this run or an earlier one
-# (with_named_so_far). It stands only where that is more than the items say now.
+# (with_named_so_far). It stands where that is more than the items say now, and
+# in every list that was cut, which does not say itself whom it named.
 # It is for _sitting_same alone: no flag carries it (review_flag_payload names the
 # keys it takes), and no page shows it.
 NAMED_SO_FAR = "named_so_far"
@@ -469,15 +470,19 @@ NAMED_SO_FAR = "named_so_far"
 def bounded_details(details: dict) -> dict:
     """A finding's details, at most DETAILS_MAX_BYTES serialized. A cut finding
     keeps, beside the items it keeps, their entries of the lists of BESIDE, so
-    a cut list never shifts one to another item, and its NAMED_SO_FAR. The items
-    go from the end. The notes stay whole, or go where the first item would not
-    fit beside them."""
+    a cut list never shifts one to another item. Of a day's finding, whose items
+    say themselves whose games they counted, NAMED_SO_FAR then holds every side
+    that stood in the whole list, beside those it held. The items go from the
+    end. The notes stay whole, or go where the first item would not fit beside
+    them."""
     body = _dumps(details)
     if len(body) <= DETAILS_MAX_BYTES:
         return details
     items = list(details.get("items") or [])
     beside = {k: list(details[k]) for k in BESIDE if details.get(k)}
-    so_far = {k: details[k] for k in (NAMED_SO_FAR,) if details.get(k)}
+    named = {it.get("subject_is_lo") for it in items} | set(details.get(NAMED_SO_FAR) or ())
+    so_far = {NAMED_SO_FAR: sorted(side for side in named if isinstance(side, bool))}
+    so_far = so_far if so_far[NAMED_SO_FAR] else {}
 
     def cut(n, notes):
         out = dict({"items": items[:n], "truncated": True}, **so_far, **{k: v[:n] for k, v in beside.items() if v[:n]})
@@ -593,10 +598,9 @@ def whom_named(details):
 
 def named_so_far(details) -> set:
     """The sides a day's finding has named under the rule set that wrote it: those
-    of its items, and those of its list NAMED_SO_FAR. One without the list: those
-    of its items."""
+    of its items that say it, and those of its list NAMED_SO_FAR."""
     doc = _jsonv(details) or {}
-    return {side for side in doc.get(NAMED_SO_FAR) or () if isinstance(side, bool)} | (whom_named(doc) or set())
+    return {side for side in [*_item_sides(doc), *(doc.get(NAMED_SO_FAR) or ())] if isinstance(side, bool)}
 
 
 def with_named_so_far(stored, det) -> dict:
@@ -1450,10 +1454,13 @@ _SITTING_LATER = text(
 
 def _names_more(stored, details) -> bool:
     """Whether a finding's new details name a player whom the stored one has not
-    named so far (named_so_far). No, where either of them does not say whom it
-    names now (whom_named)."""
-    now = whom_named(details)
-    return whom_named(stored) is not None and now is not None and not now <= named_so_far(stored)
+    named so far (named_so_far). No, where the stored one does not say whom it
+    named: neither its items (whom_named) nor, where they were cut, the list
+    NAMED_SO_FAR. The new ones may be cut already, where items were kept
+    (with_unanswered): they hold that list then."""
+    was = _jsonv(stored) or {}
+    known = whom_named(was) is not None or bool(was.get("truncated") and was.get(NAMED_SO_FAR))
+    return known and not named_so_far(details) <= named_so_far(was)
 
 
 async def _sitting_same(db, rs, rule, details) -> dict:
