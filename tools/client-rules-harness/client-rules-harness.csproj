@@ -215,8 +215,6 @@
     <Compile Include="GuardedStepsSelfTest.cs" />
     <Compile Include="../../plugin/DateRules.cs" />
     <Compile Include="DateRulesSelfTest.cs" />
-    <Compile Include="../../plugin/RankedRepeat.cs" />
-    <Compile Include="RankedRepeatSelfTest.cs" />
     <Compile Include="../../plugin/HostRoomRules.cs" />
     <Compile Include="HostRoomSelfTest.cs" />
   </ItemGroup>
