@@ -179,6 +179,7 @@ def test_both_files_refuse_the_index_of_a_partitioned_table_and_one_attached_to_
 
     async def body(c, _sm):
         await c.conn.execute(ddl)
+        await c.seal()      # declares what the setup made; a new object that a file leaves still refuses the case's drop
         before = await _indexes(c)
         assert set(LIVE) <= set(before)
         await _refused(c.conn, FILE, "not the index this file drops: %s" % name)
