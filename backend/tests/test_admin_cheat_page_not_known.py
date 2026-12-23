@@ -110,6 +110,8 @@ def test_a_null_of_any_other_measure_goes_out_as_stored():
 
 def test_the_cause_is_said_where_it_is_known():
     assert _said("b5.ctl.press", None)[0] == "not known (the block's own sending is not known)"
+    assert _said("b5.pair.d_open", None)[0] == (
+        "not known (the two records do not both show when this block started, or its own sending is not known)")
     assert _said("rec.tb_tot.real", None)[0] == "not known (the game had more points than the record lists)"
     assert _said("ic.seat.ser_rate_end", 0)[0] == "not known (the rate was not read)"
     # both causes of the null are named where the null cannot tell them apart

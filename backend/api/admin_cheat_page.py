@@ -1196,7 +1196,8 @@ _NO_READING = (
     ("this record does not hold it", None, tuple("rec.bsrc." + k for k, _w in _BLOCK_SOURCE_WORDS) + (
         "rec.a3_tot.a1m_short", "rec.a3_tot.a1n_short", "rec.a3_tot.plain", "rec.vchg.caused")),
     ("no such change, or this record does not hold it", None, ("rec.a3_tot.plain_turn",)),
-    ("the two records do not both show when this block started", None, ("b5.pair.d_open",)),
+    ("the two records do not both show when this block started, or its own sending is not known", None, (
+        "b5.pair.d_open",)),
     ("the block's own sending is not known", None, ("b5.ctl.press",)),
     ("no shot before this block is known for certain", None, ("b5.ctl.press_after_shot",)),
     ("the list of these shots is not complete", None, ("rec.b5_vol.contacts", "rec.b5_vol.contacts_in_own_window")),

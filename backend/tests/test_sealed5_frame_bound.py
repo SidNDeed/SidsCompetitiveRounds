@@ -33,6 +33,7 @@ def _row(victim_us, shooter_us, late=10, medians=(16667, 16667), frames=17, tb=7
     was pressed at tb - 200 + late; the other seat read it at tb + 60."""
     victim, shooter = fx.empty_record(), fx.empty_record()
     victim["frame_p50_us"], shooter["frame_p50_us"] = medians
+    victim["caps"] = fx.CAPS_ALL                                 # the deaths were collected, and there were none
     victim["tb"], shooter["tb"] = _points(victim_us, shift), _points(shooter_us, shift)
     stamp = cm.wrap(tb + shift)
     victim["b5_s"] = [fx.named_row("b5_s", tb=stamp, kind=1, ord=0, press=-200 + late, open=-200 + late, len=300,
@@ -111,6 +112,7 @@ def test_a_moment_between_two_points_gives_no_bound(tb, own, both):
 def test_a_block_that_did_not_open_on_a_seat_has_no_bound_for_it():
     victim, shooter = fx.empty_record(), fx.empty_record()
     victim["tb"], shooter["tb"] = [fx.point(srv=3000000, real=3000000)], [fx.point(srv=3000000, real=3000000)]
+    victim["caps"] = fx.CAPS_ALL
 
     def ends(opened, copied):
         victim["b5_s"] = [fx.named_row("b5_s", tb=7000, kind=1, ord=0, press=-190, open=opened, len=300,

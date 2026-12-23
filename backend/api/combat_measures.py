@@ -1682,9 +1682,13 @@ def _sending_is_own(victim_rec, shooter_rec, e, o_pred, frames) -> bool:
     card or a revive may send a block of its own and a death may end the wait.
     Its sending is the press's own when no block of the player started again in
     its window, press and sending lie in one listed point which lasts through
-    the wait and its two frames (`frames`, in ms) after the press, and the other
-    seat lists no other block message of the player within that time; a list
-    with entries left out, which are its last, has to reach beyond it."""
+    the wait and its two frames (`frames`, in ms) after the press, and within
+    that time the other seat lists no other block message of the player and the
+    player's own seat no death of theirs (`bd_s`, stamped where it is applied, a
+    death with a revive left as well). A list of messages with entries left out,
+    which are its last, has to reach beyond that time. The list of deaths has to
+    be whole and collected: a pair's record of a larger game leaves deaths out of
+    its middle (team_pairs)."""
     S = IX["b5_s"]
     sent = e[S["tb"]]
     pressed = wrap(sent + e[S["open"]])
@@ -1699,6 +1703,10 @@ def _sending_is_own(victim_rec, shooter_rec, e, o_pred, frames) -> bool:
         return False
     listed = [wrap(o[IX["b5_o"]["tb"]] - pressed) for o in shooter_rec["b5_o"]]
     if shooter_rec["omit"]["b5_o"] > 0 and not any(t > until for t in listed):
+        return False
+    if not has_cap(victim_rec, "death") or victim_rec["omit"]["bd_s"] > 0:
+        return False
+    if any(0 <= wrap(d[IX["bd_s"]["stamp"]] - pressed) <= until for d in victim_rec["bd_s"]):
         return False
     return not any(0 <= t <= until and t != wrap(sent - pressed) for t in listed)
 

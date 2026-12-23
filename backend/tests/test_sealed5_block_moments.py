@@ -41,7 +41,7 @@ def _point(starts, first, end):
 
 def _record(starts, end, median):
     rec = fx.empty_record()
-    rec["tb"], rec["frame_p50_us"] = [_point(starts, 1, end)], median * 1000
+    rec["tb"], rec["frame_p50_us"], rec["caps"] = [_point(starts, 1, end)], median * 1000, fx.CAPS_ALL
     return rec
 
 
@@ -95,9 +95,11 @@ LONG = _starts([15] * 400)                                       # one point of 
 OWN_SENDING = 525                                                # of a press at 301, as above
 
 
-def _beside(sent, others=(), points=((1, 398),), press=301, wait=WAIT, reopen=0, left_out=0, opened=None):
+def _beside(sent, others=(), points=((1, 398),), press=301, wait=WAIT, reopen=0, left_out=0, opened=None,
+            died=(), deaths_out=0, other_died=(), caps=fx.CAPS_ALL):
     """(the row, its press as a measure) of a press with the message sent at `sent` written beside it; the other seat
-    lists that message and those sent at `others`, each with an ordinal of its own."""
+    lists that message and those sent at `others`, each with an ordinal of its own. Each seat lists the deaths of its
+    own player (`died`, `other_died`) and those of the other."""
     victim, shooter = fx.empty_record(), fx.empty_record()
     for rec in (victim, shooter):
         rec["tb"], rec["frame_p50_us"] = [_point(LONG, *p) for p in points], 15000
@@ -110,6 +112,10 @@ def _beside(sent, others=(), points=((1, 398),), press=301, wait=WAIT, reopen=0,
                                     o_pred=-wait, cd_c=1000, gap_prev_s=-1, fr=20)
                        for j, t in enumerate((sent,) + tuple(others))]
     shooter["omit"]["b5_o"] = left_out
+    for rec, own, opp in ((victim, died, other_died), (shooter, other_died, died)):
+        for key, times in (("bd_s", own), ("bd_o", opp)):
+            rec[key] = [fx.named_row(key, ord=j, stamp=t, cause=2) for j, t in enumerate(times)]
+    victim["omit"]["bd_s"], victim["caps"], shooter["caps"] = deaths_out, caps, fx.CAPS_ALL
     subjects = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))["combat.block"]
     entry = rm.REGISTRY["b5.ctl.press"].impl[0]
     (row,) = cm.blocks(victim, shooter)
@@ -179,6 +185,42 @@ def test_a_point_that_ends_before_the_presss_own_sending_is_due_is_not_compared(
     """The message at 450 stands alone; the point ends at 525, or at 540."""
     assert LONG[35:37] == [525, 540]
     assert (_compared(_beside(450, points=((1, end),))[0]) is not None) == compared
+
+
+SOON = 351                                                       # an automatic block's message 50 ms after the press
+
+
+def test_a_death_in_the_wait_leaves_another_blocks_message_alone_beside_the_press():
+    """An automatic block started 150 ms before the press at 301; the player dies 180 ms after the press, before its
+    own sending, and the point ends on their seat one round trip of about 100 ms later, at 585."""
+    assert LONG[39] == 585
+    row, press = _beside(SOON, points=((1, 39),), died=(481,))
+    assert _compared(row) is None and press is None
+    row, press = _beside(SOON, points=((1, 39),))                 # control: the same times without a death
+    assert _compared(row) == (120, 150, 180) and press == -50
+    row, press = _beside(SOON, points=((1, 39),), other_died=(481,))  # nor does the other player's death count
+    assert _compared(row) == (120, 150, 180) and press == -50
+
+
+@pytest.mark.parametrize("death,compared", [(300, True), (301, False), (531, False), (532, True), (900, True)])
+def test_only_a_death_from_the_press_until_its_sending_is_due_counts(death, compared):
+    """The wait and two frames after the press at 301: 230 ms. A death outside of it leaves the difference shown."""
+    assert (_compared(_beside(SOON, died=(death,))[0]) is not None) == compared
+
+
+@pytest.mark.parametrize("died", [(), (100,), (900,), (100, 900)])
+def test_a_list_of_deaths_that_is_not_whole_or_not_collected_says_nothing(died):
+    """A pair's record of a larger game leaves deaths out of the middle, so a later entry does not make the list whole;
+    a record without the section of deaths lists none."""
+    assert _compared(_beside(SOON, died=died, deaths_out=1)[0]) is None
+    assert _compared(_beside(SOON, died=died)[0]) == (120, 150, 180)              # control: the whole list
+
+
+def test_a_record_without_its_deaths_leaves_a_delayed_block_not_compared():
+    bare = fx.CAPS_ALL - cm.W["caps"]["death"]
+    assert _compared(_beside(SOON, caps=bare)[0]) is None
+    assert _compared(_beside(SOON)[0]) == (120, 150, 180)         # control: collected, and no death
+    assert _compared(_beside(301, wait=0, caps=bare)[0]) == (-15, 0, 15)          # a block without a delay needs none
 
 
 def test_a_block_without_a_delay_has_one_moment_on_its_own_seat():
