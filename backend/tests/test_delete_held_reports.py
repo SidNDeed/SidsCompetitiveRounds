@@ -966,12 +966,16 @@ def number_leaves(mode):
     return [p for p, t, _m in model_leaves(MODELS[mode]) if t in (int, float)]
 
 
-def number_takes(mode, pat):
-    """Whether a STORED body can hold the deleted id as the number at the leaf (in the green control body).
-    A held row stores the validated model's dump (the captures pass report.model_dump() to
-    _quarantine_report), so the id is taken only when the model validates the body AND its dump holds a
-    value at that place. A leaf whose declaration refuses the id does not take it, and neither does a leaf
-    that carries schemas.NotRecordedWhenInvalid: its declaration's refusal is stored as null (JOIN-1)."""
+# The number leaves of both models that a report held BEFORE their bound can hold the deleted id in, although
+# today's models do not store it. match_duration: until commit 3881b43eb a length above one day was stored as
+# sent; since then schemas._length_or_not_known stores it as null. The walk reads the stored text, not the model,
+# and returns a number without a floor row as it stands, so each leaf named here keeps its floor row.
+HELD_BEFORE = (("match_duration",),)
+
+
+def _model_stores_number(mode, pat):
+    """Whether today's model stores the deleted id as the number at the leaf (in the green control body): it
+    validates the body AND its dump holds a value at that place."""
     body = green(mode)
     place = _place(mode, pat, 0)
     _put(body, place, int(IDS[GONE_AT]))
@@ -980,6 +984,15 @@ def number_takes(mode, pat):
     except ValidationError:
         return False
     return _get(dumped, place) is not None
+
+
+def number_takes(mode, pat):
+    """Whether a STORED body can hold the deleted id as the number at the leaf. A held row stores the
+    validated model's dump (the captures pass report.model_dump() to _quarantine_report), so the id is taken
+    when today's model stores it (_model_stores_number), or when a report held before the leaf's bound can
+    hold it (HELD_BEFORE). A leaf whose declaration refuses the id does not take it, and neither does a leaf
+    that carries schemas.NotRecordedWhenInvalid: its declaration's refusal is stored as null (JOIN-1)."""
+    return pat in HELD_BEFORE or _model_stores_number(mode, pat)
 
 
 G2_ROWS = _kind_rows()
@@ -1047,7 +1060,7 @@ def test_a_kinds_value_inside_its_grammar_stays_and_one_outside_it_or_holding_th
 
 
 def test_the_kind_plant_set_is_every_kind_leaf_of_the_models_with_every_owner_and_plant():
-    """The source is model_leaves of FfaMatchReport and TeamMatchReport: the string leaves whose field is in KIND_FIELDS (5 FFA and 12 team, 17 in all: 7 top-level, 10 in a participant's entry, each of those planted under two owners: 27 placings), their display_name leaves (1 FFA, 4 team: G7), their datetime leaves (1 FFA, 1 team: G8) their 8 id paths (3 FFA, 5 team: G9) and their number leaves (22 FFA, 62 team: G10; JOIN-1: the telemetry blob's damage_dealt, kills and deaths, once in the FFA entry and once per team seat, 3 + 12). Rows: 27 in, 27 out, 15 id, 12 refused, 5 another participant's name, 4 datetime (ISO and float form per leaf), 8 whole id, 8 longer id, 14 number whole, 14 number longer, 70 number refused (the 20 leaves whose bound refuses the id and the 50 telemetry leaves that store it as null): 81 + 5 + 4 + 16 + 98 = 204. A new string field without a row turns the census test red; a new kind, name, datetime, id or number leaf turns this count red until it is pinned again with that leaf named here."""
+    """The source is model_leaves of FfaMatchReport and TeamMatchReport: the string leaves whose field is in KIND_FIELDS (5 FFA and 12 team, 17 in all: 7 top-level, 10 in a participant's entry, each of those planted under two owners: 27 placings), their display_name leaves (1 FFA, 4 team: G7), their datetime leaves (1 FFA, 1 team: G8) their 8 id paths (3 FFA, 5 team: G9) and their number leaves (22 FFA, 62 team: G10; JOIN-1: the telemetry blob's damage_dealt, kills and deaths, once in the FFA entry and once per team seat, 3 + 12). Rows: 27 in, 27 out, 15 id, 12 refused, 5 another participant's name, 4 datetime (ISO and float form per leaf), 8 whole id, 8 longer id, 14 number whole, 14 number longer (match_duration of both models among them, by HELD_BEFORE), 70 number refused (the 20 leaves whose bound refuses the id and the 50 telemetry leaves that store it as null): 81 + 5 + 4 + 16 + 98 = 204. A new string field without a row turns the census test red; a new kind, name, datetime, id or number leaf turns this count red until it is pinned again with that leaf named here."""
     want, n = set(), collections.Counter()
     for mode, model in MODELS.items():
         for p, t, mx in model_leaves(model):
@@ -1241,7 +1254,7 @@ def test_an_id_leaf_that_holds_the_deleted_id_makes_its_entry_or_reference_delet
 
 @pytest.mark.parametrize("mode,pat,plant", NUMBER_ROWS, ids=["%s-%s-%s" % (m, _label(p), x) for m, p, x in NUMBER_ROWS])
 def test_a_number_leaf_is_refused_the_deleted_id_by_its_bound_or_becomes_its_least_value(mode, pat, plant):
-    """Every number leaf of the two models, from model_leaves: the deleted id as the number is refused by the leaf's bound at that path, or stored as null by the leaf's NotRecordedWhenInvalid (JOIN-1: what a held row stores is the model's dump), or it is taken; a taken leaf holding the id, whole or inside a longer number, becomes the least value the model takes there (_QSCRUB_NUMBER_FLOOR) and the row parses as the readers parse it. A refused row accepts exactly those two outcomes: a value the model clamps or changes is red."""
+    """Every number leaf of the two models, from model_leaves: the deleted id as the number is refused by the leaf's bound at that path, or stored as null by the leaf's NotRecordedWhenInvalid (JOIN-1: what a held row stores is the model's dump), or it is taken (match_duration by a report held before its bound: HELD_BEFORE); a taken leaf holding the id, whole or inside a longer number, becomes the least value the model takes there (_QSCRUB_NUMBER_FLOOR) and the row parses as the readers parse it. A refused row accepts exactly those two outcomes: a value the model clamps or changes is red."""
     place, body = _place(mode, pat, 0), green(mode)
     orig = _get(body, place)
     if plant == "refused":
@@ -1283,7 +1296,7 @@ def _field_at(model, path):
 
 @pytest.mark.parametrize("mode", ["ffa", "team"])
 def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
-    """From model_leaves (22 FFA and 62 team number leaf paths): a leaf whose model takes the deleted id as its number (number_takes: the stored dump holds it) has exactly one row of _QSCRUB_NUMBER_FLOOR; a leaf that refuses it, or stores it as null, has none. A new number field without an upper bound fails here until it has its row."""
+    """From model_leaves (22 FFA and 62 team number leaf paths): a leaf whose model takes the deleted id as its number (number_takes: the stored dump holds it, or a report held before the leaf's bound can: HELD_BEFORE) has exactly one row of _QSCRUB_NUMBER_FLOOR; any other leaf that refuses it, or stores it as null, has none. A new number field without an upper bound fails here until it has its row."""
     taken = refused = 0
     for p in number_leaves(mode):
         place = _concrete(p)
@@ -1296,6 +1309,40 @@ def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
             refused += 1
             assert rows == [], ("a floor row for a leaf that refuses the deleted id", p)
     assert (taken, refused) == {"ffa": (3, 19), "team": (11, 51)}[mode], (taken, refused)
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_a_report_held_before_a_leafs_bound_loses_the_deleted_id_there(mode):
+    """The deleted id, whole and inside a longer number, put into a STORED body at each leaf of HELD_BEFORE, past
+    the model: today's model would not have stored it. The pass's form of the row holds 0 there and the id
+    nowhere, and the row parses as the readers parse it."""
+    gone = IDS[GONE_AT]
+    for pat in HELD_BEFORE:
+        assert pat in number_leaves(mode), ("no number leaf of the model", pat)
+        assert not _model_stores_number(mode, pat), ("today's model stores it: HELD_BEFORE is not needed", pat)
+        place = _place(mode, pat, 0)
+        for sent in (gone, gone + "7"):
+            body = green(mode)
+            _put(body, place, int(sent))
+            f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {gone})
+            assert gone not in f["body"], ("the stored text still holds the deleted id", pat)
+            assert _get(json.loads(f["body"]), place) == 0, (pat, _get(json.loads(f["body"]), place))
+            b = reads(mode, f, {gone})
+            assert b["ok"], b.get("why")
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_the_held_before_check_turns_red_without_the_floor_row(mode, monkeypatch):
+    """The planted change of the check above, on a copy put in place by monkeypatch: the rows of HELD_BEFORE
+    out of _QSCRUB_NUMBER_FLOOR. The check passes on the tree first (the control), then fails with its own words."""
+    check = test_a_report_held_before_a_leafs_bound_loses_the_deleted_id_there
+    check(mode)
+    rows = [r for r in main._QSCRUB_NUMBER_FLOOR[mode] if r[0] not in HELD_BEFORE]
+    assert len(rows) == len(main._QSCRUB_NUMBER_FLOOR[mode]) - len(HELD_BEFORE), "the planted change took no row out"
+    monkeypatch.setitem(main._QSCRUB_NUMBER_FLOOR, mode, rows)
+    with pytest.raises(AssertionError) as e:
+        check(mode)
+    assert "the stored text still holds the deleted id" in str(e.value), str(e.value)[:600]
 
 
 # -- JOIN-1: the fold's telemetry and 2v2 text leaves -------------------------------------------------
