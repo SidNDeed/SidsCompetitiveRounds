@@ -9533,6 +9533,7 @@ namespace CompetitiveRounds
                 return;
             }
 
+            int askedIn = RoomIncarnation;
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/mod/check/{steamId}",
                 (success, response) =>
@@ -9542,6 +9543,13 @@ namespace CompetitiveRounds
                         try
                         {
                             var data = JsonUtility.FromJson<ModCheckResponse>(response);
+                            // Asked in another room (or an earlier stay in this one):
+                            // the room the player is in now is not left for it.
+                            if (data.banned && askedIn != RoomIncarnation)
+                            {
+                                callback(false);
+                                return;
+                            }
                             // Item 4: matched against a mod-banned cheater → tell the
                             // player and leave the room. Treated as not-ranked so no
                             // series spins up around a ban-aborted match.
@@ -13236,7 +13244,7 @@ namespace CompetitiveRounds
             int myIncarnation = RoomIncarnation;
             int roomSeriesGeneration = GameStateWatcher.RoomSeriesGeneration;
             string url = $"{baseUrl}/api/v1/series/preflight?p1_steam_id={Escape(mySteamId)}&p2_steam_id={Escape(oppSteamId)}"
-                       + $"&p1_name={Escape(myName)}&p2_name={Escape(oppName)}"
+                       + $"&p1_name={UnityEngine.Networking.UnityWebRequest.EscapeURL(myName)}&p2_name={UnityEngine.Networking.UnityWebRequest.EscapeURL(oppName)}"
                        + $"&room_id={UnityEngine.Networking.UnityWebRequest.EscapeURL(roomName)}&sig={sig}";
             Plugin.Instance.StartCoroutine(PostRequest(url, "", (ok, resp) =>
             {
