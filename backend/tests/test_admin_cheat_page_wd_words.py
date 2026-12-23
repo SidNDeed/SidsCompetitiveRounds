@@ -145,10 +145,10 @@ def test_wd_every_sitting_sentence_is_filled():
     assert cp.SIDE_WORDS["side.blocks_activated"] == "right-click blocks"
 
 
-def test_wd_what_a_measure_cannot_tell_is_said_beside_it():
+def test_wd_what_a_measures_number_is_set_against_is_said_beside_it():
     name, other = "ic.seat.cad_step_ratio", "ic.seat.fit_sw_ppm"
-    limit = ("Lost updates on either player's connection give the same number. A game that itself writes its updates "
-             "more slowly is not seen by this number.")
+    limit = ("Lost updates on either player's connection give the same number. It is set against the time the other "
+             "game itself states for each update.")
     assert cp.MEASURE_LIMITS == {name: limit} and not any(c.isdigit() for c in limit)
     words = cp.measure_info(name)[0]
     assert cp.rule_sentence(_identity(name)) == "Looks at %s. %s" % (words, limit)

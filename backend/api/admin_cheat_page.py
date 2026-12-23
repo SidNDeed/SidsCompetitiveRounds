@@ -1468,11 +1468,11 @@ def rule_about(rule):
     return SITTING_KINDS.get(kind, {}).get("about") if kind else None
 
 
-# What a measure cannot tell. It is said with the measure's words wherever a check that reads it is described, so that
-# a check which finds nothing is not taken for more than it is.
+# What a measure's number can come from and what it is set against. It is said with the measure's words wherever a check
+# that reads it is described.
 MEASURE_LIMITS = {
-    "ic.seat.cad_step_ratio": ("Lost updates on either player's connection give the same number. A game that itself "
-                               "writes its updates more slowly is not seen by this number.")}
+    "ic.seat.cad_step_ratio": ("Lost updates on either player's connection give the same number. It is set against the "
+                               "time the other game itself states for each update.")}
 
 
 def measure_lines(name):
@@ -1491,7 +1491,7 @@ def rule_sentence(rule):
         return "Looks at " + words + "."
     read = rule_measures(rule)
     limits = [MEASURE_LIMITS[n] for n in read if n in MEASURE_LIMITS]
-    # a measure with a limit stands first and alone: "this number" is then its own, and the client's cut spares it
+    # a measure with a limit stands first and alone: "the same number" is then its own, and the client's cut spares it
     most = 1 if limits else 3
     words = []
     for n in sorted(read, key=lambda n: n not in MEASURE_LIMITS):
