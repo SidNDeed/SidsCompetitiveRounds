@@ -1773,10 +1773,10 @@ namespace CompetitiveRounds
                     PersistOutbox();
                 }
                 // Codex round 2 HIGH 1: over a transport that carries the
-                // session token, a report goes out only WITH a fresh session.
+                // session token, a report goes out only WITH a valid session.
                 // Without one it waits here: no send, no attempt spent, the
                 // entry kept, looked at again after the poll interval.
-                if (SecureRouteRules.OutboxSendGate(CredentialedTransportAllowed(target), SteamAuth.HasFreshToken)
+                if (SecureRouteRules.OutboxSendGate(CredentialedTransportAllowed(target), SteamAuth.HasUsableToken)
                     == SecureRouteRules.OutboxGate.WaitForSession)
                 {
                     p.nextAt = Time.realtimeSinceStartup + (float)SecureRouteRules.OutboxSessionPollSeconds;
