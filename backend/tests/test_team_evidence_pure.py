@@ -1284,6 +1284,8 @@ def _names_read(path):
 
 # The api modules that read names of this one on purpose, beside main's `_tev.`: name -> the files, exactly.
 # A further reader, and a name of this list that is no longer read, are both red below.
+# A function read here that shapes what a measure is given (combat_row, and the lists it reads) also needs a pin in
+# tools/review_guard.py (PINNED_SRC): the guard judges nothing else of team_evidence.
 TEAM_READERS = {
     "CARD_SCHEMAS": ["team_pairs.py"],
     "OTHERS_MAX": ["team_pairs.py"],

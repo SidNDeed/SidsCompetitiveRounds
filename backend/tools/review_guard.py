@@ -436,6 +436,9 @@ PINNED_SRC = {
         "91e14dec40b4d8afb44ce0e142a1c7ff8238844295c48496f23e10eddf972921",
     ("team_evidence", "combat_row"):
         "19014c6f24ac42502c2650edbc75a724381f4a2cdbf74194286499ead273c5bb",
+    # which items of a stored finding rest on what the other seat's game relayed: the page's words and a flag's
+    ("review_rules", "relayed_items"):
+        "4eb8807691a71039b526e04deb45d4a67c631b3c4c81c43a1b46318e7583bc68",
 }
 SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge",
             "identity_clock_evidence_accept", "identity_clock_evidence_worker",

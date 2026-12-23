@@ -69,8 +69,17 @@ def test_a_pin_the_guard_does_not_compare_is_the_live_value(mod, name):
 
 def _times_bound(tree, name):
     """How often a module's text binds `name`, in any form and at any depth."""
-    return sum(getattr(n, "name", None) == name or isinstance(n, ast.Name) and n.id == name
+    return sum(getattr(n, "name", None) == name or getattr(n, "asname", None) == name
+               or isinstance(n, ast.Name) and n.id == name
                and isinstance(n.ctx, ast.Store) for n in ast.walk(tree))
+
+
+def _changed_in_place(tree, names):
+    """The lines that could change a value of `names` without binding the name again: an item or an attribute of it is
+    set or deleted, or an attribute of it is read other than .values() (the module's own one use)."""
+    return sorted(n.lineno for n in ast.walk(tree) if isinstance(n, (ast.Subscript, ast.Attribute))
+                  and isinstance(n.value, ast.Name) and n.value.id in names
+                  and (not isinstance(n.ctx, ast.Load) or isinstance(n, ast.Attribute) and n.attr != "values"))
 
 
 ROW_STEP = ("COMBAT_SELF", "COMBAT_SPLIT", "COMBAT_A1_SELF", "COMBAT_ADDED_SELF", "combat_row")
@@ -81,6 +90,46 @@ def test_the_pair_lanes_row_step_is_pinned_and_bound_once():
     with open(os.path.join(API, "team_evidence.py"), encoding="utf-8") as f:
         tree = ast.parse(f.read())
     assert [_times_bound(tree, n) for n in ROW_STEP] == [1] * len(ROW_STEP)
+    assert _changed_in_place(tree, ROW_STEP) == []
+
+
+@pytest.mark.parametrize("line", ["COMBAT_SPLIT['b5_tot'] = ()", "COMBAT_SPLIT['b5_tot'] += ()",
+                                  "del COMBAT_SPLIT['b5_tot']", "COMBAT_SPLIT.update({})", "combat_row.__code__ = None"])
+def test_a_change_of_the_row_step_in_place_is_seen(line):
+    control = "for halves in COMBAT_SPLIT.values():\n    COMBAT_SPLIT['b5_tot']\n    OTHER['b5_tot'] = ()\n"
+    assert _changed_in_place(ast.parse(control), ROW_STEP) == []
+    assert _changed_in_place(ast.parse(line), ROW_STEP) == [1]
+
+
+def test_a_name_that_an_import_binds_is_counted():
+    assert _times_bound(ast.parse("import json as combat_row\nfrom json import loads as combat_row\n"), "combat_row") == 2
+    assert _times_bound(ast.parse("import json\ncombat_row\n"), "combat_row") == 0           # control: a read
+
+
+def _decorated(mod, tree):
+    """The pinned definitions of a module that carry a decorator: a pin is of the text from `def` or `class` on, so a
+    decorator above it is outside the pin, and the guard judges a pinned definition by its pin alone."""
+    return [g.top_name(n) for n in tree.body
+            if (mod, g.top_name(n)) in g.PINNED_SRC and getattr(n, "decorator_list", None)]
+
+
+def test_no_pinned_definition_carries_a_decorator():
+    read = set()
+    for mod in sorted({m for m, _n in g.PINNED_SRC}):
+        with open(os.path.join(API, mod + ".py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        read |= {(mod, g.top_name(n)) for n in tree.body} & set(g.PINNED_SRC)
+        assert _decorated(mod, tree) == [], mod
+    assert read == set(g.PINNED_SRC)                                 # every pinned name was found and asked
+    assert _decorated("team_evidence", ast.parse("@staticmethod\ndef combat_row():\n    pass\n")) == ["combat_row"]
+
+
+def test_a_change_of_which_items_are_relayed_is_refused(tmp_path):
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "review_rules", "True if h is True else seen", "seen")
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
 
 
 @pytest.mark.parametrize("old,new", [
