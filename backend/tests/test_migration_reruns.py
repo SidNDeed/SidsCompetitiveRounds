@@ -684,9 +684,32 @@ PREREQ = {
     "440": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
             "CREATE TABLE runtime_settings (key VARCHAR(64) PRIMARY KEY, value TEXT NOT NULL,"
             " updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"),
+    # 447 creates its own table (rule_cheat) and reads no other.
+    "447": "",
+    # 449 adds ten columns to `matches`: two games stand, so the second run is
+    # measured against rows the first run left NULL.
+    "449": """
+        CREATE TABLE matches (
+            id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            player1_id  UUID NOT NULL,
+            player2_id  UUID NOT NULL,
+            ended_at    TIMESTAMPTZ NOT NULL DEFAULT now());
+        INSERT INTO matches (player1_id, player2_id)
+             VALUES (gen_random_uuid(), gen_random_uuid()),
+                    (gen_random_uuid(), gen_random_uuid());
+    """,
     # 472 gives seat_evidence_findings and flagged_matches the two modes'
     # columns and checks (_472_prereq).
     "472": _472_prereq(),
+    # 473 indexes three tables: the columns its four indexes name, one row each.
+    "473": """
+        CREATE TABLE seat_evidence_games (match_id UUID NULL);
+        CREATE TABLE identity_clock_games (match_id UUID NULL);
+        CREATE TABLE seat_evidence_findings (rule_id VARCHAR(16) NOT NULL, match_id UUID NULL);
+        INSERT INTO seat_evidence_games (match_id) VALUES (gen_random_uuid());
+        INSERT INTO identity_clock_games (match_id) VALUES (gen_random_uuid());
+        INSERT INTO seat_evidence_findings (rule_id, match_id) VALUES ('R1', gen_random_uuid());
+    """,
     # 475 adds a column and three indexes to 440's table and makes two tables of
     # its own: 440 whole (it seeds one runtime_settings row), with one stored record.
     "475": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
@@ -701,6 +724,11 @@ PREREQ = {
     """),
     # 477 makes one table of its own over players and writes no row.
     "477": "CREATE TABLE players (id UUID PRIMARY KEY);",
+    # 479 makes 259's table where it is missing and writes one row: the first
+    # run writes the row, and the second must leave its moment as it stands.
+    "479": "",
+    # 485 creates its own table (own_test_builds) and reads no other.
+    "485": "",
     # 491 sets one row of runtime_settings from 1 to 0: the table over 407's two
     # rows, so the first run writes the row and the second finds it closed.
     "491": _491_prereq(),
@@ -740,12 +768,17 @@ TABLES = {
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
     "440": ("team_evidence", "team_evidence_others", "runtime_settings"),
+    "447": ("rule_cheat",),
     "448": ("admin_users", "admin_actions", "players"),
+    "449": ("matches",),
     "472": ("seat_evidence_findings", "flagged_matches", "team_matches", "ffa_matches"),
+    "473": ("seat_evidence_games", "identity_clock_games", "seat_evidence_findings"),
     "475": ("team_evidence", "team_evidence_games", "rule_pair"),
     "477": ("movement_evidence", "players"),
     fff.NUMBER: (fff.TABLE,),
     fuf.NUMBER: (fff.TABLE,),
+    "479": ("stats_epoch_resets",),
+    "485": ("own_test_builds",),
     "491": ("runtime_settings",),
     "492": ("runtime_settings",),
 }
@@ -777,15 +810,25 @@ MIGRATION_FILES = {
     "434": "434_pc_trade_gold.sql",
     "435": "435_admin_roster_grant.sql",
     "440": "440_team_evidence.sql",
+    "447": "447_rule_cheat.sql",
     "448": "448_admin_roster_test_account.sql",
+    "449": "449_matches_seen_play.sql",
     "472": "472_cheat_modes.sql",
+    "473": "473_cheat_read_indexes.sql",
     "475": "475_team_evidence_games.sql",
     "477": "477_movement_evidence.sql",
     fff.NUMBER: fff.NAME,
     fuf.NUMBER: fuf.NAME,
+    "479": "479_lifetime_other_seat_from.sql",
+    "485": "485_own_test_builds.sql",
     "491": "491_player_reports_closed.sql",
     "492": "492_player_reports_open.sql",
 }
+
+# The files from 440 on, for the four second-run cases below. A new file is
+# entered here once; test_migration_headers.py holds the cases against the folder.
+_SINCE_440 = ("440", "447", "448", "449", "472", "473", "475",
+              fff.NUMBER, "477", fuf.NUMBER, "479", "485", "491", "492")
 
 
 def migration_text(number: str) -> str:
@@ -951,7 +994,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -965,7 +1008,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -980,7 +1023,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -1001,7 +1044,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -2036,7 +2079,7 @@ _BYSTANDERS = {
 
 _LOCK_CASES = [(number, table, who)
                for number in ("331", "332", "333", "336", "377", "391", "396", "397", "398", "399",
-                              "401", "410", "415", "416", "472", fff.NUMBER, fuf.NUMBER)
+                              "401", "410", "415", "416", "449", "472", fff.NUMBER, fuf.NUMBER)
                for table in TABLES[number]
                for who in sorted(_HOLDERS)]
 
