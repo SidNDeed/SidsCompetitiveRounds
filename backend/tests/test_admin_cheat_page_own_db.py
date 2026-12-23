@@ -73,6 +73,21 @@ def _game(s, key, one, sha, other, other_sha, ended=None):
     return mid, s.finding(R_BUILD, mid, [{"seat": 0}], domain="seat", dedup="identity %s|%s|%s" % (key, lo, hi))
 
 
+def _tied(s, key, one, sha, other, other_sha):
+    """The match id of _game's game, its stable key tied to it as the seat pass ties it."""
+    mid, _fid = _game(s, key, one, sha, other, other_sha)
+    s._do("INSERT INTO seat_evidence_games (stable_game_key, pair_lo, pair_hi, match_id, processed_at, "
+          " finalized_at, evaluated_rev) VALUES (:k, LEAST(CAST(:a AS uuid), CAST(:b AS uuid)), "
+          " GREATEST(CAST(:a AS uuid), CAST(:b AS uuid)), :m, :t, :t, :rev)",
+          {"k": key, "a": str(one), "b": str(other), "m": mid, "t": s.now, "rev": REV})
+    return mid
+
+
+def _register(s, sha, source="release", version="1.2", commit="def"):
+    s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
+          "VALUES (:v, 'STANDALONE', :c, :s, :src)", {"v": version, "c": commit, "s": sha, "src": source})
+
+
 def _run_on(live, fn):
     async def go():
         async with live.sm() as db:
@@ -262,17 +277,9 @@ def test_every_finding_of_a_beta_game_is_marked_with_who_ran_it(live, table):
     s, admin, lo, hi, beta = table, live.ids["admin"], live.ids["lo"], live.ids["hi"], "d" * 64
     s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) VALUES ('1.1', "
           "'STANDALONE', 'abc', :s, 'beta')", {"s": beta})
-
-    def game(key, one, sha, other, other_sha):
-        mid, _fid = _game(s, key, one, sha, other, other_sha)
-        s._do("INSERT INTO seat_evidence_games (stable_game_key, pair_lo, pair_hi, match_id, processed_at, "
-              " finalized_at, evaluated_rev) VALUES (:k, LEAST(CAST(:a AS uuid), CAST(:b AS uuid)), "
-              " GREATEST(CAST(:a AS uuid), CAST(:b AS uuid)), :m, :t, :t, :rev)",
-              {"k": key, "a": str(one), "b": str(other), "m": mid, "t": s.now, "rev": REV})
-        return mid
-    ours = game("bt1", admin, OURS, lo, RELEASED)
-    both = game("bt2", lo, beta, hi, OURS)
-    none = game("bt3", lo, RELEASED, hi, RELEASED)
+    ours = _tied(s, "bt1", admin, OURS, lo, RELEASED)
+    both = _tied(s, "bt2", lo, beta, hi, OURS)
+    none = _tied(s, "bt3", lo, RELEASED, hi, RELEASED)
     _record(s, "bt9", "cfcown_bt3", hi, lo, OURS)
     s.finding(fc.R_COMBAT, ours, [{"ms": 0}])
 
@@ -293,6 +300,96 @@ def test_every_finding_of_a_beta_game_is_marked_with_who_ran_it(live, table):
         _file(live, "rollback_485_own_test_builds.sql")
         body = _get(live, "findings")
         assert set(map(str, ran(body["items"]).values())) == {"[None]", "[None, None]"} and body["beta_ready"] is False
+
+
+# -- a build registered as a release is no beta version -----------------------------------------------------------
+
+BUILDS = {"listed": "1" * 64, "released": "2" * 64, "beta": "3" * 64, "neither": "4" * 64, "marked beta": "5" * 64}
+ORDERS = pytest.mark.parametrize("first", ["marked", "registered"])
+
+
+def _in_order(first, mark, register):
+    for step in (mark, register) if first == "marked" else (register, mark):
+        step()
+
+
+def _every_build(live, s, first):
+    """BUILDS as their names say. "released" is on the list too; `first` says which of the two came first."""
+    def mark(*kinds):
+        shas = [BUILDS[k] for k in kinds]
+        assert _run_on(live, lambda run: ob.ob_add(run, shas, None, S_ADMIN)) == shas
+    _in_order(first, lambda: mark("released"), lambda: _register(s, BUILDS["released"]))
+    mark("listed", "marked beta")
+    _register(s, BUILDS["beta"], "beta")
+    _register(s, BUILDS["marked beta"], "beta")
+    assert s._do("SELECT count(*) FROM own_test_builds", {}) == 3        # the release's row is there all the same
+
+
+@ORDERS
+def test_a_release_is_not_among_the_builds_of_the_list(live, table, first):
+    _every_build(live, table, first)
+    rows = _run_on(live, lambda run: run(ob.OB_LISTED_SQL, {"shas": sorted(BUILDS.values())}))
+    assert sorted(r["sha"] for r in rows) == [BUILDS["listed"], BUILDS["marked beta"]]
+
+
+@ORDERS
+def test_a_game_on_a_release_is_no_game_on_a_beta_version(live, table, first):
+    s, lo, hi = table, live.ids["lo"], live.ids["hi"]
+    games = {kind: _tied(s, "rw%d" % n, lo, sha, hi, RELEASED) for n, (kind, sha) in enumerate(BUILDS.items())}
+    _every_build(live, s, first)
+    ran = _run_on(live, lambda run: ob.ob_beta(run, list(games.values())))
+    assert {kind: ran.get(mid) for kind, mid in games.items()} == {
+        "listed": {live.ids["slo"]}, "released": None, "beta": {live.ids["slo"]}, "neither": None,
+        "marked beta": {live.ids["slo"]}}
+
+
+@ORDERS
+@pytest.mark.parametrize("version,commit", [("1.0", "abc"), ("1.2", "def")], ids=["as-stated", "another-name"])
+def test_a_release_reads_as_a_release_on_every_page(live, table, first, version, commit):
+    """Registered under the version and commit that its records state, and under others."""
+    s, admin, lo = table, live.ids["admin"], live.ids["lo"]
+    mid = _tied(s, "rel1", admin, OURS, lo, RELEASED)
+    s.finding(fc.R_COMBAT, mid, [{"ms": 0}])
+
+    def seen():
+        body = _get(live, "findings", own_builds="1")
+        (build,) = [i["build"] for i in body["items"] if i["build"]]
+        one = _get(live, "game", match_id=mid)
+        return {"marked": [i["beta"] is not None for i in body["items"] + one["both"]],
+                "build": [build[k] for k in ("state", "words", "can_mark", "can_unmark")],
+                "beside": [body["own_builds"][k] for k in ("findings", "beta_games")],
+                "open": [len(_get(live, "findings")["items"]), _get(live, "overview")["head"]["30"]["open_findings"],
+                         _get(live, "player", id=S_ADMIN)["findings_total"]]}
+    beta = {"marked": [True] * 4, "build": ["own", "beta version", False, True], "beside": [1, 1], "open": [1, 1, 1]}
+    release = {"marked": [False] * 4, "build": ["unlisted", None, False, False], "beside": [0, 0], "open": [2, 2, 2]}
+    with _rules(live, BUILD):
+        after = []
+
+        def mark():
+            assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
+            after.append(seen())
+
+        def register():
+            _register(s, OURS, version=version, commit=commit)
+            after.append(seen())
+        _in_order(first, mark, register)
+    assert after == [beta if first == "marked" else release, release]
+
+
+def test_a_release_is_known_by_its_build_id_and_a_beta_is_no_release(live, table):
+    """Both builds ran on an admin's account and are registered under another name than their records state."""
+    s, admin, lo = table, live.ids["admin"], live.ids["lo"]
+    fids = [_game(s, "nm1", admin, OURS, lo, RELEASED)[1], _game(s, "nm2", admin, OTHER, lo, None)[1]]
+    _register(s, OURS)
+    _register(s, OTHER, "beta")
+
+    def recs_of(fid):
+        rows = _run_on(live, lambda run: run(ob.OB_FINDING_SQL, {"id": fid, "rev": REV}))
+        return _run_on(live, lambda run: ob.ob_read(run, cp._build_wants(rows, {R_BUILD: BUILD}), True))[0]
+    recs = [recs_of(fid) for fid in fids]
+    assert {(r["sha"], r["registered"], r["released"]) for rs in recs for r in rs} == \
+        {(OURS, False, True), (RELEASED, True, True), (OTHER, False, False)}
+    assert [ob.ob_markable(rs) for rs in recs] == [[], [OTHER]]
 
 
 def test_before_and_after_the_rollback_every_read_answers(live, table):

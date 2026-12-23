@@ -50,15 +50,16 @@ COMMIT = "0123456789ab"                                    # made up, as long as
 A_WORDS, B_WORDS = "build aaaaaaaa, commit 012345678", "build bbbbbbbb, commit 012345678"
 
 
-def _rec(game, seat, sha, registered=False, on_roster=False, commit=COMMIT):
+def _rec(game, seat, sha, registered=False, on_roster=False, commit=COMMIT, released=False):
     return {"k": "k%d" % game, "room": "room%d" % game, "seat": seat, "sha": sha, "registered": registered,
-            "on_roster": on_roster, "build_commit": commit}
+            "on_roster": on_roster, "build_commit": commit, "released": released}
 
 
 class _World(fa._World):
     """Lane A's world with seat records and the table own_test_builds; every finding statement that names :own
     leaves those ids out, as its text says."""
     seen_by = {fa.PA: A1, fa.PB: A2}
+    released = frozenset()                                 # builds registered as a release: no read says "listed" of them
 
     def __init__(self, findings=(), seats=(), listed=(), table=True, **kw):
         super().__init__(findings=findings, **kw)
@@ -78,7 +79,7 @@ class _World(fa._World):
             return [dict(r, fid=fid) for fid, k, room in zip(p["fids"], p["keys"], p["rooms"])
                     for r in self.seats if (r["k"], r["room"]) == (k, room)]
         if sql == ob.OB_LISTED_SQL:
-            return [{"sha": s} for s in p["shas"] if s in self.listed]
+            return [{"sha": s} for s in p["shas"] if s in self.listed and s not in self.released]
         if sql == ob.OB_BETA_SQL:
             return [{"game": _mid(n), "steam_id": self.seen_by[r["seat"]]} for n in range(1, 9) if _mid(n) in p["ids"]
                     for r in self.seats if r["k"] == "k%d" % n and r["sha"] in self.listed]
@@ -181,6 +182,8 @@ def test_only_an_unregistered_build_of_an_admins_account_can_be_marked():
     assert ob.ob_markable(recs) == [OURS]
     assert ob.ob_markable([_rec(1, "A", RELEASED, registered=True, on_roster=True)]) == []
     assert ob.ob_markable([_rec(1, "A", None, on_roster=True)]) == []
+    # registered as a release under another version, variant or commit than the record states
+    assert ob.ob_markable([_rec(1, "A", OURS, on_roster=True, released=True)]) == []
 
 
 @pytest.mark.parametrize("recs,words", [
@@ -1005,6 +1008,28 @@ def test_pressing_again_changes_nothing_and_writes_no_row(door):
     r = _press("1", "1")
     assert (r.status_code, r.json()["status"], r.json()["build"]["state"]) == (200, "already_listed", "own")
     assert db.log == ["ROLLBACK"] and world.listed == {OURS}
+
+
+def test_a_build_registered_as_a_release_cannot_be_marked(door):
+    """Its record states another commit than the register, so the check found it: the finding stays a full one."""
+    world = _three_games()
+    world.seats[3] = _rec(3, fa.PA, OTHER, on_roster=True, released=True)
+    db = door(world)
+    r = _press("4", "1")
+    assert (r.status_code, r.json()["detail"]) == (409, "no_admin_build"), r.text
+    assert not world.ran(ob.OB_ADD_SQL) and db.logged == [] and world.listed == {OURS}
+
+
+def test_a_build_marked_before_its_release_can_be_taken_off(door):
+    """No read says that it is on the list; the row is there all the same, and the way back takes it."""
+    world = _three_games()
+    world.seats[0], world.released = _rec(1, fa.PA, OURS, on_roster=True, released=True), {OURS}
+    db = door(world)
+    r = _press("1", "0")
+    assert (r.status_code, r.json()["status"]) == (200, "removed"), r.text
+    assert {k: r.json()["build"][k] for k in ("state", "words", "can_mark", "can_unmark")} == \
+        {"state": "unlisted", "words": None, "can_mark": False, "can_unmark": False}
+    assert world.listed == set() and json.loads(db.logged[0]["d"])["digests"] == [OURS]
 
 
 def test_the_way_back(door):

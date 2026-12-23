@@ -15,6 +15,12 @@ The states of one such finding (ob_state_of):
   unlisted  no build of the game is on the list;
   unknown   no record of the game states a build id.
 
+A build registered as a release (mod_release_digests, source `release`) is no beta
+version, whichever came first: every read passes over its row in the table, so "on
+the list" is never said of it. It goes by the build id alone: the id is the hash of
+the file, and a release is that file under any version, variant or commit that a
+record or the register names beside it.
+
 The other question is about a whole game: which of its players ran a beta version
 (ob_beta)? It is asked for the mark on every finding of that game, and there a
 build registered with the source `beta` counts as well as one on the list.
@@ -24,8 +30,8 @@ ob_add() and ob_remove(), for the signed action of the Cheats tab. The tab's ans
 never carry a whole build id: a caller gets the state, its words, whether the action
 can apply, and the first digits of the builds that are ours (ob_block). The whole
 ids that a change moved go to the moderator log, which an admin can read. A build comes onto the list only from a record
-of an account on the admin roster (ob_markable); once it is there, the account
-is not asked about again.
+of an account on the admin roster, and never one that is registered as a release
+(ob_markable); once it is there, the account is not asked about again.
 
 `run` is the caller's way to send one statement: await run(sql, binds) -> a
 list of dicts (the page's own, which holds each statement to the read's
@@ -44,13 +50,14 @@ OB_TABLE_SQL = "SELECT to_regclass('own_test_builds') IS NOT NULL t"
 # record is unique by its stable key and seat, and the pair is given). The
 # tests of a build and of an account are the ones judging and the admin check
 # use: the registered tuple (review_measures seat.build_registered) and
-# admin_users.
+# admin_users. `released` goes by the build id alone.
 OB_RECORDS_SQL = """
 SELECT w.fid, e.dll_sha256 sha, e.build_commit,
        EXISTS (SELECT 1 FROM mod_release_digests d
                 WHERE d.version = e.build_version AND d.variant = COALESCE(e.build_variant, '')
                   AND d.commit_sha = COALESCE(e.build_commit, '')
                   AND d.dll_sha256 = COALESCE(e.dll_sha256, '')) registered,
+       e.dll_sha256 IN (SELECT r.dll_sha256 FROM mod_release_digests r WHERE r.source = 'release') released,
        EXISTS (SELECT 1 FROM players p JOIN admin_users a ON a.steam_id = p.steam_id
                 WHERE p.id = e.seat_player_id) on_roster
   FROM unnest(CAST(:fids AS bigint[]), CAST(:keys AS varchar[]), CAST(:rooms AS varchar[]),
@@ -59,14 +66,17 @@ SELECT w.fid, e.dll_sha256 sha, e.build_commit,
    AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi)
      OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo))"""
 OB_LISTED_SQL = ("SELECT dll_sha256 sha FROM own_test_builds "
-              "WHERE dll_sha256 = ANY(CAST(:shas AS varchar[]))")
+              "WHERE dll_sha256 = ANY(CAST(:shas AS varchar[])) "
+              "AND dll_sha256 NOT IN (SELECT dll_sha256 FROM mod_release_digests WHERE source = 'release')")
 
 
 def _ob_is_beta(sha: str) -> str:
-    """The test of one build id: it is on the list, or registered with the source `beta`."""
-    return ("(EXISTS (SELECT 1 FROM own_test_builds t WHERE t.dll_sha256 = %s)\n"
+    """The test of one build id, to stand behind WHERE or AND: it is not registered as a release, and it is on the
+    list or registered with the source `beta`."""
+    return ("%s NOT IN (SELECT dll_sha256 FROM mod_release_digests WHERE source = 'release')\n"
+            "   AND (EXISTS (SELECT 1 FROM own_test_builds t WHERE t.dll_sha256 = %s)\n"
             "     OR EXISTS (SELECT 1 FROM mod_release_digests d WHERE d.dll_sha256 = %s AND d.source = 'beta'))"
-            % (sha, sha))
+            % (sha, sha, sha))
 
 
 # Who ran a beta version in the 1v1 games `:ids`, by the seat records of each game: the stable keys tied to it, its
@@ -130,7 +140,8 @@ async def ob_ready(run) -> bool:
 
 async def ob_read(run, wants, have_table) -> tuple:
     """(records, listed) for `wants`, one (finding id, stable key, room, lo,
-    hi) each: OB_RECORDS_SQL's rows, and the set of their builds on the list."""
+    hi) each: OB_RECORDS_SQL's rows, and the set of their builds on the list, never a
+    registered release."""
     recs = await run(OB_RECORDS_SQL, {"fids": [w[0] for w in wants], "keys": [w[1] for w in wants],
                                    "rooms": [w[2] for w in wants], "los": [w[3] for w in wants],
                                    "his": [w[4] for w in wants]})
@@ -153,9 +164,10 @@ def ob_state_of(recs, listed) -> str:
 def ob_markable(recs) -> list:
     """The build ids "this is a beta version" puts on the list: of the
     game's records, those of an account on the admin roster whose build has an
-    id and is not a registered one."""
+    id, is not a registered one and is no release under another name."""
     return sorted({r["sha"] for r in recs
-                   if r.get("sha") and r.get("on_roster") is True and r.get("registered") is not True})
+                   if r.get("sha") and r.get("on_roster") is True and r.get("registered") is not True
+                   and r.get("released") is not True})
 
 
 def ob_id_words(recs, listed):

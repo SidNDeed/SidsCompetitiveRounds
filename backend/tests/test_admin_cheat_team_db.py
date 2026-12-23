@@ -424,6 +424,42 @@ def test_a_beta_build_is_read_from_the_seat_records_tied_to_a_game(live, monkeyp
         w.do("DELETE FROM mod_release_digests WHERE source = 'beta'")
 
 
+@pytest.mark.parametrize("first", ["marked", "registered"])
+def test_a_release_is_no_beta_build_in_a_2v2_or_ffa_game(live, monkeypatch, first):  # noqa: F811
+    """A's build is on the list, B's too and registered as a release, C's is registered as a beta, D's is neither."""
+    import own_builds as ob
+    w = Tab(live, monkeypatch)
+    shas = {n: d * 64 for n, d in zip("ABCD", "1234")}
+    g = w.game("ffa", "ffa_x_r7")
+    for n, sha in shas.items():
+        w.record("ffa", "ffa_x_000007", n, ["E"], kind="seat", payload={"s": {"dll": [sha, "ok"]}})
+    w.do("UPDATE team_evidence SET match_table = 'ffa_matches', match_id = CAST(:g AS uuid) "
+         " WHERE evidence_key = 'ffa_x_000007'", g=g)
+
+    async def look():
+        async with w.sm() as db:
+            async def run(sql, binds):
+                return await cp._cp_rows(db, sql, binds)
+            return await ob.ob_beta(run, [], [g])
+
+    def mark():
+        w.do("INSERT INTO own_test_builds VALUES (:a), (:b)", a=shas["A"], b=shas["B"])
+
+    def register():
+        w.do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
+             "VALUES ('9.1', 'STANDALONE', 'abc', :s, 'release')", s=shas["B"])
+    w.do("CREATE TABLE own_test_builds (dll_sha256 VARCHAR(64) PRIMARY KEY)")
+    try:
+        w.do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
+             "VALUES ('9.1', 'STANDALONE', 'abc', :s, 'beta')", s=shas["C"])
+        for step in (mark, register) if first == "marked" else (register, mark):
+            step()
+        assert w.run(look()) == {g: {tap.STEAM["A"], tap.STEAM["C"]}}
+    finally:
+        w.do("DROP TABLE own_test_builds")
+        w.do("DELETE FROM mod_release_digests WHERE version = '9.1'")
+
+
 WORD = ("TM_COUNTS_SQL", "TM_WORD_SQL")
 COUNT = ("TM_COUNTS_SQL",)
 # (name, module, its statements, the text there, the text without the rule, the check)

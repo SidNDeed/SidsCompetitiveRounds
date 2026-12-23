@@ -289,7 +289,9 @@ async def _ct_own_change(db, finding_id, add, note, actor):
         moved = await _ct_ob.ob_add(run, shas, note, actor)
         listed, status = listed | set(shas), "listed" if moved else "already_listed"
     else:
-        moved = await _ct_ob.ob_remove(run, sorted(listed)) if listed else []
+        # every build of the game, so that the row of one registered as a release since then goes too
+        shas = sorted({r["sha"] for r in recs if r.get("sha")})
+        moved = await _ct_ob.ob_remove(run, shas) if shas else []
         listed, status = set(), "removed" if moved else "not_listed"
     return status, moved, _ct_ob.ob_blocks(recs, listed, True).get(finding_id, _ct_ob.ob_block(_ct_ob.OB_UNKNOWN))
 
