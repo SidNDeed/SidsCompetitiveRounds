@@ -1041,7 +1041,7 @@ def _req(version, field=None):
 
 
 VERSIONS = [("1.41.0", "1.41.0"), (main.MIN_MOD_VERSION_EFFECTIVE, main.MIN_MOD_VERSION_EFFECTIVE),
-            ("9.9.9", "other"), ("1.41.1", "other"), ("01.41.0", "other"), ("1.41.0x", "other"),
+            ("9.9.9", "other"), ("1.41.2", "other"), ("01.41.0", "other"), ("1.41.0x", "other"),
             ("1.41", "other"), ("", "other"), ("1.0.0", "other")]
 
 
