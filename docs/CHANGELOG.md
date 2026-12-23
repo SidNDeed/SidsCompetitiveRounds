@@ -1,5 +1,56 @@
 # Sid's Competitive Rounds — Changelog
 
+## v1.41.1 — 2026-12-23
+
+**Ranked and tournaments**
+
+- A game from the ranked queue or a scheduled tournament now always counts as
+  ranked when both players have this version. Before, a short fault while the
+  room opened could turn it into a casual game.
+- In a scheduled tournament match you are no longer taken out of the room when
+  your opponent is banned from the mod.
+- A rare case is fixed in which a match report did not arrive.
+- In rare cases all points of a game went to the other side after you joined a
+  room. This should no longer happen when both players have this version.
+- A 1v1 played after a 2v2 was sometimes not recorded. Now it is.
+
+**FFA**
+
+- When the next game of a lobby started, some players could end up without a
+  map and out of the game. This should no longer happen. In most cases it also
+  helps players on v1.41.0 when the host of the lobby has this version.
+- A point you have to sit out no longer carries over into the next game.
+- In rare cases, after you left a lobby, the next one did not work until you
+  restarted the game. This should no longer happen.
+- When an FFA starts while you search a Quick Match, you no longer risk being
+  sent back to the menu.
+
+**1v2**
+
+- 1v2: when a player loses the connection and cannot come back, the match now
+  ends for everybody at the same moment, if they all have this version.
+
+**Rooms, menus and the log**
+
+- Host Room works right after the Sandbox. The room code is copied as soon as
+  your room is really open. Quick Match right after the Sandbox should work
+  too.
+- A map that was loaded twice at the same moment no longer leaves you waiting.
+- Dates from another year now show the year.
+- Going into the Sandbox right after starting the game no longer fills the log
+  file with error lines.
+- With data consent switched off, the version check no longer carries your
+  sign-in.
+
+**Music**
+
+- The music albums have been withdrawn after community feedback, and every
+  purchase was refunded in full. They no longer show in the Music window and
+  the Shop.
+
+Everything else is as in v1.41.0. Players on v1.41.0 and on this version can
+play together.
+
 ## v1.41.0 — 2026-11-13
 
 **Player Cards arrive in the client**

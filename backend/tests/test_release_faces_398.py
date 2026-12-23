@@ -132,7 +132,10 @@ def test_the_floor_is_the_client_that_ships_the_catalog_rows():
                   MIGRATION.read_text(encoding="utf-8"))
     assert m and m.group(1) == "1.41.0"
     plugin = (ROOT / "plugin" / "Plugin.cs").read_text(encoding="utf-8")
-    assert 'public const string ModVersion = "1.41.0";' in plugin
+    built = re.search(r'public const string ModVersion = "(\d+)\.(\d+)\.(\d+)";', plugin)
+    assert built, "Plugin.ModVersion not found"
+    floor = tuple(int(x) for x in m.group(1).split("."))
+    assert tuple(int(x) for x in built.groups()) >= floor
 
 
 def test_house_shape():

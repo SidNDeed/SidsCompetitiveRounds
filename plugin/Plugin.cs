@@ -22,7 +22,7 @@ namespace CompetitiveRounds
     {
         public const string ModId = "com.competitiverounds.mod";
         public const string ModName = "Competitive ROUNDS";
-        public const string ModVersion = "1.41.0";   // v1.41.0: Player Cards in the client and in Discord, title ladders in the Shop, Settings in eight sub-tabs with rebindable controls, room rules that stay with the room, mid-game rejoin for 2v2, 1v2 and FFA, session reports, mail to Discord, opt-in log uploads. At 1.41.0 the server admits this client to non-default room rules (ROOM_RULES_MIN_VERSION).
+        public const string ModVersion = "1.41.1";   // v1.41.1: fixes for ranked, tournaments, FFA, 1v2, 2v2 and Host Room; the music albums are withdrawn. The server admits a client to non-default room rules from 1.41.0 on (ROOM_RULES_MIN_VERSION).
         public const string RequiredGameVersion = "1.1.2";
 
         // API endpoint migration (2026-07-26). LegacyApiUrl is the exact string
