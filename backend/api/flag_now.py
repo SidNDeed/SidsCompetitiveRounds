@@ -10,8 +10,8 @@ The states, in the order they are tested (fn_state), and the fact behind each:
   gone        the finding's rule is not in the loaded set, or is only a note
               there;
   not_found   the finding was judged again under the loaded set and not found
-              (unfound_rev, written by seat_evidence.settle_unfound), and that
-              answer covers the players the flag's evidence names;
+              (seat_evidence.unfound_under, of the mark settle_unfound writes), and
+              that answer covers the players the flag's evidence names;
   found       the finding was last produced under the loaded set
               (rules_rev), no later judging failed to produce it, and it names
               the players the flag's evidence names;
@@ -65,7 +65,7 @@ FN_WORDS = {
     FN_NOT_FOUND: "Judged again with the current rules: this check finds nothing here now.",
     FN_FOUND: "The current rules still find this.",
     FN_TOO_OLD: "Too old to judge again with the current rules.",
-    FN_NO_ANSWER: "No answer of the current rules is recorded here.",
+    FN_NO_ANSWER: "The last judging holds no answer of the current rules for this flag.",
 }
 # One statement of a look that only adds to flags already read runs this long, a
 # wait for a held table in it. The bot's feed makes three of them, two for the marks
@@ -189,7 +189,7 @@ def fn_state(row, rs, today):
     rule = next((r for r in rs.rules if r.id == row["rule_id"]), None)
     if rule is None or rule.effect != "flag":
         return FN_GONE
-    if row["later"] and row["unfound_rev"] == rs.rev:
+    if row["later"] and _fn_se.unfound_under(row["unfound_rev"]) == rs.rev:
         return FN_NOT_FOUND if _fn_unfound_covers(row) else FN_NO_ANSWER
     if row["rules_rev"] == rs.rev and not row["later"]:
         return FN_FOUND if _fn_found_covers(row) else FN_NO_ANSWER

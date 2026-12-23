@@ -343,6 +343,24 @@ def test_a_flag_is_answered_for_when_the_player_it_names_was(judge, lane, lo, hi
             assert judged == ([rid] if want else []), (details, flag)
 
 
+@pytest.mark.parametrize("lane", LANES)
+@pytest.mark.parametrize("lo,hi", [(FINE, FINE), (FINE, None), (None, FINE), (None, None)])
+def test_each_player_of_a_flagged_finding_is_answered_for_by_themselves(judge, lane, lo, hi):
+    """Beside the rules answered for altogether: the players an item names whose every row was answered."""
+    got = judge(lane, lo, hi)
+    rid, known = RULE[lane], {side for side, value in ((True, lo), (False, hi)) if value is not None}
+
+    def sides(details, flag="made-up flag", produced=(), judged=()):
+        return se.judged_sides(got.rs, [rid], {rid: (json.dumps(details), flag)}, set(produced), judged, got.rows_of)
+    assert got.det is None                                           # control: this judging finds nobody
+    for named in ([True, False], [True], [False], [True, None], [False, None], [None]):
+        want = known & set(named)
+        assert sides(_stored(named)) == ({rid: want} if want else {}), named
+    both = _stored([True, False])
+    assert sides(both, flag=None) == sides(both, produced=[rid]) == sides(both, judged=[rid]) == {}
+    assert sides(_stored([True, False], word=False)) == {}           # an older finding names nobody
+
+
 def test_a_player_without_a_row_is_not_answered_for(judge):
     """One record alone answers its one row, which is about the other seat."""
     rs = judge("seat", FINE, FINE).rs
@@ -362,13 +380,15 @@ def test_the_item_of_one_player_stays_while_only_the_other_is_found(judge, lane,
     def later(own):
         got = judge(lane, *((own, HIGH) if named else (HIGH, own)))
         assert got.det["subject_is_lo"] == [not named]             # control: found for the other player alone
-        return got, lambda details, rev="one rule set": se.with_unanswered_rows(
-            {RULE[lane]: (json.dumps(details), None, "one rule set")}, got.rule, got.det, got.rows_of, rev)
+        return got, lambda details, rev="one rule set", missed=(): se.with_unanswered_rows(
+            {RULE[lane]: (json.dumps(details), None, "one rule set", missed)}, got.rule, got.det, got.rows_of, rev)
     got, kept = later(None)
     out = kept(_stored([named]))
     assert out["items"] == got.det["items"] + [{"n": 900}] and out["kept"] == [False, True]
     assert out["subject_is_lo"] == [not named, named] and out["notes"] == [NOTE]
     assert kept(_stored([named]), "another") == got.det            # what another rule set said does not stay
+    assert kept(_stored([named]), missed={named}) == got.det       # judged by this one since, and not found
+    assert kept(_stored([named]), missed={not named}) == out       # that was said of the other player
     assert kept(_stored([named], word=False)) == got.det           # an older finding: replaced, as before
     assert kept(_stored([None])) == got.det
     assert kept(_stored([not named])) == got.det
@@ -431,7 +451,7 @@ def test_a_repeated_slot_that_both_records_show_keeps_the_other_players_item(jud
     (items,) = [items for r, items in found if r.id == k.ID_DUP]
     det = {"items": [it for _k, it in items], "subject_is_lo": [rr.row_side(rule, rows[key]) for key, _it in items]}
     assert errors == 0 and det["subject_is_lo"] == [None, False]                 # control: the nameless copy is there
-    out = se.with_unanswered_rows({k.ID_DUP: (_stored([True]), None, "one rule set")}, rule, det,
+    out = se.with_unanswered_rows({k.ID_DUP: (_stored([True]), None, "one rule set", ())}, rule, det,
                                   se.row_reader(rs, lambda: subjects), rev)
     assert out["subject_is_lo"] == [None, False] + ([True] if kept else []) and ("notes" in out) is kept
 

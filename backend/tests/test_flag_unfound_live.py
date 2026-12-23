@@ -247,6 +247,43 @@ def test_a_judging_with_a_failed_check_names_no_rule_set(live, pair, lane):  # n
     assert live.run(go()) == [(None, True, "no_answer"), (REVS[1], True, "not_found")]
 
 
+# the column in which a lane's game keeps what it was last judged on
+JUDGED_ON = {"seat": "signature", "identity": "signature", "combat": "readiness_sig"}
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_what_a_rule_set_did_not_find_in_a_game_stays_so_until_it_is_found_again(live, pair, lane):  # noqa: F811
+    """A game's flagged finding: not found by its own rule set, then a judging without an answer, one with a failed
+    check, one of another rule set with an answer and one without. The page says each time what the last one said;
+    that the finding's own rule set did not find it stays in the mark, and stored_findings goes by that. Found
+    again, nothing of it is left."""
+    lo, hi, rid = pair.lo, pair.hi, RULES[lane][0].id
+    fires, none, open_row = [(rid, 1)], [], {rid: (2, 1)}
+    steps = [(REVS[0], fires, {}, 0), (REVS[0], none, {}, 0), (REVS[0], none, open_row, 0), (REVS[0], none, {}, 1),
+             (REVS[1], none, {}, 0), (REVS[1], none, open_row, 0), (REVS[1], fires, {}, 0),
+             (REVS[1], none, open_row, 0)]
+
+    async def go():
+        sm, out = live.sm, []
+        key, _mid, _room = await _game(sm, lane, lo, hi)
+        dk = _dedup(lane, key, lo, hi)
+        for rev, fire, counts, errors in steps:
+            await _exec(sm, "UPDATE %s SET %s = '', finalized_at = NULL WHERE stable_game_key = :k"
+                        % (GAMES[lane], JUDGED_ON[lane]), k=key)      # one rule set judges only an open game again
+            rs = _RS(rev)
+            rs.fire, rs.counts, rs.errors = fire, counts, errors
+            await _judge(sm, lane, key, lo, hi, rs)
+            f = await _finding(sm, dk, rid)
+            async with sm() as db:
+                known = (await se.stored_findings(db, dk))[rid][2]
+            out.append((f["unfound_rev"], known, await _said(sm, f["flag_id"], rs)))
+        return out
+    one, two = REVS[0], REVS[1]
+    assert live.run(go()) == [
+        (None, one, "found"), (one, None, "not_found"), ("~", None, "no_answer"), ("~", None, "no_answer"),
+        (two + "~", None, "not_found"), ("~", None, "no_answer"), (None, two, "found"), (None, two, "no_answer")]
+
+
 def test_the_same_rule_set_with_the_second_record_does_not_go_on_saying_found(live, pair):  # noqa: F811
     lo, hi, rid = pair.lo, pair.hi, RULES["seat"][0].id
 
@@ -885,6 +922,10 @@ def test_a_held_finding_of_a_day_costs_the_pass_one_rule(live, pair, monkeypatch
     assert (after["evaluated"], after["rule_errors"]) == (1, 0) and marked is not None
 
 
+# a compiled day rule's three parts: its operator, the arguments (no population filter), what they refer to
+MADE_UP_DAYS = (types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7, "filters": ()}, {})
+
+
 class _SlowDayRS(_DayRS):
     """The day rule finds the game day `new`. With its level open the same statement takes `wait` seconds, and it could
     judge both players of the game day `old` too."""
@@ -910,7 +951,7 @@ def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair,
     monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
     monkeypatch.setitem(se.LEVELS_OPEN, "sitting.made_up", {"level": 1})
     rule = types.SimpleNamespace(id="r478d002", scope="sitting", effect="flag", post=True, post_since=None,
-                                 sitting=(types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7}))
+                                 sitting=MADE_UP_DAYS)
     lo, hi = pair.lo, pair.hi
     today = datetime.now(timezone.utc).date()
     old, new = ("%s|%s|%s" % (lo, hi, (today - timedelta(days=n)).isoformat()) for n in (2, 1))
@@ -941,6 +982,40 @@ def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair,
     assert third[old] == second[old]
 
 
+def test_a_reading_that_is_too_slow_leaves_a_mark_with_both_answers_as_it_is(live, pair, monkeypatch):  # noqa: F811
+    """The rule set that wrote a day's finding judges the day and does not find it, then another one does the same: the
+    mark holds both answers. A later reading of that other one is too slow: the mark stands, and the page goes on
+    saying what it said."""
+    monkeypatch.setattr(se, "JUDGING_STATEMENT_MS", 1000)
+    monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
+    monkeypatch.setitem(se.LEVELS_OPEN, "sitting.made_up", {"level": 1})
+    rule = types.SimpleNamespace(id="r478d004", scope="sitting", effect="flag", post=True, post_since=None,
+                                 sitting=MADE_UP_DAYS)
+    lo, hi = pair.lo, pair.hi
+    today = datetime.now(timezone.utc).date()
+    old, new = ("%s|%s|%s" % (lo, hi, (today - timedelta(days=n)).isoformat()) for n in (2, 1))
+
+    async def on(*_a, **_k):
+        return "1"
+    monkeypatch.setattr(se, "setting", on)
+
+    async def go():
+        sm, out = live.sm, []
+        fid, mid = await _by_hand(sm, "seat", lo, hi, rule.id, REVS[0], scope="sitting", dedup=old)
+        for rev, wait in ((REVS[0], 0.0), (REVS[1], 0.0), (REVS[1], 5.0)):
+            rs = _SlowDayRS(rev, rule, old, new, mid)
+            rs.wait = wait
+            stats = await se.sitting_pass(sm, types.SimpleNamespace(ruleset=rs))
+            (f,) = await _rows(sm, "SELECT unfound_rev, unfound_at FROM seat_evidence_findings "
+                                   "WHERE flag_id = :f", f=fid)
+            out.append((stats["evaluated"], stats["rule_errors"], f, await _said(sm, fid, rs)))
+        return out
+    (e1, r1, f1, s1), (e2, r2, f2, s2), (e3, r3, f3, s3) = live.run(go())
+    assert (e1, r1, e2, r2, e3, r3) == (1, 0, 1, 0, 1, 1)              # control: the last reading failed
+    assert (f1["unfound_rev"], f2["unfound_rev"]) == (REVS[0], REVS[1] + se.UNFOUND_OWN)
+    assert f3 == f2 and (s1, s2, s3) == ("not_found",) * 3
+
+
 def test_a_second_reading_that_failed_is_not_tried_again_in_the_same_run(live, pair, monkeypatch):  # noqa: F811
     """Two things ask for the reading: the day found again names one player and its stored finding names the other, and
     an older flagged day is not found. The first asking fails, and that answer stands for both: the other player's item
@@ -948,8 +1023,7 @@ def test_a_second_reading_that_failed_is_not_tried_again_in_the_same_run(live, p
     monkeypatch.setattr(se, "JUDGING_STATEMENT_MS", 1000)
     monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
     monkeypatch.setitem(se.LEVELS_OPEN, "sitting.made_up", {"level": 1})
-    rule = types.SimpleNamespace(id="r478d003", scope="sitting", effect="flag", post=False,
-                                 sitting=(types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7}))
+    rule = types.SimpleNamespace(id="r478d003", scope="sitting", effect="flag", post=False, sitting=MADE_UP_DAYS)
     lo, hi = pair.lo, pair.hi
     today = datetime.now(timezone.utc).date()
     old, new = ("%s|%s|%s" % (lo, hi, (today - timedelta(days=n)).isoformat()) for n in (2, 1))

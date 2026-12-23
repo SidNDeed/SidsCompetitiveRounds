@@ -1390,6 +1390,62 @@ def test_a_card_finding_about_one_player_keeps_the_other_ones_item(live, revs, n
     assert two["items"][new:] == (one["items"] if kept else []) and ("notes" in two) is kept
 
 
+@pytest.mark.parametrize("failed", (False, True), ids=("every check answered", "the window check failed"))
+def test_a_card_answer_about_one_of_two_players_stands_for_that_one(live, revs, monkeypatch, failed):
+    """One rule set. Each player's own record shows a slot repeated in their own hand. Then neither does, and a slot
+    of the second player's other hand is not named: the check answers for the first one alone, and the mark holds
+    that. Then the second one's hand repeats a slot again while one of the first one's is not named: the finding
+    names the second player alone, and no line says that an item was kept. Where another check failed in the
+    judging between (`failed`), it says nothing of either player, and the first one's item is kept."""
+    def record(c, slots, unnamed=None):
+        rec = k.on_census(k.fixture_record("full_game"), c)
+        for j, sl in slots.items():
+            rec["hd"][j][6] = list(sl)
+        if unnamed is not None:
+            rec["hd"][unnamed][6][4] = -1
+        return rec
+
+    async def go():
+        sm, out = live.sm, []
+        a, b = _steams()
+        ids = await _players(sm, a, b)
+        key, rules = "ranked_cardbo_00000%d" % failed, revs.armed.ruleset
+        _ra, _rb, c = _pair()
+        mine, theirs = {0: (0, 1, 2, 3, 0)}, {1: (5, 6, 7, 5, 9)}
+        await _register(sm, k.census_dump(c.cards))
+        await _store(sm, ids, a, b, key, record(c, mine))
+        await _store(sm, ids, b, a, key, k.mirror(record(c, theirs)))
+        await _match(sm, ids, a, b, key + "_r5", sc="off")
+        _key, lo, hi = await _pair_of(sm, key)
+        for recs in (None, (record(c, {}), k.mirror(record(c, {}, 2))),
+                     (record(c, {}, 3), k.mirror(record(c, theirs)))):
+            if recs:                                # one rule set judges a game again only where its inputs moved
+                await _exec(sm, "UPDATE card_games SET signature = NULL WHERE stable_game_key = :k", k=key)
+            for s, rec in zip((a, b), recs or ()):
+                await _exec(sm, "UPDATE card_evidence SET payload = CAST(:p AS jsonb) "
+                                "WHERE stable_game_key = :k AND seat_player_id = :s",
+                            p=json.dumps(rec), k=key, s=ids[s])
+            fails = failed and len(out) == 1
+            ra.answer(monkeypatch, rules, k.ID_WIN, "raises" if fails else "real")
+            try:
+                async with sm() as db:
+                    st = await ce.evaluate_card_game(db, key, lo, hi, rules)
+                    await db.commit()
+            finally:
+                ra.answer(monkeypatch, rules, k.ID_WIN, "real")
+            assert (st[2] > 0) is fails and st[3] is True, st
+            (f,) = await _rows(sm, "SELECT details, unfound_rev, flag_id FROM seat_evidence_findings "
+                                   "WHERE domain = 'card' AND scope = 'game' AND dedup_key = :k AND rule_id = :r",
+                               k=ce.game_key(key, lo, hi), r=k.ID_DUP)
+            assert f["flag_id"] is not None                 # control: only a flagged finding has a mark
+            out.append((_details(f["details"]), f["unfound_rev"]))
+        return out, str(ids[a]) == str(lo)
+    ((d1, m1), (d2, m2), (d3, m3)), side = live.run(go())
+    assert set(d1["subject_is_lo"]) == {True, False} and d2 == d1               # control: both were found
+    assert (m1, m2, m3) == (None, None if failed else ce.se.UNFOUND_SIDE[side], None)
+    assert d3["subject_is_lo"] == [not side] + [side] * failed and ("notes" in d3) is ("kept" in d3) is failed
+
+
 def test_m3_the_oracle_differs_from_a_stale_store(live, revs):
     """Control on the oracle itself: before R2 visits, the store holds what
     R1 wrote, which the R2 oracle does not."""

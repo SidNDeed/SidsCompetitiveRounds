@@ -987,7 +987,7 @@ def test_a_flagged_sitting_says_what_the_next_run_finds(live, revs):
     assert (found["rules_rev"], found["unfound_rev"], found["unfound_at"]) == (rev, None, None)
     assert gone["unfound_rev"] == rev and gone["unfound_at"] > gone["computed_at"]
     assert gone["flag_id"] == found["flag_id"] is not None
-    assert unknown["unfound_rev"] is None and unknown["unfound_at"] > gone["unfound_at"]
+    assert unknown["unfound_rev"] == "~" and unknown["unfound_at"] > gone["unfound_at"]
     assert unknown["computed_at"] == gone["computed_at"] == found["computed_at"]
     assert (back["unfound_rev"], back["unfound_at"]) == (None, None)
     assert [(m["unfound_rev"], m["unfound_at"]) for m in beside] == [(None, None)] * 3
@@ -1656,9 +1656,101 @@ def test_a_day_that_was_not_found_keeps_no_item_when_the_other_player_is_found(l
     assert back == ({not side}, None, None)
 
 
+@pytest.mark.parametrize("n,own,next_set,shots,mark,kept", [
+    (0, True, False, "a-unknown", "~", False),
+    (1, True, True, "neither", "next~", False),
+    (2, True, True, "a-unknown", "~", False),
+    (3, False, False, "a-unknown", None, True),
+    (4, False, True, "neither", "next", True)],
+    ids=["then-no-answer", "then-another-rule-set", "then-another-one-without-an-answer",
+         "no-answer-alone", "another-rule-set-alone"])
+def test_a_day_that_names_one_player_keeps_no_item_its_rule_set_did_not_find_again(
+        live, revs, trigger, n, own, next_set, shots, mark, kept):  # noqa: F811
+    """A's day against B is flagged for A alone. Its rule set answers for both and finds neither (`own`), then one run
+    more
+    finds nothing: without an answer for A, or under another rule set. Behind it the first rule set cannot judge A
+    and finds B. A's item is not kept, for that set has said that it does not find A; where it had not said so
+    (the last two), it is kept beside B's."""
+    a, b, d, e = ("10000000000086%d%d" % (n, i) for i in range(4))
+    here, away = revs.rate_posting, revs.rate_next
+
+    async def go():
+        sm, marks = live.sm, []
+        ids = await _players(sm, a, b, d, e)
+        await _shot_sitting(sm, ids, a, b, 2, "w%da" % n, 3, HIGH, LOW)
+        await _shot_sitting(sm, ids, d, e, 1, "w%db" % n, 12, (100, 50), (100, 40))     # the ladder's low part
+        runs = [(here, (HIGH, LOW))] + ([(here, (LOW, LOW))] if own else [])
+        runs += [(away if next_set else here, (None, LOW) if shots == "a-unknown" else (LOW, LOW)),
+                 (here, (None, HIGH))]
+        for state, given in runs:
+            await _shots(sm, ids, a, b, *given)
+            s = await se.sitting_pass(sm, state)
+            assert s["rule_errors"] == 0, s
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_RATE)
+            marks.append((await _marks(sm, f["id"]))["unfound_rev"])
+        det = se._jsonv(f["details"])
+        for x, y in ((a, b), (d, e)):                       # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return marks, se.whom_named(det), bool(det.get("notes")), str(ids[a]) < str(ids[b])
+    marks, named, notes, side = live.run(go())
+    said = None if mark is None else mark.replace("next", away.ruleset.rev)
+    assert marks == [None] + ([here.ruleset.rev] if own else []) + [said, None]
+    assert (named, notes) == (({side, not side}, True) if kept else ({not side}, False))
+
+
+@pytest.mark.parametrize("n,runs,marks,named,kept", [
+    (0, ("low-none", "none-high"), ("A", None), "B", False),
+    (1, ("low-none", "none-none", "none-high"), ("A", "A", None), "B", False),
+    (2, ("low-none", "none-low", "none-high"), ("A", "~", None), "B", False),
+    (3, ("low-none", "next:low-low", "none-high"), ("A", "next~A", None), "B", False),
+    (4, ("low-none", "next:none-low", "none-high"), ("A", "A", None), "B", False),
+    (5, ("low-none", "high-none"), ("A", None), "AB", True),
+    (6, ("next:none-high",), (None,), "B", False),
+    (7, ("low-none", "low-low", "none-high"), ("A", "here", None), "B", False)],
+    ids=["then-the-other-is-found", "a-run-without-an-answer-between", "each-answered-in-a-run-of-its-own",
+         "another-rule-set-between", "another-rule-set-answers-for-the-other", "nothing-was-said-of-the-other",
+         "found-by-another-rule-set", "then-answered-for-both"])
+def test_what_was_answered_for_one_player_of_a_day_that_names_both_stands_for_that_one(
+        live, revs, trigger, n, runs, marks, named, kept):  # noqa: F811
+    """A's day against B is flagged for both. Its rule set judges A and does not find them, while B cannot be judged:
+    the mark holds that for A alone. While no run finds A again, a later one that finds B and cannot judge A names
+    B alone, and no line says that an item was kept. Where A is found again and B cannot be judged, B's item is kept,
+    for no run has answered for B (the control). Where another rule set finds B and nobody was missed, it keeps no
+    item that is not its own. In the last case the rule set answers for both in one run: the mark is its name
+    alone."""
+    a, b, d, e = ("10000000000088%d%d" % (n, i) for i in range(4))
+    here, away = revs.rate_posting, revs.rate_next
+    shots = {"low": LOW, "high": HIGH, "none": None}
+
+    async def go():
+        sm, out = live.sm, []
+        ids = await _players(sm, a, b, d, e)
+        await _shot_sitting(sm, ids, a, b, 2, "x%da" % n, 3, HIGH, HIGH)
+        await _shot_sitting(sm, ids, d, e, 1, "x%db" % n, 12, (100, 50), (100, 40))     # the ladder's low part
+        for run in ("high-high",) + runs:
+            state = away if run.startswith("next:") else here
+            await _shots(sm, ids, a, b, *(shots[w] for w in run.split(":")[-1].split("-")))
+            s = await se.sitting_pass(sm, state)
+            assert s["rule_errors"] == 0, s
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_RATE)
+            det = se._jsonv(f["details"])
+            out.append((se.whom_named(det), bool(det.get("notes")), (await _marks(sm, f["id"]))["unfound_rev"]))
+        for x, y in ((a, b), (d, e)):                       # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return out, str(ids[a]) < str(ids[b])
+    (first, *later), side = live.run(go())
+    assert first == ({True, False}, False, None)            # control: flagged for both
+    word = {None: None, "A": se.UNFOUND_SIDE[side], "~": "~", "next~A": away.ruleset.rev + se.UNFOUND_SIDE[side],
+            "here": here.ruleset.rev}
+    assert [m for _who, _notes, m in later] == [word[m] for m in marks]
+    assert later[-1][:2] == ({"A": {side}, "B": {not side}, "AB": {True, False}}[named], kept)
+
+
 def test_a_stored_finding_of_a_game_that_its_rule_set_did_not_find_again_has_no_rule_set(live):
-    """What a game's judging is told of the stored finding: the rule set that wrote it, unless the last judging was
-    under that one, answered and did not find it. A finding that was found since, one judged under another rule set,
+    """What a game's judging is told of the stored finding: the rule set that wrote it, unless that one has
+    answered since for everybody it names and did not find it, whatever judging came behind (the closing ~); and
+    the players it has judged since and not found, both or the one that the mark names.
+    A finding that was found since, one judged under another rule set,
     one the last judging gave no answer for, and a table without the columns: as it was written."""
     key = "ranked_sevstored_000001|a|b"
 
@@ -1666,20 +1758,25 @@ def test_a_stored_finding_of_a_game_that_its_rule_set_did_not_find_again_has_no_
         async with live.sm() as db:
             await se.upsert_finding(db, "game", key, "r0000q001", "r0000one", None, {"items": []})
             out = []
-            for rev, after in ((None, None), ("r0000one", 1), ("r0000one", -1), ("r0000two", 1), (None, 1)):
+            for rev, after in ((None, None), ("r0000one", 1), ("r0000one", -1), ("r0000two", 1), (None, 1),
+                               ("~", 1), ("r0000two~", 1), ("~", -1),
+                               ("~lo", 1), ("r0000two~hi", 1), ("~lo", -1)):
                 await db.execute(text(
                     "UPDATE seat_evidence_findings SET unfound_rev = CAST(:r AS varchar), unfound_at = computed_at "
                     "  + make_interval(secs => CAST(:s AS int)) WHERE dedup_key = :k"),
                     {"r": rev, "s": after, "k": key})
-                out.append((await se.stored_findings(db, key))["r0000q001"][2])
+                out.append((await se.stored_findings(db, key))["r0000q001"][2:])
             await db.execute(text("UPDATE seat_evidence_findings SET unfound_rev = 'r0000one', "
                                   "  unfound_at = computed_at WHERE dedup_key = :k"), {"k": key})
-            out.append((await se.stored_findings(db, key))["r0000q001"][2])
+            out.append((await se.stored_findings(db, key))["r0000q001"][2:])
             await db.execute(text("ALTER TABLE seat_evidence_findings DROP COLUMN unfound_rev, DROP COLUMN unfound_at"))
-            out.append((await se.stored_findings(db, key))["r0000q001"][2])
+            out.append((await se.stored_findings(db, key))["r0000q001"][2:])
             await db.rollback()                             # the columns and the row with it
         return out
-    assert live.run(go()) == ["r0000one", None, "r0000one", "r0000one", "r0000one", None, "r0000one"]
+    whole, both = ("r0000one", frozenset()), (None, frozenset({True, False}))
+    assert live.run(go()) == [whole, both, whole, whole, whole, both, both, whole,
+                              ("r0000one", frozenset({True})), ("r0000one", frozenset({False})), whole,
+                              both, whole]
 
 
 def test_other_domains_scopes_and_rules_are_not_removed(live, revs):

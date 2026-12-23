@@ -1917,9 +1917,10 @@ class SeatEvidenceFinding(Base):
     computed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     changed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     flag_id = Column(UUID(as_uuid=True), nullable=True)
-    # Migration 478, written for a row with a flag only (seat_evidence.settle_unfound): the rule set that judged
-    # it again and did not find it, and when. The time alone: judged again and not found, by a judging that does
-    # not answer for this check.
+    # Migration 478, written for a row with a flag only (seat_evidence.settle_unfound, sitting_pass; mode_evidence):
+    # when it was last judged again and not found, and the rule set of that judging, where it answered for this
+    # check. Behind that name, or alone, can stand ~, ~lo or ~hi: whom the rule set that wrote the row has judged
+    # since and not found (seat_evidence, UNFOUND_OWN). seat_evidence.unfound_under reads the name alone.
     unfound_rev = Column(String(16), nullable=True)
     unfound_at = Column(DateTime(timezone=True), nullable=True)
 

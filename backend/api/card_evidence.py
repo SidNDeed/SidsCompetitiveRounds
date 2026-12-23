@@ -707,17 +707,19 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id, same) -> tuple
     # The flagged ones stand and are marked (seat_evidence.settle_unfound): the
     # game's when its view was derived, for the card rules judged on a game that
     # answered for the player the finding names, or for every row where it does
-    # not say (seat_evidence.judged_rules). A window is judged on the days read
+    # not say (seat_evidence.judged_rules); and, where the finding names both, for
+    # the one player it answered for (judged_sides). A window is judged on the days read
     # so far under this revision, which need not be all of them, so no window
     # rule is answered for.
     if view is not None:
         here = {(kk, rid) for s, kk, rid in produced if s == "game"}
-        judged = () if errors else se.judged_rules(rs, [
-            r.id for r in rs.rules if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT],
-            tally, stored, {rid for _kk, rid in here}, rows_of)
-        await se.settle_unfound(db, "game", [game_dedup[1]], here, rs.rev, judged, errors)
+        ids = [r.id for r in rs.rules if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT]
+        found = {rid for _kk, rid in here}
+        judged = () if errors else se.judged_rules(rs, ids, tally, stored, found, rows_of)
+        sides = {} if errors else se.judged_sides(rs, ids, stored, found, judged, rows_of)
+        await se.settle_unfound(db, "game", [game_dedup[1]], here, rs.rev, judged, sides, errors)
     await se.settle_unfound(db, "sitting", owned,
-                            {(kk, rid) for s, kk, rid in produced if s == "sitting"}, rs.rev, (), errors)
+                            {(kk, rid) for s, kk, rid in produced if s == "sitting"}, rs.rev, (), {}, errors)
     return fired, errors
 
 

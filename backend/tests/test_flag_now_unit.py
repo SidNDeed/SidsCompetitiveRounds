@@ -70,6 +70,12 @@ def _row(**over):
     ({"unfound_rev": "rnew", "later": True, "purged": True}, "not_found"),
     # judged again without an answer: neither "still finds" nor "finds nothing"
     ({"rules_rev": "rnew", "later": True}, "no_answer"),
+    ({"unfound_rev": "rnew~", "later": True}, "not_found"),               # the ~ is about the finding's own
+    ({"unfound_rev": "~", "later": True}, "no_answer"),
+    ({"rules_rev": "rnew", "unfound_rev": "~", "later": True}, "no_answer"),
+    ({"unfound_rev": "rnew~lo", "later": True}, "not_found"),             # and so is one player's word
+    ({"unfound_rev": "rnew~hi", "later": True}, "not_found"),
+    ({"rules_rev": "rnew", "unfound_rev": "~hi", "later": True}, "no_answer"),
     ({"unfound_rev": "rold", "later": True}, "no_answer"),                 # a mark of another rule set
     ({"rules_rev": "rnew", "unfound_rev": "rnew", "later": False}, "found"),   # produced after its mark
 ])
@@ -148,8 +154,9 @@ def test_nothing_is_said_without_a_rule_set_or_without_the_columns():
     ("not_found", "rold", "Judged again with the current rules: this check finds nothing here now."),
     ("found", "rnew", "The current rules still find this."),
     ("too_old", "rold", "Too old to judge again with the current rules. This flag is from earlier rules."),
-    ("no_answer", "rold", "No answer of the current rules is recorded here. This flag is from earlier rules."),
-    ("no_answer", "rnew", "No answer of the current rules is recorded here.")])
+    ("no_answer", "rold", "The last judging holds no answer of the current rules for this flag. "
+                          "This flag is from earlier rules."),
+    ("no_answer", "rnew", "The last judging holds no answer of the current rules for this flag.")])
 def test_the_words(state, rules_rev, words):
     assert fn.fn_words(state, rules_rev, "rnew") == words
 
@@ -179,7 +186,7 @@ def test_the_reader_answers_by_flag_and_sends_nothing_it_does_not_need():
 def test_a_flag_is_from_earlier_rules_when_its_own_evidence_is():
     """The finding under a reviewed flag was produced again and names another player: the flag's evidence is still the
     earlier rules'. Where the flag does not say, its finding's rule set stands for it."""
-    none = "No answer of the current rules is recorded here."
+    none = "The last judging holds no answer of the current rules for this flag."
     for flag, rev, words in ((_ev(LO, rules_rev="rold"), "rnew", none + " This flag is from earlier rules."),
                              (_ev(LO, rules_rev="rnew"), "rnew", none), (_ev(LO), "rnew", none),
                              (_ev(LO), "rold", none + " This flag is from earlier rules.")):
@@ -246,7 +253,8 @@ def test_the_admin_list_holds_the_finding_against_the_evidence_it_shows(monkeypa
     def said(evidence):
         out = asyncio.run(fn.fn_admin_payloads(Db(), [{"id": FLAG, "flag_details": evidence}], RS))
         return out[0]["now"]["state"], out[0]["evidence_summary"]
-    none, found = "No answer of the current rules is recorded here.", "The current rules still find this."
+    none = "The last judging holds no answer of the current rules for this flag."
+    found = "The current rules still find this."
     assert said(_ev(LO)) == ("no_answer", none + "\nmade-up text")
     assert said(_ev(LO, rules_rev="rold")) == ("no_answer", none + " This flag is from earlier rules.\nmade-up text")
     assert said(_ev(HI)) == ("found", found + "\nmade-up text")          # control: the same player

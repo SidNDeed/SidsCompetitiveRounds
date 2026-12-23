@@ -149,6 +149,58 @@ def test_a_later_finding_about_the_other_player_keeps_the_first_ones_item(live, 
         assert g2["posted"] is not None and g3["posted"] == g2["posted"]
 
 
+class _OneMoreFailed:
+    """A rule set of which one check more raised in every judging."""
+
+    def __init__(self, rs):
+        self._rs = rs
+
+    def __getattr__(self, name):
+        real = getattr(self._rs, name)
+        if not name.startswith("evaluate_"):
+            return real
+
+        def run(*args):
+            findings, fired, errors = real(*args)
+            return findings, fired, errors + 1
+        return run
+
+
+@pytest.mark.parametrize("lane", LANES)
+@pytest.mark.parametrize("first", (True, False), ids=("lower id", "higher id"))
+@pytest.mark.parametrize("last,failed,kept", [
+    ((None, HIGH), False, False), ((HIGH, None), False, True), ((None, HIGH), True, True)],
+    ids=("the other one is found", "the same one is found", "a check failed between"))
+def test_what_was_answered_for_one_of_two_players_stands_for_that_one(live, pair, sets, lane, first,  # noqa: F811
+                                                                      last, failed, kept):
+    """One rule set. Found for both players; then nobody is found, with an answer about `first` alone: the mark holds
+    it for that one, and the page has no answer, for the other one has none. Then the other one is found while
+    `first` cannot be judged: `first`'s item is not kept. The control: `first` is found again while the other one
+    cannot be judged, and the other one's item is kept, for nothing was ever answered about them. A judging in which
+    another check failed answers for nobody, so what it could read of `first` is not held against them later."""
+    lo, hi, rid = pair.lo, pair.hi, fu.RULE[lane]
+
+    async def go():
+        sm, out = live.sm, []
+        key, _mid, _room = await t._game(sm, lane, lo, hi)
+        dk = t._dedup(lane, key, lo, hi)
+        for own, other in ((HIGH, HIGH), (FINE, None), last):
+            await _say(sm, lane, key, lo, hi, *((own, other) if first else (other, own)))
+            await t._exec(sm, MOVED[lane], k=key)
+            fails = failed and len(out) == 1
+            await t._judge(sm, lane, key, lo, hi, _OneMoreFailed(sets[0]) if fails else sets[0])
+            f = await t._finding(sm, dk, rid)
+            out.append((_details(f), f["unfound_rev"], await t._said(sm, f["flag_id"], sets[0])))
+        return out
+    (d1, m1, s1), (d2, m2, s2), (d3, m3, s3) = live.run(go())
+    assert t.se.whom_named(d1) == {True, False} and d2 == d1                 # control: both, and nothing is lost
+    assert (m1, m2, m3) == (None, None if failed else t.se.UNFOUND_SIDE[first], None)
+    assert (s1, s2, s3) == ("found", "no_answer", "found")
+    found = first if last[0] == HIGH else not first
+    assert d3["subject_is_lo"] == [found] + [not found] * kept
+    assert d3.get("kept") == ([False, True] if kept else None) and ("notes" in d3) is kept
+
+
 async def _review(sm, fid):
     assert await t._exec(sm, "UPDATE flagged_matches SET reviewed_at = now(), review_action = 'made_up' "
                              "WHERE id = :i", i=fid) == 1
