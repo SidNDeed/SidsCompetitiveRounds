@@ -136,8 +136,9 @@ def test_every_purchase_gift_and_stock_failure_routes_through_the_helper():
     assert native.count(frame) == 1, "a Shop purchase failure site does not use the helper"
     assert ladders.count(frame + "NativeUI.TrShopRefusal(resp) ?? resp)") == 1
     assert ladders.count(frame) == 1, "a ladder purchase failure site does not use the helper"
-    # every client purchase goes through one of those two callbacks
-    assert len(re.findall(r"ApiClient\.PurchaseItem\(", native)) == 2
+    # every client purchase goes through one of those two callbacks (the shop
+    # row's second, price-attested call left with the withdrawn music albums)
+    assert len(re.findall(r"ApiClient\.PurchaseItem\(", native)) == 1
     assert len(re.findall(r"ApiClient\.PurchaseItem\(", ladders)) == 1
     show = _member(native, "private static void ShowArtistResult(bool ok, string msg)")
     assert "string known = ok ? null : TrShopRefusal(msg);" in show
