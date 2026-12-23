@@ -19,6 +19,7 @@ import pytest  # noqa: E402
 import combat_evidence_fixtures as fx  # noqa: E402
 import combat_measures as cm  # noqa: E402
 import review_measures as rm  # noqa: E402
+import team_pairs as tp  # noqa: E402
 
 WAIT = 200                                                       # what a delayed block waits, as `o_pred` states it
 
@@ -122,6 +123,31 @@ def _beside(sent, others=(), points=((1, 398),), press=301, wait=WAIT, reopen=0,
     return row, entry(subjects[0], None)
 
 
+def _press(victim, shooter):
+    """The press of the victim's one block as the page and a rule read it."""
+    (ctx,) = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))["combat.block"]
+    return rm.REGISTRY["b5.ctl.press"].impl[0](ctx, None)
+
+
+def _one_sided(sent, press=301, theirs=0, left_out=0, reopen=0, died=()):
+    """Two whole records of a press with the message sent at `sent` beside it, of which the other seat lists `theirs`
+    copies. A list with `left_out` messages left out is full: the messages before the press fill it."""
+    victim, shooter = fx.empty_record(), fx.empty_record()
+    for rec in (victim, shooter):
+        rec["tb"], rec["frame_p50_us"], rec["caps"] = [_point(LONG, 1, 398)], 15000, fx.CAPS_ALL
+    victim["b5_s"] = [fx.named_row("b5_s", tb=sent, kind=1, ord=0, press=press - sent, open=press - sent, len=300,
+                                   len_g=300, cd=1000, gap_prev=-1, fr=20, reopen=reopen)]
+    most = cm.SPEC["b5_o"][1]
+    before = [press - 5000 * j for j in range(most - theirs, 0, -1)] if left_out else []
+    shooter["b5_o"] = [fx.named_row("b5_o", tb=t, kind=1, ord=0, ta=45, open_c=45, started=1, len_c=300,
+                                    len_cg=300, o_pred=0 if press == sent else -WAIT, cd_c=1000, gap_prev_s=-1, fr=20)
+                       for t in before + [sent] * theirs]
+    assert len(shooter["b5_o"]) == (most if left_out else theirs)
+    shooter["omit"]["b5_o"] = left_out
+    victim["bd_s"] = [fx.named_row("bd_s", ord=j, stamp=t, cause=2) for j, t in enumerate(died)]
+    return victim, shooter
+
+
 def _compared(row):
     """The row's differences, or None where not one of them is given."""
     said = {k: row[k] for k in cm.BLOCK_DIFFS}
@@ -143,9 +169,151 @@ def test_a_revives_message_beside_the_press_before_the_death_is_not_compared():
     stood still, and its message comes one wait later."""
     row, press = _beside(3525, reopen=1)
     assert _compared(row) is None and press is None
-    side = {k: None if k == "meas" else v for k, v in row.items()}                # one side of the row alone
-    assert cm.m_block_press(cm.CombatCtx(("combat.block", 0), side, None), None) is None
     assert _compared(_beside(3525)[0]) == (-3054, -3024, -2994)   # control: the same row without that second start
+
+
+def test_a_revives_message_whose_copy_the_full_list_left_out_is_not_the_presss_sending():
+    """Pressed at 301, dead at 481, a message at 3525. The other seat's list of blocks was full before it, so it holds
+    no copy of that message; the blocking player's record alone does not say whose it is."""
+    for reopen in (1, 0):
+        victim, shooter = _one_sided(3525, left_out=1, reopen=reopen, died=(481,))
+        (row,) = cm.blocks(victim, shooter)
+        assert (row["meas"], row["not_run"], row["self"]["press"]) == (None, "trimmed", -3224)
+        assert row["own_sending"] is False and _press(victim, shooter) is None
+        assert {row.get(k) for k in cm.BLOCK_DIFFS} == {None}
+    assert _press(*_one_sided(3525, theirs=1, died=(481,))) is None              # nor with its copy, for the death
+
+
+@pytest.mark.parametrize("theirs,left_out,why", [
+    (0, 0, "uncounted"), (0, 1, "trimmed"), (2, 0, "ambiguous")], ids=["no-copy", "cut-list", "two-copies"])
+@pytest.mark.parametrize("sent", [301, 311, OWN_SENDING], ids=["in-the-call", "within-a-frame", "after-the-wait"])
+def test_without_the_one_copy_no_press_has_a_sending_of_its_own(sent, theirs, left_out, why):
+    """Also where press and message lie within one frame: the press of a block that waits can have another block's
+    message there, as the press of one that does not wait has its own, and which it is stands in the copy alone."""
+    victim, shooter = _one_sided(sent, theirs=theirs, left_out=left_out)
+    (row,) = cm.blocks(victim, shooter)
+    assert (row["not_run"], row["own_sending"]) == (why, False)
+    assert _press(victim, shooter) is None
+    if sent != 311:                                               # control: with the one copy both are read
+        assert _press(*_one_sided(sent, theirs=1)) == 301 - sent
+
+
+def test_an_automatic_blocks_message_ten_ms_after_a_delayed_press_is_not_its_own():
+    """Press at 301, the automatic block's message at 311, the press's own at 525: the other seat lists both."""
+    row, press = _beside(311, others=(OWN_SENDING,))
+    assert _compared(row) is None and press is None and row["own_sending"] is False
+
+
+def test_an_empty_other_record_leaves_the_press_unknown_and_the_rest_of_the_row_as_it_was():
+    victim, _shooter = _one_sided(301)
+    (ctx,) = cm.combat_subjects(cm.pair_view(fx.records(victim, fx.empty_record())))["combat.block"]
+    want = {"press": None, "cd": 1000, "gap_prev": None, "len_g": 300, "reopen": 0, "fr": 20}
+    assert {name: rm.REGISTRY["b5.ctl." + name].impl[0](ctx, None) for name in want} == want
+    assert cm.combat_subjects(cm.pair_view(fx.records(victim, None)))["combat.block"] == []   # no record: no row
+
+
+def test_a_press_that_opened_no_block_has_no_sending_of_its_own():
+    """It is accepted, no block starts, and the player's next message is written beside it, near or far."""
+    for sent in (301, OWN_SENDING, 3525):
+        victim, shooter = _one_sided(sent, theirs=1)
+        assert _press(victim, shooter) == 301 - sent              # control: the same row with a block opened
+        victim["b5_s"][0][cm.IX["b5_s"]["open"]] = cm.OPEN_NEVER
+        (row,) = cm.blocks(victim, shooter)
+        assert row["own_sending"] is False and _press(victim, shooter) is None
+        assert _compared(row) is None
+
+
+def test_the_stand_in_for_no_opening_is_not_a_time_in_a_very_long_point():
+    """Six hundred seconds after the message is what the row holds for no opening; a point of seven hundred holds it."""
+    victim, shooter = _one_sided(301, theirs=1)
+    victim["tb"] = [fx.point(srv=700000, real=700000, game=700000, frames=42000)]
+    assert _press(victim, shooter) == 0                           # control: the same row with a block opened
+    victim["b5_s"][0][cm.IX["b5_s"]["open"]] = cm.OPEN_NEVER
+    assert _press(victim, shooter) is None and _compared(cm.blocks(victim, shooter)[0]) is None
+
+
+def test_a_later_message_of_a_block_without_a_wait_still_shows_that_it_is_late():
+    """The other game says that this player's blocks do not wait. A press held back longer than a frame, with nothing
+    else in the time from press to message, is the difference there is to show."""
+    for sent, held in ((391, 90), (3525, 3224)):
+        row, press = _beside(sent, wait=0)
+        assert _compared(row) == (-held - 15, -held, -held + 15) and press == -held
+        row, press = _beside(sent, wait=0, left_out=1, others=(9000,))            # a cut list that reaches beyond it
+        assert _compared(row) == (-held - 15, -held, -held + 15) and press == -held
+
+
+@pytest.mark.parametrize("between", [
+    dict(reopen=1), dict(died=(481,)), dict(others=(OWN_SENDING,)), dict(left_out=1), dict(deaths_out=1),
+    dict(caps=fx.CAPS_ALL - cm.W["caps"]["death"])],
+    ids=["second-start", "death", "other-message", "cut-messages", "cut-deaths", "no-deaths-collected"])
+def test_a_later_message_is_not_the_presss_own_by_the_word_that_it_does_not_wait(between):
+    """Pressed at 301 with a wait, dead at 481, the revive's own message at 3525. The word of the other game is one
+    about the player's blocks when that message came: it does not say that the press had no wait."""
+    row, press = _beside(3525, wait=0, **between)
+    assert _compared(row) is None and press is None and row["own_sending"] is False
+
+
+@pytest.mark.parametrize("death,compared", [(300, True), (301, False), (391, False), (392, True)])
+def test_without_a_wait_a_death_counts_from_the_press_to_the_message(death, compared):
+    assert (_compared(_beside(391, wait=0, died=(death,))[0]) is not None) == compared
+
+
+@pytest.mark.parametrize("wait,after,compared", [
+    (0, 1, True), (0, 15, True), (0, 16, False), (0, 3000, False),
+    (WAIT, 30, True), (WAIT, 31, False), (WAIT, 3000, False)])
+def test_a_message_long_before_its_press_is_not_known_as_its_own(wait, after, compared):
+    """The message at 301 is sent after its press: a press recorded behind it by more than the frames there, one
+    without a wait and two with one, was stamped by a clock set back between the two."""
+    row, press = _beside(301, wait=wait, opened=after)
+    assert (_compared(row) is not None) == compared == row["own_sending"] and press == (after if compared else None)
+
+
+def test_a_message_before_its_press_where_no_frame_is_known_is_not_its_own():
+    """The message at 530 stands in the last frame of its point, whose length is in no count."""
+    for after, own in ((0, True), (1, False)):
+        row, press = _beside(530, wait=0, opened=after, points=((1, 36),))
+        assert row["own_sending"] is own and press == (after if own else None) and row["d_pred_lo"] is None
+
+
+@pytest.mark.parametrize("sent,wait", [(301, 0), (1800, 0), (OWN_SENDING, WAIT), (1800, WAIT)])
+@pytest.mark.parametrize("points", [(), ((1, 20),), ((100, 398),), ((1, 20), (100, 398))],
+                         ids=["none", "neither", "the-later-one", "two-others"])
+def test_where_no_listed_point_holds_press_and_message_the_sending_is_not_known(points, sent, wait):
+    """The point of the press, from 15 on, is listed to 300 only; the next one starts at 1500."""
+    assert (LONG[20], LONG[100]) == (300, 1500)
+    row, press = _beside(sent, wait=wait, points=points)
+    assert _compared(row) is None and press is None and row["own_sending"] is False
+    row, press = _beside(sent, wait=wait)                         # control: one point holds both
+    assert _compared(row) is not None and press == 301 - sent
+
+
+def test_a_press_in_a_point_the_full_list_left_out_is_not_known():
+    """The list of points is full with the points before this one."""
+    victim, shooter = _one_sided(301, theirs=1)
+    assert _press(victim, shooter) == 0                           # control: its point is listed
+    most = cm.SPEC["tb"][1]
+    victim["tb"] = [fx.point(pt=j, ps=(j - most) * 10000, srv=9000, real=9000, game=9000) for j in range(most)]
+    victim["omit"]["tb"] = 1
+    assert _press(victim, shooter) is None and cm.blocks(victim, shooter)[0]["not_run"] == "sending_unknown"
+
+
+def test_the_press_is_read_from_the_own_side_of_a_row_alone():
+    """A pair of a larger game is judged by each side of the row too; the other side holds no press and no fault."""
+    victim, shooter = _one_sided(OWN_SENDING, theirs=1)
+    (ctx,) = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))["combat.block"]
+    for name, want in (("b5.ctl.press", -224), ("b5.ctl.press_after_shot", None)):
+        read = rm.REGISTRY[name].impl[0]
+        ((_s, own, _w),), ((_s, other, _w),) = (tp._one_side([("combat.block", ctx, None)], side) for side in tp.SIDES)
+        assert (read(own, None), read(other, None)) == (want, None)
+
+
+def test_versions_that_do_not_compare_leave_the_sending_unknown(monkeypatch):
+    whole = _one_sided(301, theirs=1)
+    assert _press(*whole) == 0 and cm.blocks(*whole)[0]["frame_bound"] == 30      # control
+    monkeypatch.setattr(cm, "consts_ok", lambda *_a: False)
+    assert _press(*whole) is None
+    (row,) = [r for b in cm.pair_view(fx.records(*whole))["blocks"] for r in b["rows"]]
+    assert row["not_run"] == "incompatible" and {row[k] for k in cm.BLOCK_DIFFS} == {None}
 
 
 def test_a_message_of_the_next_point_is_not_compared_with_a_press_of_this_one():

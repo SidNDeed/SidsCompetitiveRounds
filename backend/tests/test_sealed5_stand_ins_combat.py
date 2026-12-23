@@ -64,12 +64,15 @@ def test_the_view_compares_no_gap_that_is_a_stand_in():
     assert diff() == (40, True)
 
 
-def _block(open_s=7200, open_c=7260, tb=7000, press=7195):
+def _block(open_s=None, open_c=50, tb=7000, press=-10):
+    """A block without a wait, pressed `press` against its message and opened with the press."""
+    open_s = press if open_s is None else open_s
     victim, shooter = fx.empty_record(), fx.empty_record()
+    victim["caps"] = fx.CAPS_ALL                                 # the deaths were collected, and there were none
     victim["b5_s"] = [fx.named_row("b5_s", tb=tb, kind=1, ord=0, press=press, open=open_s, len=300,
                                    len_g=300, cd=1000, gap_prev=-1, fr=17)]
     shooter["b5_o"] = [fx.named_row("b5_o", tb=tb, kind=1, ord=0, ta=60, open_c=open_c, started=1,
-                                    len_c=300, len_cg=300, o_pred=7190, cd_c=1000, gap_prev_s=-1, fr=16)]
+                                    len_c=300, len_cg=300, o_pred=0, cd_c=1000, gap_prev_s=-1, fr=16)]
     victim["tb"], shooter["tb"] = [fx.point()], [fx.point()]     # the point the block lies in
     return victim, shooter
 
@@ -90,7 +93,13 @@ def test_a_copy_that_never_started_the_block_leaves_the_prediction_alone():
 def test_a_press_that_was_never_sent_is_not_known():
     assert read("b5.ctl.press", *_block(press=-40)) == [-40]
     assert read("b5.ctl.press", *_block(open_s=600000, tb=0, press=0)) == [None]
-    assert read("b5.ctl.press", *_block(open_s=600000, press=0)) == [0]        # it was sent: a real nought
+    assert read("b5.ctl.press", *_block(press=0)) == [0]         # its block opened and was sent: a real nought
+
+
+def test_a_message_beside_a_press_that_opened_no_block_is_not_known_as_its_own():
+    """The client writes the player's next block message beside a press, also beside one that opened no block."""
+    assert [read("b5.ctl.press", *_block(open_s=600000, press=n)) for n in (0, -40)] == [[None], [None]]
+    assert [read("b5.ctl.press", *_block(press=n)) for n in (0, -40)] == [[0], [-40]]        # control: it opened
 
 
 def test_a_window_that_never_closed_counted_no_frame():

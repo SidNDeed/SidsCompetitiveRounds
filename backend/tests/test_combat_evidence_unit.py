@@ -639,12 +639,14 @@ def test_m10_a_duplicated_or_gapped_contact_key_is_ambiguous_and_not_run():
     assert cm.contacts(victim, shooter)[0]["not_run"] == "trimmed"
 
 
-def _block_pair(open_s, open_c, fr_s=17, fr_o=16, o_pred=None):
+def _block_pair(open_s, open_c, fr_s=17, fr_o=16):
+    """A block without a wait whose message is sent at 7000: pressed at `open_s` and started by the
+    other seat at `open_c`, both against that stamp."""
     victim, shooter = fx.empty_record(), fx.empty_record()
-    victim["b5_s"] = [fx.named_row("b5_s", tb=7000, kind=1, ord=0, press=open_s - 5, open=open_s,
+    victim["b5_s"] = [fx.named_row("b5_s", tb=7000, kind=1, ord=0, press=open_s, open=open_s,
                                    len=300, len_g=300, cd=1000, gap_prev=-1, fr=fr_s)]
     shooter["b5_o"] = [fx.named_row("b5_o", tb=7000, kind=1, ord=0, ta=60, open_c=open_c, started=1,
-                                    len_c=300, len_cg=300, o_pred=open_s if o_pred is None else o_pred,
+                                    len_c=300, len_cg=300, o_pred=0,
                                     cd_c=1000, gap_prev_s=-1, fr=fr_o)]
     for rec in (victim, shooter):                             # the point the block lies in
         rec["tb"] = [fx.point(dt_max_us=16667)]
@@ -653,10 +655,10 @@ def _block_pair(open_s, open_c, fr_s=17, fr_o=16, o_pred=None):
 
 
 def test_l1_a9_a_paired_block_carries_its_frame_bound():
-    (row,) = cm.blocks(*_block_pair(7200, 7260, o_pred=7190))
-    assert (row["d_open"], row["d_len"], row["d_pred"]) == (60, 0, 10)
+    (row,) = cm.blocks(*_block_pair(-10, 50))
+    assert (row["d_open"], row["d_len"], row["d_pred"]) == (60, 0, -10)
     # sent within the call of its press, one frame for both; the bound has the copy's start too
-    assert row["frame_bound"] == 34 and (row["d_pred_lo"], row["d_pred_hi"]) == (-7, 27)
+    assert row["frame_bound"] == 34 and (row["d_pred_lo"], row["d_pred_hi"]) == (-27, 7)
     assert row["d_pred_lo"] <= 0 <= row["d_pred_hi"]          # one frame late is inside the bound
 
 
@@ -666,9 +668,9 @@ def test_l1_a10_a_delay_is_measured_against_its_control():
     seat's longest frame late), never asserted as an exact difference; a zero delay
     lies outside the delayed interval and inside the control's own."""
     delay = 125
-    (control,) = cm.blocks(*_block_pair(7200, 7260, fr_s=17, fr_o=16))
+    (control,) = cm.blocks(*_block_pair(0, 60, fr_s=17, fr_o=16))
     for jitter, fr_s, fr_o in ((0, 17, 16), (14, 17, 16), (-9, 20, 12)):
-        (delayed,) = cm.blocks(*_block_pair(7200, 7260 + delay + jitter, fr_s=fr_s, fr_o=fr_o))
+        (delayed,) = cm.blocks(*_block_pair(0, 60 + delay + jitter, fr_s=fr_s, fr_o=fr_o))
         bound = control["frame_bound"] + delayed["frame_bound"]
         rel = delayed["d_open"] - control["d_open"]
         assert rel - bound <= delay <= rel + bound
@@ -1572,7 +1574,7 @@ def test_f2_m8_a_list_without_a_counter_never_proves_absence():
     assert cm.contacts(victim, shooter)[0]["not_run"] == "uncounted"
     shooter["omit"]["b5_h"] = 1
     assert cm.contacts(victim, shooter)[0]["not_run"] == "trimmed"
-    victim, shooter = _block_pair(7010, 7030)
+    victim, shooter = _block_pair(-10, 10)
     assert cm.blocks(victim, shooter)[0]["not_run"] is None              # control: paired
     shooter["b5_o"] = []
     assert cm.blocks(victim, shooter)[0]["not_run"] == "uncounted"
@@ -2419,7 +2421,7 @@ def full_pair():
     iv = fx.named_row("ivl_s", pt=0, gmin=180, cexp_min=300, vmax=4, vexp=3, refreshes=1)
     victim["ivl_s"], victim["ivl_o"] = [iv], [list(iv)]
     victim["b5_r"] = [fx.named_row("b5_r", rel=7000, since_prev=400, cd=1000)]
-    bv, bs = _block_pair(7200, 7260)
+    bv, bs = _block_pair(0, 60)
     victim["b5_s"], shooter["b5_o"] = bv["b5_s"], bs["b5_o"]
     cv, cs = _contact_pair([(9, 100, 0, 1500)], [(9, 100, 0, 1530)])
     victim["b5_c"], shooter["b5_h"] = cv["b5_c"], cs["b5_h"]

@@ -142,6 +142,8 @@ def combat_game(players, hits=(), refused=(), cool=(), opened=(), top=()):
                 rec["b5_r"] = [fx.named_row("b5_r", cd=77)]
             if seat in cool:
                 rec["b5_s"] = [fx.named_row("b5_s", tb=500, cd=77)]
+                rec["tb"] = [fx.point()]                         # the point the block lies in
+                rec["tb_tot"] = fx.tb_tot_of(rec["tb"])
             if (seat, other) in opened:
                 rec["b5_o"] = [fx.named_row("b5_o", tb=500, open_c=50)]
             if (seat, other) in top:

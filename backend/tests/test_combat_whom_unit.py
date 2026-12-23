@@ -79,8 +79,8 @@ def whole_pair():
     ((header, _shots, refills),) = owner["sh_s"]
     ((_header, copies, _none),) = meas["sh_o"]
     second["sh_o"] = [[list(header), copies, copy.deepcopy(refills)]]
-    first["b5_s"] = [fx.named_row("b5_s", tb=4000, press=3990, open=4010, len=300, len_g=300, cd=4000, gap_prev=900)]
-    second["b5_o"] = [fx.named_row("b5_o", tb=4000, open_c=4020, len_c=300, len_cg=300, o_pred=4005, cd_c=4000,
+    first["b5_s"] = [fx.named_row("b5_s", tb=4000, press=-10, open=-10, len=300, len_g=300, cd=4000, gap_prev=900)]
+    second["b5_o"] = [fx.named_row("b5_o", tb=4000, open_c=20, len_c=300, len_cg=300, o_pred=0, cd_c=4000,
                                    gap_prev_s=900)]
     first["b5_c"] = [fx.named_row("b5_c", pid=fx.HIT[0], s_init=fx.HIT[1], cord=0, tc=4290, since_c=50, own_since=60)]
     second["b5_h"] = [fx.named_row("b5_h", pid=fx.HIT[0], s_init=fx.HIT[1], cord=0, stamp=4300, since_ms=55,

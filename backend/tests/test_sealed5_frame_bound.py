@@ -83,9 +83,8 @@ def test_a_press_and_a_sending_in_two_points_are_not_compared():
 
 
 def test_a_difference_beyond_the_bound_still_shows():
-    long = (16667, 100000, 16667)
-    assert _row(long, EVEN, late=-250) == (217, -450, -250, -50)
-    assert _row(long, EVEN, late=250) == (217, 50, 250, 450)
+    assert _row((16667, 100000, 16667), EVEN, late=-250) == (217, -450, -250, -50)
+    assert _row((16667, 50000, 16667), EVEN, late=150) == (117, 50, 150, 250)     # its message came in the wait
 
 
 @pytest.mark.parametrize("us", [None, 0])

@@ -1676,29 +1676,41 @@ BLOCK_DIFFS = ("d_open", "d_len", "d_len_g", "d_pred", "d_pred_lo", "d_pred_hi",
 
 def _sending_is_own(victim_rec, shooter_rec, e, o_pred, frames) -> bool:
     """Whether the sending a press stands beside is the press's own. The client
-    writes the player's first block message after a press beside it. A block
-    without a delay (`o_pred` 0) is sent within the call of its press, so in one
-    point with it. A delayed one is sent after its wait (-`o_pred`), while a
-    card or a revive may send a block of its own and a death may end the wait.
-    Its sending is the press's own when no block of the player started again in
-    its window, press and sending lie in one listed point which lasts through
-    the wait and its two frames (`frames`, in ms) after the press, and within
-    that time the other seat lists no other block message of the player and the
-    player's own seat no death of theirs (`bd_s`, stamped where it is applied, a
-    death with a revive left as well). A list of messages with entries left out,
-    which are its last, has to reach beyond that time. The list of deaths has to
-    be whole and collected: a pair's record of a larger game leaves deaths out of
-    its middle (team_pairs)."""
+    writes the player's first block message after a press beside it, and a card
+    or a revive may send a block of its own. Press and sending have to lie in one
+    listed point: where none holds them the question cannot be asked. Nor where
+    the message stands more than its frames (`frames`) before the press: it is sent
+    after it, so the clock was set back between the two.
+    A block without a delay (`o_pred` 0) is sent within the call of its press, so
+    a message within the longest frame there (`frames`, in ms) is its own. A
+    later one is not so by that word alone: `o_pred` is what the other seat read
+    of the player's blocks when the message came, not of the press. The press may
+    have waited, or its own message failed. So a later message is asked over the
+    time from the press to it. A delayed block is sent after its wait (-`o_pred`),
+    which a death may end; it is asked over the wait and its two frames, and the
+    point has to last through them.
+    In that time no block of the player started again in the press's window, the
+    other seat lists no other block message of the player and the player's own
+    seat no death of theirs (`bd_s`, stamped where it is applied, a death with a
+    revive left as well). A list of messages with entries left out, which are its
+    last, has to reach beyond that time. The list of deaths has to be whole and
+    collected: a pair's record of a larger game leaves deaths out of its middle
+    (team_pairs)."""
     S = IX["b5_s"]
     sent = e[S["tb"]]
     pressed = wrap(sent + e[S["open"]])
     at, into = _point_at(victim_rec, pressed)
     to = _point_at(victim_rec, sent)[0]
-    if o_pred >= 0:
-        return at is None or to is None or at is to
-    if e[S["reopen"]] or at is None or at is not to or frames is None:
+    if at is None or at is not to:
         return False
-    until = frames - o_pred
+    span = wrap(sent - pressed)
+    if span + (frames or 0) < 0:
+        return False
+    if o_pred >= 0 and span <= (frames or 0):
+        return True
+    if e[S["reopen"]] or (o_pred < 0 and frames is None):
+        return False
+    until = span if o_pred >= 0 else frames - o_pred
     if into + until >= at[TB["srv"]]:
         return False
     listed = [wrap(o[IX["b5_o"]["tb"]] - pressed) for o in shooter_rec["b5_o"]]
@@ -1725,7 +1737,11 @@ def blocks(victim_rec, shooter_rec) -> list:
     is the longest frame at all of them. No end and no bound is given where one
     of their frames is not known (the window's frame COUNTS, `fr` on both rows,
     are no length). The two rows are compared where the sending is the press's
-    own (_sending_is_own)."""
+    own (_sending_is_own); `own_sending` is true of these rows alone. It is never
+    said without the one copy, also where press and message lie within one frame:
+    whether a block waited stands in the copy, and the press of one that waits can
+    have another block's message as near to it. Nor is it said of a press that
+    opened no block: nothing then shows that the message beside it is its own."""
     if victim_rec is None or shooter_rec is None:
         return []
     S, O = IX["b5_s"], IX["b5_o"]
@@ -1737,7 +1753,7 @@ def blocks(victim_rec, shooter_rec) -> list:
         key = (e[S["tb"]], e[S["kind"]], e[S["ord"]])
         cand = theirs.get(key, [])
         row = {"tb": key[0], "kind": key[1], "ord": key[2], "d_open": None, "d_len": None,
-               "d_len_g": None, "d_pred": None, "d_pred_lo": None, "d_pred_hi": None, "own_sending": True,
+               "d_len_g": None, "d_pred": None, "d_pred_lo": None, "d_pred_hi": None, "own_sending": False,
                "self": _named(e, SPEC["b5_s"][3]), "meas": None, "not_run": None}
         if len(cand) != 1:
             row["not_run"] = ("ambiguous" if cand else
@@ -1758,13 +1774,13 @@ def blocks(victim_rec, shooter_rec) -> list:
             row["d_pred_lo"], row["d_pred_hi"] = ((None, None) if own is None else
                                                   (row["d_pred"] - own, row["d_pred"] + own))
             row["frame_bound"] = fb
-            if e[S["open"]] == OPEN_NEVER:
-                # the own block never opened, or was never sent: no opening to time
-                row.update(d_open=None, d_pred=None, d_pred_lo=None, d_pred_hi=None, frame_bound=None)
             if o[O["open_c"]] == OPEN_NEVER:
                 row.update(d_open=None, frame_bound=None)     # the copy never started this block
-            if e[S["open"]] != OPEN_NEVER and not _sending_is_own(victim_rec, shooter_rec, e, o[O["o_pred"]], own):
-                row.update(dict.fromkeys(BLOCK_DIFFS), own_sending=False, not_run="sending_unknown")
+            # the own block never opened, or was never sent: no opening to time, no sending known as its own
+            if e[S["open"]] != OPEN_NEVER and _sending_is_own(victim_rec, shooter_rec, e, o[O["o_pred"]], own):
+                row["own_sending"] = True
+            else:
+                row.update(dict.fromkeys(BLOCK_DIFFS), not_run="sending_unknown")
         rows.append(row)
     return rows
 
@@ -2339,7 +2355,7 @@ def pair_view(records: list) -> dict:
         c_rows = contacts(victim["rec"] if victim else None, shooter["rec"] if shooter else None)
         if not compat:
             for r in b_rows:
-                r.update(dict.fromkeys(BLOCK_DIFFS), meas=None, not_run="incompatible")
+                r.update(dict.fromkeys(BLOCK_DIFFS), meas=None, own_sending=False, not_run="incompatible")
             for r in c_rows:
                 r.update(since_ms=None, pred_since=None, contact_to_decision=None,
                          not_run="incompatible")
@@ -3400,13 +3416,14 @@ for _fd in SPEC["cost"][2]:
 
 @cmeasure("b5.ctl.press", "combat.block")
 def m_block_press(ctx, p):
-    """The own press relative to its block's stamp. None for a press whose block
-    was never sent: that row has no key, its stamp and press are both written
-    as 0 and it never opened; and where the press's own sending is not known."""
+    """The own press relative to the stamp of its sending. None where the message
+    beside the press is not known to be its own (`own_sending` of blocks): the
+    other seat holds no single copy of it, the versions of the two records do not
+    compare, another block may have sent it, or the press never opened a block or
+    was never sent (its stamp and press are then both written as 0). None too where
+    the own side of the row is taken out (team_pairs)."""
     own = ctx.row["self"]
-    if own["open"] == OPEN_NEVER and not ctx.row["tb"] and not own["press"]:
-        return None
-    return own["press"] if ctx.row["own_sending"] else None
+    return own["press"] if own is not None and ctx.row["own_sending"] else None
 
 
 @cmeasure("rec.listed", "combat.record")
@@ -3629,7 +3646,7 @@ def m_block_press_after_shot(ctx, p):
     It describes: a shot seen coming and a guess at the right moment read the same."""
     own = ctx.row["self"]
     shots = _shots_received(ctx)
-    if shots is None or not (ctx.row["tb"] or own["press"]):
+    if shots is None or own is None or not (ctx.row["tb"] or own["press"]):
         return None
     pressed = wrap(ctx.row["tb"] + own["press"])
     ages = [a for a in (wrap(pressed - s) for s in shots) if a >= 0]

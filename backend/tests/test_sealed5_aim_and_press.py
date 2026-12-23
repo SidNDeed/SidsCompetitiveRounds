@@ -49,10 +49,10 @@ def test_a_record_of_another_version_gives_no_aim_figure():
 
 def _pressed(press=1200):
     """Seat A blocks against the gun of seat B (the shared four-shot gun of the
-    fixtures); the block was sent at stamp nought plus one."""
+    fixtures); the block was sent ten ms after its press."""
     gun_own, gun_seen = fx.a24_pair()
     victim, shooter = gun_seen, gun_own
-    victim["b5_s"] = [fx.named_row("b5_s", tb=1, kind=1, ord=0, press=press - 1, open=press, len=300,
+    victim["b5_s"] = [fx.named_row("b5_s", tb=press + 10, kind=1, ord=0, press=-10, open=-10, len=300,
                                    len_g=300, cd=1000, gap_prev=-1, fr=17)]
     return victim, shooter
 
