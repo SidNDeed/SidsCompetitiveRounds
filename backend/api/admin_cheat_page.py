@@ -633,17 +633,17 @@ MEASURES = (
     ("b5.pair.d_len", "the length of a block, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.d_len_g",
      "the length of a block on the game clock, the shooter's record minus the blocking player's", "ms"),
-    # combat_measures blocks: d_pred -/+ the longest frame of the blocking player's game in the block's own point;
-    # the bound adds the other game's
+    # combat_measures blocks: d_pred -/+ the longest frames of the blocking player's game in the points of the press
+    # and of the sending; the bound adds the other game's in the point of the start of its copy
     ("b5.pair.d_pred_lo",
-     "the start of a block minus the expected start, "
-     "less the blocking player's longest recorded picture in that point", "ms"),
+     "a block's start minus the expected start, "
+     "less the blocking player's longest pictures in the points of press and sending", "ms"),
     ("b5.pair.d_pred_hi",
-     "the start of a block minus the expected start, "
-     "plus the blocking player's longest recorded picture in that point", "ms"),
+     "a block's start minus the expected start, "
+     "plus the blocking player's longest pictures in the points of press and sending", "ms"),
     ("b5.pair.frame_bound",
-     "how far apart two games can show one moment: "
-     "the longest recorded picture of each game in that point, added", "ms"),
+     "how far apart two games can show one block: "
+     "the longest pictures in the points of its press, sending and arrival, added", "ms"),
     ("b5.refused.since_prev", "the time since the last block at a press the game refused", "ms"),
     ("b5.refused.cd", "the block's cooldown at a press the game refused", "ms"),
     ("b5.ctl.cd", "the block's cooldown", "ms"),
@@ -1197,7 +1197,7 @@ _NO_READING = (
         "rec.a3_tot.a1m_short", "rec.a3_tot.a1n_short", "rec.a3_tot.plain", "rec.vchg.caused")),
     ("no such change, or this record does not hold it", None, ("rec.a3_tot.plain_turn",)),
     ("the two records do not both show when this block started", None, ("b5.pair.d_open",)),
-    ("the block was never sent", None, ("b5.ctl.press",)),
+    ("the block's own sending is not known", None, ("b5.ctl.press",)),
     ("no shot before this block is known for certain", None, ("b5.ctl.press_after_shot",)),
     ("the list of these shots is not complete", None, ("rec.b5_vol.contacts", "rec.b5_vol.contacts_in_own_window")),
     ("bullet updates were lost while recording", None, ("b3.hm.packages",)),

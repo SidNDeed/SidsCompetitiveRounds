@@ -242,10 +242,10 @@ def test_wd5_the_created_cards_count_is_a_signed_difference():
     ("b3.hm.ratio_pm", "largest recorded turn"),
     ("b3.hm.hist", "updates of homing bullets"),
     ("b3.counts", "seen, steered"),
-    # blocks: the longest frame in the block's own point, of the blocking player's game or of both games
-    ("b5.pair.frame_bound", "the longest recorded picture of each game in that point, added"),
-    ("b5.pair.d_pred_lo", "less the blocking player's longest recorded picture in that point"),
-    ("b5.pair.d_pred_hi", "plus the blocking player's longest recorded picture in that point"),
+    # blocks: the longest frame at each moment of a block, of the blocking player's game or of both games
+    ("b5.pair.frame_bound", "the longest pictures in the points of its press, sending and arrival, added"),
+    ("b5.pair.d_pred_lo", "less the blocking player's longest pictures in the points of press and sending"),
+    ("b5.pair.d_pred_hi", "plus the blocking player's longest pictures in the points of press and sending"),
     # identity and clock
     ("ic.seat.send_cfg_changes", "update rate away from its start value"),
     ("ic.seat.tdg_n", "while they moved"),

@@ -1635,37 +1635,89 @@ def _refill_diff(self_cycle, meas_cycle) -> dict:
     return out
 
 
+def _point_at(rec, stamp):
+    """The one listed point of a seat's record a server stamp lies in, and how
+    many ms into it; (None, None) when not exactly one holds it."""
+    at = [(e, wrap(stamp - e[TB["ps"]])) for e in rec["tb"]]
+    at = [(e, into) for e, into in at if 0 <= into < e[TB["srv"]]]
+    return at[0] if len(at) == 1 else (None, None)
+
+
 def _longest_frame(rec, stamp):
     """The longest frame, in microseconds, of the point a server stamp lies in,
     by the seat's own list of points, and never less than the seat's median of
-    the game. The point's end is outside: the frame a fight ends in is not
-    counted. None when not exactly one listed point holds the stamp, or that
-    point counted no frame."""
-    at = [e for e in rec["tb"] if 0 <= wrap(stamp - e[TB["ps"]]) < e[TB["srv"]]]
-    if len(at) != 1 or at[0][TB["dt_max_us"]] == 0:
+    the game. A point counts a frame's length one frame later, so its counted
+    time (`real`) has to reach a whole frame beyond the stamp: then the frame
+    the stamp lies in is, but for a few ms, among those counted. None otherwise,
+    and when not exactly one listed point holds the stamp or that point counted
+    no frame."""
+    e, into = _point_at(rec, stamp)
+    if e is None or e[TB["dt_max_us"]] == 0:
         return None
-    return max(at[0][TB["dt_max_us"]], rec["frame_p50_us"])
+    us = max(e[TB["dt_max_us"]], rec["frame_p50_us"])
+    return us if into * 1000 + us < e[TB["real"]] * 1000 else None
 
 
-def _frame_bound(stamp, *recs):
-    """How far apart the given seats can see one moment for their frames alone:
-    the longest frame each of them counted in the point the moment lies in,
-    added, in whole milliseconds rounded up; of one seat, how late its own frames
-    can make a moment. The median would not do: one long frame at that very
-    moment is enough to be late by it. None when the longest frame of a given
-    seat is not known."""
-    us = [_longest_frame(r, stamp) for r in recs]
+def _frame_bound(*moments):
+    """How late the frames of the seats alone can make a time between moments
+    read in frames, each given as (record, server stamp): for every moment the
+    longest frame its seat counted in the point that moment lies in, added, in
+    whole milliseconds rounded up. The median would not do: one long frame at
+    that very moment is enough to be late by it. None when the longest frame of
+    one of them is not known."""
+    us = [_longest_frame(rec, stamp) for rec, stamp in moments]
     return None if any(u is None for u in us) else -(-sum(us) // 1000)
+
+
+# What one block's two rows are compared by: each reads the victim's press
+# against the stamp of its sending, or the two seats' windows (_sending_is_own).
+BLOCK_DIFFS = ("d_open", "d_len", "d_len_g", "d_pred", "d_pred_lo", "d_pred_hi", "frame_bound")
+
+
+def _sending_is_own(victim_rec, shooter_rec, e, o_pred, frames) -> bool:
+    """Whether the sending a press stands beside is the press's own. The client
+    writes the player's first block message after a press beside it. A block
+    without a delay (`o_pred` 0) is sent within the call of its press, so in one
+    point with it. A delayed one is sent after its wait (-`o_pred`), while a
+    card or a revive may send a block of its own and a death may end the wait.
+    Its sending is the press's own when no block of the player started again in
+    its window, press and sending lie in one listed point which lasts through
+    the wait and its two frames (`frames`, in ms) after the press, and the other
+    seat lists no other block message of the player within that time; a list
+    with entries left out, which are its last, has to reach beyond it."""
+    S = IX["b5_s"]
+    sent = e[S["tb"]]
+    pressed = wrap(sent + e[S["open"]])
+    at, into = _point_at(victim_rec, pressed)
+    to = _point_at(victim_rec, sent)[0]
+    if o_pred >= 0:
+        return at is None or to is None or at is to
+    if e[S["reopen"]] or at is None or at is not to or frames is None:
+        return False
+    until = frames - o_pred
+    if into + until >= at[TB["srv"]]:
+        return False
+    listed = [wrap(o[IX["b5_o"]["tb"]] - pressed) for o in shooter_rec["b5_o"]]
+    if shooter_rec["omit"]["b5_o"] > 0 and not any(t > until for t in listed):
+        return False
+    return not any(0 <= t <= until and t != wrap(sent - pressed) for t in listed)
 
 
 def blocks(victim_rec, shooter_rec) -> list:
     """The victim's own block windows against the shooter's copy of them, by
-    the block key (stamp, kind, ordinal). The predicted-window difference is
-    given less and plus the victim's longest frame in the block's own point: both
-    of its moments are read on the victim's seat, so the shooter's frames cannot
-    move it. Neither end is given where that frame is not known. `frame_bound`
-    adds the shooter's longest frame and is meant for the opening both seats saw
-    (the window's frame COUNTS, `fr` on both rows, are no length)."""
+    the block key (stamp, kind, ordinal). Three moments of a block are read in
+    frames. On the victim's seat: its press, which is also its opening (`open`,
+    against the stamp), and its sending (the stamp `tb` itself), which a delayed
+    block does a fixed wait after the press and any other block within the call
+    of the press, so in one moment with it. On the shooter's seat: the start of
+    the copy, when the message is read (`open_c`, against the same stamp). The
+    predicted-window difference lies between the first two, so it is given less
+    and plus the victim's longest frame at each of them. `d_open` lies between
+    the press and the copy's start with the sending between them: `frame_bound`
+    is the longest frame at all of them. No end and no bound is given where one
+    of their frames is not known (the window's frame COUNTS, `fr` on both rows,
+    are no length). The two rows are compared where the sending is the press's
+    own (_sending_is_own)."""
     if victim_rec is None or shooter_rec is None:
         return []
     S, O = IX["b5_s"], IX["b5_o"]
@@ -1677,7 +1729,7 @@ def blocks(victim_rec, shooter_rec) -> list:
         key = (e[S["tb"]], e[S["kind"]], e[S["ord"]])
         cand = theirs.get(key, [])
         row = {"tb": key[0], "kind": key[1], "ord": key[2], "d_open": None, "d_len": None,
-               "d_len_g": None, "d_pred": None, "d_pred_lo": None, "d_pred_hi": None,
+               "d_len_g": None, "d_pred": None, "d_pred_lo": None, "d_pred_hi": None, "own_sending": True,
                "self": _named(e, SPEC["b5_s"][3]), "meas": None, "not_run": None}
         if len(cand) != 1:
             row["not_run"] = ("ambiguous" if cand else
@@ -1685,8 +1737,11 @@ def blocks(victim_rec, shooter_rec) -> list:
         else:
             o = cand[0]
             row["meas"] = _named(o, SPEC["b5_o"][3])
-            fb = _frame_bound(key[0], victim_rec, shooter_rec)
-            own = _frame_bound(key[0], victim_rec)
+            own_moments = [(victim_rec, key[0])]
+            if o[O["o_pred"]] < 0:
+                own_moments.append((victim_rec, wrap(key[0] + e[S["open"]])))
+            fb = _frame_bound(*own_moments, (shooter_rec, wrap(key[0] + o[O["open_c"]])))
+            own = _frame_bound(*own_moments)
             row["d_open"] = o[O["open_c"]] - e[S["open"]]
             row["d_len"] = (o[O["len_c"]] - e[S["len"]]) if min(o[O["len_c"]], e[S["len"]]) >= 0 else None
             row["d_len_g"] = ((o[O["len_cg"]] - e[S["len_g"]])
@@ -1697,9 +1752,11 @@ def blocks(victim_rec, shooter_rec) -> list:
             row["frame_bound"] = fb
             if e[S["open"]] == OPEN_NEVER:
                 # the own block never opened, or was never sent: no opening to time
-                row.update(d_open=None, d_pred=None, d_pred_lo=None, d_pred_hi=None)
+                row.update(d_open=None, d_pred=None, d_pred_lo=None, d_pred_hi=None, frame_bound=None)
             if o[O["open_c"]] == OPEN_NEVER:
-                row["d_open"] = None     # the copy never started this block
+                row.update(d_open=None, frame_bound=None)     # the copy never started this block
+            if e[S["open"]] != OPEN_NEVER and not _sending_is_own(victim_rec, shooter_rec, e, o[O["o_pred"]], own):
+                row.update(dict.fromkeys(BLOCK_DIFFS), own_sending=False, not_run="sending_unknown")
         rows.append(row)
     return rows
 
@@ -2274,8 +2331,7 @@ def pair_view(records: list) -> dict:
         c_rows = contacts(victim["rec"] if victim else None, shooter["rec"] if shooter else None)
         if not compat:
             for r in b_rows:
-                r.update(d_open=None, d_len=None, d_len_g=None, d_pred=None, d_pred_lo=None,
-                         d_pred_hi=None, meas=None, not_run="incompatible")
+                r.update(dict.fromkeys(BLOCK_DIFFS), meas=None, not_run="incompatible")
             for r in c_rows:
                 r.update(since_ms=None, pred_since=None, contact_to_decision=None,
                          not_run="incompatible")
@@ -3338,11 +3394,11 @@ for _fd in SPEC["cost"][2]:
 def m_block_press(ctx, p):
     """The own press relative to its block's stamp. None for a press whose block
     was never sent: that row has no key, its stamp and press are both written
-    as 0 and it never opened."""
+    as 0 and it never opened; and where the press's own sending is not known."""
     own = ctx.row["self"]
     if own["open"] == OPEN_NEVER and not ctx.row["tb"] and not own["press"]:
         return None
-    return own["press"]
+    return own["press"] if ctx.row["own_sending"] else None
 
 
 @cmeasure("rec.listed", "combat.record")

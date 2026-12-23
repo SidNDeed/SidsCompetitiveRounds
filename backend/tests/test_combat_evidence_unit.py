@@ -655,14 +655,15 @@ def _block_pair(open_s, open_c, fr_s=17, fr_o=16, o_pred=None):
 def test_l1_a9_a_paired_block_carries_its_frame_bound():
     (row,) = cm.blocks(*_block_pair(7200, 7260, o_pred=7190))
     assert (row["d_open"], row["d_len"], row["d_pred"]) == (60, 0, 10)
+    # sent within the call of its press, one frame for both; the bound has the copy's start too
     assert row["frame_bound"] == 34 and (row["d_pred_lo"], row["d_pred_hi"]) == (-7, 27)
     assert row["d_pred_lo"] <= 0 <= row["d_pred_hi"]          # one frame late is inside the bound
 
 
 def test_l1_a10_a_delay_is_measured_against_its_control():
     """L-2: the injected delay lies inside the control-relative interval the
-    two records' frame bounds give (each seat may see the open up to its
-    longest frame late), never asserted as an exact difference; a zero delay
+    two records' frame bounds give (each moment of the block may be up to its
+    seat's longest frame late), never asserted as an exact difference; a zero delay
     lies outside the delayed interval and inside the control's own."""
     delay = 125
     (control,) = cm.blocks(*_block_pair(7200, 7260, fr_s=17, fr_o=16))
