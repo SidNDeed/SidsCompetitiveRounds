@@ -80,7 +80,7 @@ class Table:
     async def force(self, status):
         await self.env.conn.execute(
             "UPDATE lobby_bets SET status = $4, resolve_reason = 'set by the test', resolved_at ="
-            " CASE WHEN $4 = 'open' THEN NULL ELSE NOW() END"
+            " CASE WHEN CAST($4 AS varchar) = 'open' THEN NULL ELSE NOW() END"
             " WHERE mode = $1 AND lobby_id = $2 AND player_id = $3",
             self.mode, self.lid, self.bettor.id, status)
 
