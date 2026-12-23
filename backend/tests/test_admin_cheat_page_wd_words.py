@@ -145,6 +145,22 @@ def test_wd_every_sitting_sentence_is_filled():
     assert cp.SIDE_WORDS["side.blocks_activated"] == "right-click blocks"
 
 
+def test_wd_what_a_measure_cannot_tell_is_said_beside_it():
+    name, other = "ic.seat.cad_step_ratio", "ic.seat.fit_sw_ppm"
+    limit = ("Lost updates on either player's connection give the same number. A game that itself writes its updates "
+             "more slowly is not seen by this number.")
+    assert cp.MEASURE_LIMITS == {name: limit} and not any(c.isdigit() for c in limit)
+    words = cp.measure_info(name)[0]
+    assert cp.rule_sentence(_identity(name)) == "Looks at %s. %s" % (words, limit)
+    both = _Rule(scope="identity", when=("all", [_cmp(other, "gt", 1), _cmp(name, "gt", 1)]))
+    assert cp.rule_sentence(both) == "Looks at %s; and more. %s" % (words, limit)
+    assert len(cp.rule_sentence(both)) <= 400                    # the released client cuts a sentence there
+    assert [(m["name"], m["words"], m["unit"]) for m in cp.rule_doc(both)["measures"]] == [
+        (other,) + cp.measure_info(other), (name, words, "times"), (name, limit[:-1], None)]
+    # control: a measure without a limit is said as before
+    assert cp.rule_sentence(_identity(other)) == "Looks at %s." % cp.measure_info(other)[0]
+
+
 # -- the written list ----------------------------------------------------------------------
 
 # (measure, words, unit)
@@ -908,8 +924,10 @@ WORDS = (
      "the share of the other player's moving updates in the record's gap bins from the check's cut bin up",
      None),
     ("ic.seat.cad_step_ratio",
-     "the largest recorded change in the time between the other player's updates (2 is double or half)", "times"),
-    ("ic.seat.cad_step_bucket", "when the time between the other player's updates changed the most, as recorded", None),
+     "the largest recorded change in the other player's update gaps against those their game states "
+     "(2 is double or half)", "times"),
+    ("ic.seat.cad_step_bucket",
+     "when the other player's update gaps changed the most against those their game states, as recorded", None),
     ("ic.seat.fit_sw_ppm", "the recording player's real clock against the server's clock", "ppm"),
     ("ic.seat.fit_sw_err_ppm", "how exact the reading of the recording player's real clock is", "ppm"),
     ("ic.seat.fit_sw_points", "readings of the recording player's real clock at the server", "count"),

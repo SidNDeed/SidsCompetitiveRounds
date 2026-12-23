@@ -866,8 +866,10 @@ MEASURES = (
      "the share of the other player's moving updates in the record's gap bins from the check's cut bin up",
      None),
     ("ic.seat.cad_step_ratio",
-     "the largest recorded change in the time between the other player's updates (2 is double or half)", "times"),
-    ("ic.seat.cad_step_bucket", "when the time between the other player's updates changed the most, as recorded", None),
+     "the largest recorded change in the other player's update gaps against those their game states "
+     "(2 is double or half)", "times"),
+    ("ic.seat.cad_step_bucket",
+     "when the other player's update gaps changed the most against those their game states, as recorded", None),
     ("ic.seat.fit_sw_ppm", "the recording player's real clock against the server's clock", "ppm"),
     # IdentityClockEvidence.cs: Time.unscaledTime, the engine's clock that the game's speed does not scale
     ("ic.seat.fit_unity_ppm",
@@ -1213,7 +1215,7 @@ _NO_READING = (
     ("the check of the loaded code did not run, or its list was removed by age", None, tuple("ic.seat." + k for k in (
         "asm_names", "asm_origin_other", "asm_origin_none", "asm_origin_unreadable", "hp_foreign_methods",
         "hp_owner_names"))),
-    ("the list of times is too short or was cut", None, ("ic.seat.cad_step_bucket",)),
+    ("too few of the listed times can be compared, or the list was cut", None, ("ic.seat.cad_step_bucket",)),
     ("the rate at the start was not read", None, ("ic.seat.send_cfg_changes",)),
     ("the server's clock was not read often or long enough", None, tuple(
         "ic.seat.fit_photon_" + k for k in ("ppm", "err_ppm", "points", "span_ms"))),
@@ -1463,6 +1465,19 @@ def rule_about(rule):
     return SITTING_KINDS.get(kind, {}).get("about") if kind else None
 
 
+# What a measure cannot tell. It is said with the measure's words wherever a check that reads it is described, so that
+# a check which finds nothing is not taken for more than it is.
+MEASURE_LIMITS = {
+    "ic.seat.cad_step_ratio": ("Lost updates on either player's connection give the same number. A game that itself "
+                               "writes its updates more slowly is not seen by this number.")}
+
+
+def measure_lines(name):
+    """(words, unit) of a measure, then its limit if it has one. The client ends the list with a full stop itself."""
+    limit = MEASURE_LIMITS.get(name)
+    return [measure_info(name)] + ([(limit.rstrip("."), None)] if limit else [])
+
+
 def rule_sentence(rule):
     """One plain sentence of what the check looks at."""
     kind = sitting_kind(rule)
@@ -1471,14 +1486,19 @@ def rule_sentence(rule):
         den = _counted_words(rule, "trials", "den") or "plays"
         words = SITTING_KINDS.get(kind, {}).get("words", kind).replace("{num}", num).replace("{den}", den)
         return "Looks at " + words + "."
+    read = rule_measures(rule)
+    limits = [MEASURE_LIMITS[n] for n in read if n in MEASURE_LIMITS]
+    # a measure with a limit stands first and alone: "this number" is then its own, and the client's cut spares it
+    most = 1 if limits else 3
     words = []
-    for n in rule_measures(rule):
+    for n in sorted(read, key=lambda n: n not in MEASURE_LIMITS):
         w = measure_info(n)[0]
         if w and w not in words:
             words.append(w)
     if not words:
         return "Looks at measures this page has no words for yet."
-    return "Looks at " + "; ".join(words[:3]) + ("; and more" if len(words) > 3 else "") + "."
+    said = "Looks at " + "; ".join(words[:most]) + ("; and more" if len(words) > most else "") + "."
+    return " ".join([said] + limits)
 
 
 def rule_label(rule):
@@ -1667,8 +1687,8 @@ def rule_doc(rule, declared=None):
             "post_since": _ae._iso(rule.post_since), "cheat": filed_cheat(declared, rule.id),
             "about": rule_about(rule), "sentence": rule_sentence(rule), "line": rule_line(rule),
             "condition": rule_condition(rule),
-            "measures": [{"name": n, "words": measure_info(n)[0], "unit": measure_info(n)[1]}
-                         for n in rule_read_measures(rule)]}
+            "measures": [{"name": n, "words": words, "unit": unit}
+                         for n in rule_read_measures(rule) for words, unit in measure_lines(n)]}
 
 
 def loaded_rules():

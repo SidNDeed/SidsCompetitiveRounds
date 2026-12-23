@@ -175,11 +175,66 @@ def test_a_count_over_a_cut_list_is_a_lower_bound(name, key, want):
 
 
 def test_the_largest_step_found_in_a_cut_list_is_a_lower_bound_and_its_place_is_not_known():
-    rec = ix.base_record(cad_b=[[i, 10, 33 if i < 2 else 66, 33, 0] for i in range(4)])
+    rec = ix.base_record(cad_b=[[i, 300, 33 if i < 2 else 66, 33, 0] for i in range(4)])
     assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 2
     cut = _cut(rec, "cad_b")
     assert bound(seat("cad_step_ratio", cut), 2) and seat("cad_step_bucket", cut) is None
     assert seat("cad_step_ratio", _cut(ix.base_record(), "cad_b")) is None   # too few buckets for a step
+
+
+def _steps(*rows):
+    """A record of these buckets: (time between updates, stated time, updates at the limit, updates or else 300)."""
+    return ix.base_record(cad_b=[[i, (row + (300,))[3], *row[:3]] for i, row in enumerate(rows)])
+
+
+@pytest.mark.parametrize("first, then, want", [
+    ((33, 33), (50, 50), 1), ((28, 28), (50, 50), 1), ((25, 25), (50, 50), 1), ((33, 33), (67, 67), 1),
+    ((28, 27), (50, 49), 1372 / 1350)],
+    ids=["60 to 40 pictures", "144 to 40", "a steady 40", "60 to 15", "144 to 40, rounded apart"])
+def test_a_change_of_the_players_own_picture_rate_is_no_step(first, then, want):
+    a, b = first + (0,), then + (0,)
+    assert plain(seat("cad_step_ratio", _steps(a, a, b, b)), want)
+    # control: the same times between updates under one stated time are a step of their whole size
+    a, b = (first[0], 33, 0), (then[0], 33, 0)
+    assert plain(seat("cad_step_ratio", _steps(a, a, b, b)), then[0] / first[0]) and then[0] / first[0] > want
+
+
+@pytest.mark.parametrize("first, then", [
+    ((33, 33), (66, 33)), ((50, 50), (100, 50)), ((66, 33), (33, 33)), ((33, 33), (100, 50))],
+    ids=["at 60 pictures", "at 40", "they end", "and fewer pictures"])
+def test_lost_updates_are_a_step(first, then):
+    a, b = first + (0,), then + (0,)
+    rec = _steps(a, a, b, b)
+    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 2
+
+
+@pytest.mark.parametrize("updates", [1, 3])
+def test_a_player_who_stands_still_is_no_step(updates):
+    even = (33, 33, 0)
+    assert plain(seat("cad_step_ratio", _steps(even, even, (1000, 33, 0, updates), even, even)), 1)
+
+
+def test_a_bucket_counts_when_its_updates_state_a_quarter_of_it():
+    even = (50, 50, 0)
+    assert plain(seat("cad_step_ratio", _steps(even, even, (200, 50, 0, 50), (200, 50, 0, 50))), 4)
+    assert seat("cad_step_ratio", _steps(even, even, (200, 50, 0, 49), (200, 50, 0, 49))) is None
+
+
+@pytest.mark.parametrize("sat", [150, 160, 300])
+def test_a_stated_time_mostly_at_its_limit_is_no_time(sat):
+    even = (33, 33, 0)
+    rec = _steps(even, even, (125, 100, sat), (125, 100, sat))
+    assert seat("cad_step_ratio", rec) is None and seat("cad_step_bucket", rec) is None
+    # control: fewer than half at the limit
+    assert plain(seat("cad_step_ratio", _steps(even, even, (120, 90, 120), (120, 90, 120))), 4 / 3)
+
+
+@pytest.mark.parametrize("out", [(-1, 33, 0), (33, -1, 0), (33, 0, 0), (125, 100, 300), (1000, 33, 0, 1)])
+def test_two_full_windows_are_counted_after_the_leaving_out(out):
+    even, lost = (33, 33, 0), (66, 33, 0)
+    assert seat("cad_step_ratio", _steps(even, even, out, lost)) is None
+    rec = _steps(even, even, out, lost, lost)
+    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 3
 
 
 # -- the finding -----------------------------------------------------------------

@@ -320,6 +320,7 @@ PINNED = {
         "boot": 0, "start": 1, "pick": 2, "over": 3, "unknown": -1},
     ("identity_clock_measures", "ICM_GAME"): {"move_step_ms": 20, "hold_frames": 10},
     ("identity_clock_measures", "ICM_SEND"): {"flight_ms": 60000},
+    ("identity_clock_measures", "ICM_CAD"): {"least_ms": 2500},
     ("card_evidence", "CARD_LIMITS"): {"games_per_pass": 500, "expiry_days": 14,
                                        "list_retention_days": 120, "derived_retention_days": 400,
                                        "unregistered_days": 30, "admin_rows": 50},

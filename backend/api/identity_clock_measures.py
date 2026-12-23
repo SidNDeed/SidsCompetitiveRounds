@@ -95,6 +95,10 @@ def icm_known(v):
 # clock header as it builds the send: no reading is older than this when it
 # arrives.
 ICM_SEND = {"flight_ms": 60000}
+# A piece of the update list counts only when its updates together state this
+# much time, a quarter of the piece. A player who stands still sends nothing, and
+# the few updates left then state far less time than passed between them.
+ICM_CAD = {"least_ms": 2500}
 
 
 def icm_photon_pieces(xs: list, raw: list) -> list:
@@ -656,26 +660,45 @@ def icm_cad_step_bucket(ctx, p):
     return None if s is None or ctx.r["rec"]["omit"]["cad_b"] else s[0]
 
 
+def _cad_usable(r):
+    """A bucket with both medians known, whose stated time was at its limit in
+    fewer than half of the updates: a median at the limit is no time. Its
+    updates together must state enough of the bucket's own time (ICM_CAD)."""
+    return (r["gap_med_ms"] > 0 and r["td_med_ms"] > 0 and r["td_sat"] < r["batches"] - r["td_sat"]
+            and r["batches"] * r["td_med_ms"] >= ICM_CAD["least_ms"])
+
+
+def _cad_mid(part, field):
+    return rm.median([r[field] for r in part])
+
+
 def icm_cad_step(ctx, p):
-    """OTHER-SEAT-MEASURED: the largest ratio between the median of bucket
-    median gaps in the window before a bucket and in the window from it, and
-    the bucket where it occurs; unknown without two full windows. The client
-    cuts this list at its end, so the kept buckets stand as they were and the
-    step found is one that happened; a larger one may lie in the missing part."""
+    """OTHER-SEAT-MEASURED: the largest change of the time between updates
+    against the time the other player's game states for each of them, and the
+    bucket where it occurs. Both are medians of bucket medians, in the window
+    before a bucket and in the window from it. A game that draws fewer pictures
+    changes both times alike and gives 1; lost updates change the first alone.
+    A game that itself writes its updates more slowly states that time too, and
+    is not seen here. Unknown without two full windows of usable buckets. The
+    client cuts this list at its end, so the kept buckets stand as they were and
+    the step found is one that happened; a larger one may lie in the missing
+    part."""
     if ctx.r["rec"].get("cad_b") is None:
         return None
     w = int(p["window"])
     rows = [icm_named("cad_b", e) for e in ctx.r["rec"]["cad_b"]]
-    gaps = [(r["bucket"], r["gap_med_ms"]) for r in rows if r["gap_med_ms"] > 0]
+    rows = [r for r in rows if _cad_usable(r)]
     best = None
-    for k in range(w, len(gaps) - w + 1):
-        a = rm.median([g for _b, g in gaps[k - w:k]])
-        b = rm.median([g for _b, g in gaps[k:k + w]])
-        if not a or not b:
+    for k in range(w, len(rows) - w + 1):
+        before, after = rows[k - w:k], rows[k:k + w]
+        if not before or not after:
             continue
+        gap_a, gap_b = _cad_mid(before, "gap_med_ms"), _cad_mid(after, "gap_med_ms")
+        own_a, own_b = _cad_mid(before, "td_med_ms"), _cad_mid(after, "td_med_ms")
+        a, b = gap_a * own_b, gap_b * own_a      # gap_a / own_a against gap_b / own_b, in whole numbers
         ratio = max(a, b) / min(a, b)
         if best is None or ratio > best[1]:
-            best = (gaps[k][0], ratio)
+            best = (rows[k]["bucket"], ratio)
     return best
 
 
