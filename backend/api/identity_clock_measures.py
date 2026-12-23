@@ -668,38 +668,43 @@ def _cad_usable(r):
             and r["batches"] * r["td_med_ms"] >= ICM_CAD["least_ms"])
 
 
-def _cad_mid(part, field):
-    return rm.median([r[field] for r in part])
+def _cad_middle(part):
+    """The two middle rates of a window's buckets, the lower first (the same one
+    twice for an odd number of them). A bucket's rate is its time between
+    updates over the time the other game states for them, exact."""
+    rates = sorted(Fraction(r["gap_med_ms"], r["td_med_ms"]) for r in part)
+    return rates[(len(rates) - 1) // 2], rates[len(rates) // 2]
 
 
 def icm_cad_step(ctx, p):
     """OTHER-SEAT-MEASURED: the largest change of the time between updates
     against the time the other player's game states for each of them, and the
-    bucket where it occurs. Both are medians of bucket medians, in the window
-    before a bucket and in the window from it. A game that draws fewer pictures
-    changes both times alike and gives 1; lost updates change the first alone.
-    A game that itself writes its updates more slowly states that time too, and
-    is not seen here. Unknown without two full windows of usable buckets. The
-    client cuts this list at its end, so the kept buckets stand as they were and
-    the step found is one that happened; a larger one may lie in the missing
-    part."""
+    bucket where it occurs: how far the middle rates of the window before a
+    bucket lie from those of the window from it, 1 where the two meet. The two
+    medians of one bucket are over the same updates but for three kinds: the
+    game's first and one whose stamp is not later than the one before it, which
+    state a time and have no gap, and those beside a lost one. So the buckets
+    are taken from the second listed on, and in a window of two or more one
+    bucket alone does not move both middle rates. A game that draws fewer
+    pictures changes both times alike and gives 1; lost updates change the
+    first. Unknown without two full windows of usable buckets. The client cuts
+    this list at its end, so the kept buckets stand as they were and the step
+    found is one that happened; a larger one may lie in the missing part."""
     if ctx.r["rec"].get("cad_b") is None:
         return None
     w = int(p["window"])
-    rows = [icm_named("cad_b", e) for e in ctx.r["rec"]["cad_b"]]
+    rows = [icm_named("cad_b", e) for e in ctx.r["rec"]["cad_b"][1:]]
     rows = [r for r in rows if _cad_usable(r)]
     best = None
     for k in range(w, len(rows) - w + 1):
         before, after = rows[k - w:k], rows[k:k + w]
         if not before or not after:
             continue
-        gap_a, gap_b = _cad_mid(before, "gap_med_ms"), _cad_mid(after, "gap_med_ms")
-        own_a, own_b = _cad_mid(before, "td_med_ms"), _cad_mid(after, "td_med_ms")
-        a, b = gap_a * own_b, gap_b * own_a      # gap_a / own_a against gap_b / own_b, in whole numbers
-        ratio = max(a, b) / min(a, b)
+        (a_low, a_high), (b_low, b_high) = _cad_middle(before), _cad_middle(after)
+        ratio = max(a_low / b_high, b_low / a_high, 1)
         if best is None or ratio > best[1]:
             best = (rows[k]["bucket"], ratio)
-    return best
+    return None if best is None else (best[0], float(best[1]))
 
 
 def _fit(ctx, clock):

@@ -175,16 +175,17 @@ def test_a_count_over_a_cut_list_is_a_lower_bound(name, key, want):
 
 
 def test_the_largest_step_found_in_a_cut_list_is_a_lower_bound_and_its_place_is_not_known():
-    rec = ix.base_record(cad_b=[[i, 300, 33 if i < 2 else 66, 33, 0] for i in range(4)])
-    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 2
+    rec = ix.base_record(cad_b=[[i, 300, 33 if i < 3 else 66, 33, 0] for i in range(5)])
+    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 3
     cut = _cut(rec, "cad_b")
     assert bound(seat("cad_step_ratio", cut), 2) and seat("cad_step_bucket", cut) is None
     assert seat("cad_step_ratio", _cut(ix.base_record(), "cad_b")) is None   # too few buckets for a step
 
 
 def _steps(*rows):
-    """A record of these buckets: (time between updates, stated time, updates at the limit, updates or else 300)."""
-    return ix.base_record(cad_b=[[i, (row + (300,))[3], *row[:3]] for i, row in enumerate(rows)])
+    """A record of these buckets: (time between updates, stated time, updates at the limit, updates or else 300).
+    They are the buckets from 1 on: bucket 0, with the game's first update, is the first of them once more."""
+    return ix.base_record(cad_b=[[i, (row + (300,))[3], *row[:3]] for i, row in enumerate(rows[:1] + rows)])
 
 
 @pytest.mark.parametrize("first, then, want", [
@@ -205,7 +206,7 @@ def test_a_change_of_the_players_own_picture_rate_is_no_step(first, then, want):
 def test_lost_updates_are_a_step(first, then):
     a, b = first + (0,), then + (0,)
     rec = _steps(a, a, b, b)
-    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 2
+    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 3
 
 
 @pytest.mark.parametrize("updates", [1, 3])
@@ -234,7 +235,7 @@ def test_two_full_windows_are_counted_after_the_leaving_out(out):
     even, lost = (33, 33, 0), (66, 33, 0)
     assert seat("cad_step_ratio", _steps(even, even, out, lost)) is None
     rec = _steps(even, even, out, lost, lost)
-    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 3
+    assert plain(seat("cad_step_ratio", rec), 2) and seat("cad_step_bucket", rec) == 4
 
 
 # -- the finding -----------------------------------------------------------------
