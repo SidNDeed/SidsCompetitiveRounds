@@ -1781,9 +1781,11 @@ def _moved(got, want):
 
 TRIPWIRE_AT = 'b804456f4576c0eef660238e4aae88c55a4e5351 with its backend pins commit (backend/api tree 3c84fce35a68587275830c82a78c4d726a39983d)'
 TRIPWIRE_LEASE = {
-    # 96 = the 94 of that commit and the two statements of _left_room_free (a
-    # read and a DELETE of the caller's own row: no lease is taken or renewed).
-    'main.py': 96,
+    # 98 = the 94 of that commit, the two statements of _left_room_free (a read
+    # and a DELETE of the caller's own row) and two words in queues_escape: the
+    # grant function named in its docstring, and the SELECT behind its log line.
+    # No lease is taken or renewed by any of the four.
+    'main.py': 98,
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
@@ -1793,7 +1795,9 @@ TRIPWIRE_409 = {
     'card_evidence.py': 1,
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
-    'main.py': 276,
+    # 279 = 276 and three refusals of submit_match that hold no seat, each in
+    # its row of STATUS_409: two for a room of others, one for a banned sitting.
+    'main.py': 279,
     'player_report_rules.py': 2,
     'player_reports.py': 1,
     'seat_evidence.py': 1,
