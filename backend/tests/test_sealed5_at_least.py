@@ -82,9 +82,10 @@ def test_a_sum_or_a_distance_over_a_bound_is_not_known(node, whole):
     assert rr.eval_expr(cut, None, {}, None) is None
 
 
-def test_a_bound_is_stored_and_shown_as_a_plain_number():
+def test_a_bound_is_stored_as_a_plain_number_and_shown_with_its_words():
     assert json.dumps([rm.AtLeastInt(3), rm.AtLeastFloat(1.5)]) == "[3, 1.5]"
-    assert rr._render_value(rm.AtLeastInt(3), 0) == "3" and rr._render_value(rm.AtLeastFloat(1.5), 1) == "1.5"
+    assert rr._render_value(rm.AtLeastInt(3), 0) == "at least 3"
+    assert rr._render_value(rm.AtLeastFloat(1.5), 1) == "at least 1.5"
 
 
 def test_the_tuning_tool_takes_no_bound_as_a_sample():
