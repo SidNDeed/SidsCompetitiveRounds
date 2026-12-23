@@ -57,6 +57,10 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # 492 (the same value, set back) likewise.
 # 507 (one row of runtime_settings, a data migration with no code change)
 # likewise.
+# 495 (eight indexes, each built CONCURRENTLY in a statement of its own, and a
+# last transaction that only reads the catalog) likewise: it has no guard on
+# the catalog, so like 333 and 432 it is held to the deploy-order line and is
+# not a subject of the omission arm.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -78,6 +82,7 @@ OWNED = ("331_animal_title_ladders.sql",
          "489_matches_ranked_no_series_index.sql",
          "491_player_reports_closed.sql",
          "492_player_reports_open.sql",
+         "495_player_and_feed_indexes.sql",
          "507_min_version_hold.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
