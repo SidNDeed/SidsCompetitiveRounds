@@ -535,6 +535,11 @@ class Analysis:
                             if (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)
                                     and isinstance(n.value, ast.Name) and n.value.id == "self"):
                                 self.cls_attrs[node.name].add(n.attr)
+        # the values of each module name that is one tuple display and is bound once
+        stored = [n.id for n in ast.walk(self.tree) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)]
+        self.words = {st.targets[0].id: [_const(e) for e in st.value.elts] for st in self.tree.body
+                      if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)
+                      and isinstance(st.value, ast.Tuple) and stored.count(st.targets[0].id) == 1}
         self.built = {}
         self.defl, self.ret, self.attr, self.field = {}, {}, {}, {}
         self.defs, self.sites, self.pieces = {}, {}, set()
@@ -1739,8 +1744,10 @@ class Analysis:
         every key of a dict display is a constant; no constant key it writes is
         a measure's name, which holds for a function the analysis follows
         elsewhere too; nothing is merged or unpacked into a dict; a dict
-        comprehension takes its keys from a constant of the module or from an
-        attribute; and every call is a builtin that only reads, a reading
+        comprehension takes its keys from a tuple of constants of the module
+        that holds no measure's name (_words_alone), or is held by a name that
+        is only read by key or by a reading method, so that it is never handed
+        on; and every call is a builtin that only reads, a reading
         method, or a function, class or method of the module for which the same
         is shown. Any other form: not shown."""
         seen = set() if seen is None else seen
@@ -1760,6 +1767,13 @@ class Analysis:
         used = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in filled}
         own = {x for x in made if top and bound.count(x) == 1 and x not in params and x not in used}
 
+        asked = {id(n.value) for n in nodes if isinstance(n, ast.Subscript)
+                 or (isinstance(n, ast.Attribute) and n.attr in READING_METHODS)}
+        handed = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in asked}
+        inner = {id(st.value) for st in nodes
+                 if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)
+                 and bound.count(st.targets[0].id) == 1 and st.targets[0].id not in params | handed}
+
         def local(name):
             return name in params or name in bound
 
@@ -1777,8 +1791,7 @@ class Analysis:
             elif isinstance(n, (ast.BinOp, ast.AugAssign)) and isinstance(n.op, ast.BitOr):
                 return False
             elif isinstance(n, ast.DictComp):
-                plain = all(isinstance(g.iter, ast.Name) and not local(g.iter.id) for g in n.generators)
-                if not plain and not isinstance(n.key, ast.Attribute):
+                if id(n) not in inner and not self._words_alone(n, local):
                     return False
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global,
                                 ast.Nonlocal)):
@@ -1801,6 +1814,16 @@ class Analysis:
                 if not all(self._changes_no_row(k, False, seen) for k in called):
                     return False
         return True
+
+    def _words_alone(self, comp, local):
+        """Whether a dict comprehension's keys are the values of one of the
+        module's names, each a constant and none of them a measure's name."""
+        g = comp.generators[0]
+        if len(comp.generators) != 1 or not (isinstance(comp.key, ast.Name) and isinstance(g.target, ast.Name)
+                                             and comp.key.id == g.target.id):
+            return False
+        words = self.words.get(g.iter.id) if isinstance(g.iter, ast.Name) and not local(g.iter.id) else None
+        return words is not None and None not in words and not MEAS & set(words)
 
     def _check(self):
         missing = sorted(MEAS - set(self.sites))

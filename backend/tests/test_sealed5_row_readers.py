@@ -58,6 +58,22 @@ CHANGES = [
     ("a row of a helper that is followed elsewhere", [
         (SAME, NOT_KNOWN + SAME), (SAME_NONE, SAME_NONE.replace("return out", "return _not_known()")),
         (HAND_ON, HAND_ON.replace(" r,", " _not_known(),"))]),
+    ("a helper that builds one from the module's measure names", [
+        (HEAD, "def _blank():\n    return {key: 0 for key in HAND_RULES}\n\n\n" + HEAD),
+        (HAND_ON, HAND_ON.replace(" r,", " _blank(),"))]),
+    ("a row from a tuple with a measure's name", [
+        (HEAD, '_OWN = ("seen", "b4.hand.n")\n\n\n' + HEAD),
+        (HAND_ON, HAND_ON.replace(" r,", " {key: 0 for key in _OWN},"))]),
+    ("a row from a tuple that is bound twice", [
+        (HEAD, '_OWN = ("seen",)\n_OWN += HAND_RULES\n\n\n' + HEAD),
+        (HAND_ON, HAND_ON.replace(" r,", " {key: 0 for key in _OWN},"))]),
+    ("a row from a tuple under a computed key", [
+        (HAND_ON, HAND_ON.replace(" r,", ' {"b4." + key: 0 for key in CARD_SUBJECTS},'))]),
+    ("a row under what the objects say", [
+        (HAND_ON, HAND_ON.replace(" r,", " {rf.seat: 0 for rf in facts.values()},"))]),
+    ("a row under what the objects say, by a name", [
+        (LOOP, "    box = {rf.seat: 0 for rf in facts.values()}\n" + LOOP),
+        (HAND_ON, HAND_ON.replace(" r,", " box,"))]),
 ]
 
 
@@ -72,8 +88,11 @@ def test_a_reader_that_could_change_a_row_has_to_be_reachable(edits):
 @pytest.mark.parametrize("edits", [
     [],
     [(LOOP, EACH + '        _n = (r["b4.hand.n"], [key for key in sorted(r)])\n' + LOOP)],
+    [(LOOP, "    held = {rf.seat: rf for rf in facts.values()}\n    _n = [held[s] for s in held.keys()]\n" + LOOP)],
+    [(LOOP, "    _n = {s: 0 for s in CARD_SUBJECTS}\n" + LOOP)],
     [(HEAD, "def _least(r):\n    return min(r.values())\n\n\n" + HEAD), (LOOP, EACH + "        _least(r)\n" + LOOP)],
-], ids=["as it is", "another reading", "a helper that reads"])
+], ids=["as it is", "another reading", "a map that is only read", "a map under the module's own words",
+         "a helper that reads"])
 def test_a_reader_that_changes_no_row_need_not_be(edits):
     crs.analyze(_edited(*edits))
 
