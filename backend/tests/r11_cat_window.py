@@ -340,16 +340,21 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # at 447's cost. So _connect 1249 -> 1253, record 462 -> 463, run 413 -> 414,
 # test_zz 53 -> 54; every other count is unchanged, and the newest pair stays 492's.
 # Computed from the cost rule at the join, not measured on a seat.
+# Then 507_min_version_hold.sql and its rollback file, neither with a d2_seed
+# prerequisite and neither with a resume file: a pair at 447's cost (one run, one
+# record and one test_zz start, four _connect opens). So _connect 1253 -> 1257,
+# record 463 -> 464, run 414 -> 415, test_zz 54 -> 55; every other count is
+# unchanged. Computed from the cost rule, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1253, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1257, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 463,
-    "_build.<locals>.run": 414, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 464,
+    "_build.<locals>.run": 415, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 54}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 55}
 # What the two tables were counted over: the .sql files of backend/sql at the
 # run's revision (the harness's _files: the checkout's HEAD, or D2_SQL_REV), by
 # how many there are, by the newest numbered file with the files of its number,
@@ -358,9 +363,9 @@ START_COUNTS = {
 # 447's). A batch that adds a file writes this beside its counts; the refusal
 # prints the run's own.
 COUNTED_OVER = {
-    "files": 468,
-    "newest": ["492_player_reports_open.sql", "rollback_492_player_reports_open.sql"],
-    "names_sha256": "3a4aeddd05af7368698be3280e32fd750350edede682b68bb5690af46ec60999"}
+    "files": 470,
+    "newest": ["507_min_version_hold.sql", "rollback_507_min_version_hold.sql"],
+    "names_sha256": "1cb12c45c829fa6429705e1cb527283a3d066d43238ce977bfce0dee0fc6d70d"}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")
