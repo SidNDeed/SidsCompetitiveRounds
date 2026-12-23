@@ -55,6 +55,8 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # 491 (one value of runtime_settings, a data migration with no code
 # change) likewise.
 # 492 (the same value, set back) likewise.
+# 507 (one row of runtime_settings, a data migration with no code change)
+# likewise.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -75,7 +77,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "448_admin_roster_test_account.sql",
          "489_matches_ranked_no_series_index.sql",
          "491_player_reports_closed.sql",
-         "492_player_reports_open.sql")
+         "492_player_reports_open.sql",
+         "507_min_version_hold.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 

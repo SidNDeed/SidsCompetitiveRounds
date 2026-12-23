@@ -392,6 +392,13 @@ def _492_prereq():
     return _491_prereq() + "\nUPDATE runtime_settings SET value = '0' WHERE key = 'player_reports_accept';"
 
 
+def _507_prereq():
+    """runtime_settings as 242 makes it, with one row of another key and no row
+    of 507's: no migration and no route of the api writes 507's key."""
+    return ((SQL_DIR / "242_runtime_settings.sql").read_text(encoding="utf-8")
+            + "\nINSERT INTO runtime_settings (key, value) VALUES ('another_key', '1');")
+
+
 PREREQ = {
     "331": """
         CREATE TABLE players (
@@ -645,6 +652,8 @@ PREREQ = {
     # 492 sets the row from 0 to 1: the first run writes the row and the second
     # finds it open.
     "492": _492_prereq(),
+    # 507 makes one row: the first run writes it and the second finds it.
+    "507": _507_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -681,6 +690,7 @@ TABLES = {
     "489": ("matches",),
     "491": ("runtime_settings",),
     "492": ("runtime_settings",),
+    "507": ("runtime_settings",),
 }
 
 MIGRATION_FILES = {
@@ -713,6 +723,7 @@ MIGRATION_FILES = {
     "489": "489_matches_ranked_no_series_index.sql",
     "491": "491_player_reports_closed.sql",
     "492": "492_player_reports_open.sql",
+    "507": "507_min_version_hold.sql",
 }
 
 
@@ -889,7 +900,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492"])
+                                    "434", "435", "448", "489", "491", "492", "507"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -903,7 +914,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492"])
+                                    "434", "435", "448", "489", "491", "492", "507"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -918,7 +929,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492"])
+                                    "434", "435", "448", "489", "491", "492", "507"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -939,7 +950,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492"])
+                                    "434", "435", "448", "489", "491", "492", "507"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -1359,6 +1370,29 @@ def test_489_builds_its_index_and_refuses_another_of_its_name_until_the_rollback
     assert other and kept == other, "the refused run changed the index"
     assert gone is None
     assert built.endswith("USING btree (id) WHERE (is_ranked AND (series_id IS NULL))"), built
+
+
+def test_507_makes_its_one_row_and_its_rollback_takes_only_that_value_away():
+    """507 on each state its header names, over a table that holds a row of
+    another key, and its rollback: the rollback deletes the row while it holds
+    507's time, and leaves a row that holds another."""
+    sql = migration_text("507")
+    rollback = (SQL_DIR / "rollback_507_min_version_hold.sql").read_text(encoding="utf-8")
+    key, own, later = "min_mod_version_hold_until", "2027-01-06T08:00:00Z", "2027-02-01T08:00:00Z"
+
+    async def steps(conn):
+        async def after(text):
+            await conn.execute(text)
+            return dict(await conn.fetch("SELECT key, value FROM runtime_settings"))
+        return [await after(text) for text in (
+            sql, rollback, rollback,
+            "INSERT INTO runtime_settings (key, value) VALUES ('%s', '%s')" % (key, later),
+            rollback, sql)]
+
+    other = {"another_key": "1"}
+    held, further = dict(other, **{key: own}), dict(other, **{key: later})
+    assert _run(_396_in_schema("m507", steps, _507_prereq())) == [
+        held, other, other, further, further, held]
 
 
 def test_377_keeps_its_statistics_object_across_a_second_run():

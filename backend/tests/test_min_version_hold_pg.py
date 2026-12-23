@@ -10,10 +10,13 @@ replaced, to count the passes and to end it.
   a time that has passed   raised, as before the row existed (controls);
   not a time               nothing raised, one warning for each value;
   a hold that ends         the next pass raises;
-  the stored floor         restored while the raise is held.
+  the stored floor         restored while the raise is held;
+  migration 507's time     a hold until 6 Jan 2027, 08:00 UTC, by the loop's own
+                           reader.
 """
 import asyncio
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -149,3 +152,18 @@ def test_when_the_hold_ends_the_next_pass_raises(case, monkeypatch, capsys):
 def test_the_stored_floor_is_restored_while_the_raise_is_held(case, monkeypatch, capsys):
     floors, stored, notes, _lines = _run(case, monkeypatch, capsys, [_at(2)], stored="1.40.3")
     assert (floors, stored, notes) == (["1.40.3"], "1.40.3", 0)
+
+
+def test_507s_time_is_read_as_a_hold_until_the_sixth_of_january():
+    """The one time migration 507 writes and checks for, given to the loop's own
+    reader at fixed instants, so the case does not end with the hold: held an
+    hour after the ship was planned and a second before the end, not held from
+    the end on. A time without its offset is "unreadable" at every one."""
+    path = os.path.join(API, "..", "sql", "507_min_version_hold.sql")
+    with open(path, encoding="utf-8") as fh:
+        body = re.sub(r"--[^\n]*", " ", fh.read())
+    times = re.findall(r"'(\d{4}-\d\d-\d\d[^']*)'", body)
+    assert body.count("'%s'" % KEY) == 2 and len(times) == 2 and len(set(times)) == 1, times
+    end = datetime(2027, 1, 6, 8, tzinfo=timezone.utc)
+    instants = (datetime(2026, 12, 23, 19, tzinfo=timezone.utc), end - timedelta(seconds=1), end)
+    assert [main._min_version_hold(times[0], now) for now in instants] == ["until", "until", None], times
