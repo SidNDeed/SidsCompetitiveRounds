@@ -8759,7 +8759,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               session_report=0)
 
 
-LATEST_MOD_VERSION = "1.41.0"
+LATEST_MOD_VERSION = "1.41.1"
 
 @app.get("/api/v1/mod-version", tags=["System"])
 async def get_mod_version(request: Request = None):
