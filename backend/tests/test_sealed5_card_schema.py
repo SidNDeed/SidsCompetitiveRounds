@@ -25,6 +25,15 @@ def second(rec, sk=0, rg=0):
     return out
 
 
+def told(view):
+    """A view as values: for each record everything its RecFacts holds, and the record itself without what the
+    second schema adds (its number and the last value of a phase row and of a hand row)."""
+    def values(rf):
+        rows = {key: [e[:cm.WIDTH[key]] for e in rf.rec[key]] for key in ("ph", "hd")}
+        return dict(vars(rf), rec=dict(rf.rec, schema=None, **rows))
+    return dict(view, facts=[values(rf) for rf in view["facts"]])
+
+
 def refused(rec):
     with pytest.raises(cm.Refusal) as e:
         cm.check_record(rec)
@@ -100,16 +109,32 @@ def test_the_same_facts_read_alike_in_either_schema(name):
     first = k.view([("a", "b", rec)], [c], "off", k.WEIGHTS)
     for sk, rg in ((0, 0), (1, 3)):
         again = k.view([("a", "b", second(rec, sk, rg))], [c], "off", k.WEIGHTS)
-        assert again == first
+        assert told(again) == told(first)
         assert cm.contributions(again) == cm.contributions(first)
-    assert len(first["records"]) == 1                            # there was something to compare
+    assert len(first["records"]) == len(first["facts"]) == 1     # there was something to compare
 
 
 def test_a_pair_of_one_record_in_each_schema_reads_alike():
     rec = k.fixture_record("full_game")
     both = [("a", "b", rec), ("b", "a", k.mirror(rec))]
     mixed = [("a", "b", second(rec)), ("b", "a", k.mirror(rec))]
-    assert k.view(mixed)["pairs"] and k.view(mixed) == k.view(both)
+    assert k.view(mixed)["pairs"] and told(k.view(mixed)) == told(k.view(both))
+
+
+def test_a_view_that_differs_in_one_held_value_is_not_alike():
+    """What told() compares: a value of the record that no row shows, one that rows show, and every attribute that a
+    RecFacts holds, by its name, so that a new one is compared too."""
+    rec = k.fixture_record("full_game")
+    first = told(k.view([("a", "b", rec)]))
+    assert told(k.view([("a", "b", copy.deepcopy(rec))])) == first
+    for changed in (dict(rec, g="another game"), dict(rec, ns=rec["ns"] + 1)):
+        assert told(k.view([("a", "b", changed)]))["facts"] != first["facts"]
+    names = set(first["facts"][0]) - {"rec"}
+    assert {"seat", "other", "profile", "names", "census", "held_ok", "apps"} <= names
+    for name in sorted(names):
+        again = k.view([("a", "b", rec)])
+        setattr(again["facts"][0], name, object())
+        assert told(again) != first, name
 
 
 def test_a_stored_record_of_the_second_schema_names_its_own_fault():

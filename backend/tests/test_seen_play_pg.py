@@ -145,7 +145,8 @@ def played(lab, monkeypatch):
     two accounts that have played. submit.answers: the route's answers;
     submit.unlocked: the two accounts' achievement keys after each game."""
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
-    monkeypatch.setattr(main, "_check_steam_session", SoftCheckStandIn())
+    soft_check = SoftCheckStandIn()            # named, so that test_ban_sweep_census can find what is patched in
+    monkeypatch.setattr(main, "_check_steam_session", soft_check)
 
     def submit(reporter_is_p1, who=None, **extra):
         me, other = who or ("7656119%010d" % n for n in random.sample(range(10 ** 10), 2))

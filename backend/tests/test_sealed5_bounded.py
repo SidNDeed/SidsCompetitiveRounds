@@ -32,5 +32,9 @@ def test_a_cut_finding_keeps_one_entry_per_item_it_keeps():
 
 
 def test_a_finding_of_the_other_kinds_is_cut_as_before():
-    out = se.bounded_details({"items": _details(60)["items"], "notes": ["n"]})
-    assert set(out) == {"items", "truncated"} and 0 < len(out["items"]) < 60
+    """It gains no list that it did not have, and its notes stay whole."""
+    items = _details(60)["items"]
+    out = se.bounded_details({"items": items, "notes": ["n"]})
+    assert set(out) == {"items", "truncated", "notes"} and 0 < len(out["items"]) < 60
+    assert out["notes"] == ["n"] and len(se._dumps(out)) <= 2048
+    assert set(se.bounded_details({"items": items})) == {"items", "truncated"}

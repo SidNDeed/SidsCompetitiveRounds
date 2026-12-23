@@ -109,6 +109,9 @@ SITTING_NAMES = {
                                 "stratify": STRATIFY, "filters": [POPULATION]},
     "sitting.step_ratio": {"num": "reporter.observed_batches", "den": "row.duration_s",
                            "filters": [POPULATION]},
+    "mode.rate_vs_own_days": {"mode": "mode.2v2", "num": "counter.shots_hit", "den": "counter.shots_fired"},
+    "mode.opponents_shortfall": {"mode": "mode.ffa", "trials": "counter.blocks_activated",
+                                 "successes": "counter.blocks_successful"},
 }
 TEMPLATE_PREFIX = 5200
 
@@ -140,7 +143,7 @@ def _template(name, start):
 
 
 SITTING_TEMPLATES = {name: _template(name, 20 * i) for i, name in enumerate(sorted(SITTING_NAMES))}
-NAME_KINDS = {"side", "row", "reporter", "filters"}       # vocabulary names: public by construction
+NAME_KINDS = {"side", "row", "reporter", "filters", "mode", "counter"}       # vocabulary names: public by construction
 VALUE_KINDS = {"expr", "rel", "list", "int", "num", "edges", "label"}
 
 
@@ -188,8 +191,10 @@ def _game_rule(pred):
 
 
 def _sitting_rule(op, args):
-    return {"id": RULE_SIT, "scope": "sitting", "effect": "flag", "post": False, "post_since": None,
-            "sitting": {"op": op, "args": args}, "show": [["d", "d"]], "line": "fix five sitting {d}"}
+    scope = rm.REGISTRY[op].kind
+    show = [["d", "d"]] + ([list(rr.MODE_SEAT)] if scope == "mode_sitting" else [])
+    return {"id": RULE_SIT, "scope": scope, "effect": "flag", "post": False, "post_since": None,
+            "sitting": {"op": op, "args": args}, "show": show, "line": "fix five sitting {d}"}
 
 
 def _positions():
@@ -231,7 +236,7 @@ def _positions():
                     doc["rules"] = [_game_rule({"op": e.name, "args": args})]
                     return doc, {}, {}
                 out.append(("operator %s.%s %s" % (e.name, arg, form), place, key))
-    sittings = sorted(e.name for e in entries if e.kind == "sitting")
+    sittings = sorted(e.name for e in entries if e.kind in ("sitting", "mode_sitting"))
     assert sittings == sorted(SITTING_TEMPLATES), "a sitting entry without a template: extend the walk"
     for name in sittings:
         e = rm.REGISTRY[name]
@@ -352,7 +357,8 @@ def test_m4_fix5_every_schema_position_derives_a_needle_for_every_admitted_leaf(
 
 
 def test_m4_fix5_every_operator_and_sitting_argument_kind_is_walked():
-    kinds = {k for e in rm.REGISTRY.values() if e.kind in ("operator", "sitting") for _a, k in e.args}
+    assert {e.kind for e in rm.REGISTRY.values() if e.args} == {"params", "operator", "sitting", "mode_sitting"}
+    kinds = {k for e in rm.REGISTRY.values() if e.args and e.kind != "params" for _a, k in e.args}
     assert kinds <= VALUE_KINDS | NAME_KINDS, kinds - VALUE_KINDS - NAME_KINDS
     walked = {lab.split(" ")[0] for lab, _p, _k in _positions()}
     assert walked == {"param", "operator", "sitting", "data"}
