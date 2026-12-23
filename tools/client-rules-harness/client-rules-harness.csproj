@@ -194,9 +194,6 @@
     <Compile Include="../../plugin/RoomModeLabels.cs" />
     <Compile Include="../../plugin/HeldSeriesRule.cs" />
     <Compile Include="HeldSeriesRuleSelfTest.cs" />
-    <Compile Include="../../plugin/TransportExit.cs" />
-    <Compile Include="../../plugin/OvtExitRule.cs" />
-    <Compile Include="OvtExitRuleSelfTest.cs" />
     <!-- 2v2 leave report: how many were still there -->
     <Compile Include="../../plugin/SeatsLeft.cs" />
     <Compile Include="SeatsLeftSelfTest.cs" />

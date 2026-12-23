@@ -14,8 +14,6 @@ namespace CompetitiveRounds
         internal static void Request(string context)
         {
             try { Plugin.Log?.LogInfo("[LEAVE-ROW] confirmed leave (" + context + ")"); } catch { }
-            // The player's own leave: a 1v2 room's exit tells the server.
-            try { OvtExitRule.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
             // Same transaction as the guarded MAIN MENU click: restore the
             // vanilla esc wiring, then the codebase's one honest
             // abort-to-menu lever. Each step isolated so the leave is

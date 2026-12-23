@@ -230,7 +230,6 @@ namespace CompetitiveRounds.Harness
                 return 2;
 
             if (!RunSuite("heldseries", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = HeldSeriesRuleCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
-            if (!RunSuite("ovtexit", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = OvtExitRuleCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
 
             if (!RunSuite("seatsleft", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = SeatsLeftCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
 
