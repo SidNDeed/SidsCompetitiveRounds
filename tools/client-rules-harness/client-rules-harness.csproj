@@ -205,6 +205,8 @@
     <Compile Include="../../plugin/FfaLateRules.cs" />
     <Compile Include="../../plugin/StageRefusals.cs" />
     <Compile Include="StageRefusalsSelfTest.cs" />
+    <Compile Include="../../plugin/RankedRoomRules.cs" />
+    <Compile Include="RankedRoomRulesSelfTest.cs" />
   </ItemGroup>
 
 </Project>

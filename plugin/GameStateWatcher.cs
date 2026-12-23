@@ -3681,14 +3681,8 @@ namespace CompetitiveRounds
                 // go through the regular self-healing CheckOpponentRanked path.
                 try
                 {
-                    var rp = PhotonNetwork.CurrentRoom?.CustomProperties;
                     string rname = PhotonNetwork.CurrentRoom?.Name ?? "";
-                    bool isModIssued = (rp != null && rp.ContainsKey("cr_ff"))
-                                    || rname.StartsWith("ranked_")
-                                    || rname.StartsWith("team_")
-                                    || rname.StartsWith("sct-")
-                                || rname.StartsWith("ovt_")
-                                || FfaMode.EngineActive();
+                    bool isModIssued = RoomRankedByKind();
                     if (isModIssued)
                     {
                         matchIsRanked = true;
@@ -4320,7 +4314,9 @@ namespace CompetitiveRounds
                             inCrFf = rp != null && rp.ContainsKey("cr_ff");
                         }
                         catch { }
-                        if (inCrFf)
+                        // The same holds for every room that is ranked by its kind: a
+                        // ranked queue's or a tournament's game became casual here.
+                        if (inCrFf || RoomRankedByKind())
                         {
                             matchIsRanked = true;
                         }
@@ -5816,13 +5812,7 @@ namespace CompetitiveRounds
             try
             {
                 var rp = PhotonNetwork.CurrentRoom?.CustomProperties;
-                string rname = PhotonNetwork.CurrentRoom?.Name ?? "";
-                bool isModIssued = (rp != null && rp.ContainsKey("cr_ff"))
-                                || rname.StartsWith("ranked_")
-                                || rname.StartsWith("team_")
-                                || rname.StartsWith("sct-")
-                                || rname.StartsWith("ovt_")
-                                || FfaMode.EngineActive();
+                bool isModIssued = RoomRankedByKind();
                 if (isModIssued)
                 {
                     matchIsRanked = true;
@@ -6053,7 +6043,14 @@ namespace CompetitiveRounds
             // somehow shows ranked_enabled=true (e.g. tombstoned mod install,
             // server-side data drift). 1v1 random-queue between two real mod
             // users is still ranked — that's an intended feature.
-            matchIsRanked = Plugin.RankedEnabled.Value && opponentIsRanked && OpponentHasMod();
+            // None of the three is asked in a room that is ranked by its kind: the
+            // server issued it for a ranked game.
+            bool rankedByKind = RoomRankedByKind();
+            bool rankedBySettings = Plugin.RankedEnabled.Value && opponentIsRanked && OpponentHasMod();
+            matchIsRanked = rankedByKind || rankedBySettings;
+            if (rankedByKind && !rankedBySettings)
+                Plugin.Log.LogInfo($"[REPORT-ROUTE] ranked by the room's kind ({photonRoomId}); by the settings it would be casual "
+                                   + $"(mine={Plugin.RankedEnabled.Value}, opponent={opponentIsRanked}, opponent's mod={OpponentHasMod()})");
 
             // Bug 392 item D, sibling sweep: same expression, same false
             // claim. matchIsRanked is forced true for any mod-issued room, so
@@ -6064,6 +6061,27 @@ namespace CompetitiveRounds
             Plugin.Log.LogInfo($"[POLL] === {matchType} Match Started ===");
             Plugin.Log.LogInfo($"[POLL] Me: {localDisplayName} ({localSteamId}) team {localTeamId}");
             Plugin.Log.LogInfo($"[POLL] Opp: {opponentDisplayName} ({opponentSteamId}) oppRanked={opponentIsRanked}");
+        }
+
+        /// <summary>RankedRoomRules.ByKind of this seat's room: the one test that the
+        /// join, the opponent's answer, the game's start and the report all ask. In a
+        /// room that is closed already, the name it was joined under decides.</summary>
+        private static bool RoomRankedByKind()
+        {
+            string name = photonRoomId;
+            bool teamProperty = false, ffaEngine = false;
+            try
+            {
+                var room = PhotonNetwork.CurrentRoom;
+                if (room != null)
+                {
+                    name = room.Name;
+                    teamProperty = room.CustomProperties != null && room.CustomProperties.ContainsKey("cr_ff");
+                }
+            }
+            catch { }
+            try { ffaEngine = FfaMode.EngineActive(); } catch { }
+            return RankedRoomRules.ByKind(name, teamProperty, ffaEngine);
         }
 
         internal static bool TeamReportRouteAllowed(bool offline, bool flagged, bool elected)
@@ -6515,6 +6533,11 @@ namespace CompetitiveRounds
             bool shouldReport = !isOfflineMatch && electedReporter;
             bool teamReportEligible = TeamReportRouteAllowed(isOfflineMatch,
                 TeamHoldRules.Flagged(TeamHoldWriter.CurrentRoom()), electedReporter);
+            if (!matchIsRanked && RoomRankedByKind())
+            {
+                Plugin.Log.LogWarning($"[REPORT-ROUTE] the room is ranked by its kind and the flag was off; reported as ranked ({photonRoomId})");
+                matchIsRanked = true;
+            }
 
             // Every 1v1 client independently submits its own threshold-breaking
             // windows. This immutable snapshot is persisted before networking.
