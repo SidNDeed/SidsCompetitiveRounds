@@ -97,13 +97,13 @@ OWN_SENDING = 525                                                # of a press at
 
 
 def _beside(sent, others=(), points=((1, 398),), press=301, wait=WAIT, reopen=0, left_out=0, opened=None,
-            died=(), deaths_out=0, other_died=(), caps=fx.CAPS_ALL):
+            died=(), deaths_out=0, other_died=(), caps=fx.CAPS_ALL, starts=LONG):
     """(the row, its press as a measure) of a press with the message sent at `sent` written beside it; the other seat
     lists that message and those sent at `others`, each with an ordinal of its own. Each seat lists the deaths of its
     own player (`died`, `other_died`) and those of the other."""
     victim, shooter = fx.empty_record(), fx.empty_record()
     for rec in (victim, shooter):
-        rec["tb"], rec["frame_p50_us"] = [_point(LONG, *p) for p in points], 15000
+        rec["tb"], rec["frame_p50_us"] = [_point(starts, *p) for p in points], 15000
         for j, e in enumerate(rec["tb"]):
             e[cm.TB["pt"]] = j
     opened = press - sent if opened is None else opened
@@ -199,9 +199,11 @@ def test_without_the_one_copy_no_press_has_a_sending_of_its_own(sent, theirs, le
 
 
 def test_an_automatic_blocks_message_ten_ms_after_a_delayed_press_is_not_its_own():
-    """Press at 301, the automatic block's message at 311, the press's own at 525: the other seat lists both."""
-    row, press = _beside(311, others=(OWN_SENDING,))
-    assert _compared(row) is None and press is None and row["own_sending"] is False
+    """Press at 301, the automatic block's message at 311, the press's own at 525: the other seat lists both. Nor
+    is it in the press's own millisecond."""
+    for sent in (311, 301):
+        row, press = _beside(sent, others=(OWN_SENDING,))
+        assert _compared(row) is None and press is None and row["own_sending"] is False
 
 
 def test_an_empty_other_record_leaves_the_press_unknown_and_the_rest_of_the_row_as_it_was():
@@ -258,14 +260,68 @@ def test_without_a_wait_a_death_counts_from_the_press_to_the_message(death, comp
     assert (_compared(_beside(391, wait=0, died=(death,))[0]) is not None) == compared
 
 
-@pytest.mark.parametrize("wait,after,compared", [
-    (0, 1, True), (0, 15, True), (0, 16, False), (0, 3000, False),
-    (WAIT, 30, True), (WAIT, 31, False), (WAIT, 3000, False)])
-def test_a_message_long_before_its_press_is_not_known_as_its_own(wait, after, compared):
-    """The message at 301 is sent after its press: a press recorded behind it by more than the frames there, one
-    without a wait and two with one, was stamped by a clock set back between the two."""
+@pytest.mark.parametrize("wait", [0, WAIT])
+@pytest.mark.parametrize("after", [1, 15, 30, 3000])
+def test_a_message_stamped_before_its_press_is_not_known_as_its_own(wait, after):
+    """The client stamps the press and then the message: a press recorded behind the message was stamped by a clock
+    set back between the two, by however little."""
     row, press = _beside(301, wait=wait, opened=after)
-    assert (_compared(row) is not None) == compared == row["own_sending"] and press == (after if compared else None)
+    assert _compared(row) is None and press is None and row["own_sending"] is False
+    row, press = _beside(301, wait=wait, opened=0)                # control: one stamp for both
+    assert _compared(row) is not None and press == 0
+
+
+# one frame of 4 s, over at 4300, in a point that lasts to 15085; every other frame has 15 ms
+STALL = _starts([15] * 20 + [4000] + [15] * 720)
+STALLED = dict(press=5301, wait=0, starts=STALL, points=((1, 740),))
+NO_DEATHS = fx.CAPS_ALL - cm.W["caps"]["death"]
+
+
+@pytest.mark.parametrize("between", [
+    dict(died=(5481,)), dict(reopen=1), dict(others=(5501,)), dict(left_out=1), dict(deaths_out=1),
+    dict(caps=NO_DEATHS)],
+    ids=["death", "second-start", "other-message", "cut-messages", "cut-deaths", "no-deaths-collected"])
+def test_a_stall_elsewhere_in_the_point_does_not_make_a_later_message_the_presss_own(between):
+    """Pressed at 5301, dead at 5481, the revive's own message at 8525: less than the longest frame of the point
+    behind the press, and yet not the press's."""
+    assert (STALL[20], STALL[21], STALL[740]) == (300, 4300, 15085)
+    row, press = _beside(8525, **STALLED, **between)
+    assert _compared(row) is None and press is None and row["own_sending"] is False
+    row, press = _beside(8525, **STALLED)                         # control: nothing between, so it is late
+    assert _compared(row) == (-7224, -3224, 776) and press == -3224
+
+
+@pytest.mark.parametrize("beside", [
+    dict(), dict(died=(5481,), reopen=1, others=(8525,)), dict(left_out=1), dict(caps=NO_DEATHS)],
+    ids=["alone", "revived", "cut-messages", "no-deaths-collected"])
+def test_an_honest_block_without_a_wait_beside_a_stall_has_its_own_sending(beside):
+    """Press and message in one millisecond: whatever comes after them is not asked."""
+    row, press = _beside(5301, **STALLED, **beside)
+    assert _compared(row) == (-4000, 0, 4000) and press == 0 and row["own_sending"] is True
+
+
+def test_a_stall_does_not_make_a_message_before_the_press_its_own():
+    row, press = _beside(5301, opened=3000, **STALLED)
+    assert _compared(row) is None and press is None
+
+
+@pytest.mark.parametrize("between", [dict(died=(305,)), dict(others=(305,)), dict(reopen=1), dict(caps=NO_DEATHS)],
+                         ids=["death", "other-message", "second-start", "no-deaths-collected"])
+def test_a_message_within_one_frame_of_a_press_without_a_wait_is_asked_too(between):
+    assert _beside(311, wait=0, **between)[0]["own_sending"] is False
+    assert _compared(_beside(311, wait=0)[0]) == (-25, -10, 5)    # control: nothing between
+    for behind in (dict(died=(312,)), dict(others=(312,))):       # nor does what comes after the message count
+        assert _beside(311, wait=0, **behind)[0]["own_sending"] is True
+
+
+@pytest.mark.parametrize("between,compared", [
+    (dict(died=(600,)), False), (dict(others=(600,)), False), (dict(left_out=1), False),
+    (dict(died=(3526,)), True), (dict(others=(3526,)), True), (dict(left_out=1, others=(9000,)), True)],
+    ids=["death", "other-message", "cut-messages", "death-after", "message-after", "list-that-reaches"])
+def test_a_message_far_behind_the_wait_is_asked_over_the_whole_time_from_the_press(between, compared):
+    """Pressed at 301 with a wait: its own message is due by 531. One at 3525 behind a death at 600 is the revive's."""
+    row, press = _beside(3525, **between)
+    assert (_compared(row) is not None) == compared and press == (-3224 if compared else None)
 
 
 def test_a_message_before_its_press_where_no_frame_is_known_is_not_its_own():
@@ -388,11 +444,12 @@ def test_a_record_without_its_deaths_leaves_a_delayed_block_not_compared():
     bare = fx.CAPS_ALL - cm.W["caps"]["death"]
     assert _compared(_beside(SOON, caps=bare)[0]) is None
     assert _compared(_beside(SOON)[0]) == (120, 150, 180)         # control: collected, and no death
-    assert _compared(_beside(301, wait=0, caps=bare)[0]) == (-15, 0, 15)          # a block without a delay needs none
+    assert _compared(_beside(301, wait=0, caps=bare)[0]) == (-15, 0, 15)          # sent in the press's millisecond
+    assert _compared(_beside(302, wait=0, caps=bare)[0]) is None                  # one later is asked
 
 
 def test_a_block_without_a_delay_has_one_moment_on_its_own_seat():
-    row, press = _beside(301, wait=0, others=(302,), reopen=1)    # its message is sent within the press's call
+    row, press = _beside(301, wait=0, others=(302,), reopen=1)    # its message has the press's own stamp
     assert _compared(row) == (-15, 0, 15) and (press, row["frame_bound"]) == (0, 30)
     row, _press = _beside(301, wait=0, opened=-20)
     assert _compared(row) == (-35, -20, -5)                       # more than one frame apart: outside its ends

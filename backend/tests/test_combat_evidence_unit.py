@@ -648,6 +648,7 @@ def _block_pair(open_s, open_c, fr_s=17, fr_o=16):
     shooter["b5_o"] = [fx.named_row("b5_o", tb=7000, kind=1, ord=0, ta=60, open_c=open_c, started=1,
                                     len_c=300, len_cg=300, o_pred=0,
                                     cd_c=1000, gap_prev_s=-1, fr=fr_o)]
+    victim["caps"] = cm.W["caps"]["death"]                    # the deaths were collected, and there were none
     for rec in (victim, shooter):                             # the point the block lies in
         rec["tb"] = [fx.point(dt_max_us=16667)]
         rec["tb_tot"] = fx.tb_tot_of(rec["tb"])

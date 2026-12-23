@@ -1679,23 +1679,27 @@ def _sending_is_own(victim_rec, shooter_rec, e, o_pred, frames) -> bool:
     writes the player's first block message after a press beside it, and a card
     or a revive may send a block of its own. Press and sending have to lie in one
     listed point: where none holds them the question cannot be asked. Nor where
-    the message stands more than its frames (`frames`) before the press: it is sent
-    after it, so the clock was set back between the two.
+    the message is stamped before the press: the client stamps the press first, so
+    the clock was set back between the two.
     A block without a delay (`o_pred` 0) is sent within the call of its press, so
-    a message within the longest frame there (`frames`, in ms) is its own. A
-    later one is not so by that word alone: `o_pred` is what the other seat read
-    of the player's blocks when the message came, not of the press. The press may
-    have waited, or its own message failed. So a later message is asked over the
-    time from the press to it. A delayed block is sent after its wait (-`o_pred`),
-    which a death may end; it is asked over the wait and its two frames, and the
-    point has to last through them.
-    In that time no block of the player started again in the press's window, the
-    other seat lists no other block message of the player and the player's own
-    seat no death of theirs (`bd_s`, stamped where it is applied, a death with a
-    revive left as well). A list of messages with entries left out, which are its
-    last, has to reach beyond that time. The list of deaths has to be whole and
-    collected: a pair's record of a larger game leaves deaths out of its middle
-    (team_pairs)."""
+    a message stamped in the press's own millisecond is taken for its own unasked.
+    A later one is not, however near: `o_pred` is what the other seat read of the
+    player's blocks when the message came, not of the press, which may have waited
+    or whose own message failed; and one long frame anywhere in the point says
+    nothing about this time. So every later message is asked over the time from
+    the press to it. A delayed block is sent after its wait (-`o_pred`), which a
+    death may end; it is asked over that time too, and never over less than the
+    wait and its two frames (`frames`, in ms), through which the point has to last.
+    Nor may a block of the player have started again while the press's window was
+    open (`reopen`). That field holds no time: a second start behind the message,
+    in the same window, counts as well, and the press's own message is then not
+    known as its own. One behind the window is not in the field and shows by its
+    message alone. In the time asked the other seat lists no other block message
+    of the player and the player's own seat no death of theirs (`bd_s`, stamped
+    where it is applied, a death with a revive left as well). A list of messages
+    with entries left out, which are its last, has to reach beyond that time. The
+    list of deaths has to be whole and collected: a pair's record of a larger
+    game leaves deaths out of its middle (team_pairs)."""
     S = IX["b5_s"]
     sent = e[S["tb"]]
     pressed = wrap(sent + e[S["open"]])
@@ -1704,13 +1708,13 @@ def _sending_is_own(victim_rec, shooter_rec, e, o_pred, frames) -> bool:
     if at is None or at is not to:
         return False
     span = wrap(sent - pressed)
-    if span + (frames or 0) < 0:
+    if span < 0:
         return False
-    if o_pred >= 0 and span <= (frames or 0):
+    if o_pred >= 0 and span == 0:
         return True
     if e[S["reopen"]] or (o_pred < 0 and frames is None):
         return False
-    until = span if o_pred >= 0 else frames - o_pred
+    until = span if o_pred >= 0 else max(span, frames - o_pred)
     if into + until >= at[TB["srv"]]:
         return False
     listed = [wrap(o[IX["b5_o"]["tb"]] - pressed) for o in shooter_rec["b5_o"]]
@@ -1720,7 +1724,7 @@ def _sending_is_own(victim_rec, shooter_rec, e, o_pred, frames) -> bool:
         return False
     if any(0 <= wrap(d[IX["bd_s"]["stamp"]] - pressed) <= until for d in victim_rec["bd_s"]):
         return False
-    return not any(0 <= t <= until and t != wrap(sent - pressed) for t in listed)
+    return not any(0 <= t <= until and t != span for t in listed)
 
 
 def blocks(victim_rec, shooter_rec) -> list:
@@ -1738,7 +1742,7 @@ def blocks(victim_rec, shooter_rec) -> list:
     of their frames is not known (the window's frame COUNTS, `fr` on both rows,
     are no length). The two rows are compared where the sending is the press's
     own (_sending_is_own); `own_sending` is true of these rows alone. It is never
-    said without the one copy, also where press and message lie within one frame:
+    said without the one copy, also where press and message share a millisecond:
     whether a block waited stands in the copy, and the press of one that waits can
     have another block's message as near to it. Nor is it said of a press that
     opened no block: nothing then shows that the message beside it is its own."""
