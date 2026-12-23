@@ -611,19 +611,19 @@ MUTATIONS = [
         "r2 finding 1, third half: the arm that pays a late game carries no "
         "bound on how many games one settled series may be paid for, while "
         "the live arm is bounded by the tally that resolves the series",
-        [("""        if _played_on or (series["status"] in _OVT_SETTLED_WITHOUT_PLAY
-                          and _within_series_bound):
-""", """        if _played_on or series["status"] in _OVT_SETTLED_WITHOUT_PLAY:
+        [("""        if (series["status"] in _OVT_SETTLED_WITHOUT_PLAY
+                and _within_series_bound):
+""", """        if series["status"] in _OVT_SETTLED_WITHOUT_PLAY:
 """)],
         ["test_the_settled_arm_pays_no_more_games_than_the_sitting_can_have"],
     ),
     (
         "M33-TWIN-game-bound-operands-reordered",
         "inert twin at the M33 site: the same two terms, other way round",
-        [("""        if _played_on or (series["status"] in _OVT_SETTLED_WITHOUT_PLAY
-                          and _within_series_bound):
-""", """        if _played_on or (_within_series_bound
-                          and series["status"] in _OVT_SETTLED_WITHOUT_PLAY):
+        [("""        if (series["status"] in _OVT_SETTLED_WITHOUT_PLAY
+                and _within_series_bound):
+""", """        if (_within_series_bound
+                and series["status"] in _OVT_SETTLED_WITHOUT_PLAY):
 """)],
         [ALL_GREEN],
     ),

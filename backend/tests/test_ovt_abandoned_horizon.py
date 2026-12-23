@@ -41,7 +41,7 @@ import re
 import textwrap
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -1207,9 +1207,10 @@ def test_a_report_landing_on_a_settled_series_still_pays_that_game():
         paid.body,
         lambda st, src: "_award_the_game()" in src,
         lambda st, src: isinstance(st, ast.Return)), ast.unparse(paid)[:600]
-    # And the outer arm, where an unknown status word lands and a completed
-    # series that _ovt_played_on refuses, pays nothing — and SAYS so, because
-    # an invisible skip is the defect this finding is about.
+    # And the award is not quietly also applied to a series resolved BY play:
+    # that one already paid its own completion bonus, so the outer arm pays
+    # nothing — and SAYS so, because an invisible skip is the defect this
+    # finding is about.
     after = [n for n in branch.body if n is not paid]
     tail = "\n".join(ast.unparse(n) for n in after)
     assert "_award_the_game" not in tail, tail[:400]
@@ -3332,6 +3333,42 @@ def test_a_report_moving_a_player_into_the_solo_seat_mid_series_is_refused(
 
 
 @live
+def test_a_game_after_a_completed_series_is_recorded_and_pays_nobody(monkeypatch, capsys):
+    """The series is won 2-0 and has paid its own bonus. A game that is filed
+    under it afterwards stays on record. It pays no XP, no gold and no pack,
+    moves nothing of the series, and the log names the status."""
+    _sink_patch(monkeypatch)
+    grants = _record_pack_grants(monkeypatch)
+    solo, lo, hi = SIDS
+
+    async def go():
+        engine = _engine()
+        try:
+            await _reset(engine, _sink_schema_to_completion())
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with engine.begin() as conn:
+                sid = await _sink_series(conn, (solo, lo, hi))
+            for room in (405, 406):
+                won = await _submit(Session, _sink_report(
+                    sid, _game_room(room), solo, lo, hi))
+            assert won.series_status == "completed", won
+            before = await _ledger(engine)
+            late = await _submit(Session, _sink_report(
+                sid, _game_room(407), solo, lo, hi, solo_won=False))
+            assert (late.message, late.series_status, late.xp_gained, late.gold_gained) == (
+                "Series already resolved", "completed", 0, 0), late
+            after = await _ledger(engine)
+            assert (len(before["matches"]), len(after["matches"])) == (2, 3), after
+            for what in ("players", "gold", "series"):
+                assert after[what] == before[what], what
+            assert len(grants) == 1, grants
+        finally:
+            await engine.dispose()
+    _run(go())
+    assert "resolved as status=completed" in capsys.readouterr().out
+
+
+@live
 def test_a_settled_series_refuses_a_report_moving_the_solo_seat_too(
         monkeypatch, capsys):
     """The same refusal on the other arm that pays a game (#432: the class).
@@ -3383,213 +3420,6 @@ def test_a_settled_series_refuses_a_report_moving_the_solo_seat_too(
     out = capsys.readouterr().out
     assert sum("report refused, nothing written" in ln
                for ln in out.splitlines()) == 1, out
-
-
-# ═════════════ the trio that played on past its completed series ═════════════
-#
-# The reporter asks for the next series when the next game STARTS. While the
-# closing report of the old series is still on its way, that request is answered
-# with the old series, and the next game is reported under it when it is
-# completed. It was recorded without a reward. main._ovt_played_on pays it.
-
-def _ended_series(**changes):
-    row = {"status": "completed", "invalidated_at": None, "photon_room_id": SINK_ROOM,
-           "completed_at": datetime.now(timezone.utc) - timedelta(minutes=5),
-           "solo_series_wins": 2, "duo_series_wins": 1}
-    row.update(changes)
-    return row
-
-
-def test_a_game_past_a_completed_series_is_paid_within_the_next_series_bounds():
-    """The rule alone: what it pays, and the reason it names for each refusal.
-    A status other than completed is not its business: no award, no reason."""
-    top = main.OVT_SERIES_MAX_GAMES
-    window = main._CONTINUATION_WINDOW_MINUTES
-    ago = lambda m: datetime.now(timezone.utc) - timedelta(minutes=m)
-    assert main._ovt_played_on(_ended_series(), 4, False) == (True, None)
-    assert main._ovt_played_on(_ended_series(), 3 + top, False) == (True, None)
-    assert main._ovt_played_on(_ended_series(completed_at=ago(window - 1)), 4, False) == (True, None)
-    assert main._ovt_played_on(_ended_series(hold_v2=False), 4, False) == (True, None)
-    assert main._ovt_played_on(_ended_series(hold_v2=True), 4, True) == (True, None)
-    for changes, games, word in (
-            ({"hold_v2": True}, 4, "outside the report window"),
-            ({}, 4 + top, "beyond the series' score"),
-            ({"duo_series_wins": 0}, 3 + top, "beyond the series' score"),
-            ({"completed_at": ago(window + 1)}, 4, "minutes ago"),
-            ({"completed_at": None}, 4, "minutes ago"),
-            ({"photon_room_id": None}, 4, "names no room"),
-            ({"photon_room_id": "  "}, 4, "names no room"),
-            ({"invalidated_at": ago(1)}, 4, "taken back")):
-        pays, why = main._ovt_played_on(_ended_series(**changes), games, False)
-        assert pays is False and word in why, (changes, games, pays, why)
-    for status in ("active", "canceled", "cancelled", "a word of tomorrow"):
-        assert main._ovt_played_on(_ended_series(status=status), 4, False) == (False, None), status
-
-
-async def _two_nil(engine, Session, token):
-    """A series the stored solo wins 2-0 through the real handler."""
-    solo, lo, hi = SIDS
-    async with engine.begin() as conn:
-        sid = await _sink_series(conn, (solo, lo, hi))
-    for n in (token, token + 1):
-        ans = await _submit(Session, _sink_report(sid, _game_room(n), solo, lo, hi))
-        assert ans.message == "1v2 match recorded", ans
-    assert ans.series_status == "completed", ans
-    return sid
-
-
-async def _xp(engine):
-    async with engine.connect() as conn:
-        return {r.steam_id: (r.total_xp, r.gold_earned) for r in (await conn.execute(text(
-            "SELECT steam_id, total_xp, gold_earned FROM players"))).all()}
-
-
-@live
-def test_a_game_after_the_completed_series_gets_its_reward_once(monkeypatch):
-    """The game is recorded AND paid: all three get their XP, the seat ledger
-    follows, and nothing else of the series moves: no second bonus, no second
-    pack, the score and the end stay. The same game again changes nothing."""
-    _sink_patch(monkeypatch)
-    grants = _record_pack_grants(monkeypatch)
-    solo, lo, hi = SIDS
-
-    async def go():
-        engine = _engine()
-        try:
-            await _reset(engine, _sink_schema_to_completion())
-            Session = async_sessionmaker(engine, expire_on_commit=False)
-            sid = await _two_nil(engine, Session, 501)
-            row, xp = await _row(engine, sid), await _xp(engine)
-            assert len(grants) == 1, grants
-
-            late = _sink_report(sid, _game_room(503), solo, lo, hi, solo_won=False)
-            ans = await _submit(Session, late)
-            assert (ans.message, ans.series_status) == ("Series already resolved", "completed"), ans
-            assert ans.xp_gained > 0, ans
-            now, after = await _row(engine, sid), await _xp(engine)
-            assert all(after[s][0] > xp[s][0] for s in SIDS), (xp, after)
-            assert after[solo][0] - xp[solo][0] == ans.xp_gained, (xp, after, ans)
-            for col in ("status", "winner_side", "completed_at", "solo_series_wins", "duo_series_wins"):
-                assert now[col] == row[col], (col, row[col], now[col])
-            for seat, s in (("solo", solo), ("duo_a", lo), ("duo_b", hi)):
-                for i, what in ((0, "xp"), (1, "gold")):
-                    col = f"{seat}_{what}_earned"
-                    assert now[col] - row[col] == after[s][i] - xp[s][i], (col, row[col], now[col])
-            assert len(grants) == 1, grants
-            async with engine.connect() as conn:
-                bonus = (await conn.execute(text(
-                    "SELECT count(*) FROM gold_transactions WHERE reference_id = :s"), {"s": sid})).scalar()
-            assert bonus == 3, bonus
-
-            before = await _ledger(engine)
-            again = await _submit(Session, late)
-            assert (again.message, again.xp_gained) == ("Already recorded", 0), again
-            assert await _ledger(engine) == before
-        finally:
-            await engine.dispose()
-    _run(go())
-
-
-@live
-def test_games_past_the_next_series_worth_are_recorded_without_a_reward(monkeypatch, capsys):
-    """The bound on what one completed series can pay: as many games more as a
-    best of three has. The next one is recorded, not paid, and the line says why."""
-    _sink_patch(monkeypatch)
-    _record_pack_grants(monkeypatch)
-    solo, lo, hi = SIDS
-
-    async def go():
-        engine = _engine()
-        try:
-            await _reset(engine, _sink_schema_to_completion())
-            Session = async_sessionmaker(engine, expire_on_commit=False)
-            sid = await _two_nil(engine, Session, 511)
-            for n in range(main.OVT_SERIES_MAX_GAMES):
-                ans = await _submit(Session, _sink_report(sid, _game_room(513 + n), solo, lo, hi))
-                assert ans.xp_gained > 0, (n, ans)
-            xp = await _xp(engine)
-            capsys.readouterr()
-            ans = await _submit(Session, _sink_report(sid, _game_room(520), solo, lo, hi))
-            assert (ans.message, ans.xp_gained, ans.gold_gained) == ("Series already resolved", 0, 0), ans
-            assert await _xp(engine) == xp
-            assert len((await _ledger(engine))["matches"]) == 3 + main.OVT_SERIES_MAX_GAMES
-        finally:
-            await engine.dispose()
-    _run(go())
-    assert "beyond the series' score" in capsys.readouterr().out
-
-
-@live
-@pytest.mark.parametrize("change, word", [
-    ("completed_at = completed_at - INTERVAL '2 hours'", "minutes ago"),
-    ("invalidated_at = NOW()", "taken back"),
-])
-def test_a_game_on_an_old_or_a_taken_back_series_is_recorded_without_a_reward(
-        monkeypatch, capsys, change, word):
-    _sink_patch(monkeypatch)
-    _record_pack_grants(monkeypatch)
-    solo, lo, hi = SIDS
-
-    async def go():
-        engine = _engine()
-        try:
-            await _reset(engine, _sink_schema_to_completion())
-            Session = async_sessionmaker(engine, expire_on_commit=False)
-            sid = await _two_nil(engine, Session, 531)
-            async with engine.begin() as conn:
-                await conn.execute(text(
-                    "UPDATE ovt_series SET " + change + " WHERE id = CAST(:s AS uuid)"), {"s": sid})
-            xp = await _xp(engine)
-            capsys.readouterr()
-            ans = await _submit(Session, _sink_report(sid, _game_room(533), solo, lo, hi))
-            assert (ans.message, ans.xp_gained) == ("Series already resolved", 0), ans
-            assert await _xp(engine) == xp
-            assert len((await _ledger(engine))["matches"]) == 3
-        finally:
-            await engine.dispose()
-    _run(go())
-    assert word in capsys.readouterr().out
-
-
-@live
-def test_in_a_flagged_room_only_the_report_window_pays_a_game_past_the_series(monkeypatch, capsys):
-    """Every seat of a flagged room reports, each under a report room of its own.
-    Outside the window the game is recorded and not paid, once for each such
-    report; the settle that the window calls pays its one report."""
-    _sink_patch(monkeypatch)
-    _record_pack_grants(monkeypatch)
-    solo, lo, hi = SIDS
-
-    async def go():
-        engine = _engine()
-        try:
-            await _reset(engine, _sink_schema_to_completion())
-            async with engine.begin() as conn:
-                await conn.execute(text("ALTER TABLE ovt_series ADD COLUMN IF NOT EXISTS hold_v2 BOOLEAN NOT NULL DEFAULT FALSE"))
-            Session = async_sessionmaker(engine, expire_on_commit=False)
-            sid = await _two_nil(engine, Session, 541)
-            async with engine.begin() as conn:
-                await conn.execute(text("UPDATE ovt_series SET hold_v2 = TRUE WHERE id = CAST(:s AS uuid)"), {"s": sid})
-            xp = await _xp(engine)
-            capsys.readouterr()
-            # no hold_room: the window's receive passes the report on, as it does
-            # when the series has no game row, and the route settles it at once
-            for n in (543, 544):
-                ans = await _submit(Session, _sink_report(sid, _game_room(n), solo, lo, hi))
-                assert (ans.message, ans.xp_gained) == ("Series already resolved", 0), ans
-            assert await _xp(engine) == xp
-            async with Session() as db:
-                ans = await main._settle_ovt_report(
-                    db, _sink_report(sid, _game_room(545), solo, lo, hi), in_window=True)
-                await db.commit()
-            assert ans.xp_gained > 0, ans
-            after = await _xp(engine)
-            assert all(after[s][0] > xp[s][0] for s in SIDS), (xp, after)
-            assert len((await _ledger(engine))["matches"]) == 5
-        finally:
-            await engine.dispose()
-    _run(go())
-    assert capsys.readouterr().out.count("outside the report window") == 2
 
 
 def test_submit_ovt_match_delegates_to_settle_ovt_report():
