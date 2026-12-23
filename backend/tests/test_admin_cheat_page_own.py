@@ -225,9 +225,10 @@ def test_the_list_leaves_our_own_builds_out_and_says_how_many(loaded):
     assert body["own_builds"] == {"ready": True, "checks": 1, "findings": 1, "partial": False, "shown": False,
                                   "words": "1 finding says only that a beta version was played; "
                                            "it is not in this list.",
+                                  "beta_games_least": True,
                                   "beta_games": 2,          # game 1, and game 2 against a build nobody listed
-                                  "beta_games_words": "2 ranked 1v1 games in this window were played on beta versions "
-                                                      "from our list."}
+                                  "beta_games_words": "At least 2 ranked 1v1 games in this window were played on beta "
+                                                      "versions from our list."}
     build = {it["id"]: it["build"] for it in body["items"]}
     assert build[2] is None                                                   # another finding of the same game
     assert build[3] == {"state": "listed", "words": "a beta version, beside a build that is not known",
@@ -264,13 +265,50 @@ def _one_game_twice(listed):
 
 @pytest.mark.parametrize("q", [{}, {"own_builds": "1"}, {"rule": PLAIN}, {"flags_only": "1"}])
 @pytest.mark.parametrize("world,n,words", [
-    (_three_games, 2, "2 ranked 1v1 games in this window were played on beta versions from our list."),
-    (lambda: _one_game_twice([OURS]), 1, "1 ranked 1v1 game in this window was played on a beta version from our list."),
+    (_three_games, 2, "At least 2 ranked 1v1 games in this window were played on beta versions from our list."),
+    (lambda: _one_game_twice([OURS]), 1,
+     "At least 1 ranked 1v1 game in this window was played on a beta version from our list."),
     (lambda: _one_game_twice([]), 0, None)], ids=["two", "one game with two findings", "none"])
 def test_the_games_played_on_beta_versions_are_counted_whatever_is_listed(loaded, world, n, words, q):
     loaded(_build_rule(), _build_rule(SECOND), _plain_rule())
     own = _findings(world(), **q)["own_builds"]
     assert (own["beta_games"], own["beta_games_words"]) == (n, words)
+
+
+def _look(games, partial=False, pid=None):
+    """own_look's answer for one finding in each of these games, all of our own builds."""
+    rows = [{"id": i, "match_id": m} for i, m in enumerate(games)]
+    return {"ready": True, "checks": 1, "partial": partial, "rows": rows, "ids": [r["id"] for r in rows],
+            "beta": rows, "pid": pid}
+
+
+@pytest.mark.parametrize("pid,whose,by", [(None, "", ""), (fa.PA, " of this player", ", by either player")])
+@pytest.mark.parametrize("partial", [False, True])
+def test_the_sentence_about_the_games_always_says_a_lower_bound(pid, whose, by, partial):
+    one, two, none = ([cp.own_block(_look(games, partial, pid), "beside")["beta_games_words"]] for games in (
+        ["m1"], ["m1", "m2"], []))
+    assert one == ["At least 1 ranked 1v1 game%s in this window was played on a beta version from our list%s."
+                   % (whose, by)]
+    assert two == ["At least 2 ranked 1v1 games%s in this window were played on beta versions from our list%s."
+                   % (whose, by)]
+    assert none == [None]
+
+
+@pytest.mark.parametrize("pid", [None, fa.PA])
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("games", [[], ["m1"], ["m1", "m2"]])
+def test_the_number_of_games_is_marked_as_a_lower_bound_at_nought_too(pid, partial, games):
+    said = cp.own_block(_look(games, partial, pid), "beside")
+    assert (said["beta_games"], said["beta_games_least"]) == (len(games), True)
+
+
+@pytest.mark.parametrize("words", ["beside", "shown", "left_out", "hidden"])
+def test_the_number_of_findings_is_a_lower_bound_only_when_the_look_was_cut(words):
+    for games in (["m1"], ["m1", "m2"]):
+        whole = cp.own_block(_look(games), words)["words"]
+        assert whole.startswith("%d finding" % len(games))        # control: a whole look says its number
+        assert cp.own_block(_look(games, True), words)["words"] == "At least " + whole
+    assert cp.own_block(_look([], True), words)["words"] is None
 
 
 def test_the_filter_shows_them_with_their_words_and_their_own_time_and_reason(loaded):
@@ -308,7 +346,7 @@ def test_before_the_table_every_finding_is_open(loaded):
     body = _findings(world)
     assert {i["id"] for i in body["items"]} == {1, 2, 3, 4}
     assert body["own_builds"] == {"ready": False, "checks": 1, "findings": 0, "partial": False, "shown": False,
-                                  "words": None, "beta_games": 0, "beta_games_words": None}
+                                  "words": None, "beta_games": 0, "beta_games_least": True, "beta_games_words": None}
     assert not world.ran(ob.OB_LISTED_SQL)
     assert {i["build"]["can_mark"] for i in body["items"] if i["build"]} == {False}
 
@@ -319,7 +357,7 @@ def test_with_no_check_on_builds_no_statement_about_them_is_sent(loaded):
     world = _World(findings=[_finding(2, PLAIN, 1)], listed=[OURS])
     body = _findings(world)
     assert body["own_builds"] == {"ready": None, "checks": 0, "findings": 0, "partial": False, "shown": False,
-                                  "words": None, "beta_games": 0, "beta_games_words": None}
+                                  "words": None, "beta_games": 0, "beta_games_least": True, "beta_games_words": None}
     asks = (ob.ob_scan_sql(cp.WINDOW_GAME), ob.OB_RECORDS_SQL, ob.OB_LISTED_SQL)
     assert not [s for s, _p in world.sent if s in asks]
 
@@ -445,9 +483,10 @@ def test_a_marked_build_leaves_the_days_that_are_older_than_the_window_too(loade
     body, daily, own = _days_of(world)
     assert (daily[9], own[9], daily[29], own[29]) == (1, 1, 1, 0) and (sum(daily), sum(own)) == (2, 1)
     assert body["own_builds"] == {"ready": True, "checks": 1, "findings": 0, "partial": False, "words": None,
+                                  "beta_games_least": True,
                                   "beta_games": 1,          # game 2; game 1 is older than the window
-                                  "beta_games_words": "1 ranked 1v1 game in this window was played on a beta version "
-                                                      "from our list."}
+                                  "beta_games_words": "At least 1 ranked 1v1 game in this window was played on a beta "
+                                                      "version from our list."}
     assert body["daily_own_partial"] is False and len(world.ran(ob.ob_scan_sql(cp.WINDOW_GAME))) == 1
     assert world.ran(cp.RULE_STATS_SQL)[0]["own"] == []           # the window's counts take the window's findings
 
@@ -610,8 +649,9 @@ def test_the_players_list_and_the_player_view_leave_them_out(loaded):
     one = fa._run(cp.build_player(fa._DB(world), fa._Req(id=A1), A1, now=NOW))
     assert {i["id"] for i in one["findings"]} == {2, 3, 4} and one["findings_total"] == 3
     assert one["own_builds"]["findings"] == 1 and world.ran(cp.PLAYER_FINDINGS_TOTAL_SQL)[0]["own"] == [1]
-    assert one["own_builds"]["beta_games_words"] == ("2 ranked 1v1 games of this player in this window were played on "
-                                                     "beta versions from our list, by either player.")
+    assert one["own_builds"]["beta_games_words"] == (
+        "At least 2 ranked 1v1 games of this player in this window were played on beta versions from our list, "
+        "by either player.")
     assert _marks(one["findings"]) == {2: BY_A, 3: BY_A, 4: None} and one["beta_ready"] is True
     assert world.ran(ob.ob_scan_sql(cp.WINDOW_GAME))[-1]["pid"] == fa.PA
 

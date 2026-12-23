@@ -2568,41 +2568,37 @@ OWN_WORDS = {
                  "%d findings say only that a beta version was played; they are not counted here."),
     "hidden": ("1 finding says only that a beta version was played; it is not in this list.",
                "%d findings say only that a beta version was played; they are not in this list."),
+    # always said as a lower bound (own_block)
     "games": ("1 ranked 1v1 game in this window was played on a beta version from our list.",
               "%d ranked 1v1 games in this window were played on beta versions from our list."),
-    "games_cut": ("At least 1 ranked 1v1 game in this window was played on a beta version from our list.",
-                  "At least %d ranked 1v1 games in this window were played on beta versions from our list."),
 }
-# In place of the two above where the look was for one player's games.
+# In place of the last one above where the look was for one player's games.
 OWN_PLAYER_WORDS = {
     "games": ("1 ranked 1v1 game of this player in this window was played on a beta version from our list, by either "
               "player.",
               "%d ranked 1v1 games of this player in this window were played on beta versions from our list, by "
               "either player."),
-    "games_cut": ("At least 1 ranked 1v1 game of this player in this window was played on a beta version from our "
-                  "list, by either player.",
-                  "At least %d ranked 1v1 games of this player in this window were played on beta versions from our "
-                  "list, by either player."),
 }
 
 
 def own_block(look, words, n=None, **more):
     """An answer's `own_builds`: own_look's answer, `n` such findings (all of
-    them when None) and their one sentence (OWN_WORDS), null for none; then
-    the 1v1 games of the look that were played on beta versions, whatever the
-    request's other filters are, and their sentence. A build registered as a
-    beta raises no such finding, so its games are not among them: that would
-    take a second look over the whole window. Each finding of such a game is
-    marked all the same (beta_marks)."""
+    them when None) and their one sentence (OWN_WORDS), null for none, a lower
+    bound where the look was cut; then the 1v1 games the look knows to have been
+    played on beta versions, whatever the request's other filters are, and their
+    sentence, null for none and otherwise always a lower bound, since the look
+    reads findings and not games. `beta_games_least` says that the number is a
+    lower bound, so it is always true, at 0 too. Each finding of such a game is
+    marked (beta_marks)."""
     n = len(look["ids"]) if n is None else n
     games = len({str(r["match_id"]) for r in look["beta"]})
 
-    def said(key, count):
+    def said(key, count, least):
         one, many = (OWN_PLAYER_WORDS if look.get("pid") else {}).get(key) or OWN_WORDS[key]
-        return None if count == 0 else one if count == 1 else many % count
+        return None if count == 0 else ("At least " if least else "") + (one if count == 1 else many % count)
     return dict({"ready": look["ready"], "checks": look["checks"], "findings": n, "partial": look["partial"],
-                 "words": said(words, n), "beta_games": games,
-                 "beta_games_words": said("games_cut" if look["partial"] else "games", games)}, **more)
+                 "words": said(words, n, look["partial"]), "beta_games": games, "beta_games_least": True,
+                 "beta_games_words": said("games", games, True)}, **more)
 
 
 # -- /overview -------------------------------------------------------------------
