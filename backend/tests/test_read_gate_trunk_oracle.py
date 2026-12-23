@@ -881,11 +881,14 @@ def test_intended_new_key_control(monkeypatch):
     assert intended_closing(req, [refused, ans(new=1)], [refused, ans(new=2)]) == [named + (["neither", "used"],)]
 
 
-def test_intended_closing_control():
+def test_intended_closing_control(monkeypatch):
     """The closing check: a USED row and a SETTLED row pass; a row whose request
     holds the OLD value on both sides is named; a row that names no request of
-    the list is named; and the test of record calls the check."""
-    _m, url, path, old, new, _reason = _quarantine_row()
+    the list is named; and the test of record calls the check. The table holds
+    this control's row alone, however many rows a landing declares."""
+    row = _quarantine_row()
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", [row])
+    _m, url, path, old, new, _reason = row
     req = [{"site": "s", "method": "GET", "url": url + "?admin_steam_id=1&hmac_signature=00", "session": s}
            for s in (False, True)]
     trunk, lane = (_r(_encode({"detail": v}), status=403) for v in (old, new))

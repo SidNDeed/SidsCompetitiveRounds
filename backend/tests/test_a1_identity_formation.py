@@ -5554,7 +5554,7 @@ def test_r9_statement_order_is_bound():
     import shape_grammar as _sg
     orders = sorted(_gs.A1_ORDERS)
     digest = hashlib.sha256(repr(orders).encode("utf-8")).hexdigest()[:16]
-    assert (len(orders), digest) == (1574, "0c14f91a5854e123"), (len(orders), digest)
+    assert (len(orders), digest) == (1574, "da27b8514daedf68"), (len(orders), digest)
     assert _cw.ORDERED in _gs.A1_BINDINGS
     assert _gs.A1_ORDERS <= _gs.A1_BINDINGS
     on = _gs.A1_BINDINGS

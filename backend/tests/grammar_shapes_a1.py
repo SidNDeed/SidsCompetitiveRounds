@@ -35,7 +35,7 @@ A1_SPANS = (
     ('main.py', 21206, '_region_current', 33),
     ('main.py', 21218, '_region_volumes', 113),
     ('main.py', 21240, '_group_region', 623),
-    ('main.py', 22644, 'queue_poll', 2670),  # TWO-SHORT-1V1: my_ready on the four returns that carry opponent_ready (3 * 6 + 2 = +20)
+    ('main.py', 22654, 'queue_poll', 2670),  # TWO-SHORT-1V1: my_ready on the four returns that carry opponent_ready (3 * 6 + 2 = +20)
     ('main.py', 31994, '_bet_fighter_tax', 88),
     ('main.py', 32013, '_credit_bet_fighter_tax', 129),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
     ('main.py', 32043, '_credit_team_bet_fighter_tax', 125),  # MDPL class C: the lane's count at 1b1ecbe6 (+10)
@@ -5978,7 +5978,7 @@ A1_ORDERS = frozenset({
     ('b9cda53d5f7240d7', 'order', '_balance_teams', ('body[4]', 'body[0]')),
     ('ba02670a8dfb49ce', 'order', '_asm_sqlstate', ('body[1]',)),
     ('ba2bf0fdf636cdcd', 'order', 'home_of', ('body[2]',)),
-    ('ba5976a198b1c048', 'order', '_return_stake_exactly', ('body[0]',)),
+    ('1592ef1dbc51ec94', 'order', '_return_stake_exactly', ('body[0]',)),
     ('ba70bec38cfe98fd', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]')),
     ('ba9f75e8e54e2873', 'order', 'ovt_queue_poll', ('body[18]',)),
     ('bb197c6333ed70c9', 'order', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'orelse[0]', 'orelse[0]')),
