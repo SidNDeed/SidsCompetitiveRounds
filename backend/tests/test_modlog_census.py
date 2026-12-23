@@ -890,7 +890,8 @@ CLOSED = {
 # CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 60, 'service': 27}   # the client fold 7 backend pins (5 Dec 2026): measured by closed_failures on the merged tree b804456f, gameplay 93 (main's 91 + LEAVE-FREE-1's two room exits) and own 66 (the client fold's player report submit)
 # The Cheats tab's second slice (22 Dec 2026): read_upkeep 63 -> 64 by the play read (one read-audit row each) and
 # config 25 -> 26 by the tab's one action, the list of our own test builds.
-CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 93, 'own': 66, 'read_upkeep': 64, 'service': 27}
+# The podium titles are written by the janitor (23 Dec 2026): read_upkeep 64 -> 45, nineteen reads wrote nothing else and are 'read' now.
+CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 93, 'own': 66, 'read_upkeep': 45, 'service': 27}
 
 
 def closed_failures(census=None):

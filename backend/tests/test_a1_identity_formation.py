@@ -3213,7 +3213,7 @@ def test_the_lease_gate_is_never_wrapped_in_a_swallowing_scope(site):
 # commitment point by definition, whether or not anyone remembered to list it.
 #
 # The walk is interprocedural because the code is: team_lobby_start and
-# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:65926, ovt_lobby_start's at main.py:66070) while the gate
+# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:65981, ovt_lobby_start's at main.py:66125) while the gate
 # that covers them lives in _lobby_start_common, which they call. A per-function
 # pass calls those two ungated and is simply wrong, which is the kind of
 # false positive that gets a test deleted rather than fixed.
@@ -4944,8 +4944,8 @@ def _r7_src(name):
     return _textwrap.dedent(_inspect.getsource(getattr(main, name)))
 
 
-# Round 9 (G2, G3): queue_poll's admission refusal (main.py:23260), its
-# success commit (:23262) and the lease acquire both stand under.
+# Round 9 (G2, G3): queue_poll's admission refusal (main.py:23307), its
+# success commit (:23309) and the lease acquire both stand under.
 _R9_Q_ADMISSION = ("            await db.rollback()\n"
                    "            raise HTTPException(status_code=503, "
                    "detail=\"admission_contended\")\n")
@@ -5069,7 +5069,7 @@ def _r7_programs():
              "        return None\n\n\n"
              "class Evil(tuple, metaclass=Meta):\n    __new__ = _Nt.__new__\n",))),
         # round 9 (ruling REHEARSAL-R8-A1, G2): the reviewer's live mutant, a
-        # commit in place of the admission refusal's rollback (main.py:23260)
+        # commit in place of the admission refusal's rollback (main.py:23307)
         ("r8 grammar_shapes_a1:2106 a commit in place of the admission "
          "refusal's rollback", "return",
          _r7_put(q, _R9_Q_ADMISSION, _R9_Q_ADMISSION.replace(
@@ -5476,8 +5476,8 @@ def test_r9_the_gate_receiver_chain_is_checked():
 def test_r9_queue_poll_refusals_roll_back():
     """Production conformation (round 9, ruling REHEARSAL-R8-A1, G2; finding
     grammar_shapes_a1:2106). queue_poll's two committing refusals, the
-    pair-inversion give-up (main.py:22767) and the formation loop's
-    status re-read (:23154), each `await db.commit()` then `raise
+    pair-inversion give-up (main.py:22814) and the formation loop's
+    status re-read (:23201), each `await db.commit()` then `raise
     HTTPException(503, "queue_contended")`, now roll back: their
     transactions hold only reads and locks since the last end (the
     discovery and identity locks of the inversion loop; the loop's own
@@ -5522,7 +5522,7 @@ def test_r9_queue_poll_refusals_roll_back():
                         if b not in pos and b != _cw.POSITIONED
                         and b not in _gs.A1_ORDERS and b != _cw.ORDERED)
     for lit, size, want in ((anchors, 69, "419ade3900e75191"),
-                            (pos, 2359, "ba9fc3b4298272a8")):
+                            (pos, 2345, "ff9b99b0f66b1859")):
         digest = hashlib.sha256(repr(sorted(lit, key=repr)).encode(
             "utf-8")).hexdigest()[:16]
         assert (len(lit), digest) == (size, want), (len(lit), digest)
@@ -5554,7 +5554,7 @@ def test_r9_statement_order_is_bound():
     import shape_grammar as _sg
     orders = sorted(_gs.A1_ORDERS)
     digest = hashlib.sha256(repr(orders).encode("utf-8")).hexdigest()[:16]
-    assert (len(orders), digest) == (1574, "c3dd397c11d171ab"), (len(orders), digest)
+    assert (len(orders), digest) == (1574, "0c14f91a5854e123"), (len(orders), digest)
     assert _cw.ORDERED in _gs.A1_BINDINGS
     assert _gs.A1_ORDERS <= _gs.A1_BINDINGS
     on = _gs.A1_BINDINGS
@@ -5749,7 +5749,7 @@ def test_r8_frozen_callee_picks_one_name_of_a_frozen_statement():
 # --- round 8, M1: the static S analysis retired; a frozen execute lookup ----
 # Ruling REHEARSAL-FOUR-R7-A1 M1 and W30b's rulings (a) and (b): an execute
 # is 'read' only at a ro_covered.COVERED position whose OUTCOME is 'ok';
-# WRITERS (main.py:19302 and :58417 included: grammar/lookup writers, not
+# WRITERS (main.py:19349 and :58464 included: grammar/lookup writers, not
 # role-bound), the covered positions the role did not reach, and every
 # position in neither table are 'write'.
 
@@ -5764,7 +5764,7 @@ _SR_RETIRED = ("SqlLists", "_SQL_END_WORDS", "_SQL_OTHER_COMMANDS", "_DML",
 def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     """The lookup, position by position (ruling R-A): every COVERED
     position whose OUTCOME is green reads; every WRITERS position locks
-    (main.py:19302 and :58417 named: 'ok' under the role, so the walk's lock
+    (main.py:19349 and :58464 named: 'ok' under the role, so the walk's lock
     rule alone bounds them); every other COVERED position (the reads the
     role did not reach) and a real execute in no table is a write; the key
     holds the file (a WRITERS line under another file's name is a write)."""
@@ -5791,15 +5791,15 @@ def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     ok = {e[1:4] for e in _ro.COVERED if _ro.green(_ro.OUTCOME[e])}
     assert _A1_READS == ok, sorted(_A1_READS ^ ok)
     locks = {e[1:4] for e in _ro.WRITERS}
-    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:49507)
-    # and its identity-key try-lock (main.py:49515)
+    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:49554)
+    # and its identity-key try-lock (main.py:49562)
     assert len(locks) == 16 and {k for p, k in _A1_TABLE.items() if p in locks} == {"lock"}
     assert set(_A1_TABLE) == ok | locks
     for e in _ro.COVERED + _ro.WRITERS:
         b, c = _sr_placed(e)
         want = "read" if e[1:4] in ok else "lock" if e[1:4] in locks else "write"
         assert b.execute_kind(c, _A1_TABLE) == want, (e, want)
-    for ln in (19302, 58417):
+    for ln in (19349, 58464):
         e = [w for w in _ro.WRITERS if w[1] == "main.py" and w[2] == ln][0]
         b, c = _sr_placed(e)
         assert b.execute_kind(c, _A1_TABLE) == "lock", e

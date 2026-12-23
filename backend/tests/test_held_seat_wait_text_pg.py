@@ -1287,6 +1287,7 @@ STATUS_409 = {
     # deleted account): not raised because the caller's own lease or locked row
     # holds a seat, so it is any other refusal (STATUS_409_HELP), not CENSUS.
     'main.py:_qscrub_action_gate': 1,
+    'main.py:_refuse_lower_odds': 1,
     'main.py:_refuse_record_ended_by_ban': 1,
     'main.py:_roster_row_kept_or_409': 1,
     'main.py:_rules_admit': 1,
@@ -1797,7 +1798,8 @@ TRIPWIRE_409 = {
     'identity_clock_evidence.py': 1,
     # 279 = 276 and three refusals of submit_match that hold no seat, each in
     # its row of STATUS_409: two for a room of others, one for a banned sitting.
-    'main.py': 279,
+    # 280 = 279 and the odds a player saw and that fell before the bet (_refuse_lower_odds): no held seat.
+    'main.py': 280,
     'player_report_rules.py': 2,
     'player_reports.py': 1,
     'seat_evidence.py': 1,
