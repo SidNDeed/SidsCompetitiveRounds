@@ -410,8 +410,8 @@ INTERNAL_NAMED: frozenset = frozenset({
 # The bot's poll reads. `bug-reports/events/recent` joins the reporter's
 # player row; `bug-reports/recent` returns stored report fields only. Their
 # one caller, the bot, sends the internal key on every request. Governed by
-# the stage: enforce requires the internal key; log counts and passes, so an
-# operator calling them shows in the census; off is as today.
+# the stage: enforce requires the internal key; log counts and passes; off
+# passes. The handlers themselves require the internal key in every stage.
 BOT_ONLY: frozenset = frozenset({
     "/api/v1/bug-reports/recent",
     "/api/v1/bug-reports/events/recent",

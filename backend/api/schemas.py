@@ -56,6 +56,28 @@ class CardOfferEntry(BaseModel):
 END_STATS_MAX_LEN = 300
 
 
+# The longest game length a report can state, in seconds (one day).
+MATCH_LENGTH_MAX = 86400
+
+
+def _length_or_not_known(mode: str):
+    """The match_duration validator of the four report models. The client measures the length
+    with the PC's clock, which can be set during a game: a whole number (86401.0 too) below 0 or
+    above MATCH_LENGTH_MAX becomes None ("not known") before the field's own bound is asked, so the
+    report is not refused for it. Every other value is read by the field, and a number that the
+    field reads out of a text ("86401") is held to MATCH_LENGTH_MAX too. A length that is wrong but
+    inside the bounds is not seen here."""
+    def known(cls, v, read, info):
+        if not (type(v) is int or type(v) is float and v.is_integer()) or 0 <= v <= MATCH_LENGTH_MAX:
+            v = read(v)
+            if v is None or v <= MATCH_LENGTH_MAX:
+                return v
+        sent = int(v) if abs(v) < 10 ** 10 else "a longer number"   # no clock's length; may be an account's id
+        print(f"[REPORT-LENGTH] {mode} room={info.data.get('photon_room_id')!r} sent={sent}: taken as not known")
+        return None
+    return field_validator("match_duration", mode="wrap")(known)
+
+
 class PlayerMatchData(BaseModel):
     """Data about one player in a match report."""
     steam_id: str = Field(..., max_length=20, examples=["76561198012345678"])
@@ -90,6 +112,7 @@ class MatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32, examples=["v1.1.2.a75ee335a"])
     region: str | None = Field(None, max_length=8, examples=["us"])
     match_duration: int | None = Field(None, ge=0, description="Duration in seconds")
+    _length = _length_or_not_known("1v1")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=128)
     is_ranked: bool = Field(False, description="Whether both players had ranked enabled")
@@ -1679,6 +1702,12 @@ class QueuePollResponse(BaseModel):
     opponent_name: str | None = None
     opponent_rating: float | None = None
     opponent_ready: bool = False
+    # Whether the server holds THIS player as ready, from the row the same
+    # poll read under its lock (false in the poll that forms the pair: it has
+    # just written the row so). Set in `matched` and `ready_join`; null in
+    # every other status, where there is no match to be ready for. A client
+    # that finds it missing or null was not told and keeps what it shows.
+    my_ready: bool | None = None
     room_name: str | None = None
     photon_region: str | None = None
     # Pre-created ranked_series id (ready_join only) — lets the poll-path client
@@ -2288,6 +2317,7 @@ class TeamMatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32)
     region: str | None = Field(None, max_length=8)
     match_duration: int | None = Field(None, ge=0)
+    _length = _length_or_not_known("2v2")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=128)
     is_ranked: bool = True
@@ -2388,6 +2418,7 @@ class OvtMatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32)
     region: str | None = Field(None, max_length=8)
     match_duration: int | None = Field(None, ge=0)
+    _length = _length_or_not_known("1v2")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=128)
     is_ranked: bool = False  # unscored at launch
@@ -2607,6 +2638,7 @@ class FfaMatchReport(BaseModel):
     game_version: str | None = Field(None, max_length=32)
     region: str | None = Field(None, max_length=8)
     match_duration: int | None = Field(None, ge=0)
+    _length = _length_or_not_known("ffa")
     started_at: datetime | None = None
     hmac_signature: str | None = Field(None, max_length=160)
     is_ranked: bool = True

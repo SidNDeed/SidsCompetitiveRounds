@@ -744,6 +744,10 @@ COMPOSED = {
         'a status answer the client logs and does not show',
     ('main.py', 'forfeit_room', 'dc leadforfeit'):
         'an internal cache, limit or room key, never shown',
+    # main.py _alert_repeat: {"k": f"alert_create:..."} is the bind value of pg_advisory_xact_lock, which lets one
+    # request of the same alert look at a time; sent to the database only.
+    ('main.py', 'k', 'alert create'):
+        'an internal cache, limit or room key, never shown',
     ('main.py', 'k', 'casualdc'):
         'an internal cache, limit or room key, never shown',
     ('main.py', 'k', 'opkey'):

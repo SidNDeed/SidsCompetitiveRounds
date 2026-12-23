@@ -1411,10 +1411,10 @@ async def evidence_key_gate(request: Request, call_next):
     A request whose path is under `/api/v1/internal/evidence-report/` must
     carry `X-Internal-Key` equal to `API_SECRET_KEY`, and that variable must
     be set (fail closed); otherwise it gets `_evidence_refusal()` in every
-    server state and for any method. It reads the path and that one header
-    only and keeps no bypass list; every other path passes untouched, and a
-    request with the key continues through the unchanged chain. main.py
-    registers it after `replica_write_gate`, so it runs first."""
+    server state and for any method. A request with it, and every other path,
+    passes. main.py registers it after `replica_write_gate`, so it runs first,
+    and notes when each request arrived, before another layer can wait."""
+    request.state.arrived_at = _dt.datetime.now(_dt.timezone.utc)
     path = request.url.path
     if path == EVIDENCE_ROOT or path.startswith(EVIDENCE_PREFIX):
         if not _key_matches(request.headers.get("X-Internal-Key")):

@@ -3034,6 +3034,11 @@ def test_mod_version_advertises_no_series_status_capability():
     (ReadGateRules.OnRefusal), so a later request never depends on this
     answer's box. Pinned here by name, by value and by its condition.
 
+    A third key stands under the same version condition, `leave_seen_ago`: the
+    leave report of this build reads `seen_ago_s`. It says what a client may
+    KEEP and send later, and its limit (the answering box need not be the one
+    that takes the report) is stated beside it in the route.
+
     The connect-failure landing adds one key of its own, `join_region_guard`,
     set only while JOIN_REGION_GUARD is true; it ships False, so with the
     shipped value neither request kind sees it. Pinned below the same way.
@@ -3046,8 +3051,8 @@ def test_mod_version_advertises_no_series_status_capability():
     # The one return is `body`; `body` is bound exactly once, by a plain
     # assignment to a dict literal, which the checks below read; and no
     # method is called on it. The only other writes to it are subscript
-    # writes, pinned below: the read gate's two advert keys under the version
-    # condition and, since the connect-failure landing, "join_region_guard"
+    # writes, pinned below: the read gate's two advert keys and
+    # "leave_seen_ago" under the version condition and, since the connect-failure landing, "join_region_guard"
     # alone under `if JOIN_REGION_GUARD:` (the joiner's region guard; it ships
     # False). A dict literal cannot carry a conditional key except through a
     # ** entry, whose key this pin could not name, so the pin is stated for
@@ -3070,7 +3075,7 @@ def test_mod_version_advertises_no_series_status_capability():
                            "_INVOLUNTARY_CAUSE_CAPABILITY_FIELD",
                            "'leaderboard_active_days'"]), keys
     values = {ast.unparse(k): ast.unparse(v) for k, v in zip(answer.keys, answer.values)}
-    # The advert: exactly two subscript writes to body, both under the one
+    # The advert: exactly three subscript writes to body, all under the one
     # version condition; the region guard key is the only other subscript
     # write, alone under its own condition.
     sent = [n for n in ast.walk(node) if isinstance(n, ast.Assign)
@@ -3088,15 +3093,17 @@ def test_mod_version_advertises_no_series_status_capability():
     assert sorted(ast.unparse(w) for w in subscript_writes) == sorted([
         "body['read_gate'] = await read_gate.current_mode()",
         "body['read_gate_open'] = read_gate.ungated_templates(app.routes)",
+        "body['leave_seen_ago'] = True",
         "body['join_region_guard'] = 1"]), [ast.unparse(w) for w in subscript_writes]
     writes = {ast.unparse(t): ast.unparse(n.value) for n in subscript_writes
               if isinstance(n, ast.Assign) for t in n.targets
-              if ast.unparse(t).startswith("body['read_gate")}
+              if ast.unparse(t) != "body['join_region_guard']"}
     assert writes == {"body['read_gate']": "await read_gate.current_mode()",
-                      "body['read_gate_open']": "read_gate.ungated_templates(app.routes)"}, writes
+                      "body['read_gate_open']": "read_gate.ungated_templates(app.routes)",
+                      "body['leave_seen_ago']": "True"}, writes
     in_if = {ast.unparse(t) for s in ifs[0].body if isinstance(s, ast.Assign) for t in s.targets}
     assert in_if == set(writes), in_if
-    assert len(ifs[0].body) == 2, [ast.unparse(s) for s in ifs[0].body]
+    assert len(ifs[0].body) == 3, [ast.unparse(s) for s in ifs[0].body]
     guards = [n for n in ast.walk(node) if isinstance(n, ast.If)
               and ast.unparse(n.test) == "JOIN_REGION_GUARD"]
     assert len(guards) == 1 and [ast.unparse(s) for s in guards[0].body] == [

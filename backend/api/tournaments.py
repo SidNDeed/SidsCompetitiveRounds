@@ -1760,7 +1760,7 @@ async def _enqueue_match_ready_notices(db: AsyncSession, t: "Tournament",
             for r in (await db.execute(text(
                 "SELECT ts.id::text AS sig_id, ts.player_id, p.steam_id, p.display_name "
                 "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
-                " WHERE ts.id::text = ANY(:ids)"),
+                " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"),
                 {"ids": [str(m.p1_signup_id), str(m.p2_signup_id)]})).mappings().all():
                 info[r["sig_id"]] = r
             a = info.get(str(m.p1_signup_id))
@@ -2524,7 +2524,7 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
             "SELECT ts.id::text AS sig_id, ts.player_id, ts.placed_rank, "
             "       p.steam_id, p.display_name "
             "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
-            " WHERE ts.id::text = ANY(:ids)"), {"ids": ids})).mappings().all():
+            " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})).mappings().all():
             sig_map[r["sig_id"]] = r
 
     def _name(sig_id) -> str:
@@ -5800,11 +5800,11 @@ async def player_tournaments(steam_id: str, limit: int = 10, db: AsyncSession = 
 
 
 @router.get("/players/{steam_id}/penalty", response_model=TournamentPenaltyResponse)
-async def player_penalty(steam_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+async def player_penalty(steam_id: str, request: Request, x_internal_key: Optional[str] = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db)):
     # This GET writes (it recomputes and commits the account's cached penalty)
-    # and acts for the account its path names; no client calls it, so an
-    # actively banned account is refused like every route of the BAN class.
+    # and no client calls it: internal key, then the ban gate of its class.
     import main as _main
+    _main._require_internal_key(x_internal_key)
     await _main._ban_lock_and_gate(db, [steam_id], request)
     player = await _get_player_by_steam(db, steam_id)
     await _recompute_player_penalty(db, player.id)
