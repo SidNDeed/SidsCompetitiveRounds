@@ -77,9 +77,10 @@ def test_the_same_frame_in_another_point_changes_nothing(seat, longest):
 
 
 def test_a_press_and_a_sending_in_two_points_are_not_compared():
-    """Pressed at 5950, in the first point; sent at 6600, in the second."""
+    """Pressed at 5950, in the first point; sent at 6600, in the second. The control has the same 650 ms from press to
+    sending with both in the second point: pressed at 6550, sent at 7200."""
     assert _row(EVEN, EVEN, tb=6600, late=-450) == (None, None, None, None)
-    assert _row(EVEN, EVEN, tb=7000, late=-450) == (51, -484, -450, -416)         # control: both in the second
+    assert _row(EVEN, EVEN, tb=7200, late=-450) == (51, -484, -450, -416)
 
 
 def test_a_difference_beyond_the_bound_still_shows():
