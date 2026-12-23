@@ -646,20 +646,23 @@ def _block_pair(open_s, open_c, fr_s=17, fr_o=16, o_pred=None):
     shooter["b5_o"] = [fx.named_row("b5_o", tb=7000, kind=1, ord=0, ta=60, open_c=open_c, started=1,
                                     len_c=300, len_cg=300, o_pred=open_s if o_pred is None else o_pred,
                                     cd_c=1000, gap_prev_s=-1, fr=fr_o)]
+    for rec in (victim, shooter):                             # the point the block lies in
+        rec["tb"] = [fx.point(dt_max_us=16667)]
+        rec["tb_tot"] = fx.tb_tot_of(rec["tb"])
     return victim, shooter
 
 
 def test_l1_a9_a_paired_block_carries_its_frame_bound():
     (row,) = cm.blocks(*_block_pair(7200, 7260, o_pred=7190))
     assert (row["d_open"], row["d_len"], row["d_pred"]) == (60, 0, 10)
-    assert row["frame_bound"] == 34 and (row["d_pred_lo"], row["d_pred_hi"]) == (-24, 44)
+    assert row["frame_bound"] == 34 and (row["d_pred_lo"], row["d_pred_hi"]) == (-7, 27)
     assert row["d_pred_lo"] <= 0 <= row["d_pred_hi"]          # one frame late is inside the bound
 
 
 def test_l1_a10_a_delay_is_measured_against_its_control():
     """L-2: the injected delay lies inside the control-relative interval the
-    two records' frame bounds give (each seat may see the open up to one of
-    its frames late), never asserted as an exact difference; a zero delay
+    two records' frame bounds give (each seat may see the open up to its
+    longest frame late), never asserted as an exact difference; a zero delay
     lies outside the delayed interval and inside the control's own."""
     delay = 125
     (control,) = cm.blocks(*_block_pair(7200, 7260, fr_s=17, fr_o=16))

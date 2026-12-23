@@ -70,6 +70,7 @@ def _block(open_s=7200, open_c=7260, tb=7000, press=7195):
                                    len_g=300, cd=1000, gap_prev=-1, fr=17)]
     shooter["b5_o"] = [fx.named_row("b5_o", tb=tb, kind=1, ord=0, ta=60, open_c=open_c, started=1,
                                     len_c=300, len_cg=300, o_pred=7190, cd_c=1000, gap_prev_s=-1, fr=16)]
+    victim["tb"], shooter["tb"] = [fx.point()], [fx.point()]     # the point the block lies in
     return victim, shooter
 
 

@@ -1635,19 +1635,37 @@ def _refill_diff(self_cycle, meas_cycle) -> dict:
     return out
 
 
-def _frame_bound(*recs):
-    """How far apart two seats can see one moment for their frames alone: one
-    frame of each, by the seat's own median frame time, in whole milliseconds
-    rounded up. None when a seat counted no frame."""
-    us = [r["frame_p50_us"] for r in recs]
-    return -(-sum(us) // 1000) if all(us) else None
+def _longest_frame(rec, stamp):
+    """The longest frame, in microseconds, of the point a server stamp lies in,
+    by the seat's own list of points, and never less than the seat's median of
+    the game. The point's end is outside: the frame a fight ends in is not
+    counted. None when not exactly one listed point holds the stamp, or that
+    point counted no frame."""
+    at = [e for e in rec["tb"] if 0 <= wrap(stamp - e[TB["ps"]]) < e[TB["srv"]]]
+    if len(at) != 1 or at[0][TB["dt_max_us"]] == 0:
+        return None
+    return max(at[0][TB["dt_max_us"]], rec["frame_p50_us"])
+
+
+def _frame_bound(stamp, *recs):
+    """How far apart the given seats can see one moment for their frames alone:
+    the longest frame each of them counted in the point the moment lies in,
+    added, in whole milliseconds rounded up; of one seat, how late its own frames
+    can make a moment. The median would not do: one long frame at that very
+    moment is enough to be late by it. None when the longest frame of a given
+    seat is not known."""
+    us = [_longest_frame(r, stamp) for r in recs]
+    return None if any(u is None for u in us) else -(-sum(us) // 1000)
 
 
 def blocks(victim_rec, shooter_rec) -> list:
     """The victim's own block windows against the shooter's copy of them, by
     the block key (stamp, kind, ordinal). The predicted-window difference is
-    given with its frame bound: one frame of each seat (the window's frame COUNTS,
-    `fr` on both rows, are no length)."""
+    given less and plus the victim's longest frame in the block's own point: both
+    of its moments are read on the victim's seat, so the shooter's frames cannot
+    move it. Neither end is given where that frame is not known. `frame_bound`
+    adds the shooter's longest frame and is meant for the opening both seats saw
+    (the window's frame COUNTS, `fr` on both rows, are no length)."""
     if victim_rec is None or shooter_rec is None:
         return []
     S, O = IX["b5_s"], IX["b5_o"]
@@ -1667,14 +1685,15 @@ def blocks(victim_rec, shooter_rec) -> list:
         else:
             o = cand[0]
             row["meas"] = _named(o, SPEC["b5_o"][3])
-            fb = _frame_bound(victim_rec, shooter_rec)
+            fb = _frame_bound(key[0], victim_rec, shooter_rec)
+            own = _frame_bound(key[0], victim_rec)
             row["d_open"] = o[O["open_c"]] - e[S["open"]]
             row["d_len"] = (o[O["len_c"]] - e[S["len"]]) if min(o[O["len_c"]], e[S["len"]]) >= 0 else None
             row["d_len_g"] = ((o[O["len_cg"]] - e[S["len_g"]])
                               if min(o[O["len_cg"]], e[S["len_g"]]) >= 0 else None)
             row["d_pred"] = e[S["open"]] - o[O["o_pred"]]
-            row["d_pred_lo"], row["d_pred_hi"] = ((None, None) if fb is None else
-                                                  (row["d_pred"] - fb, row["d_pred"] + fb))
+            row["d_pred_lo"], row["d_pred_hi"] = ((None, None) if own is None else
+                                                  (row["d_pred"] - own, row["d_pred"] + own))
             row["frame_bound"] = fb
             if e[S["open"]] == OPEN_NEVER:
                 # the own block never opened, or was never sent: no opening to time

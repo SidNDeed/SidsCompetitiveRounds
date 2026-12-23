@@ -630,12 +630,17 @@ MEASURES = (
     ("b5.pair.d_len", "the length of a block, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.d_len_g",
      "the length of a block on the game clock, the shooter's record minus the blocking player's", "ms"),
-    # combat_measures blocks: the bound is one median frame of each game, and d_pred -/+ the bound
+    # combat_measures blocks: d_pred -/+ the longest frame of the blocking player's game in the block's own point;
+    # the bound adds the other game's
     ("b5.pair.d_pred_lo",
-     "the start of a block minus the expected start, less one frame of each game", "ms"),
+     "the start of a block minus the expected start, "
+     "less the blocking player's longest recorded picture in that point", "ms"),
     ("b5.pair.d_pred_hi",
-     "the start of a block minus the expected start, plus one frame of each game", "ms"),
-    ("b5.pair.frame_bound", "how far apart two games can show one moment: one frame of each game, added", "ms"),
+     "the start of a block minus the expected start, "
+     "plus the blocking player's longest recorded picture in that point", "ms"),
+    ("b5.pair.frame_bound",
+     "how far apart two games can show one moment: "
+     "the longest recorded picture of each game in that point, added", "ms"),
     ("b5.refused.since_prev", "the time since the last block at a press the game refused", "ms"),
     ("b5.refused.cd", "the block's cooldown at a press the game refused", "ms"),
     ("b5.ctl.cd", "the block's cooldown", "ms"),

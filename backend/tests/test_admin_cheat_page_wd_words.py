@@ -382,9 +382,11 @@ WORDS = (
     ("b5.pair.d_open", "the start of a block, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.d_len", "the length of a block, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.d_pred_lo",
-     "the start of a block minus the expected start, less one frame of each game", "ms"),
+     "the start of a block minus the expected start, "
+     "less the blocking player's longest recorded picture in that point", "ms"),
     ("b5.pair.d_pred_hi",
-     "the start of a block minus the expected start, plus one frame of each game", "ms"),
+     "the start of a block minus the expected start, "
+     "plus the blocking player's longest recorded picture in that point", "ms"),
     ("b5.contact.since_c", "the time from a block to the shot that reached the blocking player", "ms"),
     ("b5.contact.since_ms",
      "the time from a block to the hit decision, as the shooter's game saw the block", "ms"),
@@ -448,7 +450,9 @@ WORDS = (
     ("b5.ctl.o_pred", "the expected start of a block, against its sending", "ms"),
     ("b5.pair.d_len_g",
      "the length of a block on the game clock, the shooter's record minus the blocking player's", "ms"),
-    ("b5.pair.frame_bound", "how far apart two games can show one moment: one frame of each game, added", "ms"),
+    ("b5.pair.frame_bound",
+     "how far apart two games can show one moment: "
+     "the longest recorded picture of each game in that point, added", "ms"),
     ("b5.contact.pred_since",
      "the time from a block to the hit decision, corrected for the network delay", "ms"),
     ("b5.contact.contact_to_decision", "the time from the shot reaching the player to the hit decision", "ms"),

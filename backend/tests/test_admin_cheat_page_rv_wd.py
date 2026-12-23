@@ -242,10 +242,10 @@ def test_wd5_the_created_cards_count_is_a_signed_difference():
     ("b3.hm.ratio_pm", "largest recorded turn"),
     ("b3.hm.hist", "updates of homing bullets"),
     ("b3.counts", "seen, steered"),
-    # blocks: the bound is one frame of each game
-    ("b5.pair.frame_bound", "one frame of each game"),
-    ("b5.pair.d_pred_lo", "less one frame of each game"),
-    ("b5.pair.d_pred_hi", "plus one frame of each game"),
+    # blocks: the longest frame in the block's own point, of the blocking player's game or of both games
+    ("b5.pair.frame_bound", "the longest recorded picture of each game in that point, added"),
+    ("b5.pair.d_pred_lo", "less the blocking player's longest recorded picture in that point"),
+    ("b5.pair.d_pred_hi", "plus the blocking player's longest recorded picture in that point"),
     # identity and clock
     ("ic.seat.send_cfg_changes", "update rate away from its start value"),
     ("ic.seat.tdg_n", "while they moved"),
@@ -269,6 +269,11 @@ def test_wd5_each_changed_row_says_what_its_code_measures(name, part):
     ("b5.pair.frame_bound", "frame counts"),
     ("b5.pair.d_pred_lo", "frame counts"),
     ("b5.pair.d_pred_hi", "frame counts"),
+    ("b5.pair.frame_bound", "one frame"),
+    ("b5.pair.d_pred_lo", "one frame"),
+    ("b5.pair.d_pred_hi", "one frame"),
+    ("b5.pair.d_pred_lo", "each game"),
+    ("b5.pair.d_pred_hi", "each game"),
     ("ic.seat.send_cfg_changes", "send rate"),
 ])
 def test_wd5_the_old_words_are_gone(name, gone):
