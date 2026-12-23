@@ -458,21 +458,29 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
 #                  the check's rows are of either record (review_rules.evaluate_combat);
 #   kept           whether the item is kept from an earlier judging (with_unanswered).
 BESIDE = ("subject_is_lo", "at_least", "relayed", "kept")
+# And one key of a day's finding that is no list beside the items: the sides that
+# its rule set has named on that day so far, in this run or an earlier one
+# (with_named_so_far). It stands only where that is more than the items say now.
+# It is for _sitting_same alone: no flag carries it (review_flag_payload names the
+# keys it takes), and no page shows it.
+NAMED_SO_FAR = "named_so_far"
 
 
 def bounded_details(details: dict) -> dict:
     """A finding's details, at most DETAILS_MAX_BYTES serialized. A cut finding
     keeps, beside the items it keeps, their entries of the lists of BESIDE, so
-    a cut list never shifts one to another item. The items go from the end. The
-    notes stay whole, or go where the first item would not fit beside them."""
+    a cut list never shifts one to another item, and its NAMED_SO_FAR. The items
+    go from the end. The notes stay whole, or go where the first item would not
+    fit beside them."""
     body = _dumps(details)
     if len(body) <= DETAILS_MAX_BYTES:
         return details
     items = list(details.get("items") or [])
     beside = {k: list(details[k]) for k in BESIDE if details.get(k)}
+    so_far = {k: details[k] for k in (NAMED_SO_FAR,) if details.get(k)}
 
     def cut(n, notes):
-        out = dict({"items": items[:n], "truncated": True}, **{k: v[:n] for k, v in beside.items() if v[:n]})
+        out = dict({"items": items[:n], "truncated": True}, **so_far, **{k: v[:n] for k, v in beside.items() if v[:n]})
         return dict(out, notes=notes) if notes else out
 
     notes, n = list(details.get("notes") or []), len(items)
@@ -583,6 +591,22 @@ def whom_named(details):
     return set(said) if all(isinstance(side, bool) for side in said) else None
 
 
+def named_so_far(details) -> set:
+    """The sides a day's finding has named under the rule set that wrote it: those
+    of its items, and those of its list NAMED_SO_FAR. One without the list: those
+    of its items."""
+    doc = _jsonv(details) or {}
+    return {side for side in doc.get(NAMED_SO_FAR) or () if isinstance(side, bool)} | (whom_named(doc) or set())
+
+
+def with_named_so_far(stored, det) -> dict:
+    """The details `det` of a day's finding with the sides that the `stored` one,
+    written under the same rule set, had named so far. As they are where that adds
+    nobody: so the list never changes a finding whose items do not change."""
+    named = named_so_far(stored) | named_so_far(det)
+    return det if named == (whom_named(det) or set()) else dict(det, **{NAMED_SO_FAR: sorted(named)})
+
+
 def answered_about(rows, named) -> bool:
     """Whether a check answered for every side in `named`: each has at least one
     row that may be about it, and every such row was answered. `rows` holds
@@ -638,13 +662,25 @@ def purges_failed() -> bool:
     return failed
 
 
+# The rule set of a finding's last judging, where that judging answered and did
+# not find it: what the finding holds is then nothing that rule set says. Null
+# where the finding was found since, where the mark holds the time alone (no
+# answer; a run that failed to ask leaves a mark of its rule set as it stands), and
+# where the table has no such columns (unfound_ready): they are read out of the
+# row as JSON, in which a column that is not there is null.
+_MISSED_BY = ("CASE WHEN CAST(to_jsonb(f) ->> 'unfound_at' AS timestamptz) >= f.computed_at "
+              "THEN to_jsonb(f) ->> 'unfound_rev' END")
+
+
 async def stored_findings(db, dedup) -> dict:
     """The stored findings of one game's key: {rule id: (details, the id of the
-    flag it raised or None, the rule set it was written under)}."""
+    flag it raised or None, the rule set it was written under)}. No rule set
+    where the last judging was under that one and did not find it (_MISSED_BY):
+    nothing of it is kept then (with_unanswered)."""
     rows = (await db.execute(text(
-        "SELECT rule_id, details, flag_id, rules_rev FROM seat_evidence_findings "
-        "WHERE scope = 'game' AND dedup_key = :k"), {"k": dedup})).all()
-    return {r[0]: (r[1], r[2], r[3]) for r in rows}
+        "SELECT f.rule_id, f.details, f.flag_id, f.rules_rev, " + _MISSED_BY + " FROM seat_evidence_findings f "
+        "WHERE f.scope = 'game' AND f.dedup_key = :k"), {"k": dedup})).all()
+    return {r[0]: (r[1], r[2], None if r[3] == r[4] else r[3]) for r in rows}
 
 
 def row_reader(rs, build):
@@ -903,7 +939,7 @@ def keeps_its_post(same, was, rev):
     """Whether a posted flag whose details were rewritten stays posted. The
     caller's word (`same`) decides where there is one: a game's judging knows its
     records (same_records), a run over days its games and, under one rule set,
-    whom it named (_sitting_same). Without
+    whom it has named so far (_sitting_same). Without
     one: not under the rule set that wrote the details before (new evidence), and
     under another one it does."""
     return was["rules_rev"] != rev if same is None else same
@@ -919,8 +955,8 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
     (same_records), or counted games that were counted before (_sitting_same),
     from a caller that knows. A flag that was posted is not posted again for
     them, and is for one that is new, whichever rule set wrote its details last.
-    A run over days also says no where it names a player whom the last run, under
-    the same rule set, did not name.
+    A run over days also says no where it names a player whom no run under the
+    same rule set has named for that day before.
     A caller that does not know leaves it out: then the flag decides
     (keeps_its_post)."""
     f = (await db.execute(text(
@@ -1292,8 +1328,8 @@ _SITTING_LEFT = text(
     "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
 # What one sitting rule has stored under the keys a run produced again.
 _SITTING_STORED = text(
-    "SELECT dedup_key, details, rules_rev FROM seat_evidence_findings "
-    "WHERE scope = 'sitting' AND rule_id = :rid AND dedup_key = ANY(CAST(:keys AS varchar[]))")
+    "SELECT f.dedup_key, f.details, f.rules_rev, " + _MISSED_BY + " FROM seat_evidence_findings f "
+    "WHERE f.scope = 'sitting' AND f.rule_id = :rid AND f.dedup_key = ANY(CAST(:keys AS varchar[]))")
 _SITTING_UNFOUND = text(
     "UPDATE seat_evidence_findings SET "
     "  unfound_rev = CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END, "
@@ -1353,19 +1389,26 @@ async def _sitting_judged(db, rs, rule, days_back, failed) -> dict:
 
 async def _sitting_details(db, rs, rule, days_back, found, failed) -> list:
     """(key, match id, details) of each finding the run produced (`found`:
-    sitting_items), with the items kept that with_unanswered keeps. The days are
+    sitting_items), with the items kept that with_unanswered keeps: none of a
+    finding that the last run of this rule set did not find; and with the players
+    that this rule set has named so far (with_named_so_far). The days are
     judged a second time, with the levels open, only where a stored finding of
     one of those keys names a player the run has no item of."""
     rows = (await db.execute(
         _SITTING_STORED, {"rid": rule.id, "keys": [key for key, _mid, _items in found]})).all() if found else []
-    stored, revs = {r[0]: _jsonv(r[1]) or {} for r in rows}, {r[0]: r[2] for r in rows}
+    stored = {r[0]: _jsonv(r[1]) or {} for r in rows}
+    own = {r[0] for r in rows if r[2] == rs.rev}                       # written under this rule set
+    keeps = own - {r[0] for r in rows if r[3] == rs.rev}               # and not missed by its last run
     judged = {}
     if any(set(_item_sides(stored.get(key) or {})) - set(_item_sides({"items": items})) - {None}
            for key, _mid, items in found):
         judged = await _sitting_judged(db, rs, rule, days_back, failed)
-    return [(key, mid, with_unanswered(stored.get(key), {"items": items},
-                                       lambda side, key=key: side in judged.get(key, ()), revs.get(key) == rs.rev))
-            for key, mid, items in found]
+    out = []
+    for key, mid, items in found:
+        det = with_unanswered(stored.get(key), {"items": items},
+                              lambda side, key=key: side in judged.get(key, ()), key in keeps)
+        out.append((key, mid, with_named_so_far(stored[key], det) if key in own else det))
+    return out
 
 
 async def _sitting_answered(db, rs, rule, days, failed) -> list:
@@ -1406,26 +1449,30 @@ _SITTING_LATER = text(
 
 
 def _names_more(stored, details) -> bool:
-    """Whether a finding's new details name a player whom the stored ones did
-    not name. No, where either of them does not say whom it names (whom_named)."""
-    was, now = whom_named(stored), whom_named(details)
-    return was is not None and now is not None and not now <= was
+    """Whether a finding's new details name a player whom the stored one has not
+    named so far (named_so_far). No, where either of them does not say whom it
+    names now (whom_named)."""
+    now = whom_named(details)
+    return whom_named(stored) is not None and now is not None and not now <= named_so_far(stored)
 
 
 async def _sitting_same(db, rs, rule, details) -> dict:
     """What a run knows of the flagged days it produced, for post_finding: {key:
     whether the flag has nothing new to post}. New is a game of the pair's day
     that this rule's population holds now and that the flag, by its times, cannot
-    hold; and, where the last run was of this rule set too, a player whom the
-    finding of that run did not name (_names_more). `details`: the run's
+    hold; and, where the finding was last written under this rule set too, a
+    player whom it has not named so far (_names_more). `details`: the run's
     findings (_sitting_details). The numbers of a day also move with games of
     other days and other pairs, under one rule set as under two: those are
-    written into the flag and post nothing by themselves. The names are held
-    against the last run, not against the last post: a player who is found, not
-    found and found again is new each time. Another rule set can name a player
-    for the same games, so there the names are not asked. A day that is not in
-    the answer has no flag. Read before the findings are written, which moves
-    the times and the details it compares."""
+    written into the flag and post nothing by themselves. With them a day, or one
+    of its players, can come and go from run to run: a player whom this rule set
+    has named for the day is not new again, however often the day was not found
+    in between; the page shows what holds now. So one rule set posts a day's flag
+    once for each new game of the day and once for each player it names. Another
+    rule set can name a player for the same games, so there the names are not
+    asked, and what it has named so far begins with its first finding. A day that
+    is not in the answer has no flag. Read before the findings are written, which
+    moves the times and the details it compares."""
     named = {key: det for key, _mid, det in details}
     rows = (await db.execute(_SITTING_FLAGGED, {"rid": rule.id, "keys": list(named)})).all() if named else []
     if not rows:

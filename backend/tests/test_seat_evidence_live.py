@@ -1493,6 +1493,195 @@ def test_a_posted_day_that_names_one_player_more_is_posted_again_under_one_rule_
     assert at == (None, None if due else posts[0], posts[1])
 
 
+class _Day:
+    """One day of A against B under the rate rule, whose flag a stand-in for the bot posts, and the games of two
+    others (D, E) the day before today, whose rates are the ladder it is held against. `run` is one run and says
+    whom the finding names, what it holds of named_so_far, its mark, whether the flag is due, and the flag's details."""
+
+    def __init__(self, sm, *steams):
+        self.sm, self.steams, self.n = sm, steams, 0
+
+    async def begin(self):
+        self.ids = await _players(self.sm, *self.steams)
+        await _shot_sitting(self.sm, self.ids, *self.steams[:2], 2, "u" + self.steams[0][-3:], 3, HIGH, LOW)
+        await self.ladder(50, 40)
+        return self
+
+    async def ladder(self, one, two):
+        """Twelve games more of the others, with rates that move the numbers beside A's day."""
+        self.n += 1
+        await _shot_sitting(self.sm, self.ids, *self.steams[2:], 1, "u%s%d" % (self.steams[2][-3:], self.n), 12,
+                            (100, one), (100, two))
+
+    async def run(self, state, *shots):
+        """One run, with A's and B's shots in every game of their day as given."""
+        a, b = self.steams[:2]
+        assert await _exec_scalar(
+            self.sm, "WITH u AS (UPDATE matches SET p1_bullets_hit = CAST(:one AS int), "
+                     " p2_bullets_hit = CAST(:two AS int) WHERE player1_id = :a AND player2_id = :b "
+                     "RETURNING 1) SELECT count(*) FROM u",
+            one=shots[0][1], two=shots[1][1], a=self.ids[a], b=self.ids[b]) >= 3
+        s = await se.sitting_pass(self.sm, state)
+        assert s["rule_errors"] == 0, s
+        (f,) = await _sitting_found(self.sm, self.ids, a, b, tk.ID_RATE)
+        (g,) = await _rows(self.sm, "SELECT flag_details AS det, discord_posted_at AS at FROM flagged_matches "
+                                    "WHERE id = :i", i=f["flag_id"])
+        det, flag = se._jsonv(f["details"]), se._jsonv(g["det"])
+        assert "named_so_far" not in json.dumps(flag)               # staff are told what holds now
+        lo = {True: "A", False: "B"} if str(self.ids[a]) < str(self.ids[b]) else {True: "B", False: "A"}
+        words = [("".join(sorted(lo[x] for x in sides)) if sides is not None else None)
+                 for sides in (se.whom_named(det), det.get("named_so_far"))]
+        if g["at"] is None:
+            await _exec_scalar(self.sm, "UPDATE flagged_matches SET discord_posted_at = now() WHERE id = :i "
+                                        "RETURNING 1", i=f["flag_id"])
+        return (*words, (await _marks(self.sm, f["id"]))["unfound_rev"], g["at"] is None), flag
+
+    async def game(self):
+        """One game more of A against B on their day."""
+        a, b = self.steams[:2]
+        mid = await _match(self.sm, self.ids, a, b, "ranked_sevu%s_000009_r8" % a[-3:], p1_bullets_fired=100,
+                           p1_bullets_hit=100, p2_bullets_fired=100, p2_bullets_hit=0)
+        await _exec_scalar(self.sm, "UPDATE matches SET created_at = now(), ended_at = (SELECT max(ended_at) + "
+                                    "make_interval(mins => 1) FROM matches WHERE player1_id = :a AND player2_id = :b "
+                                    "AND id <> :i) WHERE id = :i RETURNING 1", a=self.ids[a], b=self.ids[b], i=mid)
+
+    async def end(self):
+        for pair in (self.steams[:2], self.steams[2:]):     # out of the ladder the other tests read
+            await _invalidate(self.sm, self.ids, *pair)
+
+
+@pytest.mark.parametrize("n", [0, 1], ids=["one-rule-set", "not-found-by-another-rule-set"])
+def test_a_posted_day_that_comes_and_goes_is_not_posted_again_for_the_same_player(
+        live, revs, trigger, n):  # noqa: F811
+    """A's day against B is flagged and posted. A run does not find it, the next one finds it again, in the same games
+    and with other numbers, twice over: written into the flag, and not posted. A game more of the day: posted once."""
+    a, b, d, e = ("10000000000057%d%d" % (n, i) for i in range(4))
+    here, away = revs.rate_posting, revs.rate_next if n else revs.rate_posting
+
+    async def go():
+        day = await _Day(live.sm, a, b, d, e).begin()
+        out = [await day.run(here, HIGH, LOW)]
+        for rate in (60, 70):
+            out.append(await day.run(away, LOW, LOW))
+            await day.ladder(rate, 45)
+            out.append(await day.run(here, HIGH, LOW))
+        await day.game()
+        out += [await day.run(here, HIGH, LOW), await day.run(here, HIGH, LOW)]
+        await day.end()
+        return out
+    said, flags = zip(*live.run(go()))
+    gone = away.ruleset.rev
+    assert said == (("A", None, None, True), ("A", None, gone, False), ("A", None, None, False),
+                    ("A", None, gone, False), ("A", None, None, False), ("A", None, None, True),
+                    ("A", None, None, False))
+    assert flags[0] == flags[1] != flags[2] == flags[3] != flags[4]         # control: other numbers each time
+
+
+def test_each_player_of_a_day_is_posted_once_under_one_rule_set(live, revs, trigger):  # noqa: F811
+    """A's day is posted, and once more when the rule names B too. Then B goes and comes back, both go and come back,
+    and B comes back alone: nothing is posted, and the flag names each time whom the run named. Under another rule
+    set the names alone post nothing at first; one that this set has not named so far is posted, once."""
+    a, b, d, e = ("100000000000582%d" % i for i in range(4))
+
+    async def go():
+        day = await _Day(live.sm, a, b, d, e).begin()
+        out = []
+        for shots in ((HIGH, LOW), (HIGH, HIGH), (HIGH, LOW), (HIGH, HIGH), (LOW, LOW), (HIGH, HIGH), (LOW, HIGH)):
+            out.append((await day.run(revs.rate_posting, *shots))[0])
+        for shots in ((HIGH, LOW), (HIGH, HIGH), (HIGH, LOW), (HIGH, HIGH)):
+            out.append((await day.run(revs.rate_next, *shots))[0])
+        await day.end()
+        return out
+    rev = revs.rate_posting.ruleset.rev
+    assert live.run(go()) == [
+        ("A", None, None, True), ("AB", None, None, True), ("A", "AB", None, False), ("AB", None, None, False),
+        ("AB", None, rev, False), ("AB", None, None, False), ("B", "AB", None, False),
+        ("A", None, None, False), ("AB", None, None, True), ("A", "AB", None, False), ("AB", None, None, False)]
+
+
+def test_who_is_new_on_a_day_is_the_same_on_a_table_without_the_mark(live, revs, trigger):  # noqa: F811
+    """A's posted day was not found by the last run. What the next run knows of it, for A and for both: asked with the
+    columns of the mark and in a transaction that has dropped them."""
+    a, b, d, e = ("100000000000583%d" % i for i in range(4))
+    rs = revs.rate_posting.ruleset
+
+    async def go():
+        sm, out = live.sm, []
+        day = await _Day(sm, a, b, d, e).begin()
+        await day.run(revs.rate_posting, HIGH, LOW)
+        (_who, _so_far, mark, _due), _flag = await day.run(revs.rate_posting, LOW, LOW)
+        rule = rs.rule(tk.ID_RATE)
+        back = rule.sitting[1]["window_days"] - 1
+        for shots in ((HIGH, LOW), (HIGH, HIGH)):
+            await _shots(sm, day.ids, a, b, *shots)
+            async with sm() as db:
+                for _ in range(2):
+                    found = [x for x in rs.sitting_items(rule, await se._sitting_rows(db, rs, rule, back, {}))
+                             if str(day.ids[a]) in x[0]]
+                    details = await se._sitting_details(db, rs, rule, back, found, [])
+                    same = await se._sitting_same(db, rs, rule, details)
+                    out.append((await se.unfound_ready(db), list(same.values())))
+                    await db.execute(text("ALTER TABLE seat_evidence_findings DROP COLUMN IF EXISTS unfound_rev, "
+                                          "DROP COLUMN IF EXISTS unfound_at"))
+                await db.rollback()                         # the columns stand again
+        await day.end()
+        return mark, out
+    mark, out = live.run(go())
+    assert mark == rs.rev                                   # control: not found, and answered for
+    assert out == [(True, [True]), (False, [True]), (True, [False]), (False, [False])]
+
+
+def test_a_day_that_was_not_found_keeps_no_item_when_the_other_player_is_found(live, revs, trigger):  # noqa: F811
+    """A's day against B is flagged for A. The next run answers for both and finds neither; in the one behind it A
+    cannot be judged and B is found: the finding names B alone, and no line says that an item was kept."""
+    a, b, d, e = ("100000000000565%d" % i for i in range(4))
+
+    async def go():
+        sm, out = live.sm, []
+        ids = await _players(sm, a, b, d, e)
+        await _shot_sitting(sm, ids, a, b, 2, "va", 3, HIGH, LOW)
+        await _shot_sitting(sm, ids, d, e, 1, "vb", 12, (100, 50), (100, 40))           # the ladder's low part
+        for shots in ((HIGH, LOW), (LOW, LOW), (None, HIGH)):
+            await _shots(sm, ids, a, b, *shots)
+            s = await se.sitting_pass(sm, revs.rate_posting)
+            assert s["rule_errors"] == 0, s
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_RATE)
+            det = se._jsonv(f["details"])
+            out.append((se.whom_named(det), det.get("notes"), (await _marks(sm, f["id"]))["unfound_rev"]))
+        for x, y in ((a, b), (d, e)):                       # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return out, str(ids[a]) < str(ids[b])
+    (first, gone, back), side = live.run(go())
+    assert first == ({side}, None, None) and gone == ({side}, None, revs.rate_posting.ruleset.rev)     # control
+    assert back == ({not side}, None, None)
+
+
+def test_a_stored_finding_of_a_game_that_its_rule_set_did_not_find_again_has_no_rule_set(live):
+    """What a game's judging is told of the stored finding: the rule set that wrote it, unless the last judging was
+    under that one, answered and did not find it. A finding that was found since, one judged under another rule set,
+    one the last judging gave no answer for, and a table without the columns: as it was written."""
+    key = "ranked_sevstored_000001|a|b"
+
+    async def go():
+        async with live.sm() as db:
+            await se.upsert_finding(db, "game", key, "r0000q001", "r0000one", None, {"items": []})
+            out = []
+            for rev, after in ((None, None), ("r0000one", 1), ("r0000one", -1), ("r0000two", 1), (None, 1)):
+                await db.execute(text(
+                    "UPDATE seat_evidence_findings SET unfound_rev = CAST(:r AS varchar), unfound_at = computed_at "
+                    "  + make_interval(secs => CAST(:s AS int)) WHERE dedup_key = :k"),
+                    {"r": rev, "s": after, "k": key})
+                out.append((await se.stored_findings(db, key))["r0000q001"][2])
+            await db.execute(text("UPDATE seat_evidence_findings SET unfound_rev = 'r0000one', "
+                                  "  unfound_at = computed_at WHERE dedup_key = :k"), {"k": key})
+            out.append((await se.stored_findings(db, key))["r0000q001"][2])
+            await db.execute(text("ALTER TABLE seat_evidence_findings DROP COLUMN unfound_rev, DROP COLUMN unfound_at"))
+            out.append((await se.stored_findings(db, key))["r0000q001"][2])
+            await db.rollback()                             # the columns and the row with it
+        return out
+    assert live.run(go()) == ["r0000one", None, "r0000one", "r0000one", "r0000one", None, "r0000one"]
+
+
 def test_other_domains_scopes_and_rules_are_not_removed(live, revs):
     """Beside a finding the run removes, on the same day and under the same
     rule id where one is named: a card window's finding, which shares the

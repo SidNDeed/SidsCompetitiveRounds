@@ -285,6 +285,32 @@ def test_details_are_bounded_and_say_so():
     assert out["truncated"] is True and len(se._dumps(out)) <= se.DETAILS_MAX_BYTES
     small = {"items": [{"x": 1}]}
     assert se.bounded_details(small) is small
+    assert se.bounded_details(dict(big, named_so_far=[True]))["named_so_far"] == [True]
+
+
+def _day(*sides, **more):
+    return dict({"items": [{"n": 1, "subject_is_lo": side} for side in sides]}, **more)
+
+
+@pytest.mark.parametrize("stored,now,written,new", [
+    (_day(True), _day(True), None, False),
+    (_day(True), _day(True, False), None, True),
+    (_day(True, False), _day(True), [False, True], False),
+    (_day(True, named_so_far=[False, True]), _day(True), [False, True], False),
+    (_day(True, named_so_far=[False, True]), _day(True, False), None, False),
+    (_day(True), _day(False), [False, True], True),
+    (_day(None), _day(True, False), None, False),
+    (_day(None, named_so_far=[True]), _day(False), [False, True], False),
+    (_day(True), _day(True, None), [True], False)],
+    ids=["the-same", "one-more-and-no-list", "one-goes", "the-list-stays", "one-comes-back", "another-one",
+         "stored-names-not-readable", "not-readable-beside-a-list", "new-names-not-readable"])
+def test_a_day_remembers_whom_its_rule_set_named(stored, now, written, new):
+    """What the next finding of a day holds of the names before it: a list only where it is more than its own items
+    say. New is who stands in neither; where one of the two does not say whom it names, nobody is."""
+    out = se.with_named_so_far(json.dumps(stored), now)
+    assert out == (now if written is None else dict(now, named_so_far=written))
+    assert out is now or "named_so_far" not in now
+    assert se._names_more(json.dumps(stored), now) is new
 
 
 # -- A9: every statement of the lane and of the review modules ------------------
