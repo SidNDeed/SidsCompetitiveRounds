@@ -15,13 +15,14 @@ def test_readmit_refused_and_sibling_labels_keep_their_values():
     assert isinstance(labels.value, ast.Call)
     assert isinstance(labels.value.func, ast.Name) and labels.value.func.id == "frozenset"
     values = frozenset(ast.literal_eval(labels.value.args[0]))
-    assert "readmit_refused" in values and len(values) == 22
-    assert "22 sites" in ast.get_docstring(rule)
+    assert {"readmit_refused", "ranked_gate"} <= values and len(values) == 23
+    assert "23 sites" in ast.get_docstring(rule)
     namespace = {}
     exec(compile(ast.Module(body=[labels, rule], type_ignores=[]),
                  "<pre-room leave label rule>", "exec"), namespace)
     label = namespace["_preroom_leave_label"]
     assert label("readmit_refused") == "readmit_refused"
+    assert label("ranked_gate") == "ranked_gate"
     assert label("menu_leave") == "menu_leave"
     assert label("not_a_site") == "unlabelled"
     assert label(None) == "unlabelled"
