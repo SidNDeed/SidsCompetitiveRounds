@@ -139,7 +139,8 @@ def world():
     case = live._case()
     made = iter(range(1, 1000))
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(main, "_check_steam_session", SoftCheckStandIn())
+        admits = SoftCheckStandIn()
+        mp.setattr(main, "_check_steam_session", admits)
         mp.setattr(main, "_strict_steam_session_ok", _admit)
         mp.delenv("DC_REQUIRE_VERIFIED_SEAT", raising=False)
         schema, sm = loop.run_until_complete(case.__aenter__())

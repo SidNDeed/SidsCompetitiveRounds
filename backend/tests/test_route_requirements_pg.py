@@ -646,11 +646,13 @@ def test_a_casual_dc_report_asks_for_the_session_before_it_reads_a_player(case, 
                            reporter_steam_id=reporter, leaver_steam_id=leaver,
                            room_id="zz_room_" + uuid.uuid4().hex[:8], pts="2", rounds="0", db=db)
         nobody = L._sid()
-        monkeypatch.setattr(main, "_check_steam_session", SoftCheckStandIn(behave=_no_session))
+        refuses = SoftCheckStandIn(behave=_no_session)
+        monkeypatch.setattr(main, "_check_steam_session", refuses)
         for who in (nobody, lv):
             await L._expect_refused_no_row(sm, lambda db: report(db, who, lv), (401, "session_required"))
         # controls: with a session the two answers behind it are today's
-        monkeypatch.setattr(main, "_check_steam_session", SoftCheckStandIn())
+        admits = SoftCheckStandIn()
+        monkeypatch.setattr(main, "_check_steam_session", admits)
         await L._expect_refused_no_row(sm, lambda db: report(db, nobody, lv), (404, "Player not found"))
         await L._expect_refused_no_row(sm, lambda db: report(db, rep, rep), (400, "Cannot report yourself"))
     L._with_sm(case, body)
@@ -698,7 +700,8 @@ def test_an_ffa_report_settles_the_due_windows_only_behind_its_signature(case, s
     def session(*args, **kw):
         seen.append("session")
     monkeypatch.setattr(main, "_ffa_settle_due_windows_for_report", settle)
-    monkeypatch.setattr(main, "_check_steam_session", SoftCheckStandIn(behave=session))
+    in_order = SoftCheckStandIn(behave=session)
+    monkeypatch.setattr(main, "_check_steam_session", in_order)
 
     async def body(sm):
         steams = [s for s, _ in await _players(sm, 4)]
