@@ -1805,7 +1805,7 @@ namespace CompetitiveRounds
                 // Shared exclusions — any true resets all detection timers.
                 bool excluded = PhotonNetwork.OfflineMode
                                 || !string.IsNullOrEmpty(Plugin.PendingRankedRoom)
-                                || Plugin.Pending2v2Slot >= 0 || Plugin.PendingOvtSlot >= 0
+                                || Plugin.Pending2v2Slot >= 0 || Plugin.PendingOvtSlot >= 0 || Plugin.PendingFfaSlot >= 0
                                 || LeavingForRanked
                                 || isTracking;
                 try { excluded = excluded || EscapeMenuHandler.isEscMenu; } catch { }
@@ -1903,7 +1903,7 @@ namespace CompetitiveRounds
         {
             float now = Time.unscaledTime;
             // Abort if the mod's ranked flow claimed the connection mid-recovery.
-            if (!string.IsNullOrEmpty(Plugin.PendingRankedRoom) || Plugin.Pending2v2Slot >= 0 || Plugin.PendingOvtSlot >= 0)
+            if (!string.IsNullOrEmpty(Plugin.PendingRankedRoom) || Plugin.Pending2v2Slot >= 0 || Plugin.PendingOvtSlot >= 0 || Plugin.PendingFfaSlot >= 0)
             {
                 Plugin.Log.LogInfo("[QUICKPLAY-GUARD] requeue aborted — mod pending room armed");
                 rqPhase = RqPhase.Idle;
