@@ -273,9 +273,41 @@ def test_r11_res_sweep_production_settings_statements():
     # the 34 (ADMIN-OVERVIEW-1 part B above), at the lines they held on main
     # 98926126, and admin_overview.py is unchanged. The count moves from 34
     # to 38 for these four and no other reason.
+    # Judged, +4 (server batch 2, read in main.py at fbbf1e38): four literal
+    # texts, no part of any a request input, each on a session its function
+    # opens for itself with database.async_session. In _sync_podium_holders,
+    # SET LOCAL lock_timeout = '2s' (:602) is the first statement on the
+    # session opened at :599, so it begins the transaction, ahead of the
+    # INSERT, the DELETE and the UPDATE it bounds; that transaction ends at
+    # the commit after them (:661) or, on failure, at the session's close
+    # (which rolls back) before the except branch prints (:667). In
+    # _podium_janitor_step, SET LOCAL statement_timeout = '10s' (:993) is the
+    # second statement on the session opened at :989: the first, which begins
+    # the transaction, is the try of the pass's advisory lock (:990), which
+    # does not wait, and a pass that does not get the lock returns before the
+    # setting (:992), its transaction ended by the session's close. The
+    # setting stands ahead of the three boards' reads, each in a savepoint of
+    # its own opened after it, so a failed read's rollback leaves it set; no
+    # commit stands on this session (the holders' commit is
+    # _sync_podium_holders' own), and the transaction ends at the rollback
+    # after the last board (:1006) or, on an error no try takes, at the
+    # session's close. In _shared_run, SET TRANSACTION READ ONLY (:95274) and
+    # SET LOCAL statement_timeout = '30s' (:95275) are the first two
+    # statements on the session opened at :95273: the first begins the
+    # transaction and sets its own characteristic (the reading counts no form
+    # and reads no name in it, the row of READING above), the second bounds
+    # each statement of the work (:95276). The five works given to it
+    # (_card_rarity, _card_stats_rows, _records_rows, _card_pickers_rows,
+    # _card_leaders_rows) each send one SELECT and hold no commit and no
+    # rollback, so the transaction, and both settings with it, ends at the
+    # session's close, whether the work returns or raises. lock_timeout and
+    # statement_timeout are literal names with pg_settings rows, already
+    # measured, so `names` does not move; none of the four holds
+    # synchronous_commit or a bind, so the two lists below do not move. The
+    # count moves from 38 to 42 for these four and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 38, got
+    assert len(got) == 42, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got
