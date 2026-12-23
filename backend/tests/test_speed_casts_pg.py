@@ -82,6 +82,34 @@ async def _index_conditions(env, statement, params, *off):
     return [n["Index Cond"] for n in _nodes(out[0]["Plan"]) if "Index Cond" in n]
 
 
+# {table: the statement that puts 5,000 more rows into it}, for _crowd.
+CROWD = {
+    "matches":
+        "INSERT INTO matches (id, player1_id, player2_id, p1_rounds_won, p2_rounds_won, p1_points_total,"
+        " p2_points_total, is_ranked, ended_at, created_at)"
+        " SELECT gen_random_uuid(), m.player1_id, m.player2_id, 5, 2, 0, 0, FALSE,"
+        "        NOW() - make_interval(secs => g), NOW()"
+        "   FROM (SELECT player1_id, player2_id FROM matches LIMIT 1) m, generate_series(1, 5000) AS g",
+    "tournament_matches":
+        "INSERT INTO tournament_matches (id, tournament_id, round, bracket_side, slot_idx, prereq_match_ids,"
+        " prereq_roles, is_bye, status, early_ok_signup_ids)"
+        " SELECT gen_random_uuid(), t.tournament_id, 9, 'W', g, '{}'::uuid[], '{}'::varchar[], FALSE, 'pending',"
+        "        '{}'::uuid[]"
+        "   FROM (SELECT tournament_id FROM tournament_matches LIMIT 1) t, generate_series(1, 5000) AS g",
+    "pending_dms":
+        "INSERT INTO pending_dms (steam_id, content) SELECT 'crowd', 'text' FROM generate_series(1, 5000)",
+}
+
+
+async def _crowd(env, table):
+    """5,000 more rows in `table`, and its statistics, before a plan is asked
+    for. In a table of a few rows another index, read whole, can be the cheaper
+    way, and the plan then says nothing about the form of the statement. The
+    answers are compared before this."""
+    await env.conn.execute(CROWD[table])
+    await env.conn.execute("ANALYZE %s" % table)
+
+
 # == commit 2: our own uuids ==================================================================
 
 async def _solo_world(env):
@@ -116,8 +144,8 @@ async def _solo_world(env):
                                           series_id=_u(sid) if sid else None, status=status))
         await db.commit()
     await env.conn.execute(
-        "INSERT INTO bets (player_id, series_id, bet_on_player_id, amount, odds_multiplier, settled_at,"
-        " payout, settlement_kind) VALUES ($1, $2, $3, 500, 1.5, NOW(), 750, 'won')", c.id, _u(10), a.id)
+        "INSERT INTO bets (player_id, series_id, bet_on_player_id, amount, odds_multiplier, created_at, settled_at,"
+        " payout, settlement_kind) VALUES ($1, $2, $3, 500, 1.5, NOW(), NOW(), 750, 'won')", c.id, _u(10), a.id)
     return a, b, c
 
 
@@ -154,19 +182,21 @@ def _first(ans, sid):
     return next(s for s in ans["series"] if s["series_id"] == str(_u(sid)))
 
 
-# (name, world, a text of the statement, the call, what the changed statement brings, its value, plan asserted)
+# (name, world, a text of the statement, the call, what the changed statement brings, its value,
+#  plan asserted: True, or the table that _crowd fills before)
 READS = [
     ("bets of the recent series", _solo_world, "FROM bets b JOIN", _recent,
      lambda a: [(x["amount"], x["payout"], x["won"]) for x in _first(a, 10)["bets"]], [(500, 750, True)], True),
     ("game codes of the recent series", _solo_world, "id FROM matches WHERE series_id", _recent,
-     lambda a: [_first(a, n)["game_codes"] for n in (10, 11, 12)], [[_code(20), _code(21)], [_code(23)], []], True),
+     lambda a: [_first(a, n)["game_codes"] for n in (10, 11, 12)], [[_code(20), _code(21)], [_code(23)], []],
+     "matches"),
     # swallows an error: a cast that fails takes the label away without a trace
     ("labels of the recent series", _solo_world, "FROM tournament_matches tm", _recent,
      lambda a: [_first(a, n)["tournament_label"] for n in (10, 11, 12)],
-     ["Async Tournament - Winners R2", "", ""], True),
+     ["Async Tournament - Winners R2", "", ""], "tournament_matches"),
     # swallows an error
     ("label of the active series", _solo_world, "FROM tournament_matches tm", lambda db: main.get_active_series(db=db),
-     lambda a: _first(a, 13)["tournament_label"], "Async Tournament - Losers R3", True),
+     lambda a: _first(a, 13)["tournament_label"], "Async Tournament - Losers R3", "tournament_matches"),
     # swallows an error
     ("colours of the active 2v2 series", _team_world, "t2_color_name, t2_color_hex FROM team_series",
      lambda db: main.get_active_team_series(db=db),
@@ -198,6 +228,8 @@ def test_a_read_by_our_own_uuids_answers_as_before_and_asks_an_index(monkeypatch
         if plan:
             sent = [s for s in sent if NEW_UUID.search(s[0])]
             assert len(sent) == 1, sent
+            if plan in CROWD:
+                await _crowd(env, plan)
             conds = await _index_conditions(env, *sent[0])
             assert any("ANY" in c for c in conds), conds
     inv_pg.case(monkeypatch, body, prefix="spd")
@@ -696,6 +728,7 @@ def test_the_dm_and_ping_statements_ask_the_key(monkeypatch):
             await env.ok(lambda db: main.ack_pending_dms(report, x_internal_key=KEY, db=db))
             await env.ok(lambda db: main.ack_lfp_pings(main._LfpPingAck(ping_ids=["7"]), x_internal_key=KEY, db=db))
         assert len(dms) == 3 and len(pings) == 1, (dms, pings)      # the lock pass, the settle, the ack
+        await _crowd(env, "pending_dms")
         for statement, params in dms + pings:
             conds = await _index_conditions(env, statement, params, "enable_hashjoin", "enable_mergejoin")
             assert any(re.match(r"\(id = ", c) for c in conds), (statement, conds)
@@ -740,6 +773,7 @@ def test_gold_by_source_answers_as_before_beside_references_that_are_no_uuid(mon
         assert (after.buckets, after.amounts) == (before.buckets, before.amounts)
         assert list(zip(after.buckets, after.amounts)) == [
             ("shop_sales", 90000), ("achievements", 25000), ("casual_1v1", 700), ("other", 127), ("ranked_1v1", 10)]
+        await _crowd(env, "matches")
         conds = await _index_conditions(env, *sent[0], "enable_hashjoin", "enable_mergejoin")
         assert any("CASE" in c for c in conds), conds
     inv_pg.case(monkeypatch, body, prefix="spd")

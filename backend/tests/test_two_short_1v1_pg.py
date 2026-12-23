@@ -18,7 +18,6 @@ test_title_ladder_hooks_live.py, whose schema builder this file shares).
 
 import asyncio
 import datetime as dt
-import time
 import uuid
 
 import pytest
@@ -30,6 +29,31 @@ import test_title_ladder_hooks_live as live
 
 STEAM_BASE = 76561190040700000
 MINUTE, HOUR, DAY = 60, 3600, 86400
+
+
+class _Before:
+    """A session that runs `first` once ahead of its first statement."""
+
+    def __init__(self, db, first):
+        self._db, self._first = db, first
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    async def execute(self, *args, **kw):
+        first, self._first = self._first, None
+        if first is not None:
+            await first()
+        return await self._db.execute(*args, **kw)
+
+
+def _clock(monkeypatch, ahead):
+    """The api's clock from now on: `ahead()` seconds ahead of the real one."""
+    class _Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime.now(tz) + dt.timedelta(seconds=ahead())
+    monkeypatch.setattr(main, "datetime", _Clock)
 
 
 class Pair:
@@ -73,14 +97,15 @@ class Pair:
             " VALUES (:a, :b, :s, :i, :l), (:b, :a, :s, :i, :l)"),
             {"a": self.a, "b": self.b, "s": sid, "i": issued_at, "l": last_seen_at})
 
-    async def report(self, ago=None, series=None):
-        """(status code, the answer or the refusal's text)."""
+    async def report(self, ago=None, series=None, first=None):
+        """(status code, the answer or the refusal's text). `first` runs once,
+        ahead of the request's first statement."""
         async with self.sm() as db:
             try:
                 kw = {} if ago is None else {"seen_ago_s": str(ago)}
                 body = await main.report_disconnect(
                     live._FakeRequest(), self.steam_a, self.steam_b,
-                    None if series is None else str(series), db, **kw)
+                    None if series is None else str(series), _Before(db, first), **kw)
                 return 200, body["status"]
             except main.HTTPException as ex:
                 return ex.status_code, ex.detail
@@ -114,7 +139,8 @@ def world():
     case = live._case()
     made = iter(range(1, 1000))
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(main, "_check_steam_session", SoftCheckStandIn())
+        admits = SoftCheckStandIn()
+        mp.setattr(main, "_check_steam_session", admits)
         mp.setattr(main, "_strict_steam_session_ok", _admit)
         mp.delenv("DC_REQUIRE_VERIFIED_SEAT", raising=False)
         schema, sm = loop.run_until_complete(case.__aenter__())
@@ -206,13 +232,19 @@ def test_the_series_resumed_last_before_the_leave_is_the_one(world):
     assert counted == ([str(first)], 1)
 
 
-def test_a_series_resumed_only_after_the_leave_is_not_taken_for_it(world):
+@pytest.mark.parametrize("second", [
+    {"issued": 125 * MINUTE, "ended": 95 * MINUTE},
+    {"issued": 200 * MINUTE, "seen": 95 * MINUTE, "ended": 95 * MINUTE},
+], ids=["begun after it", "begun before it and resumed"])
+def test_a_series_resumed_only_after_the_leave_is_not_taken_for_it(world, second):
     """The first at 09:00, the second from 10:00 to 10:30, the leave at 11:00
     between sittings, the first again at 12:00; now it is 12:05. The first
-    grant's last stamp does not say where the pair was at 11:00."""
+    grant's last stamp does not say where the pair was at 11:00. The same when
+    the second was issued at 08:45, before the first, and resumed until 10:30:
+    its last stamp counts, not its issue (a control: green before this change)."""
     async def course(p):
         await p.series(issued=185 * MINUTE, seen=5 * MINUTE)
-        await p.series(issued=125 * MINUTE, ended=95 * MINUTE)
+        await p.series(**second)
         return await p.report(ago=65 * MINUTE), await p.counted()
     assert world(course) == (NOT_ONE, NOTHING)
 
@@ -307,20 +339,28 @@ def test_the_word_for_no_series_counts_only_beside_an_age(world):
     assert aged == (200, "recorded") and counted == ([str(sid)], 1)
 
 
-def test_the_moment_is_the_databases_and_not_the_api_clocks(world, monkeypatch):
-    """The api container's clock two hours ahead: by it the series of the test
-    above would have ended before the leave."""
-    class _Ahead(dt.datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return dt.datetime.now(tz) + dt.timedelta(hours=2)
-
+def test_the_leave_and_a_completion_are_read_from_one_clock(world, monkeypatch):
+    """The api stamps completed_at. Its clock is a minute behind, and the
+    series was completed twenty seconds after the leave: 2,440 seconds ago by
+    that stamp, the leave 2,460."""
     async def course(p):
-        sid = await p.series(issued=60 * MINUTE, ended=20 * MINUTE)
-        monkeypatch.setattr(main, "datetime", _Ahead)
+        sid = await p.series(issued=60 * MINUTE, ended=40 * MINUTE - 20 + 60)
+        _clock(monkeypatch, lambda: -60)
         return sid, await p.report(ago=40 * MINUTE), await p.counted()
     sid, answer, counted = world(course)
+    # red before this change: 403, the leave was 2,400 seconds ago by the database's clock
     assert answer == (200, "recorded") and counted == ([str(sid)], 1)
+
+
+def test_a_series_granted_while_the_report_waits_for_a_connection_is_not_its(world):
+    """The leave was seen as the request left (age 0). Its first statement
+    waits a second, and the pair's next series is granted meanwhile."""
+    async def course(p):
+        async def wait():
+            await asyncio.sleep(1)
+            await p.series(issued=0)
+        return await p.report(ago=0, first=wait), await p.counted()
+    assert world(course) == (NOT_ONE, NOTHING)      # red before this change: recorded for the new series
 
 
 def test_a_named_series_that_holds_is_judged_as_without_the_value(world):
@@ -373,18 +413,11 @@ class _Deadlock(Exception):
 @pytest.mark.parametrize("deadlock", [False, True])
 def test_every_ask_of_one_report_judges_the_same_moment(world, monkeypatch, deadlock):
     """All asks of one request judge one value, to the microsecond, those of
-    an attempt that follows a deadlock too, although an hour of the process's
+    an attempt that follows a deadlock too, although an hour of the api's
     clock has passed by then. The series ends in between; it was open at the
     leave."""
-    passed, moments = [0.0], []
-
-    class _Clock:
-        def __getattr__(self, name):
-            return getattr(time, name)
-
-        def monotonic(self):
-            return time.monotonic() + passed[0]
-    monkeypatch.setattr(main, "time", _Clock())
+    passed, moments = [0], []
+    _clock(monkeypatch, lambda: passed[0])
     ask = main._dc_series_open_at
 
     async def _heard(db, reporter_id, disconnected_id, left_at):
@@ -402,10 +435,10 @@ def test_every_ask_of_one_report_judges_the_same_moment(world, monkeypatch, dead
                     " completed_at = clock_timestamp() WHERE id = :s"), {"s": sid})
                 await db.commit()
             if deadlock:
-                passed[0] = float(HOUR)
+                passed[0] = HOUR
                 raise DBAPIError("SELECT 1", {}, _Deadlock("deadlock detected"))
         done = _between_the_asks(monkeypatch, end_it)
-        return sid, await p.report(ago=0), done, await p.counted()
+        return sid, await p.report(ago=5), done, await p.counted()
     sid, answer, done, counted = world(course)
     assert done == [1]
     assert answer == (200, "recorded") and counted == ([str(sid)], 1)
@@ -431,6 +464,78 @@ def test_a_grant_committed_since_the_first_ask_is_seen_under_the_pairs_lock(worl
 
 
 # -- the wire -----------------------------------------------------------------
+
+def test_a_leave_is_counted_although_its_series_ends_before_the_route_begins(world, monkeypatch):
+    """The request has arrived and waits in a layer ahead of the route. The
+    series that was open at the leave (age 0) is completed meanwhile."""
+    real, waited = main._storable_text.stx_gate, []
+
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE)
+
+        async def gate(request, call_next):
+            waited.append(1)
+            await asyncio.sleep(0.5)
+            async with p.sm() as db:
+                await db.execute(text(
+                    "UPDATE ranked_series SET status = 'completed',"
+                    " completed_at = clock_timestamp() WHERE id = :s"), {"s": sid})
+                await db.commit()
+            await asyncio.sleep(0.5)
+            return await real(request, call_next)
+        monkeypatch.setattr(main._storable_text, "stx_gate", gate)
+        async with live._app(world.schema) as client:
+            r = await client.post("/api/v1/report-disconnect", params={
+                "reporter_steam_id": p.steam_a, "disconnected_steam_id": p.steam_b, "seen_ago_s": "0"})
+        return sid, (r.status_code, r.json().get("detail") or r.json().get("status")), await p.counted()
+    sid, answer, counted = world(course)
+    assert waited == [1]
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)       # red before this change: NOT_ONE
+
+
+def test_a_leave_that_arrives_while_the_sweep_waits_for_the_series_is_counted(world):
+    """The sweep of series without a game has begun and waits for this one's
+    row. The leave (age 0) arrives, and the sweep ends the series only then."""
+    async def course(p):
+        sid = await p.series(issued=4 * HOUR)
+        async with p.sm() as db:                             # the other courses' series
+            await db.execute(text("UPDATE ranked_series SET status = 'completed', completed_at = NOW()"
+                                  " WHERE status = 'active' AND id <> :s"), {"s": sid})
+            await db.commit()
+
+        async def sweep():
+            async with p.sm() as db:
+                await main._prune_stale_series(db)
+        async with p.sm() as holder, p.sm() as probe:
+            await holder.execute(text("SELECT 1 FROM ranked_series WHERE id = :s FOR UPDATE"), {"s": sid})
+            pid = (await holder.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+            task = asyncio.create_task(sweep())
+            try:
+                for _ in range(200):                         # bound: about ten seconds
+                    waits = (await probe.execute(text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE :p = ANY(pg_blocking_pids(pid)))"),
+                        {"p": pid})).scalar_one()
+                    await probe.rollback()
+                    if waits or task.done():
+                        break
+                    await asyncio.sleep(0.05)
+
+                async def let_go():
+                    await holder.rollback()
+                    await task
+                answer = await p.report(ago=0, first=let_go)
+            finally:
+                await holder.rollback()
+                await task
+        async with p.sm() as db:
+            row = tuple((await db.execute(text(
+                "SELECT status, invalidation_reason FROM ranked_series WHERE id = :s"), {"s": sid})).one())
+        return sid, waits, answer, row, await p.counted()
+    sid, waits, answer, row, counted = world(course)
+    assert waits is True, "the sweep did not wait for the series"
+    assert row == ("abandoned", main.PRUNE_REASON_NO_MATCH), row
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)       # red before this change: NOT_ONE
+
 
 def test_the_route_reads_the_value_from_the_query(world):
     async def course(p):

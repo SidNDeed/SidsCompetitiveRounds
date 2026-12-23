@@ -23,10 +23,24 @@ What this module holds, in one place:
 
 Judging covers ranked 1v1 games only; /overview says so in its data.
 
-Every query is bounded (a limit with a ceiling, `days` one of BOUNDS["DAYS"])
-and binds typed parameters. No LATERAL join (asyncpg): CTEs only. A read of one game, of
-one player, or of the findings filtered to one player writes one admin_actions
-row (page_audit).
+What bounds a read: `days` is one of BOUNDS["DAYS"]. A statement that lists
+findings, flags, a game's records or the games of a sitting check has a LIMIT,
+and the answer says when a sitting check's games were cut
+(`sitting_checks_cut`). The lookups beside a list of findings (the records and
+game rows of their games) have none: they ask for that list's findings only. A
+counting statement has none either: it reads every game and finding of its
+window and returns one row per day, lane, check or cheat. The statement time
+limit bounds them all. No LATERAL join (asyncpg): CTEs only.
+
+The api runs one worker, so work over many findings (reading their details, the
+counts over them, the words of the shown ones) runs in a thread, on rows
+already read; no session goes into the thread (_cp_off_loop).
+
+A read of one game, of one player, or of the findings filtered to one player
+writes one admin_actions row (page_audit).
+
+A finding of the check on unreleased builds about our own test build
+(own_builds.py) is counted beside the open findings, never as one of them.
 """
 
 from __future__ import annotations
@@ -35,6 +49,7 @@ from __future__ import annotations
 # route gate folds each import line that binds a name a route reaches into
 # that route's fingerprint (main.py:36), so a shared name here would move
 # every route's fingerprint.
+import asyncio as _cp_asyncio
 import datetime as _dt
 import json as _cp_json
 import logging as _cp_logging
@@ -46,12 +61,13 @@ from fastapi import HTTPException as _CpHTTPException, Request as _CpRequest
 from sqlalchemy import text as _cp_text
 
 import admin_evidence as _ae
+import own_builds as _ob
 
 _cp_log = _cp_logging.getLogger("admin_cheat_page")
 
 # -- Paths and bounds ----------------------------------------------------------
 
-READS = ("overview", "cheats", "findings", "game", "player", "players")
+READS = ("overview", "cheats", "findings", "game", "player", "players", "play")
 
 CP_SLOW = "cheat_page_slow"
 CP_AUDIT_REFUSED = "audit_unavailable"
@@ -71,7 +87,7 @@ CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_t
 # query parameters that name it. A request that sends one of them (non-empty)
 # gets its audit row before any row is read. The findings read has no game
 # filter; its player filter names one player.
-CP_TARGETS = {"game": ("match_id",), "player": ("id",), "findings": ("player",)}
+CP_TARGETS = {"game": ("match_id",), "player": ("id",), "findings": ("player",), "play": ("id",)}
 CP_ASKED_MAX = 16                        # parameters kept in an audit row's "asked"
 CP_ASKED_CHARS = 64                      # characters kept of each name and value
 CP_ASKED_OTHERS = "others"               # "asked"'s list of the query names that have no key of their own: [[name, value], ...]
@@ -85,6 +101,7 @@ BOUNDS = {
     "PLAYER_FINDINGS": 100,
     "PLAYERS_DEFAULT": 50,
     "SITTING_SCAN": 5000,
+    "SITTING_GAMES": 5000,           # the newest games read per sitting check (sitting_base)
     "LITTLE_DATA_GAMES": 30,
     "GAME_FINDINGS": 200,
     "GAME_FLAGS": 50,
@@ -880,20 +897,24 @@ INDEX_MEASURES = frozenset(INDEX_MEASURE.values())
 SIDE_UNITS = {"side.opponent_ping_avg": "ms", "row.duration_s": "seconds"}
 
 
+# MEASURES by its first column, built once; of two rows with one name the first
+# stands, as in a walk of the list.
+_MEASURE_INFO = {}
+for _prefix, _words, _unit in MEASURES:
+    _MEASURE_INFO.setdefault(_prefix, (_words, _unit))
+del _prefix, _words, _unit
+
+
 def measure_info(name):
     """(words, unit) of one measure name by the longest prefix; a sitting
     check's side, row or reporter entry by SIDE_WORDS."""
     if name in SIDE_WORDS:
         return SIDE_WORDS[name], SIDE_UNITS.get(name, "count")
-    best = None
-    for prefix, words, unit in MEASURES:
-        if name == prefix or (name.startswith(prefix) and (best is None or len(prefix) > len(best[0]))):
-            if name == prefix:
-                return words, unit
-            best = (prefix, words, unit)
-    if best is None:
-        return None, None
-    return best[1], best[2]
+    for n in range(len(name), 0, -1):
+        got = _MEASURE_INFO.get(name[:n])
+        if got is not None:
+            return got
+    return None, None
 
 
 # -- Measures as data (round rz) ---------------------------------------------------
@@ -1763,11 +1784,14 @@ CP_ARGS = {
              ("full", lambda r: _int_arg(r, "full", 0, 0, 1))),
     "player": (("id", _player_id_arg),
                ("days", lambda r: _days(r, 30))),
+    "play": (("id", _player_id_arg),               # admin_cheat_play.build_play
+             ("days", lambda r: _days(r, 30))),
     "findings": (("days", lambda r: _days(r, 30)),
                  ("limit", lambda r: _int_arg(r, "limit", BOUNDS["LIMIT_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])),
                  # R2 44: no `before`, no bound; the largest accepted `before` is the largest bigint
                  ("before", lambda r: _int_arg(r, "before", None, 1, 2 ** 63 - 1)),
                  ("flags_only", lambda r: _int_arg(r, "flags_only", 0, 0, 1)),
+                 ("own_builds", lambda r: _int_arg(r, "own_builds", 0, 0, 1)),
                  ("cheat", _cheat_arg),
                  ("rule", _rule_arg),
                  ("player", lambda r: _steam_arg(r, "player"))),
@@ -1821,6 +1845,13 @@ async def _cp_rows(db, sql, params=None):
     rows = [dict(r) for r in (await db.execute(_cp_text(sql), params or {})).mappings().all()]
     cp_deadline_check(db)                       # rm R15: and after it
     return rows
+
+
+async def _cp_off_loop(fn, *args):
+    """fn(*args) in a thread, so that the api's one event loop goes on
+    answering other requests. `fn` is a plain function over plain data: rows
+    already read, the loaded rules; never a session."""
+    return await _cp_asyncio.to_thread(fn, *args)
 
 
 # -- Statements cut by the time limits ------------------------------------------
@@ -1899,7 +1930,8 @@ SITTING_ADMITS = {"sitting.rate_vs_own": _admit_rate, "sitting.binomial_vs_own":
 
 
 def sitting_games_sql(rule):
-    """(sql, binds) selecting, as one array `ids`, the window's games (:since, :now; of one player with :pid)
+    """(sql, binds) selecting, as one array `ids`, newest first and at most one more than
+    BOUNDS["SITTING_GAMES"], the window's games (:since, :now; of one player with :pid)
     that the sitting rule's own population admits: review_measures._pop over its bound filters (its window_days and the
     worker's end lag included) and its operator's per-game test. None when the operator has no test
     written above, or an argument or entry the test names is not bound: the check's counts are then null."""
@@ -1912,17 +1944,21 @@ def sitting_games_sql(rule):
         admit = SITTING_ADMITS[entry.name](args, R)
     except KeyError:
         return None
-    sql = ("SELECT array_agg(DISTINCT m.id) ids FROM matches m %s WHERE %s%s AND %s AND (CAST(:pid AS uuid) IS NULL "
-           "OR m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))"
-           % (join, pop, admit, WINDOW_GAME))
+    sql = ("SELECT array_agg(x.id ORDER BY x.ended_at DESC, x.id) ids FROM (SELECT m.id, m.ended_at FROM matches m %s "
+           "WHERE %s%s AND %s AND (CAST(:pid AS uuid) IS NULL "
+           "OR m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid)) "
+           "GROUP BY m.id, m.ended_at ORDER BY m.ended_at DESC, m.id LIMIT %d) x"
+           % (join, pop, admit, WINDOW_GAME, BOUNDS["SITTING_GAMES"] + 1))
     named = set(_cp_re.findall(_rr._BIND, sql))
     return sql, {k: v for k, v in _rm.sitting_binds(entry, args).items() if k in named}
 
 
-async def sitting_base(db, rules_by_id, since, now, pid=None):
+async def sitting_base(db, rules_by_id, since, now, pid=None, cut=None):
     """The binds of SITTING_BASE: `srids` the loaded sitting rules whose games could be read (sorted), and
-    `rjr`, `rjm` one (rule id, game id) per game each covers."""
+    `rjr`, `rjm` one (rule id, game id) per game each covers, the newest BOUNDS["SITTING_GAMES"] of each
+    rule. A rule with more games than that is added to `cut`, a set, when one is given."""
     out = {"srids": [], "rjr": [], "rjm": []}
+    cap = BOUNDS["SITTING_GAMES"]
     for rid in sorted(x for x, r in rules_by_id.items() if r.scope == "sitting"):
         built = sitting_games_sql(rules_by_id[rid])
         if built is None:
@@ -1930,6 +1966,10 @@ async def sitting_base(db, rules_by_id, since, now, pid=None):
         out["srids"].append(rid)
         for r in await _cp_rows(db, built[0], dict(built[1], since=since, now=now, pid=pid)):
             ids = [str(i) for i in (r["ids"] or ())]
+            if len(ids) > cap:
+                ids = ids[:cap]
+                if cut is not None:
+                    cut.add(rid)
             out["rjr"] += [rid] * len(ids)
             out["rjm"] += ids
     return out
@@ -1965,12 +2005,115 @@ def rule_names_players(rule):
     return rule is not None and bool(rule_about(rule) or index_keys(rule))
 
 
-async def _finding_items(db, rows, rules_by_id, rs):
-    """finding_item over `rows` (FINDINGS_SELECT rows), with the lookups it
-    needs: the ONE place the counting reads (/cheats, /player) call them."""
-    orders = await seat_orders(db, rows, rules_by_id)
-    declared = await declared_cheats(db, rs.rev if rs is not None else None)
-    return [finding_item(r, rules_by_id, rs, orders=orders, declared=declared) for r in rows]
+def _facts_of(rows, rules_by_id, orders, declared):
+    return [finding_facts(r, rules_by_id, orders=orders, declared=declared) for r in rows]
+
+
+def _items_of(rows, rules_by_id, rs, orders, declared, builds):
+    return [finding_item(r, rules_by_id, rs, orders=orders, declared=declared, builds=builds) for r in rows]
+
+
+# -- Our own test builds (page rule 8; own_builds.py) --------------------------------
+#
+# A check on unreleased builds is known by what its test reads: whether the
+# stated build is a registered one, alone or beside the build's own fields and
+# the record's index. A check that reads anything else is about more than the
+# build, so its findings are never left out.
+BUILD_TESTS = frozenset({"seat.build_registered", "ic.seat.build_registered"})
+BUILD_BESIDE = frozenset({"seat.build_version", "seat.build_variant", "seat.build_commit", "seat.dll_state",
+                          "seat.index", "ic.seat.index", "ic.seat.build_source"})
+
+
+def is_build_rule(rule):
+    """True for a check on unreleased builds (the comment above)."""
+    if rule is None or getattr(rule, "sitting", None):
+        return False
+    reads = set(rule_measures(rule))
+    return bool(reads & BUILD_TESTS) and reads <= BUILD_TESTS | BUILD_BESIDE
+
+
+def _build_wants(rows, rules_by_id):
+    """own_builds.ob_read's `wants` for the findings of `rows` whose check is on
+    unreleased builds: the finding's own key names its game and exactly the
+    two players the answer shows. Another finding has none."""
+    out = []
+    for r in rows:
+        rule = rules_by_id.get(r.get("rule_id"))
+        if r.get("scope") != "game" or not is_build_rule(rule):
+            continue
+        g, pair, room = game_key_of(finding_lane(r), r.get("dedup_key")), _shown_pair(r), r.get("room")
+        if g is not None and pair is not None and isinstance(room, str) and room and {g[1], g[2]} == set(pair):
+            out.append((int(r["id"]), g[0], room, g[1], g[2]))
+    return out
+
+
+def _own_run(db):
+    """own_builds' `run`: the page's one statement route."""
+    async def run(sql, params):
+        return await _cp_rows(db, sql, params)
+    return run
+
+
+async def build_blocks(db, rows, rules_by_id, have_table=None):
+    """{finding id: own_builds.ob_block} for every finding of `rows` whose check
+    is on unreleased builds; one with no record to read is `unknown`.
+    `have_table`: own_builds.ob_ready's answer, read here when None. No
+    statement is sent when `rows` hold no such finding."""
+    ids = [int(r["id"]) for r in rows if is_build_rule(rules_by_id.get(r.get("rule_id")))]
+    if not ids:
+        return {}
+    out = {i: _ob.ob_block(_ob.OB_UNKNOWN) for i in ids}
+    wants = await _cp_off_loop(_build_wants, rows, rules_by_id)
+    if wants:
+        run = _own_run(db)
+        have = await _ob.ob_ready(run) if have_table is None else have_table
+        recs, listed = await _ob.ob_read(run, wants, have)
+        out.update(await _cp_off_loop(_ob.ob_blocks, recs, listed, have))
+    return out
+
+
+async def own_look(db, rs, rules_by_id, since, now, pid=None):
+    """The window's findings about our own test builds, of one player's games
+    with `pid`: {"ready", "checks", "partial" (as the answer's `own_builds`
+    says them), "rows" (own_builds.ob_scan_sql's rows of state `own`), "ids"}.
+    With no check on unreleased builds loaded, no statement is sent."""
+    checks = sorted(rid for rid, r in rules_by_id.items() if is_build_rule(r))
+    look = {"ready": None, "checks": len(checks), "partial": False, "rows": [], "ids": []}
+    if not checks:
+        return look
+    run = _own_run(db)
+    look["ready"] = await _ob.ob_ready(run)
+    if not look["ready"]:
+        return look
+    lim = BOUNDS["SITTING_SCAN"]
+    rows = await run(_ob.ob_scan_sql(WINDOW_GAME), {"rev": rs.rev, "rules": checks, "since": since, "now": now,
+                                                 "pid": pid, "lim": lim + 1})
+    look["partial"], rows = len(rows) > lim, rows[:lim]
+    blocks = await build_blocks(db, rows, rules_by_id, True)
+    look["rows"] = [r for r in rows if blocks[int(r["id"])]["state"] == _ob.OB_OWN]
+    look["ids"] = [int(r["id"]) for r in look["rows"]]
+    return look
+
+
+OWN_WORDS = {
+    "beside": ("1 finding is from our own test builds; the open counts leave it out.",
+               "%d findings are from our own test builds; the open counts leave them out."),
+    "hidden": ("1 finding from our own test builds is not in this list.",
+               "%d findings from our own test builds are not in this list."),
+    "shown": ("1 finding from our own test builds is part of this list.",
+              "%d findings from our own test builds are part of this list."),
+    "left_out": ("1 finding from our own test builds is not counted here.",
+                 "%d findings from our own test builds are not counted here."),
+}
+
+
+def own_block(look, words, n=None, **more):
+    """An answer's `own_builds`: own_look's answer, `n` such findings (all of
+    them when None) and their one sentence (OWN_WORDS), null for none."""
+    n = len(look["ids"]) if n is None else n
+    one, many = OWN_WORDS[words]
+    return dict({"ready": look["ready"], "checks": look["checks"], "findings": n, "partial": look["partial"],
+                 "words": None if n == 0 else one if n == 1 else many % n}, **more)
 
 
 # -- /overview -------------------------------------------------------------------
@@ -2118,7 +2261,7 @@ async def overview_plugins(db, rs, since, now=None):
     rows = await _cp_rows(db, PLUGIN_FINDINGS_SQL, dict(plugin_scan_binds(rules_by_id, ids), **{
         "rev": rs.rev, "rules": ids, "since": since, "now": now or _cp_now(), "lim": BOUNDS["SITTING_SCAN"]}))
     orders = await seat_orders(db, rows, rules_by_id)
-    return plugin_rows(rows, rules_by_id, orders), len(rows) >= BOUNDS["SITTING_SCAN"]
+    return await _cp_off_loop(plugin_rows, rows, rules_by_id, orders), len(rows) >= BOUNDS["SITTING_SCAN"]
 
 
 def _in_and_out(n, n_in, name="findings"):
@@ -2126,6 +2269,40 @@ def _in_and_out(n, n_in, name="findings"):
     game is in their own check's base (in_base_test) and the rest."""
     n, n_in = int(n or 0), int(n_in or 0)
     return {name + "_in_base": n_in, name + "_outside_base": n - n_in}
+
+
+def _n_of(n, one):
+    """"1 game", "2 games"."""
+    return "%d %s%s" % (n, one, "" if n == 1 else "s")
+
+
+def head_windows(day_rows):
+    """The overview's `head`: per window of BOUNDS["DAYS"] the sums over the
+    answer's own `days` rows (newest first), and one line that says them, the
+    findings from our own test builds apart."""
+    out = {}
+    for n in BOUNDS["DAYS"]:
+        mine = day_rows[:n]
+        games = sum(d["games_judged_all"] for d in mine)
+        found = sum(d["findings"] for d in mine)
+        own = sum(d["own_build_findings"] for d in mine)
+        out[str(n)] = {"days": n, "games_checked": games, "findings": found, "own_build_findings": own,
+                       "open_findings": found - own,
+                       "line": "%s: %s checked, %s%s." % (
+                           "Today (UTC)" if n == 1 else "Last %d days" % n, _n_of(games, "game"),
+                           _n_of(found, "finding"), ", %d of them from our own test builds" % own if own else "")}
+    return out
+
+
+def history_words(n, sets, loaded):
+    """The sentence about findings the page does not count, with their
+    number; None when there is none."""
+    if not n:
+        return None
+    one = n == 1
+    return "%s of %s %s not counted on this page%s." % (
+        _n_of(n, "finding"), _n_of(sets, "earlier rule set" if loaded else "rule set"), "is" if one else "are",
+        "" if loaded else ": no rule set is loaded")
 
 
 async def build_overview(db, now=None):
@@ -2164,14 +2341,19 @@ async def build_overview(db, now=None):
         summary = "This server could not load the rule set (%s)." % (reason or "refused")
     days = BOUNDS["OVERVIEW_DAYS"]
     rules_by_id = {r.id: r for r in rs.rules} if loaded else {}
-    sit = await sitting_base(db, rules_by_id, _since(days, now), now)
+    cut = set()
+    sit = await sitting_base(db, rules_by_id, _since(days, now), now, cut=cut)
+    look = await own_look(db, rs, rules_by_id, _since(days, now), now)
+    own_by_day = {}
+    for r in look["rows"]:
+        d = r["ended_at"].astimezone(_dt.timezone.utc).date()
+        own_by_day[d] = own_by_day.get(d, 0) + 1
     by_day = {r["day"]: r for r in await _cp_rows(
         db, DAYS_SQL, dict(base_binds(rules_by_id, sit=sit), since=_since(days, now), now=now, rev=rev))}
     hist = (await _cp_rows(db, HISTORY_SQL, {"rev": rev}))
     hist = hist[0] if hist else {}
-    history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0),
-               "words": "Findings of earlier rule sets; every other count and list on this page "
-                        "reads the loaded rule set only."}
+    history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0)}
+    history["words"] = history_words(history["findings"], history["rule_sets"], loaded)
     findings_all_time = int(hist.get("n_loaded") or 0) if loaded else 0
     day_rows = []
     for d in _day_list(days, now):
@@ -2181,6 +2363,7 @@ async def build_overview(db, now=None):
                          "judged_any": int(r.get("j_any") or 0),
                          "games_judged_all": int(r.get("j_all") or 0),
                          "findings": int(r.get("findings") or 0), **_in_and_out(r.get("findings"), r.get("n_in")),
+                         "own_build_findings": own_by_day.get(d, 0),
                          "flags_posted": int(r.get("flags") or 0)})
     cov = (await _cp_rows(db, COVERAGE_SQL, {"since": _since(30, now), "since_recent": _since(7, now),
                                              "now": now, "rev": rev}))
@@ -2198,6 +2381,8 @@ async def build_overview(db, now=None):
     plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now), now)
     state, _rev = rules_words(word, rs)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
+            "head": head_windows(day_rows), "own_builds": own_block(look, "beside"),
+            "sitting_checks_cut": len(cut),
             "findings_all_time": findings_all_time,
             "findings_in_window": sum(d["findings"] for d in day_rows),
             "checks": checks, "plugins": plugins,
@@ -2325,12 +2510,14 @@ DAYS_SQL = _days_sql()
 # `n_in`: of `n`, the findings whose game is in their own check's base. The
 # 'cheat_judged' rows: per cheat, the distinct games in the base of at least
 # one of its counted checks (`games` of a cheat row is a part of them); the
-# 'all' row: the games judged by anything (JUDGED_ALL).
+# 'all' row: the games judged by anything (JUDGED_ALL). `n_own`: of `n`, the
+# findings about our own test builds (:own, own_look); `games_open`: the
+# distinct games with any other finding, in a check's base or not.
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
 fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.computed_at,
-              m.player1_id, m.player2_id,
+              m.player1_id, m.player2_id, f.id = ANY(CAST(:own AS bigint[])) own,
               """ + in_base_test("f.rule_id", "f.match_id") + """ in_base,
               """ + counted_base_test("f.rule_id", "f.match_id") + """ fires
          FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
@@ -2342,32 +2529,37 @@ pc AS (SELECT rule_id, count(DISTINCT p) players FROM pp GROUP BY rule_id)
 SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
        count(DISTINCT fm.match_id) FILTER (WHERE fm.fires) games,
        max(fm.computed_at) last_at, max(pc.players) players,
-       count(*) FILTER (WHERE fm.in_base) n_in
+       count(*) FILTER (WHERE fm.in_base) n_in,
+       count(*) FILTER (WHERE fm.own) n_own, count(DISTINCT fm.match_id) FILTER (WHERE NOT fm.own) games_open
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
 UNION ALL
 SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.fires),
        max(fm.computed_at),
-       CAST(NULL AS bigint), count(*) FILTER (WHERE fm.in_base)
+       CAST(NULL AS bigint), count(*) FILTER (WHERE fm.in_base),
+       count(*) FILTER (WHERE fm.own), count(DISTINCT fm.match_id) FILTER (WHERE NOT fm.own)
   FROM fm GROUP BY fm.cheat
 UNION ALL
 SELECT CAST('judged' AS text), map.rule_id, count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
-       CAST(NULL AS bigint), CAST(NULL AS bigint)
+       CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(NULL AS bigint)
   FROM map JOIN rj ON rj.rule_id = map.rule_id
  WHERE map.jbase = 'sitting'
  GROUP BY map.rule_id
 UNION ALL
 SELECT CAST('cheat_judged' AS text), map.cheat, count(DISTINCT base.id), CAST(NULL AS bigint),
-       CAST(NULL AS timestamptz), CAST(NULL AS bigint), CAST(NULL AS bigint)
+       CAST(NULL AS timestamptz), CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(NULL AS bigint),
+       CAST(NULL AS bigint)
   FROM map JOIN base ON base.b = map.base
  GROUP BY map.cheat
 UNION ALL
 SELECT CAST('all' AS text), CAST('all' AS text), count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
-       CAST(NULL AS bigint), CAST(NULL AS bigint)
+       CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(NULL AS bigint)
   FROM m """ + JUDGED_ALL_JOINS + """
  WHERE """ + JUDGED_ALL
 RULE_DAILY_SQL = """
-SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
+SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day,
+       count(*) FILTER (WHERE NOT (f.id = ANY(CAST(:own AS bigint[])))) n,
+       count(*) FILTER (WHERE f.id = ANY(CAST(:own AS bigint[]))) n_own
   FROM seat_evidence_findings f JOIN matches m ON m.id = f.match_id
  WHERE """ + WINDOW_GAME + """
    AND f.rules_rev = CAST(:rev AS varchar)
@@ -2473,22 +2665,41 @@ def marked_of(rule, dedup_key, details, pair=None):
     return marked, witness - marked
 
 
-async def _cheats_marked(db, rs, rules_by_id, since, now=None):
-    """({rule id: steam ids a finding of it names}, {rule id: findings
-    read}) over the window's findings of the counted checks that can name a
-    player, at most SITTING_SCAN of them (newest first)."""
-    ids = sorted(rid for rid, r in rules_by_id.items() if r.effect == "flag" and rule_names_players(r))
-    if not ids:
-        return {}, {}
-    rows = await _cp_rows(db, CHEATS_NAMED_SQL, {"rev": rs.rev, "rules": ids, "since": since,
-                                               "now": now or _cp_now(), "lim": BOUNDS["SITTING_SCAN"]})
-    marked, read = {}, {}
-    for it in await _finding_items(db, rows, rules_by_id, rs):
+def stored_alone(rule):
+    """True for a check whose every hit is a finding of its own: a flag, and
+    a sitting note (note_words)."""
+    return rule.effect == "flag" or bool(sitting_kind(rule))
+
+
+def _named_by_rule(rows, rules_by_id, orders, own):
+    """(marked, read, named) of _cheats_marked, over its rows."""
+    marked, read, named = {}, {}, {}
+    for it in _facts_of(rows, rules_by_id, orders, None):
         rid = it["check"]["rule_id"]
         read[rid] = read.get(rid, 0) + 1
         for p in it["players"]:
             if p["marked"] is True and p["steam_id"]:
                 marked.setdefault(rid, set()).add(p["steam_id"])
+                if it["id"] not in own:
+                    named.setdefault(rid, set()).add(p["steam_id"])
+    return marked, read, named
+
+
+async def _cheats_marked(db, rs, rules_by_id, since, now=None, own=frozenset(), named=None):
+    """({rule id: steam ids a finding of it names}, {rule id: findings
+    read}) over the window's findings of the checks that can name a player
+    and store their hits (stored_alone), at most SITTING_SCAN of them (newest
+    first). `named`, a dict when given, is filled as the first one is, from
+    the findings whose ids are not in `own`."""
+    ids = sorted(rid for rid, r in rules_by_id.items() if stored_alone(r) and rule_names_players(r))
+    if not ids:
+        return {}, {}
+    rows = await _cp_rows(db, CHEATS_NAMED_SQL, {"rev": rs.rev, "rules": ids, "since": since,
+                                               "now": now or _cp_now(), "lim": BOUNDS["SITTING_SCAN"]})
+    orders = await seat_orders(db, rows, rules_by_id)
+    marked, read, open_named = await _cp_off_loop(_named_by_rule, rows, rules_by_id, orders, frozenset(own))
+    if named is not None:
+        named.update(open_named)
     return marked, read
 
 
@@ -2499,22 +2710,39 @@ async def build_cheats(db, days, now=None):
     since = _since(days, now)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     declared = await declared_cheats(db, rev)
-    sit = await sitting_base(db, rules_by_id, since, now)
+    cut = set()
+    sit = await sitting_base(db, rules_by_id, since, now, cut=cut)
+    # `daily` always covers DAILY_DAYS, so our own builds are looked for over those days, and the window's
+    # part is taken out by the start of WINDOW_GAME. The look is cut by the finding's number, not by the day,
+    # so when it was cut the window gets a look of its own. The days take the first look alone: they are the
+    # same whatever window is asked for.
+    daily_since = _since(BOUNDS["DAILY_DAYS"], now)
+    look = daily_look = await own_look(db, rs, rules_by_id, daily_since, now)
+    if since > daily_since:
+        if daily_look["partial"]:
+            look = await own_look(db, rs, rules_by_id, since, now)
+        else:
+            mine = [r for r in daily_look["rows"] if r["ended_at"] >= since]
+            look = dict(daily_look, rows=mine, ids=[int(r["id"]) for r in mine])
     judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, dict(sit, since=since, now=now, rev=rev))}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}
     # a check that is not counted has no `base` (base_binds): its games_fired is null, so it counts no game
     for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id, declared, sit), since=since, now=now,
-                                                     rev=rev)):
+                                                     rev=rev, own=look["ids"])):
         {"rule": stats, "cheat": by_cheat, "judged": sit_judged, "cheat_judged": cheat_judged,
          "all": judged_all}[r["kind"]][r["k"]] = r
-    daily_since = _since(BOUNDS["DAILY_DAYS"], now)
-    daily = {}
-    for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev}):
+    daily, daily_own = {}, {}
+    for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev,
+                                                 "own": daily_look["ids"]}):
         daily.setdefault(r["rule_id"], {})[r["day"]] = int(r["n"])
+        daily_own.setdefault(r["rule_id"], {})[r["day"]] = int(r.get("n_own") or 0)
     days_old_first = list(reversed(_day_list(BOUNDS["DAILY_DAYS"], now)))
-    marked, read = await _cheats_marked(db, rs, rules_by_id, since, now) if rs is not None else ({}, {})
+    named = {}               # rule id -> the players an open finding names
+    marked, read = (await _cheats_marked(db, rs, rules_by_id, since, now, look["ids"], named)
+                    if rs is not None else ({}, {}))
     groups = {k: [] for k in CHEAT_KEYS}
+    cheat_named = {k: set() for k in CHEAT_KEYS}
     for rule in (rs.rules if rs is not None else ()):
         doc = rule_doc(rule, declared)
         # C2: a lane check's base is the games its worker has finished under the LOADED revision (both
@@ -2532,7 +2760,18 @@ async def build_cheats(db, days, now=None):
         fired = int(s["n"]) if (s and counted) else (0 if counted else None)
         g = int(s["games"]) if (s and based) else (0 if based else None)
         names = counted and rule_names_players(rule)
+        kept = stored_alone(rule)
+        n_all, n_own = int((s or {}).get("n") or 0), int((s or {}).get("n_own") or 0)
+        cheat_named[doc["cheat"]] |= named.get(rule.id, set())
         doc.update({
+            "open_findings": n_all - n_own if kept else None,
+            "open_games": int((s or {}).get("games_open") or 0) if kept else None,
+            "own_build_findings": n_own if kept else None,
+            "players_named": len(named.get(rule.id, ())) if kept and rule_names_players(rule) else None,
+            # the bounded read held fewer of the check's findings than the window has
+            "players_named_partial": (read.get(rule.id, 0) < n_all if kept and rule_names_players(rule)
+                                      else None),
+            "games_cut": rule.id in cut,
             "base_kind": "conditions" if sitting else "finished",
             "games_judged": n_judged,
             "games_judged_this_rule_set": n_rev,
@@ -2549,7 +2788,9 @@ async def build_cheats(db, days, now=None):
             "little_data": n_rev is not None and n_rev < BOUNDS["LITTLE_DATA_GAMES"],
             "counted": counted,
             "counted_words": note_words(rule),
+            # per day the open findings, and beside them those about our own test builds
             "daily": ([daily.get(rule.id, {}).get(d, 0) for d in days_old_first] if counted else None),
+            "daily_own": ([daily_own.get(rule.id, {}).get(d, 0) for d in days_old_first] if counted else None),
         })
         groups[doc["cheat"]].append(doc)
     # one rule set at a time: every row above is of the loaded revision;
@@ -2561,9 +2802,16 @@ async def build_cheats(db, days, now=None):
         cheats.append({"key": key, "name": name, "order": i + 1, "words": words,
                        "games_fired": int(c.get("games") or 0), "findings": int(c.get("n") or 0),
                        **_in_and_out(c.get("n"), c.get("n_in")),
+                       "open_findings": int(c.get("n") or 0) - int(c.get("n_own") or 0),
+                       "open_games": int(c.get("games_open") or 0),
+                       "players_named": len(cheat_named[key]),
+                       "players_named_partial": any(d["players_named_partial"] for d in groups[key]),
+                       "own_build_findings": int(c.get("n_own") or 0),
                        "games_judged_by_checks": int((cheat_judged.get(key) or {}).get("n") or 0),
                        "checks": groups[key]})
     body = {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
+            "own_builds": own_block(look, "beside"), "daily_own_partial": daily_look["partial"],
+            "sitting_checks_cut": len(cut),
             "games_judged": {l: int((judged.get(l) or {}).get("n") or 0) for l in LANES},
             "games_judged_this_rule_set": {l: int((judged.get(l) or {}).get("n_rev") or 0) for l in LANES},
             "games_judged_any": int((judged.get("any") or {}).get("n") or 0),
@@ -2634,6 +2882,8 @@ SELECT f.id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, f.match_id,
 # Every windowed finding statement takes the finding by its game (WINDOW_GAME
 # on the joined match row, so a finding with no game row is in no window).
 # R2 44: no `before` (null) puts no upper bound on the id, so every BIGSERIAL id is reachable.
+# `:own`, here and in the player reads' statements: the findings about our own test builds, left out
+# (own_look; an empty list leaves out none).
 FINDINGS_SQL = FINDINGS_SELECT + """
  WHERE (CAST(:before AS bigint) IS NULL OR f.id < CAST(:before AS bigint))
    AND f.rules_rev = CAST(:rev AS varchar)
@@ -2642,6 +2892,7 @@ FINDINGS_SQL = FINDINGS_SELECT + """
    AND (CAST(:not_rules AS varchar[]) IS NULL OR NOT (f.rule_id = ANY(CAST(:not_rules AS varchar[]))))
    AND (CAST(:pid AS uuid) IS NULL OR m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))
    AND (CAST(:flags_only AS boolean) IS FALSE OR f.flag_id IS NOT NULL)
+   AND NOT (f.id = ANY(CAST(:own AS bigint[])))
  ORDER BY f.id DESC
  LIMIT CAST(:lim AS int)"""
 
@@ -2703,6 +2954,7 @@ PLAYER_FINDINGS_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.playe
                        + FINDINGS_SELECT + """
  WHERE f.match_id IN (SELECT id FROM pm)
    AND f.rules_rev = CAST(:rev AS varchar)
+   AND NOT (f.id = ANY(CAST(:own AS bigint[])))
  ORDER BY f.id DESC
  LIMIT CAST(:lim AS int)) x
  ORDER BY x.id DESC""")
@@ -2711,7 +2963,8 @@ PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m
                              "SELECT count(*) n, count(*) FILTER (WHERE "
                              + in_base_test("f.rule_id", "f.match_id") + ") n_in "
                              "FROM seat_evidence_findings f JOIN m ON m.id = f.match_id "
-                             "WHERE f.rules_rev = CAST(:rev AS varchar)")
+                             "WHERE f.rules_rev = CAST(:rev AS varchar) "
+                             "AND NOT (f.id = ANY(CAST(:own AS bigint[])))")
 
 
 def finding_lane(row):
@@ -3101,15 +3354,9 @@ def _shown_pair(row):
     return str(p1), str(p2)
 
 
-async def seat_orders(db, rows, rules_by_id):
-    """{finding id: checked record order} for the game findings among `rows`
-    whose check shows its lane's index measure and whose own key passes I3:
-    the key parses to (key, lo, hi) and {lo, hi} is exactly the match's two
-    players. Two statements per lane, each filtering by key and pair (and
-    room; the game rows also by finding id) in SQL with no row limit (I4);
-    the order is checked_order's. The batch is indexed once (record_index;
-    game rows by finding id), so the work grows with the batch, not with
-    its square."""
+def _orders_want(rows, rules_by_id):
+    """{lane: ([(row, its key, room)], ORDER_SQL's binds, GAME_ROW_SQL's
+    binds)} of the findings seat_orders answers for."""
     want = {}
     for r in rows:
         rule = rules_by_id.get(r.get("rule_id"))
@@ -3126,19 +3373,39 @@ async def seat_orders(db, rows, rules_by_id):
     for lane, found in want.items():
         recs_w = sorted({(g[0], room) + tuple(sorted((g[1], g[2]))) for _r, g, room in found})
         games_w = sorted({(int(r["id"]), g[0]) + tuple(sorted((g[1], g[2]))) for r, g, _room in found})
-        recs = await _cp_rows(db, ORDER_SQL[lane], {"keys": [w[0] for w in recs_w], "rooms": [w[1] for w in recs_w],
-                                                   "los": [w[2] for w in recs_w], "his": [w[3] for w in recs_w]})
-        games = await _cp_rows(db, GAME_ROW_SQL[lane], {"fids": [w[0] for w in games_w],
-                                                       "keys": [w[1] for w in games_w],
-                                                       "los": [w[2] for w in games_w],
-                                                       "his": [w[3] for w in games_w]})
-        rec_index = record_index(recs)
-        by_fid = {}
-        for x in games:
-            by_fid.setdefault(x.get("fid"), []).append(x)
-        for r, g, room in found:
-            fid = int(r["id"])
-            out[fid] = _checked(lane, r["dedup_key"], room, r.get("match_id"), rec_index, by_fid.get(fid, []))
+        out[lane] = (found,
+                     {"keys": [w[0] for w in recs_w], "rooms": [w[1] for w in recs_w],
+                      "los": [w[2] for w in recs_w], "his": [w[3] for w in recs_w]},
+                     {"fids": [w[0] for w in games_w], "keys": [w[1] for w in games_w],
+                      "los": [w[2] for w in games_w], "his": [w[3] for w in games_w]})
+    return out
+
+
+def _orders_checked(lane, found, recs, games):
+    """{finding id: checked record order} of one lane's findings."""
+    rec_index = record_index(recs)
+    by_fid = {}
+    for x in games:
+        by_fid.setdefault(x.get("fid"), []).append(x)
+    return {int(r["id"]): _checked(lane, r["dedup_key"], room, r.get("match_id"), rec_index,
+                                   by_fid.get(int(r["id"]), []))
+            for r, _g, room in found}
+
+
+async def seat_orders(db, rows, rules_by_id):
+    """{finding id: checked record order} for the game findings among `rows`
+    whose check shows its lane's index measure and whose own key passes I3:
+    the key parses to (key, lo, hi) and {lo, hi} is exactly the match's two
+    players. Two statements per lane, each filtering by key and pair (and
+    room; the game rows also by finding id) in SQL with no row limit (I4);
+    the order is checked_order's. The batch is indexed once (record_index;
+    game rows by finding id), so the work grows with the batch, not with
+    its square."""
+    out = {}
+    for lane, (found, rec_binds, game_binds) in (await _cp_off_loop(_orders_want, rows, rules_by_id)).items():
+        recs = await _cp_rows(db, ORDER_SQL[lane], rec_binds)
+        games = await _cp_rows(db, GAME_ROW_SQL[lane], game_binds)
+        out.update(await _cp_off_loop(_orders_checked, lane, found, recs, games))
     return out
 
 
@@ -3220,13 +3487,66 @@ def _writers_key(key, value, scope):
         key == "subject_is_lo" and scope == "sitting" and isinstance(value, bool))
 
 
-def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
+def _finding_who(rule, row, details, orders):
+    """(about state, marked player ids or None, {player id: steam id},
+    players, recorded_by, plugin) of one finding from its details (None: they
+    cannot be read): the ONE computation of whom a finding names, for the
+    counts (finding_facts) and the page's item (finding_item)."""
+    if details is None:
+        state, marked, witness, recorders, plugin = "unknown", None, None, None, None
+    else:
+        state, marked, witness, recorders, plugin = about_of(rule, row, details, orders=orders)
+    pid = {}
+    players = []
+    recorded_by = []
+    if row.get("match_id") is not None and row.get("player1_id") is not None:
+        for side, p, s, n in (("p1", row["player1_id"], row["s1"], row["n1"]),
+                              ("p2", row["player2_id"], row["s2"], row["n2"])):
+            pid[str(p)] = s
+            role = None
+            if marked is not None:
+                role = "marked" if str(p) in marked else ("witness" if str(p) in (witness or ()) else None)
+            players.append({"steam_id": s, "name": _cp_name(n), "side": side,
+                            "marked": (str(p) in marked) if marked is not None else None, "role": role})
+            if recorders and str(p) in recorders:
+                recorded_by.append({"steam_id": s, "name": _cp_name(n), "side": side})
+    if plugin is not None:
+        plugin["by_player"] = [{"steam_id": pid.get(p), "names": names, "shown": names_shown(names)}
+                               for p, names in sorted(plugin["by_player"].items(),
+                                                      key=lambda kv: list(pid).index(kv[0]) if kv[0] in pid else 2)]
+    return state, marked, pid, players, recorded_by, plugin
+
+
+def _finding_game(row):
+    """The game of a finding as its item shows it, or None."""
+    if row.get("match_id") is None or row.get("ended_at") is None:
+        return None
+    return {"match_id": str(row["match_id"]), "code": _ae._code(row["match_id"]),
+            "ended_at": _ae._iso(row["ended_at"]),
+            "mode": "ranked_1v1" if row.get("is_ranked") else "casual_1v1",
+            "series_id": str(row["series_id"]) if row.get("series_id") else None}
+
+
+def finding_facts(row, rules_by_id, *, orders=None, declared=None):
+    """What the counts need of one finding: the fields of finding_item that
+    say whom it names, its check, its game and its plugin names, equal to the
+    item's. No words are made for it."""
+    details = _cp_finite(read_details(row_details(row)))
+    state, _marked, _pid, players, _by, plugin = _finding_who(rules_by_id.get(row["rule_id"]), row, details, orders)
+    return {"id": int(row["id"]), "about_state": state, "players": players, "plugin": plugin,
+            "check": {"rule_id": row["rule_id"], "cheat": filed_cheat(declared, row["rule_id"])},
+            "game": _finding_game(row)}
+
+
+def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=None):
     """One finding as the page shows it (CONTRACT.md, /findings item; the rx
     fields of TAB-CONTRACT.md). `orders` is seat_orders(...)'s answer, for
     findings that carry the seat index; `declared` is declared_cheats(...)
     of the loaded revision (the finding files under its rule's declared
-    cheat, else unlabelled). A finding whose stored details cannot be read is
-    still listed: `unreadable` true, no numbers, nobody named."""
+    cheat, else unlabelled); `builds` is build_blocks(...)'s answer, for
+    findings of a check on unreleased builds. A finding whose stored details
+    cannot be read is still listed: `unreadable` true, no numbers, nobody
+    named."""
     rule = rules_by_id.get(row["rule_id"])
     raw = read_details(row_details(row))
     details = _cp_finite(raw)        # every decoded number finite, arrays included
@@ -3261,28 +3581,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
             if n not in had:
                 had.add(n)
                 notes.append(n)
-    if unreadable:
-        state, marked, witness, recorders, plugin = "unknown", None, None, None, None
-    else:
-        state, marked, witness, recorders, plugin = about_of(rule, row, details, orders=orders)
-    pid = {}
-    players = []
-    recorded_by = []
-    if row.get("match_id") is not None and row.get("player1_id") is not None:
-        for side, p, s, n in (("p1", row["player1_id"], row["s1"], row["n1"]),
-                              ("p2", row["player2_id"], row["s2"], row["n2"])):
-            pid[str(p)] = s
-            role = None
-            if marked is not None:
-                role = "marked" if str(p) in marked else ("witness" if str(p) in (witness or ()) else None)
-            players.append({"steam_id": s, "name": _cp_name(n), "side": side,
-                            "marked": (str(p) in marked) if marked is not None else None, "role": role})
-            if recorders and str(p) in recorders:
-                recorded_by.append({"steam_id": s, "name": _cp_name(n), "side": side})
-    if plugin is not None:
-        plugin["by_player"] = [{"steam_id": pid.get(p), "names": names, "shown": names_shown(names)}
-                               for p, names in sorted(plugin["by_player"].items(),
-                                                      key=lambda kv: list(pid).index(kv[0]) if kv[0] in pid else 2)]
+    state, marked, pid, players, recorded_by, plugin = _finding_who(rule, row, details, orders)
     sentence = rule_sentence(rule) if rule is not None else "A check of an older rule set."
     if rule is not None and row["scope"] == "sitting" and items:
         key = sitting_key(row["dedup_key"])          # a key that fails its own form gives no day
@@ -3322,12 +3621,6 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
     if row.get("flag_id") is not None:
         flag = {"id": str(row["flag_id"]), "created_at": _ae._iso(row.get("flag_created")),
                 "reviewed_at": _ae._iso(row.get("flag_reviewed")), "reason": row.get("flag_reason")}
-    game = None
-    if row.get("match_id") is not None and row.get("ended_at") is not None:
-        game = {"match_id": str(row["match_id"]), "code": _ae._code(row["match_id"]),
-                "ended_at": _ae._iso(row["ended_at"]),
-                "mode": "ranked_1v1" if row.get("is_ranked") else "casual_1v1",
-                "series_id": str(row["series_id"]) if row.get("series_id") else None}
     return {"id": fid, "found_at": _ae._iso(row["computed_at"]),
             "changed_at": _ae._iso(row["changed_at"]), "scope": row["scope"],
             "lane": finding_lane(row), "rules_rev": row["rules_rev"],
@@ -3342,8 +3635,8 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
             "sentence": sentence, "numbers": numbers, "notes": notes,
             "unreadable_items": unreadable_items,
             "truncated": (not unreadable) and not _uncut(details),
-            "unreadable": unreadable, "game": game, "players": players,
-            "plugin": plugin, "flag": flag}
+            "unreadable": unreadable, "game": _finding_game(row), "players": players,
+            "plugin": plugin, "flag": flag, "build": (builds or {}).get(fid)}
 
 
 def _rules_of_cheat(declared, cheat):
@@ -3382,15 +3675,23 @@ async def build_findings(db, request, now=None, args=None):
     if rule is not None:
         rules = [rule] if rules is None else [x for x in rules if x == rule] or [""]
     pid = str((await _cp_player_id(db, steam))["id"]) if steam else None
+    rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
+    look = await own_look(db, rs, rules_by_id, _since(days, now), now, pid)
+    shown = bool(a["own_builds"])
     rows = await _cp_rows(db, FINDINGS_SQL, {
         "before": before, "since": _since(days, now), "now": now, "rules": rules, "not_rules": not_rules,
-        "pid": pid, "flags_only": bool(flags_only), "lim": limit + 1,
+        "pid": pid, "flags_only": bool(flags_only), "lim": limit + 1, "own": [] if shown else look["ids"],
         "rev": rs.rev if rs is not None else None})
-    rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
-    orders = await seat_orders(db, rows[:limit], rules_by_id)
-    items = [finding_item(r, rules_by_id, rs, orders=orders, declared=declared) for r in rows[:limit]]
+    more, rows = len(rows) > limit, rows[:limit]
+    orders = await seat_orders(db, rows, rules_by_id)
+    builds = await build_blocks(db, rows, rules_by_id, look["ready"])
+    items = await _cp_off_loop(_items_of, rows, rules_by_id, rs, orders, declared, builds)
+    # the own-build findings that pass the request's other filters, as FINDINGS_SQL tests them
+    n_own = sum(1 for r in look["rows"] if (rules is None or r["rule_id"] in rules)
+                and r["rule_id"] not in (not_rules or ()) and (not flags_only or r["flag_id"] is not None))
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
-            "next_before": items[-1]["id"] if len(rows) > limit else None, "items": items, **GENERAL_NOTES}
+            "own_builds": own_block(look, "shown" if shown else "hidden", n_own, shown=shown),
+            "next_before": items[-1]["id"] if more else None, "items": items, **GENERAL_NOTES}
     return cp_whole(db, body)
 
 
@@ -3530,7 +3831,8 @@ async def build_game(db, request, actor, now=None, args=None):
     findings_total = int(total[0]["n"]) if total else 0
     orders = await seat_orders(db, rows, rules_by_id)
     declared = await declared_cheats(db, rs.rev if rs is not None else None)
-    items = [finding_item(r, rules_by_id, rs, orders=orders, declared=declared) for r in rows]
+    builds = await build_blocks(db, rows, rules_by_id)
+    items = await _cp_off_loop(_items_of, rows, rules_by_id, rs, orders, declared, builds)
     pids = [str(g["player1_id"]), str(g["player2_id"])]
     lanes_by_player = {p: {} for p in pids}
     for lane in LANES:
@@ -4136,7 +4438,7 @@ def by_check_rows(mine, check_games, rules_by_id):
     """A /players row's `by_check`: the checks whose findings name this
     player, with this player's games of each; the check that names players
     in the fewest games of the window first (then rule id), at most
-    BY_CHECK_MAX. `mine` and `check_games` map rule id -> set of games."""
+    BY_CHECK_MAX (the row's `by_check_total` is their whole count). `mine` and `check_games` map rule id -> set of games."""
     out = []
     for rid in sorted(mine, key=lambda x: (len(check_games.get(x, ())), x))[:BY_CHECK_MAX]:
         rule = rules_by_id.get(rid)
@@ -4227,6 +4529,18 @@ def player_plugins(steam, items):
     return out
 
 
+def _player_counts(player_id, steam, rows, rules_by_id, orders, declared):
+    """(by cheat, split, plugins, the rows of the findings shown) of the
+    player read, over every finding read."""
+    every = _facts_of(rows, rules_by_id, orders, declared)
+    by = _counts_for(player_id, steam, every, {r["id"] for r in rows if r.get("in_base") is True},
+                     fired_ids(rows, rules_by_id))
+    # a plugin finding whose names this player's own record listed stands first, then newest first
+    first = sorted(zip(every, rows), key=lambda x: 0 if _marks_with_plugin(x[0], steam) else 1)
+    return by, games_split(steam, every), player_plugins(steam, every), \
+        [r for _it, r in first[:BOUNDS["PLAYER_FINDINGS"]]]
+
+
 async def build_player(db, request, actor, now=None, args=None):
     """`args`: the handler's own cp_args values (parsed here when None)."""
     now = now or _cp_now()
@@ -4237,25 +4551,27 @@ async def build_player(db, request, actor, now=None, args=None):
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
-    sit = await sitting_base(db, rules_by_id, since, now, str(p["id"]))
+    cut = set()
+    sit = await sitting_base(db, rules_by_id, since, now, str(p["id"]), cut)
+    look = await own_look(db, rs, rules_by_id, since, now, str(p["id"]))
     binds = dict(base_binds(rules_by_id, sit=sit), pid=str(p["id"]), since=since, now=now, rev=rev)
     counts = {r["lane"]: int(r["n"] or 0) for r in await _cp_rows(db, PLAYER_GAMES_SQL, binds)}
     # C5: the totals, the named games and the plugin history read EVERY finding
-    # of the player's window games (up to SITTING_SCAN, said by totals_partial);
-    # only the list below is cut at PLAYER_FINDINGS.
+    # of the player's window games (up to SITTING_SCAN, said by totals_partial)
+    # but those about our own test builds; only the list below is cut at
+    # PLAYER_FINDINGS, and words are made for its findings alone.
     scan = BOUNDS["SITTING_SCAN"]
-    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, dict(binds, lim=scan + 1))
+    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, dict(binds, own=look["ids"], lim=scan + 1))
     totals_partial = len(rows) > scan
     rows = rows[:scan]
-    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, binds)
+    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, dict(binds, own=look["ids"]))
     findings_total = int(total[0]["n"]) if total else 0
-    every = await _finding_items(db, rows, rules_by_id, rs)
-    by = _counts_for(p["id"], steam, every, {r["id"] for r in rows if r.get("in_base") is True},
-                     fired_ids(rows, rules_by_id))
-    split = games_split(steam, every)
-    plugins = player_plugins(steam, every)
-    # a plugin finding whose names this player's own record listed stands first, then newest first
-    items = sorted(every, key=lambda it: 0 if _marks_with_plugin(it, steam) else 1)[:BOUNDS["PLAYER_FINDINGS"]]
+    orders = await seat_orders(db, rows, rules_by_id)
+    declared = await declared_cheats(db, rev)
+    by, split, plugins, shown = await _cp_off_loop(_player_counts, p["id"], steam, rows, rules_by_id, orders,
+                                                   declared)
+    builds = await build_blocks(db, shown, rules_by_id, look["ready"])
+    items = await _cp_off_loop(_items_of, shown, rules_by_id, rs, orders, declared, builds)
     frows = await _cp_rows(db, PLAYER_FLAGS_SQL, {"steams": [steam], "since": since, "now": now,
                                                  "lim": BOUNDS["PLAYER_FINDINGS"]})
     # C7: flagged_matches has no subject column (a row lists the game's
@@ -4267,6 +4583,7 @@ async def build_player(db, request, actor, now=None, args=None):
              for f in frows]
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "player": {"steam_id": steam, "name": _cp_name(p["display_name"])},
+            "own_builds": own_block(look, "left_out"), "sitting_checks_cut": len(cut),
             "games_played": counts.get("games", 0),
             "games_judged": {l: counts.get(l, 0) for l in LANES},
             "games_judged_any": counts.get("any", 0),
@@ -4300,7 +4617,8 @@ f AS (SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, """ + details_cols
              m.player1_id, m.player2_id, m.photon_room_id room,
              """ + in_base_test("f.rule_id", "f.match_id") + """ in_base
         FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
-       WHERE f.rules_rev = CAST(:rev AS varchar)),
+       WHERE f.rules_rev = CAST(:rev AS varchar)
+         AND NOT (f.id = ANY(CAST(:own AS bigint[])))),
 fp AS (SELECT player1_id p FROM f UNION SELECT player2_id FROM f),
 gp AS (SELECT x.p, count(*) games FROM (
          SELECT m.player1_id p FROM matches m
@@ -4323,23 +4641,10 @@ SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.details_tex
  LIMIT CAST(:scan AS int)"""
 
 
-async def build_players(db, request, now=None):
-    now = now or _cp_now()
-    days = _days(request, 30)
-    limit = _int_arg(request, "limit", BOUNDS["PLAYERS_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])
-    _w, rs, _r = loaded_rules()
-    state, rev = rules_words(_w, rs)
-    rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
-    scan = BOUNDS["SITTING_SCAN"]
-    declared = await declared_cheats(db, rev)
-    sit = await sitting_base(db, rules_by_id, _since(days, now), now)
-    rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id, declared, sit), since=_since(days, now),
-                                                now=now, scan=scan + 1, rev=rev))
-    # rm R19: one row beyond the scan says whether the scan was cut (an older
-    # finding of a player the scan did not find may then exist)
-    scan_capped = len(rows) > scan
-    rows = rows[:scan]
-    orders = await seat_orders(db, rows, rules_by_id)
+def players_rows(rows, rules_by_id, orders, declared, limit):
+    """(the first `limit` players of `rows` (PLAYERS_SQL's) in the answer's
+    order (players_order), how many players the rows hold). Words are made
+    for the players returned only."""
     acc = {}
     fires = fired_ids(rows, rules_by_id)
     check_games = {}          # rule id -> games where a finding of it names a player
@@ -4387,13 +4692,41 @@ async def build_players(db, request, now=None):
                          **_in_and_out(len(a["findings"]), len(a["in_base"])),
                          "by_cheat": {k: len(v) for k, v in sorted(a["by_cheat"].items(),
                                                                    key=lambda kv: CHEAT_KEYS.index(kv[0]))},
-                         "by_check": by_check_rows(a.get("by_check") or {}, check_games, rules_by_id)},
+                         "by_check": a.get("by_check") or {}},
                         **split_games(a["classes"])))
     out.sort(key=players_order)
+    shown = out[:limit]
+    for p in shown:
+        p["by_check_total"] = len(p["by_check"])
+        p["by_check"] = by_check_rows(p["by_check"], check_games, rules_by_id)
+    return shown, len(out)
+
+
+async def build_players(db, request, now=None):
+    now = now or _cp_now()
+    days = _days(request, 30)
+    limit = _int_arg(request, "limit", BOUNDS["PLAYERS_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])
+    _w, rs, _r = loaded_rules()
+    state, rev = rules_words(_w, rs)
+    rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
+    scan = BOUNDS["SITTING_SCAN"]
+    declared = await declared_cheats(db, rev)
+    cut = set()
+    sit = await sitting_base(db, rules_by_id, _since(days, now), now, cut=cut)
+    look = await own_look(db, rs, rules_by_id, _since(days, now), now)
+    rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id, declared, sit), since=_since(days, now),
+                                                now=now, scan=scan + 1, rev=rev, own=look["ids"]))
+    # rm R19: one row beyond the scan says whether the scan was cut (an older
+    # finding of a player the scan did not find may then exist)
+    scan_capped = len(rows) > scan
+    rows = rows[:scan]
+    orders = await seat_orders(db, rows, rules_by_id)
+    players, found = await _cp_off_loop(players_rows, rows, rules_by_id, orders, declared, limit)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
-            "limit": limit, "scan_capped": scan_capped, "players": out[:limit],
+            "own_builds": own_block(look, "left_out"), "sitting_checks_cut": len(cut),
+            "limit": limit, "scan_capped": scan_capped, "players": players,
             # rt T12, T26: two facts, apart. `players_total` is every eligible player the scan
             # found, and `more` says the list leaves out one of THEM; `scan_capped` says the scan
             # was cut, so there may be others it did not find
-            "players_total": len(out), "more": len(out) > limit}
+            "players_total": found, "more": found > limit}
     return cp_whole(db, body)

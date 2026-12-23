@@ -16,6 +16,7 @@ import pytest
 
 import main
 import schemas
+from soft_check_standin import SoftCheckStandIn
 from test_queue_region_pings import (  # noqa: F401  (issuance is a fixture)
     FakeIssuanceSession, ME_STEAM, _pair, _poll, issuance)
 
@@ -80,10 +81,11 @@ def test_any_other_age_is_a_400(raw):
 
 
 def test_a_refused_caller_costs_no_statement(monkeypatch):
-    """The session check comes first; the clock is read behind it."""
+    """The session check comes first, also for a report that states an age."""
     async def _refuse(*_a, **_k):
         raise main.HTTPException(status_code=401, detail="session_required")
-    monkeypatch.setattr(main, "_check_steam_session", _refuse)
+    refuses = SoftCheckStandIn(behave=_refuse)
+    monkeypatch.setattr(main, "_check_steam_session", refuses)
 
     class _NoStatement:
         async def execute(self, *_a, **_k):

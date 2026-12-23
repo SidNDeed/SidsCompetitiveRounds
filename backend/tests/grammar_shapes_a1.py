@@ -20,58 +20,58 @@ import ast as _ast
 
 # (file, def line, name, nodes) of every span the a1 walks admit
 A1_SPANS = (
-    ('main.py', 4640, '_team_clear_dc_fallback_marker', 34),
-    ('main.py', 6887, '_parse_version', 44),
-    ('main.py', 18449, '_lock_queue_rows_ordered', 168),
-    ('main.py', 18902, '_admission_key', 36),
-    ('main.py', 18906, '_lease_admission_gate', 624),
-    ('main.py', 19045, '_lease_acquire', 115),
-    ('main.py', 19096, '_lease_acquire_many', 108),
-    ('main.py', 19489, '_lock_snapshot_rows', 143),
-    ('main.py', 19528, '_lease_live_claim_strict', 29),
-    ('main.py', 19554, '_formation_lease_conflict', 113),
-    ('main.py', 20706, '_region_pings_newer', 63),
-    ('main.py', 20784, '_region_mode_of', 96),
-    ('main.py', 20803, '_region_current', 33),
-    ('main.py', 20815, '_region_volumes', 113),
-    ('main.py', 20837, '_group_region', 706),
-    ('main.py', 22223, 'queue_poll', 2670),  # TWO-SHORT-1V1: my_ready on the four returns that carry opponent_ready (3 * 6 + 2 = +20)
-    ('main.py', 31440, '_bet_fighter_tax', 88),
-    ('main.py', 31459, '_credit_bet_fighter_tax', 129),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
-    ('main.py', 31489, '_credit_team_bet_fighter_tax', 125),  # MDPL class C: the lane's count at 1b1ecbe6 (+10)
-    ('main.py', 41868, '_return_stake_exactly', 112),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
-    ('main.py', 48630, '_deletion_bound_acts_on', 26),  # MDPL class C (ruling 10:53:36Z): the lane's helper (bcc99529), reached by the real walks
-    ('main.py', 48638, '_retryable_for_caller', 47),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4e2841f1), reached by the real walks
-    ('main.py', 48890, '_deletion_lock_party_row', 136),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4841af70), reached by the real walks
-    ('main.py', 54548, '_balance_teams', 230),
-    ('main.py', 54568, '_team_balance_rating', 49),
-    ('main.py', 55193, 'team_queue_poll', 4275),
-    ('main.py', 57090, '_reconcile_team_series_bets', 656),  # MDPL class C: the lane's count at 1b1ecbe6 (+50)
-    ('main.py', 57781, '_team_quartet_key', 26),
-    ('main.py', 57789, '_team_quartet_lock', 27),
-    ('main.py', 57806, '_team_series_resumable', 139),
-    ('main.py', 57834, '_team_lock_family_pick', 441),
-    ('main.py', 57933, '_team_resolve_live_family', 214),
-    ('main.py', 57973, '_team_relock_existing_series', 271),
-    ('main.py', 59628, 'ovt_queue_poll', 2152),
-    ('main.py', 60355, '_mrw_mod', 9),
-    ('main.py', 62073, '_ffa_gather_decide', 92),
-    ('main.py', 62559, '_rules_normalize', 114),
-    ('main.py', 62581, '_rules_json', 64),
-    ('main.py', 62614, '_mod_version_at_least', 39),
-    ('main.py', 62626, '_ffa_roster_clears_proximity_floor', 59),
-    ('main.py', 62642, '_request_mod_version', 28),
-    ('main.py', 62666, '_rules_for_queue_match', 78),
-    ('main.py', 62689, '_rules_members', 136),
-    ('main.py', 62711, '_rules_for_members', 118),
-    ('main.py', 63195, '_ffa_sort_key', 25),
-    ('main.py', 63543, '_player_body_color', 88),
-    ('main.py', 63563, '_team_color_holders', 51),
-    ('main.py', 63583, '_stamp_team_series_colors', 249),
-    ('main.py', 68537, '_asm_sqlstate', 119),
-    ('main.py', 71263, '_ffa_queue_poll_inner', 2993),
-    ('main.py', 82457, '_assert_no_service_subject', 96),
-    ('main.py', 82505, '_service_player_uuids', 191),  # MDPL class C: the lane's count at 1b1ecbe6 (+8)
+    ('main.py', 4774, '_team_clear_dc_fallback_marker', 34),
+    ('main.py', 7092, '_parse_version', 44),
+    ('main.py', 18805, '_lock_queue_rows_ordered', 168),
+    ('main.py', 19258, '_admission_key', 36),
+    ('main.py', 19262, '_lease_admission_gate', 624),
+    ('main.py', 19401, '_lease_acquire', 115),
+    ('main.py', 19452, '_lease_acquire_many', 108),
+    ('main.py', 19845, '_lock_snapshot_rows', 143),
+    ('main.py', 19884, '_lease_live_claim_strict', 29),
+    ('main.py', 19910, '_formation_lease_conflict', 113),
+    ('main.py', 21062, '_region_pings_newer', 63),
+    ('main.py', 21140, '_region_mode_of', 96),
+    ('main.py', 21159, '_region_current', 33),
+    ('main.py', 21171, '_region_volumes', 113),
+    ('main.py', 21193, '_group_region', 706),
+    ('main.py', 22597, 'queue_poll', 2670),  # TWO-SHORT-1V1: my_ready on the four returns that carry opponent_ready (3 * 6 + 2 = +20)
+    ('main.py', 31947, '_bet_fighter_tax', 88),
+    ('main.py', 31966, '_credit_bet_fighter_tax', 129),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
+    ('main.py', 31996, '_credit_team_bet_fighter_tax', 125),  # MDPL class C: the lane's count at 1b1ecbe6 (+10)
+    ('main.py', 42375, '_return_stake_exactly', 112),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
+    ('main.py', 49212, '_deletion_bound_acts_on', 26),  # MDPL class C (ruling 10:53:36Z): the lane's helper (bcc99529), reached by the real walks
+    ('main.py', 49220, '_retryable_for_caller', 47),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4e2841f1), reached by the real walks
+    ('main.py', 49472, '_deletion_lock_party_row', 136),  # MDPL class C (ruling 10:53:36Z): the lane's helper (4841af70), reached by the real walks
+    ('main.py', 55163, '_balance_teams', 230),
+    ('main.py', 55183, '_team_balance_rating', 49),
+    ('main.py', 55809, 'team_queue_poll', 4275),
+    ('main.py', 57706, '_reconcile_team_series_bets', 656),  # MDPL class C: the lane's count at 1b1ecbe6 (+50)
+    ('main.py', 58397, '_team_quartet_key', 26),
+    ('main.py', 58405, '_team_quartet_lock', 27),
+    ('main.py', 58422, '_team_series_resumable', 139),
+    ('main.py', 58450, '_team_lock_family_pick', 441),
+    ('main.py', 58549, '_team_resolve_live_family', 214),
+    ('main.py', 58589, '_team_relock_existing_series', 271),
+    ('main.py', 60245, 'ovt_queue_poll', 2174),  # OVT-SLOT: the duo in Steam-id order (+22)
+    ('main.py', 60972, '_mrw_mod', 9),
+    ('main.py', 62690, '_ffa_gather_decide', 92),
+    ('main.py', 63176, '_rules_normalize', 114),
+    ('main.py', 63198, '_rules_json', 64),
+    ('main.py', 63231, '_mod_version_at_least', 39),
+    ('main.py', 63243, '_ffa_roster_clears_proximity_floor', 59),
+    ('main.py', 63259, '_request_mod_version', 28),
+    ('main.py', 63283, '_rules_for_queue_match', 78),
+    ('main.py', 63306, '_rules_members', 136),
+    ('main.py', 63328, '_rules_for_members', 118),
+    ('main.py', 63812, '_ffa_sort_key', 25),
+    ('main.py', 64161, '_player_body_color', 88),
+    ('main.py', 64181, '_team_color_holders', 51),
+    ('main.py', 64201, '_stamp_team_series_colors', 249),
+    ('main.py', 69159, '_asm_sqlstate', 119),
+    ('main.py', 71882, '_ffa_queue_poll_inner', 2945),  # FFA-POLL (-48)
+    ('main.py', 83067, '_assert_no_service_subject', 96),
+    ('main.py', 83115, '_service_player_uuids', 191),  # MDPL class C: the lane's count at 1b1ecbe6 (+8)
     ('match_hold.py', 212, 'caps_token_sql', 16),
     ('match_hold.py', 235, '_mode_or_400', 23),
     ('match_hold.py', 352, '_latch_sql', 78),
@@ -91,1660 +91,1660 @@ A1_SPANS = (
 )
 
 
-A1_NODES = 20592  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner) + 20 (TWO-SHORT-1V1, queue_poll's my_ready)
+A1_NODES = 20566  # FFA-POLL -48; before it 20594: OVT-SLOT + 22 (ovt_queue_poll); before it 20572: MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner) + 20 (TWO-SHORT-1V1, queue_poll's my_ready)
 
 
 A1_SHAPES = frozenset({
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Global|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:71263
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:18449
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Import|Return|While],decorator_list=[Call],returns=-,type_comment=-,type_params=[])',  # main.py:22223
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[Call],returns=-,type_comment=-,type_params=[])',  # main.py:59628
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:19096
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:62689
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:57973
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return|Try],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:18906
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:63563
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:62711
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|FunctionDef|If|Return|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:20837
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|Global|If|Return],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:82505
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:31489
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:19045
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Global|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:71882
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:18805
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Import|Return|While],decorator_list=[Call],returns=-,type_comment=-,type_params=[])',  # main.py:22607
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[Call],returns=-,type_comment=-,type_params=[])',  # main.py:60245
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:19452
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:63306
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:58589
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return|Try],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:19262
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:64181
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:63328
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|FunctionDef|If|Return|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:21193
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|Global|If|Return],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:83115
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:31996
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:19401
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # match_hold.py:365
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:20815
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:21171
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # tournaments.py:281
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|Try],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:63583
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[AsyncWith|Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:63543
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:57789
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|For|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:19489
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:31459
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:19528
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:57090
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|Try],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:4640
-    '<root>>FunctionDef(name=str,args=arguments,body=[Assert|Assign|Expr|FunctionDef|Return],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:54548
-    '<root>>FunctionDef(name=str,args=arguments,body=[Assert|Assign|Expr|If|Return],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:31440
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|Try],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:64201
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[AsyncWith|Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:64161
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:58405
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|For|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:19845
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:31966
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:19884
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:57706
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Expr|Try],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:4774
+    '<root>>FunctionDef(name=str,args=arguments,body=[Assert|Assign|Expr|FunctionDef|Return],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:55163
+    '<root>>FunctionDef(name=str,args=arguments,body=[Assert|Assign|Expr|If|Return],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:31947
     '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|For|FunctionDef|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # region_pick.py:186
-    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:20784
+    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|For|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:21140
     '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # match_report_window.py:51
-    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:62073
-    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:57806
-    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:62666
-    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|Return|While],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:68537
+    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:62690
+    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:58422
+    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:63283
+    '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Expr|Return|While],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:69159
     '<root>>FunctionDef(name=str,args=arguments,body=[Assign|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # match_hold.py:352
-    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:20706
-    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:54568
-    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|If|Try],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:62614
-    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|Import|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:60355
-    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:57781
-    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:62642
+    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:21062
+    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:55183
+    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|If|Try],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:63231
+    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|Import|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:60972
+    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:58397
+    '<root>>FunctionDef(name=str,args=arguments,body=[Expr|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:63259
     '<root>>FunctionDef(name=str,args=arguments,body=[If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # match_hold.py:235
     '<root>>FunctionDef(name=str,args=arguments,body=[Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # match_report_window.py:47
-    '<root>>FunctionDef(name=str,args=arguments,body=[Return],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:18902
-    '<root>>FunctionDef(name=str,args=arguments,body=[Try],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:6887
-    'Assert.test>Compare(left=Call,ops=[Eq],comparators=[Constant])',  # main.py:54553
-    'Assert.test>Compare(left=Name,ops=[Gt],comparators=[Name])',  # main.py:31455
-    'Assign.targets>Name(id=str,ctx=Store)',  # main.py:18484
-    'Assign.targets>Subscript(value=Call,slice=Constant,ctx=Store)',  # main.py:71737
-    'Assign.targets>Subscript(value=Name,slice=Call,ctx=Store)',  # main.py:62707
-    'Assign.targets>Subscript(value=Name,slice=Constant,ctx=Store)',  # main.py:20926
-    'Assign.targets>Subscript(value=Name,slice=Name,ctx=Store)',  # main.py:20796
-    'Assign.targets>Subscript(value=Name,slice=Subscript,ctx=Store)',  # main.py:20878
-    'Assign.targets>Tuple(elts=[Name],ctx=Store)',  # main.py:19057
-    'Assign.targets>Tuple(elts=[Subscript],ctx=Store)',  # main.py:20831
-    'Assign.value>Await(value=Call)',  # main.py:19057
-    'Assign.value>BinOp(left=BinOp,op=Add,right=BinOp)',  # main.py:31503
-    'Assign.value>BinOp(left=Call,op=Add,right=Constant)',  # main.py:20796
-    'Assign.value>BinOp(left=Name,op=Add,right=List)',  # main.py:55389
-    'Assign.value>BinOp(left=Name,op=FloorDiv,right=Constant)',  # main.py:31504
-    'Assign.value>BinOp(left=Name,op=Sub,right=Call)',  # main.py:22416
-    'Assign.value>BinOp(left=Name,op=Sub,right=Name)',  # main.py:31450
-    'Assign.value>BoolOp(op=And,values=[Call])',  # main.py:62673
-    'Assign.value>BoolOp(op=And,values=[Call|Compare])',  # main.py:71887
-    'Assign.value>BoolOp(op=And,values=[Compare])',  # main.py:55414
-    'Assign.value>BoolOp(op=Or,values=[BoolOp|Compare])',  # main.py:59793
-    'Assign.value>BoolOp(op=Or,values=[Call|Constant])',  # main.py:20912
-    'Assign.value>BoolOp(op=Or,values=[Call|List])',  # main.py:20911
-    'Assign.value>BoolOp(op=Or,values=[Call|Subscript])',  # main.py:20894
-    'Assign.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:22512
-    'Assign.value>Call(func=Attribute,args=[Attribute],keywords=[])',  # main.py:22386
-    'Assign.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:19025
+    '<root>>FunctionDef(name=str,args=arguments,body=[Return],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:19258
+    '<root>>FunctionDef(name=str,args=arguments,body=[Try],decorator_list=[],returns=Subscript,type_comment=-,type_params=[])',  # main.py:7092
+    'Assert.test>Compare(left=Call,ops=[Eq],comparators=[Constant])',  # main.py:55168
+    'Assert.test>Compare(left=Name,ops=[Gt],comparators=[Name])',  # main.py:31962
+    'Assign.targets>Name(id=str,ctx=Store)',  # main.py:18840
+    'Assign.targets>Subscript(value=Call,slice=Constant,ctx=Store)',  # main.py:72329
+    'Assign.targets>Subscript(value=Name,slice=Call,ctx=Store)',  # main.py:63324
+    'Assign.targets>Subscript(value=Name,slice=Constant,ctx=Store)',  # main.py:21282
+    'Assign.targets>Subscript(value=Name,slice=Name,ctx=Store)',  # main.py:21152
+    'Assign.targets>Subscript(value=Name,slice=Subscript,ctx=Store)',  # main.py:21234
+    'Assign.targets>Tuple(elts=[Name],ctx=Store)',  # main.py:19413
+    'Assign.targets>Tuple(elts=[Subscript],ctx=Store)',  # main.py:21187
+    'Assign.value>Await(value=Call)',  # main.py:19413
+    'Assign.value>BinOp(left=BinOp,op=Add,right=BinOp)',  # main.py:32010
+    'Assign.value>BinOp(left=Call,op=Add,right=Constant)',  # main.py:21152
+    'Assign.value>BinOp(left=Name,op=Add,right=List)',  # main.py:56005
+    'Assign.value>BinOp(left=Name,op=FloorDiv,right=Constant)',  # main.py:32011
+    'Assign.value>BinOp(left=Name,op=Sub,right=Call)',  # main.py:22800
+    'Assign.value>BinOp(left=Name,op=Sub,right=Name)',  # main.py:31957
+    'Assign.value>BoolOp(op=And,values=[Call])',  # main.py:63290
+    'Assign.value>BoolOp(op=And,values=[Call|Compare])',  # main.py:72479
+    'Assign.value>BoolOp(op=And,values=[Compare])',  # main.py:56030
+    'Assign.value>BoolOp(op=Or,values=[BoolOp|Compare])',  # main.py:60410
+    'Assign.value>BoolOp(op=Or,values=[Call|Constant])',  # main.py:21268
+    'Assign.value>BoolOp(op=Or,values=[Call|List])',  # main.py:21267
+    'Assign.value>BoolOp(op=Or,values=[Call|Subscript])',  # main.py:21250
+    'Assign.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:22896
+    'Assign.value>Call(func=Attribute,args=[Attribute],keywords=[])',  # main.py:22770
+    'Assign.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:19381
     'Assign.value>Call(func=Attribute,args=[Constant],keywords=[])',  # region_pick.py:201
     'Assign.value>Call(func=Attribute,args=[Constant|Name],keywords=[])',  # region_pick.py:193
     'Assign.value>Call(func=Attribute,args=[GeneratorExp],keywords=[])',  # match_hold.py:353
-    'Assign.value>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:20881
-    'Assign.value>Call(func=Attribute,args=[Name],keywords=[keyword])',  # main.py:57823
-    'Assign.value>Call(func=Attribute,args=[Subscript|Tuple],keywords=[])',  # main.py:20886
-    'Assign.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:18935
-    'Assign.value>Call(func=Attribute,args=[],keywords=[keyword])',  # main.py:20893
-    'Assign.value>Call(func=Name,args=[Attribute],keywords=[])',  # main.py:22565
-    'Assign.value>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:31453
-    'Assign.value>Call(func=Name,args=[BinOp|Call],keywords=[])',  # main.py:71764
-    'Assign.value>Call(func=Name,args=[BinOp|Constant],keywords=[])',  # main.py:71420
-    'Assign.value>Call(func=Name,args=[BinOp|Name],keywords=[])',  # main.py:62094
-    'Assign.value>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:55412
-    'Assign.value>Call(func=Name,args=[Call],keywords=[])',  # main.py:20799
-    'Assign.value>Call(func=Name,args=[Call|Name],keywords=[])',  # main.py:71884
+    'Assign.value>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:21237
+    'Assign.value>Call(func=Attribute,args=[Name],keywords=[keyword])',  # main.py:58439
+    'Assign.value>Call(func=Attribute,args=[Subscript|Tuple],keywords=[])',  # main.py:21242
+    'Assign.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:19291
+    'Assign.value>Call(func=Attribute,args=[],keywords=[keyword])',  # main.py:21249
+    'Assign.value>Call(func=Name,args=[Attribute],keywords=[])',  # main.py:22949
+    'Assign.value>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:31960
+    'Assign.value>Call(func=Name,args=[BinOp|Call],keywords=[])',  # main.py:72356
+    'Assign.value>Call(func=Name,args=[BinOp|Constant],keywords=[])',  # main.py:72011
+    'Assign.value>Call(func=Name,args=[BinOp|Name],keywords=[])',  # main.py:62711
+    'Assign.value>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:56028
+    'Assign.value>Call(func=Name,args=[Call],keywords=[])',  # main.py:21155
+    'Assign.value>Call(func=Name,args=[Call|Name],keywords=[])',  # main.py:72476
     'Assign.value>Call(func=Name,args=[Constant],keywords=[])',  # match_report_window.py:54
-    'Assign.value>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:55923
-    'Assign.value>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:54561
-    'Assign.value>Call(func=Name,args=[GeneratorExp],keywords=[keyword])',  # main.py:71417
-    'Assign.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:19586
-    'Assign.value>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:20902
-    'Assign.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:71408
-    'Assign.value>Call(func=Name,args=[Name|Subscript],keywords=[keyword])',  # main.py:22544
-    'Assign.value>Call(func=Name,args=[SetComp],keywords=[keyword])',  # main.py:18933
-    'Assign.value>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19019
-    'Assign.value>Call(func=Name,args=[],keywords=[])',  # main.py:20897
-    'Assign.value>Call(func=Name,args=[],keywords=[keyword])',  # main.py:22600
+    'Assign.value>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:56539
+    'Assign.value>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:55176
+    'Assign.value>Call(func=Name,args=[GeneratorExp],keywords=[keyword])',  # main.py:72008
+    'Assign.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:19942
+    'Assign.value>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:21258
+    'Assign.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:71999
+    'Assign.value>Call(func=Name,args=[Name|Subscript],keywords=[keyword])',  # main.py:22928
+    'Assign.value>Call(func=Name,args=[SetComp],keywords=[keyword])',  # main.py:19289
+    'Assign.value>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19375
+    'Assign.value>Call(func=Name,args=[],keywords=[])',  # main.py:21253
+    'Assign.value>Call(func=Name,args=[],keywords=[keyword])',  # main.py:22984
     'Assign.value>Compare(left=Name,ops=[LtE],comparators=[Name])',  # region_pick.py:249
-    'Assign.value>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:57165
-    'Assign.value>Constant(value=NoneType)',  # main.py:20891
-    'Assign.value>Constant(value=bool)',  # main.py:18944
-    'Assign.value>Constant(value=float)',  # main.py:71418
-    'Assign.value>Constant(value=int)',  # main.py:22305
-    'Assign.value>Constant(value=str)',  # main.py:57174
-    'Assign.value>Dict(keys=[Constant],values=[Call])',  # main.py:59880
+    'Assign.value>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:57781
+    'Assign.value>Constant(value=NoneType)',  # main.py:21247
+    'Assign.value>Constant(value=bool)',  # main.py:19300
+    'Assign.value>Constant(value=float)',  # main.py:72009
+    'Assign.value>Constant(value=int)',  # main.py:22689
+    'Assign.value>Constant(value=str)',  # main.py:57790
+    'Assign.value>Dict(keys=[Constant],values=[Call])',  # main.py:60497
     'Assign.value>Dict(keys=[Constant],values=[Call|Constant|List|Name])',  # region_pick.py:227
-    'Assign.value>Dict(keys=[Constant],values=[Call|Name])',  # main.py:22780
-    'Assign.value>Dict(keys=[Constant],values=[Call|Name|Subscript])',  # main.py:55723
-    'Assign.value>Dict(keys=[Constant],values=[Name|Subscript])',  # main.py:55786
-    'Assign.value>Dict(keys=[Constant],values=[Subscript])',  # main.py:62585
-    'Assign.value>Dict(keys=[Name],values=[Call])',  # main.py:55879
-    'Assign.value>Dict(keys=[],values=[])',  # main.py:20792
-    'Assign.value>DictComp(key=Attribute,value=Name,generators=[comprehension])',  # main.py:31502
-    'Assign.value>DictComp(key=Call,value=Name,generators=[comprehension])',  # main.py:18999
-    'Assign.value>DictComp(key=Call,value=Tuple,generators=[comprehension])',  # main.py:62697
-    'Assign.value>DictComp(key=Subscript,value=Subscript,generators=[comprehension])',  # main.py:56094
+    'Assign.value>Dict(keys=[Constant],values=[Call|Name])',  # main.py:23164
+    'Assign.value>Dict(keys=[Constant],values=[Call|Name|Subscript])',  # main.py:56339
+    'Assign.value>Dict(keys=[Constant],values=[Name|Subscript])',  # main.py:56402
+    'Assign.value>Dict(keys=[Constant],values=[Subscript])',  # main.py:63202
+    'Assign.value>Dict(keys=[Name],values=[Call])',  # main.py:56495
+    'Assign.value>Dict(keys=[],values=[])',  # main.py:21148
+    'Assign.value>DictComp(key=Attribute,value=Name,generators=[comprehension])',  # main.py:32009
+    'Assign.value>DictComp(key=Call,value=Name,generators=[comprehension])',  # main.py:19355
+    'Assign.value>DictComp(key=Call,value=Tuple,generators=[comprehension])',  # main.py:63314
+    'Assign.value>DictComp(key=Subscript,value=Subscript,generators=[comprehension])',  # main.py:56710
     'Assign.value>IfExp(test=BoolOp,body=Name,orelse=Constant)',  # region_pick.py:204
-    'Assign.value>IfExp(test=BoolOp,body=Subscript,orelse=Constant)',  # main.py:57134
+    'Assign.value>IfExp(test=BoolOp,body=Subscript,orelse=Constant)',  # main.py:57750
     'Assign.value>IfExp(test=Call,body=Name,orelse=Dict)',  # region_pick.py:190
-    'Assign.value>IfExp(test=Compare,body=Call,orelse=Constant)',  # main.py:22689
-    'Assign.value>IfExp(test=Compare,body=Call,orelse=Set)',  # main.py:18982
-    'Assign.value>IfExp(test=Compare,body=Constant,orelse=Constant)',  # main.py:58008
+    'Assign.value>IfExp(test=Compare,body=Call,orelse=Constant)',  # main.py:23073
+    'Assign.value>IfExp(test=Compare,body=Call,orelse=Set)',  # main.py:19338
+    'Assign.value>IfExp(test=Compare,body=Constant,orelse=Constant)',  # main.py:58624
     'Assign.value>IfExp(test=Compare,body=Name,orelse=Name)',  # match_report_window.py:61
-    'Assign.value>IfExp(test=Compare,body=Subscript,orelse=Constant)',  # main.py:20794
-    'Assign.value>IfExp(test=Compare,body=Tuple,orelse=Constant)',  # main.py:20877
-    'Assign.value>IfExp(test=Compare,body=Tuple,orelse=IfExp)',  # main.py:57143
-    'Assign.value>IfExp(test=Name,body=Call,orelse=Call)',  # main.py:55416
-    'Assign.value>IfExp(test=Name,body=Call,orelse=Constant)',  # main.py:57166
-    'Assign.value>IfExp(test=Name,body=Call,orelse=Subscript)',  # main.py:59894
-    'Assign.value>IfExp(test=Name,body=Call,orelse=Tuple)',  # main.py:57167
+    'Assign.value>IfExp(test=Compare,body=Subscript,orelse=Constant)',  # main.py:21150
+    'Assign.value>IfExp(test=Compare,body=Tuple,orelse=Constant)',  # main.py:21233
+    'Assign.value>IfExp(test=Compare,body=Tuple,orelse=IfExp)',  # main.py:57759
+    'Assign.value>IfExp(test=Name,body=Call,orelse=Call)',  # main.py:56032
+    'Assign.value>IfExp(test=Name,body=Call,orelse=Constant)',  # main.py:57782
+    'Assign.value>IfExp(test=Name,body=Call,orelse=Subscript)',  # main.py:60511
+    'Assign.value>IfExp(test=Name,body=Call,orelse=Tuple)',  # main.py:57783
     'Assign.value>IfExp(test=Name,body=Compare,orelse=Compare)',  # region_pick.py:248
-    'Assign.value>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:57170
-    'Assign.value>IfExp(test=Name,body=Name,orelse=BinOp)',  # main.py:82554
+    'Assign.value>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:57786
+    'Assign.value>IfExp(test=Name,body=Name,orelse=BinOp)',  # main.py:83164
     'Assign.value>IfExp(test=Name,body=Name,orelse=IfExp)',  # region_pick.py:250
-    'Assign.value>JoinedStr(values=[Constant|FormattedValue])',  # main.py:22541
-    'Assign.value>List(elts=[Dict],ctx=Load)',  # main.py:56047
-    'Assign.value>List(elts=[Name],ctx=Load)',  # main.py:68541
-    'Assign.value>List(elts=[Subscript],ctx=Load)',  # main.py:55785
-    'Assign.value>List(elts=[Tuple],ctx=Load)',  # main.py:22521
-    'Assign.value>List(elts=[],ctx=Load)',  # main.py:18484
+    'Assign.value>JoinedStr(values=[Constant|FormattedValue])',  # main.py:22925
+    'Assign.value>List(elts=[Dict],ctx=Load)',  # main.py:56663
+    'Assign.value>List(elts=[Name],ctx=Load)',  # main.py:69163
+    'Assign.value>List(elts=[Subscript],ctx=Load)',  # main.py:56401
+    'Assign.value>List(elts=[Tuple],ctx=Load)',  # main.py:22905
+    'Assign.value>List(elts=[],ctx=Load)',  # main.py:18840
     'Assign.value>ListComp(elt=Attribute,generators=[comprehension])',  # region_pick.py:74
-    'Assign.value>ListComp(elt=Call,generators=[comprehension])',  # main.py:18937
-    'Assign.value>ListComp(elt=Name,generators=[comprehension])',  # main.py:22522
-    'Assign.value>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:20869
-    'Assign.value>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:63599
-    'Assign.value>Name(id=str,ctx=Load)',  # main.py:20823
-    'Assign.value>Set(elts=[Subscript])',  # main.py:57897
-    'Assign.value>SetComp(elt=Call,generators=[comprehension])',  # main.py:18991
+    'Assign.value>ListComp(elt=Call,generators=[comprehension])',  # main.py:19293
+    'Assign.value>ListComp(elt=Name,generators=[comprehension])',  # main.py:22906
+    'Assign.value>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:21225
+    'Assign.value>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:64217
+    'Assign.value>Name(id=str,ctx=Load)',  # main.py:21179
+    'Assign.value>Set(elts=[Subscript])',  # main.py:58513
+    'Assign.value>SetComp(elt=Call,generators=[comprehension])',  # main.py:19347
     'Assign.value>SetComp(elt=Name,generators=[comprehension])',  # region_pick.py:189
-    'Assign.value>Subscript(value=Call,slice=Constant,ctx=Load)',  # main.py:18946
-    'Assign.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22390
+    'Assign.value>Subscript(value=Call,slice=Constant,ctx=Load)',  # main.py:19302
+    'Assign.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22774
     'Assign.value>Tuple(elts=[Attribute],ctx=Load)',  # region_pick.py:265
     'Assign.value>Tuple(elts=[Call],ctx=Load)',  # region_pick.py:241
-    'Assign.value>Tuple(elts=[Call|Name],ctx=Load)',  # main.py:20831
-    'Assign.value>Tuple(elts=[Call|Subscript],ctx=Load)',  # main.py:62707
-    'Assign.value>Tuple(elts=[Constant|Dict|Name],ctx=Load)',  # main.py:20867
+    'Assign.value>Tuple(elts=[Call|Name],ctx=Load)',  # main.py:21187
+    'Assign.value>Tuple(elts=[Call|Subscript],ctx=Load)',  # main.py:63324
+    'Assign.value>Tuple(elts=[Constant|Dict|Name],ctx=Load)',  # main.py:21223
     'Assign.value>Tuple(elts=[Constant|Name],ctx=Load)',  # region_pick.py:269
-    'Assign.value>Tuple(elts=[List],ctx=Load)',  # main.py:56070
-    'Assign.value>Tuple(elts=[Name],ctx=Load)',  # main.py:20883
-    'Assign.value>Tuple(elts=[Name|Subscript],ctx=Load)',  # main.py:20878
-    'Assign.value>Tuple(elts=[Subscript],ctx=Load)',  # main.py:19597
-    'Assign.value>UnaryOp(op=Not,operand=Name)',  # main.py:22501
-    'Assign.value>UnaryOp(op=Not,operand=Subscript)',  # main.py:55433
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Call])',  # main.py:22223
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Constant])',  # main.py:31459
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Name])',  # main.py:57090
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Tuple])',  # main.py:31489
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:4640
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[])',  # main.py:18449
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|Tuple],kwarg=-,defaults=[Constant])',  # main.py:18906
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|Tuple],kwarg=-,defaults=[Constant|Name])',  # main.py:19045
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|Tuple],kwarg=-,defaults=[])',  # main.py:19554
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[NoneType],kwarg=-,defaults=[])',  # main.py:41868
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Tuple],kwarg=-,defaults=[Constant|Name])',  # main.py:19096
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:22311
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=BinOp,type_comment=-)',  # main.py:31503
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:20911
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:18933
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:18944
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:55723
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=DictComp,type_comment=-)',  # main.py:18999
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:18982
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=JoinedStr,type_comment=-)',  # main.py:59963
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:18484
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:18937
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:20823
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=SetComp,type_comment=-)',  # main.py:18991
-    'AsyncFunctionDef.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:19017
-    'AsyncFunctionDef.body>Assign(targets=[Subscript],value=Constant,type_comment=-)',  # main.py:71927
-    'AsyncFunctionDef.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:19109
-    'AsyncFunctionDef.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:22257
-    'AsyncFunctionDef.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:20867
-    'AsyncFunctionDef.body>AsyncWith(items=[withitem],body=[Assign],type_comment=-)',  # main.py:63550
-    'AsyncFunctionDef.body>Expr(value=Await)',  # main.py:19065
-    'AsyncFunctionDef.body>Expr(value=Call)',  # main.py:18983
-    'AsyncFunctionDef.body>Expr(value=Constant)',  # main.py:4641
-    'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Break|Expr|If],orelse=[Expr|Raise],type_comment=-)',  # main.py:59883
-    'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',  # main.py:22753
-    'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[If],orelse=[],type_comment=-)',  # main.py:18488
-    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign],orelse=[],type_comment=-)',  # main.py:62706
-    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign|Expr],orelse=[],type_comment=-)',  # main.py:58007
-    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign|Expr|If],orelse=[],type_comment=-)',  # main.py:57865
-    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:19018
-    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Expr],orelse=[],type_comment=-)',  # main.py:19116
-    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Expr|If],orelse=[],type_comment=-)',  # main.py:57892
-    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:18485
-    'AsyncFunctionDef.body>For(target=Name,iter=Tuple,body=[Expr],orelse=[],type_comment=-)',  # main.py:56155
-    'AsyncFunctionDef.body>For(target=Tuple,iter=Call,body=[Expr],orelse=[],type_comment=-)',  # main.py:71907
-    'AsyncFunctionDef.body>For(target=Tuple,iter=Call,body=[Expr|If],orelse=[],type_comment=-)',  # main.py:19515
-    'AsyncFunctionDef.body>For(target=Tuple,iter=Name,body=[Assign|If|Return],orelse=[],type_comment=-)',  # main.py:19589
-    'AsyncFunctionDef.body>FunctionDef(name=str,args=arguments,body=[Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:20909
-    'AsyncFunctionDef.body>Global(names=[str])',  # main.py:71753
-    'AsyncFunctionDef.body>If(test=Await,body=[Expr|Return],orelse=[])',  # main.py:55707
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:71758
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',  # main.py:55347
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:22445
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return|Try],orelse=[])',  # main.py:55280
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|If],orelse=[])',  # main.py:59698
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:31481
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',  # main.py:22436
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:20825
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Try],orelse=[])',  # main.py:82525
-    'AsyncFunctionDef.body>If(test=Call,body=[Raise],orelse=[])',  # main.py:82470
-    'AsyncFunctionDef.body>If(test=Call,body=[Return],orelse=[])',  # main.py:19000
-    'AsyncFunctionDef.body>If(test=Compare,body=[Assign],orelse=[])',  # main.py:20922
-    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr],orelse=[Expr])',  # main.py:22400
-    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|For],orelse=[Assign])',  # main.py:56069
-    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:56023
-    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|Return],orelse=[])',  # main.py:71855
-    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',  # main.py:55784
-    'AsyncFunctionDef.body>If(test=Compare,body=[Expr],orelse=[])',  # main.py:19587
-    'AsyncFunctionDef.body>If(test=Compare,body=[Expr|Raise],orelse=[])',  # main.py:22378
-    'AsyncFunctionDef.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:22738
-    'AsyncFunctionDef.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:18482
-    'AsyncFunctionDef.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:31470
-    'AsyncFunctionDef.body>If(test=Name,body=[Assign|Expr],orelse=[])',  # main.py:57904
-    'AsyncFunctionDef.body>If(test=Name,body=[Assign|Return],orelse=[])',  # main.py:18974
-    'AsyncFunctionDef.body>If(test=Name,body=[Expr],orelse=[])',  # main.py:56157
-    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Assign|Expr|Return],orelse=[])',  # main.py:59947
-    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Assign|If],orelse=[])',  # main.py:19056
-    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Assign|Return],orelse=[])',  # main.py:18934
-    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',  # main.py:22291
-    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Raise],orelse=[])',  # main.py:22248
-    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Return],orelse=[])',  # main.py:19114
-    "AsyncFunctionDef.body>Import(names=['uuid'])",  # main.py:22246
-    'AsyncFunctionDef.body>Return(value=Await)',  # main.py:60010
-    'AsyncFunctionDef.body>Return(value=BoolOp)',  # main.py:20928
-    'AsyncFunctionDef.body>Return(value=Call)',  # main.py:19548
-    'AsyncFunctionDef.body>Return(value=Constant)',  # main.py:19119
+    'Assign.value>Tuple(elts=[List],ctx=Load)',  # main.py:56686
+    'Assign.value>Tuple(elts=[Name],ctx=Load)',  # main.py:21239
+    'Assign.value>Tuple(elts=[Name|Subscript],ctx=Load)',  # main.py:21234
+    'Assign.value>Tuple(elts=[Subscript],ctx=Load)',  # main.py:19953
+    'Assign.value>UnaryOp(op=Not,operand=Name)',  # main.py:22885
+    'Assign.value>UnaryOp(op=Not,operand=Subscript)',  # main.py:56049
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Call])',  # main.py:22607
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Constant])',  # main.py:31966
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Name])',  # main.py:57706
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Tuple])',  # main.py:31996
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:4774
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[])',  # main.py:18805
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|Tuple],kwarg=-,defaults=[Constant])',  # main.py:19262
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|Tuple],kwarg=-,defaults=[Constant|Name])',  # main.py:19401
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|Tuple],kwarg=-,defaults=[])',  # main.py:19910
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[NoneType],kwarg=-,defaults=[])',  # main.py:42375
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Tuple],kwarg=-,defaults=[Constant|Name])',  # main.py:19452
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:22695
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=BinOp,type_comment=-)',  # main.py:32010
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:21267
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:19289
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:19300
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:56339
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=DictComp,type_comment=-)',  # main.py:19355
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:19338
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=JoinedStr,type_comment=-)',  # main.py:60580
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:18840
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:19293
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:21179
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=SetComp,type_comment=-)',  # main.py:19347
+    'AsyncFunctionDef.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:19373
+    'AsyncFunctionDef.body>Assign(targets=[Subscript],value=Constant,type_comment=-)',  # main.py:72519
+    'AsyncFunctionDef.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:19465
+    'AsyncFunctionDef.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:22641
+    'AsyncFunctionDef.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:21223
+    'AsyncFunctionDef.body>AsyncWith(items=[withitem],body=[Assign],type_comment=-)',  # main.py:64168
+    'AsyncFunctionDef.body>Expr(value=Await)',  # main.py:19421
+    'AsyncFunctionDef.body>Expr(value=Call)',  # main.py:19339
+    'AsyncFunctionDef.body>Expr(value=Constant)',  # main.py:4775
+    'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Break|Expr|If],orelse=[Expr|Raise],type_comment=-)',  # main.py:60500
+    'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',  # main.py:23137
+    'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[If],orelse=[],type_comment=-)',  # main.py:18844
+    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign],orelse=[],type_comment=-)',  # main.py:63323
+    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign|Expr],orelse=[],type_comment=-)',  # main.py:58623
+    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign|Expr|If],orelse=[],type_comment=-)',  # main.py:58481
+    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:19374
+    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Expr],orelse=[],type_comment=-)',  # main.py:19472
+    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[Expr|If],orelse=[],type_comment=-)',  # main.py:58508
+    'AsyncFunctionDef.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:18841
+    'AsyncFunctionDef.body>For(target=Name,iter=Tuple,body=[Expr],orelse=[],type_comment=-)',  # main.py:56771
+    'AsyncFunctionDef.body>For(target=Tuple,iter=Call,body=[Expr],orelse=[],type_comment=-)',  # main.py:72499
+    'AsyncFunctionDef.body>For(target=Tuple,iter=Call,body=[Expr|If],orelse=[],type_comment=-)',  # main.py:19871
+    'AsyncFunctionDef.body>For(target=Tuple,iter=Name,body=[Assign|If|Return],orelse=[],type_comment=-)',  # main.py:19945
+    'AsyncFunctionDef.body>FunctionDef(name=str,args=arguments,body=[Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:21265
+    'AsyncFunctionDef.body>Global(names=[str])',  # main.py:72345
+    'AsyncFunctionDef.body>If(test=Await,body=[Expr|Return],orelse=[])',  # main.py:56323
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:72350
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',  # main.py:55963
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:22829
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return|Try],orelse=[])',  # main.py:55896
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|If],orelse=[])',  # main.py:60315
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:31988
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',  # main.py:22820
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:21181
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Try],orelse=[])',  # main.py:83135
+    'AsyncFunctionDef.body>If(test=Call,body=[Raise],orelse=[])',  # main.py:83080
+    'AsyncFunctionDef.body>If(test=Call,body=[Return],orelse=[])',  # main.py:19356
+    'AsyncFunctionDef.body>If(test=Compare,body=[Assign],orelse=[])',  # main.py:21278
+    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr],orelse=[Expr])',  # main.py:22784
+    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|For],orelse=[Assign])',  # main.py:56685
+    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:56639
+    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|Return],orelse=[])',  # main.py:72447
+    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',  # main.py:56400
+    'AsyncFunctionDef.body>If(test=Compare,body=[Expr],orelse=[])',  # main.py:19943
+    'AsyncFunctionDef.body>If(test=Compare,body=[Expr|Raise],orelse=[])',  # main.py:22762
+    'AsyncFunctionDef.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:23122
+    'AsyncFunctionDef.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:18838
+    'AsyncFunctionDef.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:31977
+    'AsyncFunctionDef.body>If(test=Name,body=[Assign|Expr],orelse=[])',  # main.py:58520
+    'AsyncFunctionDef.body>If(test=Name,body=[Assign|Return],orelse=[])',  # main.py:19330
+    'AsyncFunctionDef.body>If(test=Name,body=[Expr],orelse=[])',  # main.py:56773
+    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Assign|Expr|Return],orelse=[])',  # main.py:60564
+    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Assign|If],orelse=[])',  # main.py:19412
+    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Assign|Return],orelse=[])',  # main.py:19290
+    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',  # main.py:22675
+    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Raise],orelse=[])',  # main.py:22632
+    'AsyncFunctionDef.body>If(test=UnaryOp,body=[Return],orelse=[])',  # main.py:19470
+    "AsyncFunctionDef.body>Import(names=['uuid'])",  # main.py:22630
+    'AsyncFunctionDef.body>Return(value=Await)',  # main.py:60627
+    'AsyncFunctionDef.body>Return(value=BoolOp)',  # main.py:21284
+    'AsyncFunctionDef.body>Return(value=Call)',  # main.py:19904
+    'AsyncFunctionDef.body>Return(value=Constant)',  # main.py:19475
     'AsyncFunctionDef.body>Return(value=DictComp)',  # tournaments.py:310
-    'AsyncFunctionDef.body>Return(value=Name)',  # main.py:19087
-    'AsyncFunctionDef.body>Return(value=Subscript)',  # main.py:20834
-    'AsyncFunctionDef.body>Return(value=Tuple)',  # main.py:19042
-    'AsyncFunctionDef.body>Try(body=[Assign|AsyncWith|For|If],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:20868
-    'AsyncFunctionDef.body>Try(body=[Assign|AsyncWith|ImportFrom],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:20827
-    'AsyncFunctionDef.body>Try(body=[Assign|Expr|For],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:18945
-    'AsyncFunctionDef.body>Try(body=[Assign|If],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:63589
-    'AsyncFunctionDef.body>Try(body=[AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:4685
-    'AsyncFunctionDef.body>While(test=BoolOp,body=[Assign|AugAssign|Expr|If],orelse=[])',  # main.py:22339
-    'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',  # main.py:55924
-    'AsyncFunctionDef.decorator_list>Call(func=Attribute,args=[Constant],keywords=[keyword])',  # main.py:22222
-    'AsyncFunctionDef.returns>Constant(value=NoneType)',  # main.py:4640
-    'AsyncFunctionDef.returns>Constant(value=str)',  # main.py:82505
-    'AsyncFunctionDef.returns>Name(id=str,ctx=Load)',  # main.py:62689
-    'AsyncFunctionDef.returns>Subscript(value=Name,slice=Tuple,ctx=Load)',  # main.py:18917
-    'AsyncWith.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:20830
-    'AsyncWith.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:57127
-    'AsyncWith.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:57162
-    'AsyncWith.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:57134
-    'AsyncWith.body>Expr(value=Await)',  # main.py:4687
-    'AsyncWith.body>For(target=Name,iter=Call,body=[Assign],orelse=[],type_comment=-)',  # main.py:20876
-    'AsyncWith.body>For(target=Name,iter=Call,body=[Expr],orelse=[],type_comment=-)',  # main.py:57149
-    'AsyncWith.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:57163
-    'AsyncWith.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:57212
-    'AsyncWith.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',  # main.py:57139
-    'AsyncWith.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:57132
-    'AsyncWith.items>withitem(context_expr=Call,optional_vars=-)',  # main.py:4686
-    'Attribute.ctx>Load()',  # main.py:4686
-    "Attribute.value>Attribute(value=Name,attr='headers',ctx=Load)",  # main.py:22257
+    'AsyncFunctionDef.body>Return(value=Name)',  # main.py:19443
+    'AsyncFunctionDef.body>Return(value=Subscript)',  # main.py:21190
+    'AsyncFunctionDef.body>Return(value=Tuple)',  # main.py:19398
+    'AsyncFunctionDef.body>Try(body=[Assign|AsyncWith|For|If],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:21224
+    'AsyncFunctionDef.body>Try(body=[Assign|AsyncWith|ImportFrom],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:21183
+    'AsyncFunctionDef.body>Try(body=[Assign|Expr|For],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:19301
+    'AsyncFunctionDef.body>Try(body=[Assign|If],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:64207
+    'AsyncFunctionDef.body>Try(body=[AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:4819
+    'AsyncFunctionDef.body>While(test=BoolOp,body=[Assign|AugAssign|Expr|If],orelse=[])',  # main.py:22723
+    'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',  # main.py:56540
+    'AsyncFunctionDef.decorator_list>Call(func=Attribute,args=[Constant],keywords=[keyword])',  # main.py:22606
+    'AsyncFunctionDef.returns>Constant(value=NoneType)',  # main.py:4774
+    'AsyncFunctionDef.returns>Constant(value=str)',  # main.py:83115
+    'AsyncFunctionDef.returns>Name(id=str,ctx=Load)',  # main.py:63306
+    'AsyncFunctionDef.returns>Subscript(value=Name,slice=Tuple,ctx=Load)',  # main.py:19273
+    'AsyncWith.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:21186
+    'AsyncWith.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:57743
+    'AsyncWith.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:57778
+    'AsyncWith.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:57750
+    'AsyncWith.body>Expr(value=Await)',  # main.py:4821
+    'AsyncWith.body>For(target=Name,iter=Call,body=[Assign],orelse=[],type_comment=-)',  # main.py:21232
+    'AsyncWith.body>For(target=Name,iter=Call,body=[Expr],orelse=[],type_comment=-)',  # main.py:57765
+    'AsyncWith.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:57779
+    'AsyncWith.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:57828
+    'AsyncWith.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',  # main.py:57755
+    'AsyncWith.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:57748
+    'AsyncWith.items>withitem(context_expr=Call,optional_vars=-)',  # main.py:4820
+    'Attribute.ctx>Load()',  # main.py:4820
+    "Attribute.value>Attribute(value=Name,attr='headers',ctx=Load)",  # main.py:22641
     "Attribute.value>Attribute(value=Name,attr='map',ctx=Load)",  # region_pick.py:223
-    'Attribute.value>Await(value=Call)',  # main.py:18935
-    'Attribute.value>BinOp(left=Call,op=Sub,right=BoolOp)',  # main.py:22773
-    'Attribute.value>BinOp(left=Call,op=Sub,right=Name)',  # main.py:59824
-    'Attribute.value>BinOp(left=Call,op=Sub,right=Subscript)',  # main.py:59699
-    'Attribute.value>BinOp(left=Name,op=Sub,right=BoolOp)',  # main.py:22389
-    'Attribute.value>BinOp(left=Name,op=Sub,right=Name)',  # main.py:71420
-    'Attribute.value>BinOp(left=Name,op=Sub,right=Subscript)',  # main.py:22486
-    'Attribute.value>BoolOp(op=Or,values=[Call|Constant])',  # main.py:55682
-    'Attribute.value>BoolOp(op=Or,values=[Constant|Name])',  # main.py:63600
-    'Attribute.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:55980
-    'Attribute.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:6889
-    'Attribute.value>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:62637
-    'Attribute.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:20833
-    'Attribute.value>Call(func=Name,args=[],keywords=[])',  # main.py:57823
-    'Attribute.value>Constant(value=str)',  # main.py:20912
-    'Attribute.value>Name(id=str,ctx=Load)',  # main.py:4686
-    'Attribute.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:59893
-    'AugAssign.op>Add()',  # main.py:22340
+    'Attribute.value>Await(value=Call)',  # main.py:19291
+    'Attribute.value>BinOp(left=Call,op=Sub,right=BoolOp)',  # main.py:23157
+    'Attribute.value>BinOp(left=Call,op=Sub,right=Name)',  # main.py:60441
+    'Attribute.value>BinOp(left=Call,op=Sub,right=Subscript)',  # main.py:60316
+    'Attribute.value>BinOp(left=Name,op=Sub,right=BoolOp)',  # main.py:22773
+    'Attribute.value>BinOp(left=Name,op=Sub,right=Name)',  # main.py:72011
+    'Attribute.value>BinOp(left=Name,op=Sub,right=Subscript)',  # main.py:22870
+    'Attribute.value>BoolOp(op=Or,values=[Call|Constant])',  # main.py:56298
+    'Attribute.value>BoolOp(op=Or,values=[Constant|Name])',  # main.py:64218
+    'Attribute.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:56596
+    'Attribute.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:7094
+    'Attribute.value>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:63254
+    'Attribute.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:21189
+    'Attribute.value>Call(func=Name,args=[],keywords=[])',  # main.py:58439
+    'Attribute.value>Constant(value=str)',  # main.py:21268
+    'Attribute.value>Name(id=str,ctx=Load)',  # main.py:4820
+    'Attribute.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:60510
+    'AugAssign.op>Add()',  # main.py:22724
     'AugAssign.op>BitAnd()',  # region_pick.py:239
-    'AugAssign.op>BitOr()',  # main.py:20900
-    'AugAssign.op>Sub()',  # main.py:55788
-    'AugAssign.target>Name(id=str,ctx=Store)',  # main.py:20900
+    'AugAssign.op>BitOr()',  # main.py:21256
+    'AugAssign.op>Sub()',  # main.py:56404
+    'AugAssign.target>Name(id=str,ctx=Store)',  # main.py:21256
     'AugAssign.value>BinOp(left=Name,op=Sub,right=Name)',  # match_report_window.py:64
     'AugAssign.value>Call(func=Name,args=[Attribute],keywords=[])',  # region_pick.py:239
-    'AugAssign.value>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:20900
-    'AugAssign.value>Constant(value=int)',  # main.py:22340
-    'Await.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:18935
-    'Await.value>Call(func=Attribute,args=[Call|Dict],keywords=[])',  # main.py:4687
+    'AugAssign.value>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:21256
+    'AugAssign.value>Constant(value=int)',  # main.py:22724
+    'Await.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:19291
+    'Await.value>Call(func=Attribute,args=[Call|Dict],keywords=[])',  # main.py:4821
     'Await.value>Call(func=Attribute,args=[Call|Name],keywords=[])',  # match_hold.py:381
-    'Await.value>Call(func=Attribute,args=[Constant|Name],keywords=[])',  # main.py:59991
-    'Await.value>Call(func=Attribute,args=[Constant|Name|Subscript],keywords=[])',  # main.py:55541
-    'Await.value>Call(func=Attribute,args=[Name|Subscript],keywords=[])',  # main.py:57894
-    'Await.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:18970
-    'Await.value>Call(func=Name,args=[Attribute|Constant|List|Name],keywords=[keyword])',  # main.py:22635
-    'Await.value>Call(func=Name,args=[BinOp|Constant|Name],keywords=[])',  # main.py:56199
-    'Await.value>Call(func=Name,args=[BinOp|Constant|Name],keywords=[keyword])',  # main.py:56127
-    'Await.value>Call(func=Name,args=[BinOp|Name],keywords=[])',  # main.py:55810
-    'Await.value>Call(func=Name,args=[BinOp|Name],keywords=[keyword])',  # main.py:55851
-    'Await.value>Call(func=Name,args=[BinOp|Name|Subscript],keywords=[])',  # main.py:56109
-    'Await.value>Call(func=Name,args=[Call|Constant|Name],keywords=[])',  # main.py:31505
-    'Await.value>Call(func=Name,args=[Call|Constant|Name],keywords=[keyword])',  # main.py:55507
-    'Await.value>Call(func=Name,args=[Call|Constant|Name|Subscript],keywords=[])',  # main.py:58021
-    'Await.value>Call(func=Name,args=[Call|Name],keywords=[])',  # main.py:19525
-    'Await.value>Call(func=Name,args=[Call|Name|Subscript],keywords=[])',  # main.py:57200
-    'Await.value>Call(func=Name,args=[Constant|ListComp|Name],keywords=[])',  # main.py:55637
-    'Await.value>Call(func=Name,args=[Constant|ListComp|Name],keywords=[keyword])',  # main.py:59978
-    'Await.value>Call(func=Name,args=[Constant|ListComp|Name|Subscript],keywords=[])',  # main.py:55599
-    'Await.value>Call(func=Name,args=[Constant|List|Name],keywords=[])',  # main.py:22303
-    'Await.value>Call(func=Name,args=[Constant|List|Name],keywords=[keyword])',  # main.py:22567
-    'Await.value>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:55224
-    'Await.value>Call(func=Name,args=[Constant|Name],keywords=[keyword])',  # main.py:22796
-    'Await.value>Call(func=Name,args=[Constant|Name|Subscript],keywords=[])',  # main.py:55360
-    'Await.value>Call(func=Name,args=[Constant|Name|Subscript],keywords=[keyword])',  # main.py:55316
-    'Await.value>Call(func=Name,args=[ListComp|Name],keywords=[])',  # main.py:59902
-    'Await.value>Call(func=Name,args=[ListComp|Name],keywords=[keyword])',  # main.py:55483
-    'Await.value>Call(func=Name,args=[List|Name],keywords=[])',  # main.py:22795
-    'Await.value>Call(func=Name,args=[List|Name],keywords=[keyword])',  # main.py:19057
-    'Await.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:19592
-    'Await.value>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:19109
-    'Await.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:22301
-    'Await.value>Call(func=Name,args=[Name|Subscript],keywords=[keyword])',  # main.py:22562
-    'Await.value>Call(func=Name,args=[],keywords=[])',  # main.py:18490
-    'BinOp.left>BinOp(left=BinOp,op=Add,right=Constant)',  # main.py:71656 QCLOSE-1 (ruling 2026-12-01T10:57:14Z)
-    'BinOp.left>BinOp(left=BinOp,op=Add,right=Name)',  # main.py:71656 QCLOSE-1 (ruling 2026-12-01T10:57:14Z)
-    'BinOp.left>BinOp(left=BoolOp,op=Add,right=BoolOp)',  # main.py:57906
-    'BinOp.left>BinOp(left=Constant,op=Add,right=Name)',  # main.py:71627
+    'Await.value>Call(func=Attribute,args=[Constant|Name],keywords=[])',  # main.py:60608
+    'Await.value>Call(func=Attribute,args=[Constant|Name|Subscript],keywords=[])',  # main.py:56157
+    'Await.value>Call(func=Attribute,args=[Name|Subscript],keywords=[])',  # main.py:58510
+    'Await.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:19326
+    'Await.value>Call(func=Name,args=[Attribute|Constant|List|Name],keywords=[keyword])',  # main.py:23019
+    'Await.value>Call(func=Name,args=[BinOp|Constant|Name],keywords=[])',  # main.py:56815
+    'Await.value>Call(func=Name,args=[BinOp|Constant|Name],keywords=[keyword])',  # main.py:56743
+    'Await.value>Call(func=Name,args=[BinOp|Name],keywords=[])',  # main.py:56426
+    'Await.value>Call(func=Name,args=[BinOp|Name],keywords=[keyword])',  # main.py:56467
+    'Await.value>Call(func=Name,args=[BinOp|Name|Subscript],keywords=[])',  # main.py:56725
+    'Await.value>Call(func=Name,args=[Call|Constant|Name],keywords=[])',  # main.py:32012
+    'Await.value>Call(func=Name,args=[Call|Constant|Name],keywords=[keyword])',  # main.py:56123
+    'Await.value>Call(func=Name,args=[Call|Constant|Name|Subscript],keywords=[])',  # main.py:58637
+    'Await.value>Call(func=Name,args=[Call|Name],keywords=[])',  # main.py:19881
+    'Await.value>Call(func=Name,args=[Call|Name|Subscript],keywords=[])',  # main.py:57816
+    'Await.value>Call(func=Name,args=[Constant|ListComp|Name],keywords=[])',  # main.py:56253
+    'Await.value>Call(func=Name,args=[Constant|ListComp|Name],keywords=[keyword])',  # main.py:60595
+    'Await.value>Call(func=Name,args=[Constant|ListComp|Name|Subscript],keywords=[])',  # main.py:56215
+    'Await.value>Call(func=Name,args=[Constant|List|Name],keywords=[])',  # main.py:22687
+    'Await.value>Call(func=Name,args=[Constant|List|Name],keywords=[keyword])',  # main.py:22951
+    'Await.value>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:55840
+    'Await.value>Call(func=Name,args=[Constant|Name],keywords=[keyword])',  # main.py:23180
+    'Await.value>Call(func=Name,args=[Constant|Name|Subscript],keywords=[])',  # main.py:55976
+    'Await.value>Call(func=Name,args=[Constant|Name|Subscript],keywords=[keyword])',  # main.py:55932
+    'Await.value>Call(func=Name,args=[ListComp|Name],keywords=[])',  # main.py:60519
+    'Await.value>Call(func=Name,args=[ListComp|Name],keywords=[keyword])',  # main.py:56099
+    'Await.value>Call(func=Name,args=[List|Name],keywords=[])',  # main.py:23179
+    'Await.value>Call(func=Name,args=[List|Name],keywords=[keyword])',  # main.py:19413
+    'Await.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:19948
+    'Await.value>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:19465
+    'Await.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:22685
+    'Await.value>Call(func=Name,args=[Name|Subscript],keywords=[keyword])',  # main.py:22946
+    'Await.value>Call(func=Name,args=[],keywords=[])',  # main.py:18846
+    'BinOp.left>BinOp(left=BinOp,op=Add,right=Constant)',  # main.py:72247 QCLOSE-1 (ruling 2026-12-01T10:57:14Z)
+    'BinOp.left>BinOp(left=BinOp,op=Add,right=Name)',  # main.py:72247 QCLOSE-1 (ruling 2026-12-01T10:57:14Z)
+    'BinOp.left>BinOp(left=BoolOp,op=Add,right=BoolOp)',  # main.py:58522
+    'BinOp.left>BinOp(left=Constant,op=Add,right=Name)',  # main.py:72218
     'BinOp.left>BinOp(left=Name,op=BitAnd,right=Name)',  # region_pick.py:244
-    'BinOp.left>BinOp(left=Name,op=FloorDiv,right=Constant)',  # main.py:31503
+    'BinOp.left>BinOp(left=Name,op=FloorDiv,right=Constant)',  # main.py:32010
     'BinOp.left>BinOp(left=Name,op=Sub,right=Name)',  # match_report_window.py:74
-    'BinOp.left>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:57906
-    'BinOp.left>Call(func=Attribute,args=[Attribute],keywords=[])',  # main.py:22773
-    'BinOp.left>Call(func=Attribute,args=[Constant|Name],keywords=[])',  # main.py:20796
+    'BinOp.left>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:58522
+    'BinOp.left>Call(func=Attribute,args=[Attribute],keywords=[])',  # main.py:23157
+    'BinOp.left>Call(func=Attribute,args=[Constant|Name],keywords=[])',  # main.py:21152
     'BinOp.left>Call(func=Name,args=[Attribute],keywords=[])',  # region_pick.py:257
-    'BinOp.left>Constant(value=float)',  # main.py:71420
-    'BinOp.left>Constant(value=int)',  # main.py:59700
-    'BinOp.left>Constant(value=str)',  # main.py:71627
-    'BinOp.left>JoinedStr(values=[Constant|FormattedValue])',  # main.py:20915
-    'BinOp.left>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:55811
-    'BinOp.left>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:55852
-    'BinOp.left>Name(id=str,ctx=Load)',  # main.py:18902
-    'BinOp.left>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:57166
-    'BinOp.op>Add()',  # main.py:20796
+    'BinOp.left>Constant(value=float)',  # main.py:72011
+    'BinOp.left>Constant(value=int)',  # main.py:60317
+    'BinOp.left>Constant(value=str)',  # main.py:72218
+    'BinOp.left>JoinedStr(values=[Constant|FormattedValue])',  # main.py:21271
+    'BinOp.left>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:56427
+    'BinOp.left>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:56468
+    'BinOp.left>Name(id=str,ctx=Load)',  # main.py:19258
+    'BinOp.left>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:57782
+    'BinOp.op>Add()',  # main.py:21152
     'BinOp.op>BitAnd()',  # region_pick.py:244
-    'BinOp.op>BitOr()',  # main.py:18902
-    'BinOp.op>FloorDiv()',  # main.py:31503
-    'BinOp.op>Mod()',  # main.py:31503
-    'BinOp.op>Mult()',  # main.py:22436
-    'BinOp.op>Sub()',  # main.py:20825
-    'BinOp.right>BinOp(left=Name,op=Mod,right=Constant)',  # main.py:31503
-    'BinOp.right>BinOp(left=Name,op=Sub,right=Constant)',  # main.py:82556
-    'BinOp.right>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:57906
-    'BinOp.right>BoolOp(op=Or,values=[Subscript])',  # main.py:22389
-    'BinOp.right>Call(func=Attribute,args=[],keywords=[])',  # main.py:71420
-    'BinOp.right>Call(func=Name,args=[Name],keywords=[])',  # main.py:57161
-    'BinOp.right>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:57166
-    'BinOp.right>Call(func=Name,args=[],keywords=[keyword])',  # main.py:22416
-    'BinOp.right>Constant(value=NoneType)',  # main.py:18902
-    'BinOp.right>Constant(value=float)',  # main.py:82556
-    'BinOp.right>Constant(value=int)',  # main.py:20796
-    'BinOp.right>Constant(value=str)',  # main.py:71629
-    'BinOp.right>IfExp(test=Compare,body=JoinedStr,orelse=Constant)',  # main.py:20921
-    'BinOp.right>List(elts=[Name],ctx=Load)',  # main.py:55389
-    'BinOp.right>List(elts=[Tuple],ctx=Load)',  # main.py:55853
-    'BinOp.right>Name(id=str,ctx=Load)',  # main.py:31450
+    'BinOp.op>BitOr()',  # main.py:19258
+    'BinOp.op>FloorDiv()',  # main.py:32010
+    'BinOp.op>Mod()',  # main.py:32010
+    'BinOp.op>Mult()',  # main.py:22820
+    'BinOp.op>Sub()',  # main.py:21181
+    'BinOp.right>BinOp(left=Name,op=Mod,right=Constant)',  # main.py:32010
+    'BinOp.right>BinOp(left=Name,op=Sub,right=Constant)',  # main.py:83166
+    'BinOp.right>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:58522
+    'BinOp.right>BoolOp(op=Or,values=[Subscript])',  # main.py:22773
+    'BinOp.right>Call(func=Attribute,args=[],keywords=[])',  # main.py:72011
+    'BinOp.right>Call(func=Name,args=[Name],keywords=[])',  # main.py:57777
+    'BinOp.right>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:57782
+    'BinOp.right>Call(func=Name,args=[],keywords=[keyword])',  # main.py:22800
+    'BinOp.right>Constant(value=NoneType)',  # main.py:19258
+    'BinOp.right>Constant(value=float)',  # main.py:83166
+    'BinOp.right>Constant(value=int)',  # main.py:21152
+    'BinOp.right>Constant(value=str)',  # main.py:72220
+    'BinOp.right>IfExp(test=Compare,body=JoinedStr,orelse=Constant)',  # main.py:21277
+    'BinOp.right>List(elts=[Name],ctx=Load)',  # main.py:56005
+    'BinOp.right>List(elts=[Tuple],ctx=Load)',  # main.py:56469
+    'BinOp.right>Name(id=str,ctx=Load)',  # main.py:31957
     'BinOp.right>Set(elts=[Name])',  # region_pick.py:244
-    'BinOp.right>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:20825
+    'BinOp.right>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:21181
     'BinOp.right>Tuple(elts=[Attribute|UnaryOp],ctx=Load)',  # region_pick.py:257
-    'BoolOp.op>And()',  # main.py:18486
-    'BoolOp.op>Or()',  # main.py:19516
+    'BoolOp.op>And()',  # main.py:18842
+    'BoolOp.op>Or()',  # main.py:19872
     "BoolOp.values>Attribute(value=Name,attr='admitted_by',ctx=Load)",  # region_pick.py:261
     "BoolOp.values>Attribute(value=Name,attr='map',ctx=Load)",  # region_pick.py:83
     'BoolOp.values>BoolOp(op=And,values=[Call|UnaryOp])',  # region_pick.py:232
-    'BoolOp.values>BoolOp(op=And,values=[Compare])',  # main.py:57899
-    'BoolOp.values>BoolOp(op=And,values=[Name|UnaryOp])',  # main.py:59794
-    'BoolOp.values>BoolOp(op=Or,values=[Compare])',  # main.py:71579
-    'BoolOp.values>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:20911
-    'BoolOp.values>Call(func=Attribute,args=[GeneratorExp],keywords=[])',  # main.py:20912
-    'BoolOp.values>Call(func=Attribute,args=[],keywords=[])',  # main.py:22903
-    'BoolOp.values>Call(func=Name,args=[Constant|GeneratorExp],keywords=[])',  # main.py:59957
-    'BoolOp.values>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:62673
-    'BoolOp.values>Call(func=Name,args=[Name],keywords=[])',  # main.py:20894
-    'BoolOp.values>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:20882
+    'BoolOp.values>BoolOp(op=And,values=[Compare])',  # main.py:58515
+    'BoolOp.values>BoolOp(op=And,values=[Name|UnaryOp])',  # main.py:60411
+    'BoolOp.values>BoolOp(op=Or,values=[Compare])',  # main.py:72170
+    'BoolOp.values>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:21267
+    'BoolOp.values>Call(func=Attribute,args=[GeneratorExp],keywords=[])',  # main.py:21268
+    'BoolOp.values>Call(func=Attribute,args=[],keywords=[])',  # main.py:23287
+    'BoolOp.values>Call(func=Name,args=[Constant|GeneratorExp],keywords=[])',  # main.py:60574
+    'BoolOp.values>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:63290
+    'BoolOp.values>Call(func=Name,args=[Name],keywords=[])',  # main.py:21250
+    'BoolOp.values>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:21238
     'BoolOp.values>Call(func=Name,args=[Name|Tuple],keywords=[])',  # region_pick.py:40
-    'BoolOp.values>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:71489
-    'BoolOp.values>Call(func=Name,args=[],keywords=[])',  # main.py:59834
-    'BoolOp.values>Compare(left=Attribute,ops=[Eq],comparators=[Name])',  # main.py:31481
-    'BoolOp.values>Compare(left=Attribute,ops=[Is],comparators=[Constant])',  # main.py:20892
+    'BoolOp.values>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:72080
+    'BoolOp.values>Call(func=Name,args=[],keywords=[])',  # main.py:60451
+    'BoolOp.values>Compare(left=Attribute,ops=[Eq],comparators=[Name])',  # main.py:31988
+    'BoolOp.values>Compare(left=Attribute,ops=[Is],comparators=[Constant])',  # main.py:21248
     'BoolOp.values>Compare(left=Attribute,ops=[NotEq],comparators=[Name])',  # region_pick.py:83
-    'BoolOp.values>Compare(left=Await,ops=[Is],comparators=[Constant])',  # main.py:71549
-    'BoolOp.values>Compare(left=BinOp,ops=[Gt],comparators=[Constant])',  # main.py:71758
-    'BoolOp.values>Compare(left=BinOp,ops=[Gt],comparators=[Name])',  # main.py:82526
+    'BoolOp.values>Compare(left=Await,ops=[Is],comparators=[Constant])',  # main.py:72140
+    'BoolOp.values>Compare(left=BinOp,ops=[Gt],comparators=[Constant])',  # main.py:72350
+    'BoolOp.values>Compare(left=BinOp,ops=[Gt],comparators=[Name])',  # main.py:83136
     'BoolOp.values>Compare(left=BinOp,ops=[LtE],comparators=[Name])',  # region_pick.py:202
-    'BoolOp.values>Compare(left=BinOp,ops=[Lt],comparators=[Name])',  # main.py:20825
-    'BoolOp.values>Compare(left=BoolOp,ops=[Gt],comparators=[Constant])',  # main.py:57912
-    'BoolOp.values>Compare(left=BoolOp,ops=[LtE],comparators=[Constant])',  # main.py:57819
-    'BoolOp.values>Compare(left=Call,ops=[Eq],comparators=[Call])',  # main.py:59808
-    'BoolOp.values>Compare(left=Call,ops=[Eq],comparators=[Constant])',  # main.py:59780
-    'BoolOp.values>Compare(left=Call,ops=[Eq],comparators=[Name])',  # main.py:19027
-    'BoolOp.values>Compare(left=Call,ops=[GtE],comparators=[Call])',  # main.py:71618
-    'BoolOp.values>Compare(left=Call,ops=[GtE],comparators=[Constant])',  # main.py:59831
-    'BoolOp.values>Compare(left=Call,ops=[GtE],comparators=[Name])',  # main.py:71429
-    'BoolOp.values>Compare(left=Call,ops=[Gt],comparators=[Constant])',  # main.py:59807
-    'BoolOp.values>Compare(left=Call,ops=[Gt],comparators=[Name])',  # main.py:31451
-    'BoolOp.values>Compare(left=Call,ops=[In],comparators=[Name])',  # main.py:68544
+    'BoolOp.values>Compare(left=BinOp,ops=[Lt],comparators=[Name])',  # main.py:21181
+    'BoolOp.values>Compare(left=BoolOp,ops=[Gt],comparators=[Constant])',  # main.py:58528
+    'BoolOp.values>Compare(left=BoolOp,ops=[LtE],comparators=[Constant])',  # main.py:58435
+    'BoolOp.values>Compare(left=Call,ops=[Eq],comparators=[Call])',  # main.py:60425
+    'BoolOp.values>Compare(left=Call,ops=[Eq],comparators=[Constant])',  # main.py:60397
+    'BoolOp.values>Compare(left=Call,ops=[Eq],comparators=[Name])',  # main.py:19383
+    'BoolOp.values>Compare(left=Call,ops=[GtE],comparators=[Call])',  # main.py:72209
+    'BoolOp.values>Compare(left=Call,ops=[GtE],comparators=[Constant])',  # main.py:60448
+    'BoolOp.values>Compare(left=Call,ops=[GtE],comparators=[Name])',  # main.py:72020
+    'BoolOp.values>Compare(left=Call,ops=[Gt],comparators=[Constant])',  # main.py:60424
+    'BoolOp.values>Compare(left=Call,ops=[Gt],comparators=[Name])',  # main.py:31958
+    'BoolOp.values>Compare(left=Call,ops=[In],comparators=[Name])',  # main.py:69166
     'BoolOp.values>Compare(left=Call,ops=[Lt],comparators=[Call])',  # region_pick.py:261
-    'BoolOp.values>Compare(left=Call,ops=[Lt],comparators=[Constant])',  # main.py:56073
-    'BoolOp.values>Compare(left=Call,ops=[Lt],comparators=[Name])',  # main.py:71838
-    'BoolOp.values>Compare(left=Call,ops=[NotEq],comparators=[Call])',  # main.py:55981
-    'BoolOp.values>Compare(left=Call,ops=[NotEq],comparators=[Constant])',  # main.py:55885
-    'BoolOp.values>Compare(left=Call,ops=[NotEq],comparators=[Name])',  # main.py:55980
-    'BoolOp.values>Compare(left=Name,ops=[Eq],comparators=[Call])',  # main.py:57899
-    'BoolOp.values>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:56073
-    'BoolOp.values>Compare(left=Name,ops=[Eq],comparators=[Subscript])',  # main.py:71429
-    'BoolOp.values>Compare(left=Name,ops=[GtE],comparators=[Name])',  # main.py:62087
-    'BoolOp.values>Compare(left=Name,ops=[Gt],comparators=[BinOp])',  # main.py:22436
-    'BoolOp.values>Compare(left=Name,ops=[Gt],comparators=[Constant])',  # main.py:59780
-    'BoolOp.values>Compare(left=Name,ops=[Gt],comparators=[Name])',  # main.py:22487
+    'BoolOp.values>Compare(left=Call,ops=[Lt],comparators=[Constant])',  # main.py:56689
+    'BoolOp.values>Compare(left=Call,ops=[Lt],comparators=[Name])',  # main.py:72430
+    'BoolOp.values>Compare(left=Call,ops=[NotEq],comparators=[Call])',  # main.py:56597
+    'BoolOp.values>Compare(left=Call,ops=[NotEq],comparators=[Constant])',  # main.py:56501
+    'BoolOp.values>Compare(left=Call,ops=[NotEq],comparators=[Name])',  # main.py:56596
+    'BoolOp.values>Compare(left=Name,ops=[Eq],comparators=[Call])',  # main.py:58515
+    'BoolOp.values>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:56689
+    'BoolOp.values>Compare(left=Name,ops=[Eq],comparators=[Subscript])',  # main.py:72020
+    'BoolOp.values>Compare(left=Name,ops=[GtE],comparators=[Name])',  # main.py:62704
+    'BoolOp.values>Compare(left=Name,ops=[Gt],comparators=[BinOp])',  # main.py:22820
+    'BoolOp.values>Compare(left=Name,ops=[Gt],comparators=[Constant])',  # main.py:60397
+    'BoolOp.values>Compare(left=Name,ops=[Gt],comparators=[Name])',  # main.py:22871
     'BoolOp.values>Compare(left=Name,ops=[In],comparators=[Attribute])',  # region_pick.py:83
-    'BoolOp.values>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:18486
-    'BoolOp.values>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:20717
-    'BoolOp.values>Compare(left=Name,ops=[LtE],comparators=[Constant])',  # main.py:31451
-    'BoolOp.values>Compare(left=Name,ops=[LtE],comparators=[Name])',  # main.py:54576
-    'BoolOp.values>Compare(left=Name,ops=[Lt],comparators=[Constant])',  # main.py:22339
-    'BoolOp.values>Compare(left=Name,ops=[Lt],comparators=[Name])',  # main.py:20720
-    'BoolOp.values>Compare(left=Name,ops=[NotEq],comparators=[Call])',  # main.py:71839
-    'BoolOp.values>Compare(left=Name,ops=[NotIn],comparators=[Name])',  # main.py:18486
-    'BoolOp.values>Compare(left=Subscript,ops=[Eq],comparators=[Constant])',  # main.py:22436
-    'BoolOp.values>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:55629
-    'BoolOp.values>Compare(left=Subscript,ops=[Eq],comparators=[Subscript])',  # main.py:57910
-    'BoolOp.values>Compare(left=Subscript,ops=[Gt],comparators=[Call])',  # main.py:71548
-    'BoolOp.values>Compare(left=Subscript,ops=[Gt],comparators=[Name])',  # main.py:57828
-    'BoolOp.values>Compare(left=Subscript,ops=[In],comparators=[Tuple])',  # main.py:19020
-    'BoolOp.values>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:55280
-    'BoolOp.values>Compare(left=Subscript,ops=[Is],comparators=[Constant])',  # main.py:57137
-    'BoolOp.values>Compare(left=Subscript,ops=[NotEq],comparators=[Constant])',  # main.py:22809
-    'BoolOp.values>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:19021
-    'BoolOp.values>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:20717
-    'BoolOp.values>Compare(left=Subscript,ops=[NotIn],comparators=[Name])',  # main.py:57139
-    'BoolOp.values>Constant(value=NoneType)',  # main.py:63560
-    'BoolOp.values>Constant(value=bool)',  # main.py:55426
-    'BoolOp.values>Constant(value=float)',  # main.py:55413
-    'BoolOp.values>Constant(value=int)',  # main.py:22903
-    'BoolOp.values>Constant(value=str)',  # main.py:20914
-    'BoolOp.values>List(elts=[],ctx=Load)',  # main.py:20911
-    'BoolOp.values>Name(id=str,ctx=Load)',  # main.py:19020
-    'BoolOp.values>Subscript(value=BoolOp,slice=Slice,ctx=Load)',  # main.py:63560
-    'BoolOp.values>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:20825
-    'BoolOp.values>Tuple(elts=[],ctx=Load)',  # main.py:19516
-    'BoolOp.values>UnaryOp(op=Not,operand=BoolOp)',  # main.py:22487
-    'BoolOp.values>UnaryOp(op=Not,operand=Call)',  # main.py:59782
-    'BoolOp.values>UnaryOp(op=Not,operand=Name)',  # main.py:55395
-    'BoolOp.values>UnaryOp(op=Not,operand=Subscript)',  # main.py:63558
-    "Call.args>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:22637
+    'BoolOp.values>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:18842
+    'BoolOp.values>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:21073
+    'BoolOp.values>Compare(left=Name,ops=[LtE],comparators=[Constant])',  # main.py:31958
+    'BoolOp.values>Compare(left=Name,ops=[LtE],comparators=[Name])',  # main.py:55191
+    'BoolOp.values>Compare(left=Name,ops=[Lt],comparators=[Constant])',  # main.py:22723
+    'BoolOp.values>Compare(left=Name,ops=[Lt],comparators=[Name])',  # main.py:21076
+    'BoolOp.values>Compare(left=Name,ops=[NotEq],comparators=[Call])',  # main.py:72431
+    'BoolOp.values>Compare(left=Name,ops=[NotIn],comparators=[Name])',  # main.py:18842
+    'BoolOp.values>Compare(left=Subscript,ops=[Eq],comparators=[Constant])',  # main.py:22820
+    'BoolOp.values>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:56245
+    'BoolOp.values>Compare(left=Subscript,ops=[Eq],comparators=[Subscript])',  # main.py:58526
+    'BoolOp.values>Compare(left=Subscript,ops=[Gt],comparators=[Call])',  # main.py:72139
+    'BoolOp.values>Compare(left=Subscript,ops=[Gt],comparators=[Name])',  # main.py:58444
+    'BoolOp.values>Compare(left=Subscript,ops=[In],comparators=[Tuple])',  # main.py:19376
+    'BoolOp.values>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:55896
+    'BoolOp.values>Compare(left=Subscript,ops=[Is],comparators=[Constant])',  # main.py:57753
+    'BoolOp.values>Compare(left=Subscript,ops=[NotEq],comparators=[Constant])',  # main.py:23193
+    'BoolOp.values>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:19377
+    'BoolOp.values>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:21073
+    'BoolOp.values>Compare(left=Subscript,ops=[NotIn],comparators=[Name])',  # main.py:57755
+    'BoolOp.values>Constant(value=NoneType)',  # main.py:64178
+    'BoolOp.values>Constant(value=bool)',  # main.py:56042
+    'BoolOp.values>Constant(value=float)',  # main.py:56029
+    'BoolOp.values>Constant(value=int)',  # main.py:23287
+    'BoolOp.values>Constant(value=str)',  # main.py:21270
+    'BoolOp.values>List(elts=[],ctx=Load)',  # main.py:21267
+    'BoolOp.values>Name(id=str,ctx=Load)',  # main.py:19376
+    'BoolOp.values>Subscript(value=BoolOp,slice=Slice,ctx=Load)',  # main.py:64178
+    'BoolOp.values>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:21181
+    'BoolOp.values>Tuple(elts=[],ctx=Load)',  # main.py:19872
+    'BoolOp.values>UnaryOp(op=Not,operand=BoolOp)',  # main.py:22871
+    'BoolOp.values>UnaryOp(op=Not,operand=Call)',  # main.py:60399
+    'BoolOp.values>UnaryOp(op=Not,operand=Name)',  # main.py:56011
+    'BoolOp.values>UnaryOp(op=Not,operand=Subscript)',  # main.py:64176
+    "Call.args>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:23021
     "Call.args>Attribute(value=Name,attr='map',ctx=Load)",  # region_pick.py:239
     "Call.args>Attribute(value=Name,attr='n',ctx=Load)",  # tournaments.py:310
     "Call.args>Attribute(value=Name,attr='region',ctx=Load)",  # region_pick.py:257
-    "Call.args>Attribute(value=Name,attr='rules',ctx=Load)",  # main.py:22565
-    "Call.args>Attribute(value=Name,attr='state',ctx=Load)",  # main.py:62646
+    "Call.args>Attribute(value=Name,attr='rules',ctx=Load)",  # main.py:22949
+    "Call.args>Attribute(value=Name,attr='state',ctx=Load)",  # main.py:63263
     "Call.args>Attribute(value=Name,attr='sum',ctx=Load)",  # region_pick.py:257
-    "Call.args>Attribute(value=Name,attr='utc',ctx=Load)",  # main.py:22386
+    "Call.args>Attribute(value=Name,attr='utc',ctx=Load)",  # main.py:22770
     "Call.args>Attribute(value=Name,attr='worst',ctx=Load)",  # region_pick.py:257
     "Call.args>Attribute(value=Subscript,attr='map',ctx=Load)",  # region_pick.py:237
-    'Call.args>Await(value=Call)',  # main.py:57894
-    'Call.args>BinOp(left=BinOp,op=Add,right=Constant)',  # main.py:71627
+    'Call.args>Await(value=Call)',  # main.py:58510
+    'Call.args>BinOp(left=BinOp,op=Add,right=Constant)',  # main.py:72218
     'Call.args>BinOp(left=BinOp,op=Sub,right=Set)',  # region_pick.py:244
-    'Call.args>BinOp(left=Constant,op=Sub,right=Call)',  # main.py:71420
-    'Call.args>BinOp(left=JoinedStr,op=Add,right=IfExp)',  # main.py:20915
-    'Call.args>BinOp(left=ListComp,op=Add,right=List)',  # main.py:55811
-    'Call.args>BinOp(left=Name,op=Add,right=Constant)',  # main.py:22753
-    'Call.args>BinOp(left=Name,op=Add,right=Name)',  # main.py:56110
-    'Call.args>BinOp(left=Name,op=Mult,right=Name)',  # main.py:31453
-    'Call.args>BinOp(left=Name,op=Sub,right=Name)',  # main.py:54563
-    'Call.args>BinOp(left=Subscript,op=Mult,right=Call)',  # main.py:57166
-    'Call.args>BoolOp(op=And,values=[Compare|Name|Subscript])',  # main.py:55628
-    'Call.args>BoolOp(op=And,values=[Compare|Subscript])',  # main.py:55630
-    'Call.args>BoolOp(op=Or,values=[Call|Constant])',  # main.py:55412
-    'Call.args>BoolOp(op=Or,values=[Call|Name])',  # main.py:62721
-    'Call.args>BoolOp(op=Or,values=[Constant|Name])',  # main.py:62637
-    'Call.args>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:59780
-    'Call.args>BoolOp(op=Or,values=[List|Subscript])',  # main.py:71463
-    'Call.args>BoolOp(op=Or,values=[Name|Tuple])',  # main.py:19525
-    'Call.args>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:20913
-    'Call.args>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:31507
-    'Call.args>Call(func=Attribute,args=[],keywords=[])',  # main.py:20799
-    'Call.args>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:57166
-    'Call.args>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:19525
+    'Call.args>BinOp(left=Constant,op=Sub,right=Call)',  # main.py:72011
+    'Call.args>BinOp(left=JoinedStr,op=Add,right=IfExp)',  # main.py:21271
+    'Call.args>BinOp(left=ListComp,op=Add,right=List)',  # main.py:56427
+    'Call.args>BinOp(left=Name,op=Add,right=Constant)',  # main.py:23137
+    'Call.args>BinOp(left=Name,op=Add,right=Name)',  # main.py:56726
+    'Call.args>BinOp(left=Name,op=Mult,right=Name)',  # main.py:31960
+    'Call.args>BinOp(left=Name,op=Sub,right=Name)',  # main.py:55178
+    'Call.args>BinOp(left=Subscript,op=Mult,right=Call)',  # main.py:57782
+    'Call.args>BoolOp(op=And,values=[Compare|Name|Subscript])',  # main.py:56244
+    'Call.args>BoolOp(op=And,values=[Compare|Subscript])',  # main.py:56246
+    'Call.args>BoolOp(op=Or,values=[Call|Constant])',  # main.py:56028
+    'Call.args>BoolOp(op=Or,values=[Call|Name])',  # main.py:63338
+    'Call.args>BoolOp(op=Or,values=[Constant|Name])',  # main.py:63254
+    'Call.args>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:60397
+    'Call.args>BoolOp(op=Or,values=[List|Subscript])',  # main.py:72054
+    'Call.args>BoolOp(op=Or,values=[Name|Tuple])',  # main.py:19881
+    'Call.args>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:21269
+    'Call.args>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:32014
+    'Call.args>Call(func=Attribute,args=[],keywords=[])',  # main.py:21155
+    'Call.args>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:57782
+    'Call.args>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:19881
     'Call.args>Call(func=Name,args=[Call],keywords=[])',  # match_hold.py:381
-    'Call.args>Call(func=Name,args=[Call|Name],keywords=[])',  # main.py:71424
-    'Call.args>Call(func=Name,args=[Constant],keywords=[])',  # main.py:4687
-    'Call.args>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:68551
-    'Call.args>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:57786
-    'Call.args>Call(func=Name,args=[JoinedStr],keywords=[])',  # main.py:19522
-    'Call.args>Call(func=Name,args=[Name],keywords=[])',  # main.py:22788
-    'Call.args>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:22789
-    'Call.args>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19025
-    'Call.args>Call(func=Name,args=[],keywords=[keyword])',  # main.py:31483
-    'Call.args>Constant(value=NoneType)',  # main.py:22875
-    'Call.args>Constant(value=float)',  # main.py:71420
-    'Call.args>Constant(value=int)',  # main.py:20796
-    'Call.args>Constant(value=str)',  # main.py:4688
-    'Call.args>Dict(keys=[Constant],values=[Attribute|Name|Subscript])',  # main.py:55626
-    'Call.args>Dict(keys=[Constant],values=[BinOp|Call|Name])',  # main.py:56186
-    'Call.args>Dict(keys=[Constant],values=[BoolOp|Name])',  # main.py:63629
-    'Call.args>Dict(keys=[Constant],values=[Call])',  # main.py:57803
-    'Call.args>Dict(keys=[Constant],values=[Call|Compare|Name|Subscript])',  # main.py:55534
-    'Call.args>Dict(keys=[Constant],values=[Call|IfExp|Name])',  # main.py:20895
+    'Call.args>Call(func=Name,args=[Call|Name],keywords=[])',  # main.py:72015
+    'Call.args>Call(func=Name,args=[Constant],keywords=[])',  # main.py:4821
+    'Call.args>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:69173
+    'Call.args>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:58402
+    'Call.args>Call(func=Name,args=[JoinedStr],keywords=[])',  # main.py:19878
+    'Call.args>Call(func=Name,args=[Name],keywords=[])',  # main.py:23172
+    'Call.args>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:23173
+    'Call.args>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19381
+    'Call.args>Call(func=Name,args=[],keywords=[keyword])',  # main.py:31990
+    'Call.args>Constant(value=NoneType)',  # main.py:23259
+    'Call.args>Constant(value=float)',  # main.py:72011
+    'Call.args>Constant(value=int)',  # main.py:21152
+    'Call.args>Constant(value=str)',  # main.py:4822
+    'Call.args>Dict(keys=[Constant],values=[Attribute|Name|Subscript])',  # main.py:56242
+    'Call.args>Dict(keys=[Constant],values=[BinOp|Call|Name])',  # main.py:56802
+    'Call.args>Dict(keys=[Constant],values=[BoolOp|Name])',  # main.py:64247
+    'Call.args>Dict(keys=[Constant],values=[Call])',  # main.py:58419
+    'Call.args>Dict(keys=[Constant],values=[Call|Compare|Name|Subscript])',  # main.py:56150
+    'Call.args>Dict(keys=[Constant],values=[Call|IfExp|Name])',  # main.py:21251
     'Call.args>Dict(keys=[Constant],values=[Call|ListComp|Name])',  # region_pick.py:271
-    'Call.args>Dict(keys=[Constant],values=[Call|ListComp|Name|Subscript])',  # main.py:71904
-    'Call.args>Dict(keys=[Constant],values=[Call|Name])',  # main.py:19040
-    'Call.args>Dict(keys=[Constant],values=[Call|Name|Subscript])',  # main.py:56137
-    'Call.args>Dict(keys=[Constant],values=[Call|Subscript])',  # main.py:56055
-    'Call.args>Dict(keys=[Constant],values=[Constant|IfExp|Name|Subscript])',  # main.py:71661
-    'Call.args>Dict(keys=[Constant],values=[Constant|Subscript])',  # main.py:71630
-    'Call.args>Dict(keys=[Constant],values=[ListComp])',  # main.py:56170
-    'Call.args>Dict(keys=[Constant],values=[Name])',  # main.py:4691
-    'Call.args>Dict(keys=[Constant],values=[Name|Subscript])',  # main.py:55307
-    'Call.args>Dict(keys=[Constant],values=[Subscript])',  # main.py:22458
+    'Call.args>Dict(keys=[Constant],values=[Call|ListComp|Name|Subscript])',  # main.py:72496
+    'Call.args>Dict(keys=[Constant],values=[Call|Name])',  # main.py:19396
+    'Call.args>Dict(keys=[Constant],values=[Call|Name|Subscript])',  # main.py:56753
+    'Call.args>Dict(keys=[Constant],values=[Call|Subscript])',  # main.py:56671
+    'Call.args>Dict(keys=[Constant],values=[Constant|IfExp|Name|Subscript])',  # main.py:72252
+    'Call.args>Dict(keys=[Constant],values=[Constant|Subscript])',  # main.py:72221
+    'Call.args>Dict(keys=[Constant],values=[ListComp])',  # main.py:56786
+    'Call.args>Dict(keys=[Constant],values=[Name])',  # main.py:4825
+    'Call.args>Dict(keys=[Constant],values=[Name|Subscript])',  # main.py:55923
+    'Call.args>Dict(keys=[Constant],values=[Subscript])',  # main.py:22842
     'Call.args>GeneratorExp(elt=BinOp,generators=[comprehension])',  # match_hold.py:353
     'Call.args>GeneratorExp(elt=BoolOp,generators=[comprehension])',  # region_pick.py:83
-    'Call.args>GeneratorExp(elt=Call,generators=[comprehension])',  # main.py:6889
-    'Call.args>GeneratorExp(elt=Compare,generators=[comprehension])',  # main.py:19000
+    'Call.args>GeneratorExp(elt=Call,generators=[comprehension])',  # main.py:7094
+    'Call.args>GeneratorExp(elt=Compare,generators=[comprehension])',  # main.py:19356
     'Call.args>GeneratorExp(elt=Constant,generators=[comprehension])',  # region_pick.py:246
-    'Call.args>GeneratorExp(elt=JoinedStr,generators=[comprehension])',  # main.py:20912
-    'Call.args>GeneratorExp(elt=Name,generators=[comprehension])',  # main.py:20800
-    'Call.args>GeneratorExp(elt=Subscript,generators=[comprehension])',  # main.py:54561
-    'Call.args>JoinedStr(values=[Constant|FormattedValue])',  # main.py:18483
-    'Call.args>List(elts=[Constant],ctx=Load)',  # main.py:31482
-    'Call.args>List(elts=[Name],ctx=Load)',  # main.py:19058
-    'Call.args>List(elts=[Name|Subscript],ctx=Load)',  # main.py:22568
-    'Call.args>List(elts=[Subscript],ctx=Load)',  # main.py:22304
-    'Call.args>List(elts=[Tuple],ctx=Load)',  # main.py:22621
-    'Call.args>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:55600
-    'Call.args>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:55484
-    'Call.args>Name(id=str,ctx=Load)',  # main.py:6889
-    'Call.args>SetComp(elt=Name,generators=[comprehension])',  # main.py:18933
-    'Call.args>SetComp(elt=Tuple,generators=[comprehension])',  # main.py:19516
-    'Call.args>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:18999
+    'Call.args>GeneratorExp(elt=JoinedStr,generators=[comprehension])',  # main.py:21268
+    'Call.args>GeneratorExp(elt=Name,generators=[comprehension])',  # main.py:21156
+    'Call.args>GeneratorExp(elt=Subscript,generators=[comprehension])',  # main.py:55176
+    'Call.args>JoinedStr(values=[Constant|FormattedValue])',  # main.py:18839
+    'Call.args>List(elts=[Constant],ctx=Load)',  # main.py:31989
+    'Call.args>List(elts=[Name],ctx=Load)',  # main.py:19414
+    'Call.args>List(elts=[Name|Subscript],ctx=Load)',  # main.py:22952
+    'Call.args>List(elts=[Subscript],ctx=Load)',  # main.py:22688
+    'Call.args>List(elts=[Tuple],ctx=Load)',  # main.py:23005
+    'Call.args>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:56216
+    'Call.args>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:56100
+    'Call.args>Name(id=str,ctx=Load)',  # main.py:7094
+    'Call.args>SetComp(elt=Name,generators=[comprehension])',  # main.py:19289
+    'Call.args>SetComp(elt=Tuple,generators=[comprehension])',  # main.py:19872
+    'Call.args>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:19355
     'Call.args>Subscript(value=Name,slice=Name,ctx=Load)',  # match_hold.py:354
-    'Call.args>Subscript(value=Name,slice=Slice,ctx=Load)',  # main.py:59892
-    'Call.args>Tuple(elts=[Constant],ctx=Load)',  # main.py:20886
-    'Call.args>Tuple(elts=[Name],ctx=Load)',  # main.py:20887
-    "Call.func>Attribute(value=Attribute,attr='get',ctx=Load)",  # main.py:22257
-    "Call.func>Attribute(value=Await,attr='all',ctx=Load)",  # main.py:57957
-    "Call.func>Attribute(value=Await,attr='first',ctx=Load)",  # main.py:63551
-    "Call.func>Attribute(value=Await,attr='mappings',ctx=Load)",  # main.py:18946
-    "Call.func>Attribute(value=Await,attr='scalar',ctx=Load)",  # main.py:18958
-    "Call.func>Attribute(value=Await,attr='scalar_one',ctx=Load)",  # main.py:18935
-    "Call.func>Attribute(value=Await,attr='scalar_one_or_none',ctx=Load)",  # main.py:55353
-    "Call.func>Attribute(value=Await,attr='scalars',ctx=Load)",  # main.py:19031
-    "Call.func>Attribute(value=BinOp,attr='total_seconds',ctx=Load)",  # main.py:22389
-    "Call.func>Attribute(value=BoolOp,attr='lower',ctx=Load)",  # main.py:55682
-    "Call.func>Attribute(value=BoolOp,attr='lstrip',ctx=Load)",  # main.py:71888
+    'Call.args>Subscript(value=Name,slice=Slice,ctx=Load)',  # main.py:60509
+    'Call.args>Tuple(elts=[Constant],ctx=Load)',  # main.py:21242
+    'Call.args>Tuple(elts=[Name],ctx=Load)',  # main.py:21243
+    "Call.func>Attribute(value=Attribute,attr='get',ctx=Load)",  # main.py:22641
+    "Call.func>Attribute(value=Await,attr='all',ctx=Load)",  # main.py:58573
+    "Call.func>Attribute(value=Await,attr='first',ctx=Load)",  # main.py:64169
+    "Call.func>Attribute(value=Await,attr='mappings',ctx=Load)",  # main.py:19302
+    "Call.func>Attribute(value=Await,attr='scalar',ctx=Load)",  # main.py:19314
+    "Call.func>Attribute(value=Await,attr='scalar_one',ctx=Load)",  # main.py:19291
+    "Call.func>Attribute(value=Await,attr='scalar_one_or_none',ctx=Load)",  # main.py:55969
+    "Call.func>Attribute(value=Await,attr='scalars',ctx=Load)",  # main.py:19387
+    "Call.func>Attribute(value=BinOp,attr='total_seconds',ctx=Load)",  # main.py:22773
+    "Call.func>Attribute(value=BoolOp,attr='lower',ctx=Load)",  # main.py:56298
+    "Call.func>Attribute(value=BoolOp,attr='lstrip',ctx=Load)",  # main.py:72480
     "Call.func>Attribute(value=BoolOp,attr='strip',ctx=Load)",  # match_hold.py:377
-    "Call.func>Attribute(value=Call,attr='all',ctx=Load)",  # main.py:18993
-    "Call.func>Attribute(value=Call,attr='fetchall',ctx=Load)",  # main.py:62700
-    "Call.func>Attribute(value=Call,attr='first',ctx=Load)",  # main.py:19548
-    "Call.func>Attribute(value=Call,attr='lstrip',ctx=Load)",  # main.py:62637
-    "Call.func>Attribute(value=Call,attr='one',ctx=Load)",  # main.py:18946
-    "Call.func>Attribute(value=Call,attr='series_fresh',ctx=Load)",  # main.py:57823
-    "Call.func>Attribute(value=Call,attr='series_holds',ctx=Load)",  # main.py:57894
-    "Call.func>Attribute(value=Call,attr='split',ctx=Load)",  # main.py:6889
-    "Call.func>Attribute(value=Constant,attr='join',ctx=Load)",  # main.py:20912
-    "Call.func>Attribute(value=Name,attr='UUID',ctx=Load)",  # main.py:62696
+    "Call.func>Attribute(value=Call,attr='all',ctx=Load)",  # main.py:19349
+    "Call.func>Attribute(value=Call,attr='fetchall',ctx=Load)",  # main.py:63317
+    "Call.func>Attribute(value=Call,attr='first',ctx=Load)",  # main.py:19904
+    "Call.func>Attribute(value=Call,attr='lstrip',ctx=Load)",  # main.py:63254
+    "Call.func>Attribute(value=Call,attr='one',ctx=Load)",  # main.py:19302
+    "Call.func>Attribute(value=Call,attr='series_fresh',ctx=Load)",  # main.py:58439
+    "Call.func>Attribute(value=Call,attr='series_holds',ctx=Load)",  # main.py:58510
+    "Call.func>Attribute(value=Call,attr='split',ctx=Load)",  # main.py:7094
+    "Call.func>Attribute(value=Constant,attr='join',ctx=Load)",  # main.py:21268
+    "Call.func>Attribute(value=Name,attr='UUID',ctx=Load)",  # main.py:63313
     "Call.func>Attribute(value=Name,attr='_asdict',ctx=Load)",  # region_pick.py:274
-    "Call.func>Attribute(value=Name,attr='_hold_latch',ctx=Load)",  # main.py:55541
-    "Call.func>Attribute(value=Name,attr='add',ctx=Load)",  # main.py:19588
-    "Call.func>Attribute(value=Name,attr='append',ctx=Load)",  # main.py:18487
-    "Call.func>Attribute(value=Name,attr='begin_nested',ctx=Load)",  # main.py:4686
-    "Call.func>Attribute(value=Name,attr='caps_token_sql',ctx=Load)",  # main.py:55623
-    "Call.func>Attribute(value=Name,attr='ceil',ctx=Load)",  # main.py:71424
-    "Call.func>Attribute(value=Name,attr='choice',ctx=Load)",  # main.py:63592
-    "Call.func>Attribute(value=Name,attr='commit',ctx=Load)",  # main.py:22274
-    "Call.func>Attribute(value=Name,attr='dumps',ctx=Load)",  # main.py:62588
-    "Call.func>Attribute(value=Name,attr='execute',ctx=Load)",  # main.py:4687
-    "Call.func>Attribute(value=Name,attr='expire',ctx=Load)",  # main.py:31482
-    "Call.func>Attribute(value=Name,attr='extend',ctx=Load)",  # main.py:56156
-    "Call.func>Attribute(value=Name,attr='flush',ctx=Load)",  # main.py:22608
-    "Call.func>Attribute(value=Name,attr='format',ctx=Load)",  # main.py:55721
-    "Call.func>Attribute(value=Name,attr='get',ctx=Load)",  # main.py:19025
-    "Call.func>Attribute(value=Name,attr='intersection',ctx=Load)",  # main.py:82470
-    "Call.func>Attribute(value=Name,attr='items',ctx=Load)",  # main.py:20800
-    "Call.func>Attribute(value=Name,attr='loads',ctx=Load)",  # main.py:20889
-    "Call.func>Attribute(value=Name,attr='lower',ctx=Load)",  # main.py:63594
-    "Call.func>Attribute(value=Name,attr='mappings',ctx=Load)",  # main.py:20876
-    "Call.func>Attribute(value=Name,attr='monotonic',ctx=Load)",  # main.py:20824
-    "Call.func>Attribute(value=Name,attr='now',ctx=Load)",  # main.py:22386
-    "Call.func>Attribute(value=Name,attr='pop',ctx=Load)",  # main.py:68543
-    "Call.func>Attribute(value=Name,attr='replace',ctx=Load)",  # main.py:20893
-    "Call.func>Attribute(value=Name,attr='rollback',ctx=Load)",  # main.py:18970
-    "Call.func>Attribute(value=Name,attr='scalar',ctx=Load)",  # main.py:22903
-    "Call.func>Attribute(value=Name,attr='sort',ctx=Load)",  # main.py:57905
-    "Call.func>Attribute(value=Name,attr='strip',ctx=Load)",  # main.py:6889
-    "Call.func>Attribute(value=Name,attr='time',ctx=Load)",  # main.py:20905
-    "Call.func>Attribute(value=Name,attr='timestamp',ctx=Load)",  # main.py:20896
-    "Call.func>Attribute(value=Name,attr='update',ctx=Load)",  # main.py:18983
-    "Call.func>Attribute(value=Name,attr='uuid4',ctx=Load)",  # main.py:19064
-    "Call.func>Attribute(value=Name,attr='values',ctx=Load)",  # main.py:20799
-    "Call.func>Attribute(value=Subscript,attr='isdigit',ctx=Load)",  # main.py:59893
-    'Call.func>Name(id=str,ctx=Load)',  # main.py:4687
-    "Call.keywords>keyword(arg='_gate_held',value=Constant)",  # main.py:19118
-    "Call.keywords>keyword(arg='affected_player_ids',value=BinOp)",  # main.py:56122
-    "Call.keywords>keyword(arg='affected_player_ids',value=Call)",  # main.py:57945
-    "Call.keywords>keyword(arg='affected_player_ids',value=List)",  # main.py:22330
-    "Call.keywords>keyword(arg='affected_player_ids',value=ListComp)",  # main.py:59973
-    "Call.keywords>keyword(arg='affected_steam_ids',value=List)",  # main.py:22330
-    "Call.keywords>keyword(arg='allow',value=Tuple)",  # main.py:55485
-    "Call.keywords>keyword(arg='allow_any',value=ListComp)",  # main.py:55854
-    "Call.keywords>keyword(arg='allow_any',value=Tuple)",  # main.py:22622
-    "Call.keywords>keyword(arg='allowed_group_ids',value=Name)",  # main.py:19059
-    "Call.keywords>keyword(arg='allowed_hold_ids',value=Name)",  # main.py:19060
-    "Call.keywords>keyword(arg='allowed_keys',value=Name)",  # main.py:19113
-    "Call.keywords>keyword(arg='allowed_keys',value=Tuple)",  # main.py:22638
-    "Call.keywords>keyword(arg='amount',value=Call)",  # main.py:41956
-    "Call.keywords>keyword(arg='amount',value=Name)",  # main.py:31484
-    "Call.keywords>keyword(arg='balance_rating',value=Name)",  # main.py:55424
-    "Call.keywords>keyword(arg='bilateral',value=IfExp)",  # main.py:55722
-    "Call.keywords>keyword(arg='completed_series',value=Name)",  # main.py:55425
-    "Call.keywords>keyword(arg='content',value=Name)",  # main.py:55221
-    "Call.keywords>keyword(arg='current',value=Call)",  # main.py:55509
-    "Call.keywords>keyword(arg='default',value=Constant)",  # main.py:71417
-    "Call.keywords>keyword(arg='detail',value=Constant)",  # main.py:18972
-    "Call.keywords>keyword(arg='display_name',value=Subscript)",  # main.py:55419
-    "Call.keywords>keyword(arg='elo_range',value=IfExp)",  # main.py:22914
-    "Call.keywords>keyword(arg='elo_range',value=Name)",  # main.py:55709
-    "Call.keywords>keyword(arg='elo_unbounded',value=Compare)",  # main.py:22915
-    "Call.keywords>keyword(arg='ge',value=Constant)",  # main.py:55195
-    "Call.keywords>keyword(arg='hold',value=IfExp)",  # main.py:55657
-    "Call.keywords>keyword(arg='key',value=Lambda)",  # main.py:19517
-    "Call.keywords>keyword(arg='key',value=Name)",  # main.py:18488
-    "Call.keywords>keyword(arg='le',value=Constant)",  # main.py:55195
-    "Call.keywords>keyword(arg='live_p1_points',value=Constant)",  # main.py:22603
-    "Call.keywords>keyword(arg='live_p2_points',value=Constant)",  # main.py:22603
-    "Call.keywords>keyword(arg='margin_ms',value=Name)",  # main.py:20904
-    "Call.keywords>keyword(arg='match_age_seconds',value=Constant)",  # main.py:56238
-    "Call.keywords>keyword(arg='match_age_seconds',value=IfExp)",  # main.py:55650
-    "Call.keywords>keyword(arg='max_age_s',value=Name)",  # main.py:20905
-    "Call.keywords>keyword(arg='max_total_seconds',value=Name)",  # main.py:55318
-    "Call.keywords>keyword(arg='minutes',value=Name)",  # main.py:57822
-    "Call.keywords>keyword(arg='my_pid',value=Name)",  # main.py:22569
-    "Call.keywords>keyword(arg='my_pid',value=Subscript)",  # main.py:59980
-    "Call.keywords>keyword(arg='my_ready',value=Call)",  # main.py:55651
-    "Call.keywords>keyword(arg='my_ready',value=Constant)",  # main.py:22896 TWO-SHORT-1V1: a pair formed in this poll, no seat has pressed Ready
-    "Call.keywords>keyword(arg='now',value=Call)",  # main.py:20905
-    "Call.keywords>keyword(arg='now',value=Name)",  # main.py:57823
-    "Call.keywords>keyword(arg='only',value=Constant)",  # main.py:22789
-    "Call.keywords>keyword(arg='only',value=ListComp)",  # main.py:55820
-    "Call.keywords>keyword(arg='only',value=Name)",  # main.py:55978
-    "Call.keywords>keyword(arg='only',value=Subscript)",  # main.py:22808
-    "Call.keywords>keyword(arg='opponent_name',value=Subscript)",  # main.py:22672
-    "Call.keywords>keyword(arg='opponent_rating',value=Subscript)",  # main.py:22673
-    "Call.keywords>keyword(arg='opponent_ready',value=Constant)",  # main.py:22674
-    "Call.keywords>keyword(arg='opponent_ready',value=Name)",  # main.py:22707
-    "Call.keywords>keyword(arg='opponent_steam_id',value=Subscript)",  # main.py:22671
-    "Call.keywords>keyword(arg='opponents',value=List)",  # main.py:58079
-    "Call.keywords>keyword(arg='opponents',value=Name)",  # main.py:55647
-    "Call.keywords>keyword(arg='p1_pings',value=Subscript)",  # main.py:22547
-    "Call.keywords>keyword(arg='p1_pings_at',value=Subscript)",  # main.py:22548
-    "Call.keywords>keyword(arg='p1_series_wins',value=Constant)",  # main.py:22602
-    "Call.keywords>keyword(arg='p1_steam_id',value=IfExp)",  # main.py:22678
-    "Call.keywords>keyword(arg='p1_wins',value=Attribute)",  # main.py:22680
-    "Call.keywords>keyword(arg='p1_wins',value=IfExp)",  # main.py:22715
-    "Call.keywords>keyword(arg='p2_pings',value=Subscript)",  # main.py:22547
-    "Call.keywords>keyword(arg='p2_pings_at',value=Subscript)",  # main.py:22548
-    "Call.keywords>keyword(arg='p2_series_wins',value=Constant)",  # main.py:22602
-    "Call.keywords>keyword(arg='p2_steam_id',value=IfExp)",  # main.py:22679
-    "Call.keywords>keyword(arg='p2_wins',value=Attribute)",  # main.py:22681
-    "Call.keywords>keyword(arg='p2_wins',value=IfExp)",  # main.py:22716
-    "Call.keywords>keyword(arg='parents',value=List)",  # main.py:55813
-    "Call.keywords>keyword(arg='photon_region',value=BoolOp)",  # main.py:22709
-    "Call.keywords>keyword(arg='photon_region',value=Name)",  # main.py:22676
-    "Call.keywords>keyword(arg='player1_id',value=Name)",  # main.py:22601
-    "Call.keywords>keyword(arg='player2_id',value=Subscript)",  # main.py:22601
-    "Call.keywords>keyword(arg='player_id',value=Name)",  # main.py:31484
-    "Call.keywords>keyword(arg='player_id',value=Subscript)",  # main.py:57198
-    "Call.keywords>keyword(arg='player_ids',value=BinOp)",  # main.py:55941
-    "Call.keywords>keyword(arg='player_ids',value=List)",  # main.py:22797
-    "Call.keywords>keyword(arg='player_ids',value=ListComp)",  # main.py:55493
-    "Call.keywords>keyword(arg='player_ids',value=Name)",  # main.py:55400
-    "Call.keywords>keyword(arg='queue_count',value=Call)",  # main.py:55343
-    "Call.keywords>keyword(arg='queue_count',value=Constant)",  # main.py:55709
-    "Call.keywords>keyword(arg='queue_count',value=Name)",  # main.py:56039
-    "Call.keywords>keyword(arg='queue_size',value=Name)",  # main.py:22909
-    "Call.keywords>keyword(arg='rating',value=Call)",  # main.py:55420
-    "Call.keywords>keyword(arg='ready',value=Call)",  # main.py:55426
-    "Call.keywords>keyword(arg='reason',value=Constant)",  # main.py:57199
-    "Call.keywords>keyword(arg='reason',value=Name)",  # main.py:31485
-    "Call.keywords>keyword(arg='reference_id',value=Call)",  # main.py:31485
-    "Call.keywords>keyword(arg='region',value=Subscript)",  # main.py:55421
-    "Call.keywords>keyword(arg='regret_ms',value=Name)",  # main.py:20904
-    "Call.keywords>keyword(arg='request',value=Name)",  # main.py:22569
-    "Call.keywords>keyword(arg='require',value=Constant)",  # main.py:55485
-    "Call.keywords>keyword(arg='response_model',value=Name)",  # main.py:22222
-    "Call.keywords>keyword(arg='reverse',value=Constant)",  # main.py:57907
-    "Call.keywords>keyword(arg='room',value=Name)",  # main.py:55509
-    "Call.keywords>keyword(arg='room_id',value=Name)",  # main.py:22562
-    "Call.keywords>keyword(arg='room_name',value=Name)",  # main.py:22675
-    "Call.keywords>keyword(arg='room_region',value=Name)",  # main.py:55649
-    "Call.keywords>keyword(arg='rules',value=Call)",  # main.py:22682
-    "Call.keywords>keyword(arg='rules',value=Name)",  # main.py:22575
-    "Call.keywords>keyword(arg='rules_prop',value=Call)",  # main.py:22693
-    "Call.keywords>keyword(arg='seconds',value=Name)",  # main.py:22416
-    "Call.keywords>keyword(arg='separators',value=Tuple)",  # main.py:62588
-    "Call.keywords>keyword(arg='series_id',value=Call)",  # main.py:22677
-    "Call.keywords>keyword(arg='series_id',value=Name)",  # main.py:22710
-    "Call.keywords>keyword(arg='sort_keys',value=Constant)",  # main.py:62588
-    "Call.keywords>keyword(arg='status',value=Constant)",  # main.py:22293
-    "Call.keywords>keyword(arg='status',value=IfExp)",  # main.py:22539
-    "Call.keywords>keyword(arg='status_code',value=Constant)",  # main.py:18972
-    "Call.keywords>keyword(arg='steam_id',value=Subscript)",  # main.py:55418
-    "Call.keywords>keyword(arg='strict_team_ovt_queue',value=Name)",  # main.py:19061
-    "Call.keywords>keyword(arg='tags',value=List)",  # main.py:22222
-    "Call.keywords>keyword(arg='team_assigned',value=Name)",  # main.py:55645
-    "Call.keywords>keyword(arg='team_assigned',value=Subscript)",  # main.py:55422
-    "Call.keywords>keyword(arg='teammates',value=List)",  # main.py:58078
-    "Call.keywords>keyword(arg='teammates',value=Name)",  # main.py:55646
-    "Call.keywords>keyword(arg='tzinfo',value=Attribute)",  # main.py:20893
-    "Call.keywords>keyword(arg='using_fallback_rating',value=Name)",  # main.py:55423
-    "Call.keywords>keyword(arg='wait_time',value=Constant)",  # main.py:22742
-    "Call.keywords>keyword(arg='wait_time',value=Name)",  # main.py:22442
-    "Call.keywords>keyword(arg='window',value=Name)",  # main.py:57823
+    "Call.func>Attribute(value=Name,attr='_hold_latch',ctx=Load)",  # main.py:56157
+    "Call.func>Attribute(value=Name,attr='add',ctx=Load)",  # main.py:19944
+    "Call.func>Attribute(value=Name,attr='append',ctx=Load)",  # main.py:18843
+    "Call.func>Attribute(value=Name,attr='begin_nested',ctx=Load)",  # main.py:4820
+    "Call.func>Attribute(value=Name,attr='caps_token_sql',ctx=Load)",  # main.py:56239
+    "Call.func>Attribute(value=Name,attr='ceil',ctx=Load)",  # main.py:72015
+    "Call.func>Attribute(value=Name,attr='choice',ctx=Load)",  # main.py:64210
+    "Call.func>Attribute(value=Name,attr='commit',ctx=Load)",  # main.py:22658
+    "Call.func>Attribute(value=Name,attr='dumps',ctx=Load)",  # main.py:63205
+    "Call.func>Attribute(value=Name,attr='execute',ctx=Load)",  # main.py:4821
+    "Call.func>Attribute(value=Name,attr='expire',ctx=Load)",  # main.py:31989
+    "Call.func>Attribute(value=Name,attr='extend',ctx=Load)",  # main.py:56772
+    "Call.func>Attribute(value=Name,attr='flush',ctx=Load)",  # main.py:22992
+    "Call.func>Attribute(value=Name,attr='format',ctx=Load)",  # main.py:56337
+    "Call.func>Attribute(value=Name,attr='get',ctx=Load)",  # main.py:19381
+    "Call.func>Attribute(value=Name,attr='intersection',ctx=Load)",  # main.py:83080
+    "Call.func>Attribute(value=Name,attr='items',ctx=Load)",  # main.py:21156
+    "Call.func>Attribute(value=Name,attr='loads',ctx=Load)",  # main.py:21245
+    "Call.func>Attribute(value=Name,attr='lower',ctx=Load)",  # main.py:64212
+    "Call.func>Attribute(value=Name,attr='mappings',ctx=Load)",  # main.py:21232
+    "Call.func>Attribute(value=Name,attr='monotonic',ctx=Load)",  # main.py:21180
+    "Call.func>Attribute(value=Name,attr='now',ctx=Load)",  # main.py:22770
+    "Call.func>Attribute(value=Name,attr='pop',ctx=Load)",  # main.py:69165
+    "Call.func>Attribute(value=Name,attr='replace',ctx=Load)",  # main.py:21249
+    "Call.func>Attribute(value=Name,attr='rollback',ctx=Load)",  # main.py:19326
+    "Call.func>Attribute(value=Name,attr='scalar',ctx=Load)",  # main.py:23287
+    "Call.func>Attribute(value=Name,attr='sort',ctx=Load)",  # main.py:58521
+    "Call.func>Attribute(value=Name,attr='strip',ctx=Load)",  # main.py:7094
+    "Call.func>Attribute(value=Name,attr='time',ctx=Load)",  # main.py:21261
+    "Call.func>Attribute(value=Name,attr='timestamp',ctx=Load)",  # main.py:21252
+    "Call.func>Attribute(value=Name,attr='update',ctx=Load)",  # main.py:19339
+    "Call.func>Attribute(value=Name,attr='uuid4',ctx=Load)",  # main.py:19420
+    "Call.func>Attribute(value=Name,attr='values',ctx=Load)",  # main.py:21155
+    "Call.func>Attribute(value=Subscript,attr='isdigit',ctx=Load)",  # main.py:60510
+    'Call.func>Name(id=str,ctx=Load)',  # main.py:4821
+    "Call.keywords>keyword(arg='_gate_held',value=Constant)",  # main.py:19474
+    "Call.keywords>keyword(arg='affected_player_ids',value=BinOp)",  # main.py:56738
+    "Call.keywords>keyword(arg='affected_player_ids',value=Call)",  # main.py:58561
+    "Call.keywords>keyword(arg='affected_player_ids',value=List)",  # main.py:22714
+    "Call.keywords>keyword(arg='affected_player_ids',value=ListComp)",  # main.py:60590
+    "Call.keywords>keyword(arg='affected_steam_ids',value=List)",  # main.py:22714
+    "Call.keywords>keyword(arg='allow',value=Tuple)",  # main.py:56101
+    "Call.keywords>keyword(arg='allow_any',value=ListComp)",  # main.py:56470
+    "Call.keywords>keyword(arg='allow_any',value=Tuple)",  # main.py:23006
+    "Call.keywords>keyword(arg='allowed_group_ids',value=Name)",  # main.py:19415
+    "Call.keywords>keyword(arg='allowed_hold_ids',value=Name)",  # main.py:19416
+    "Call.keywords>keyword(arg='allowed_keys',value=Name)",  # main.py:19469
+    "Call.keywords>keyword(arg='allowed_keys',value=Tuple)",  # main.py:23022
+    "Call.keywords>keyword(arg='amount',value=Call)",  # main.py:42466
+    "Call.keywords>keyword(arg='amount',value=Name)",  # main.py:31991
+    "Call.keywords>keyword(arg='balance_rating',value=Name)",  # main.py:56040
+    "Call.keywords>keyword(arg='bilateral',value=IfExp)",  # main.py:56338
+    "Call.keywords>keyword(arg='completed_series',value=Name)",  # main.py:56041
+    "Call.keywords>keyword(arg='content',value=Name)",  # main.py:55837
+    "Call.keywords>keyword(arg='current',value=Call)",  # main.py:56125
+    "Call.keywords>keyword(arg='default',value=Constant)",  # main.py:72008
+    "Call.keywords>keyword(arg='detail',value=Constant)",  # main.py:19328
+    "Call.keywords>keyword(arg='display_name',value=Subscript)",  # main.py:56035
+    "Call.keywords>keyword(arg='elo_range',value=IfExp)",  # main.py:23298
+    "Call.keywords>keyword(arg='elo_range',value=Name)",  # main.py:56325
+    "Call.keywords>keyword(arg='elo_unbounded',value=Compare)",  # main.py:23299
+    "Call.keywords>keyword(arg='ge',value=Constant)",  # main.py:55811
+    "Call.keywords>keyword(arg='hold',value=IfExp)",  # main.py:56273
+    "Call.keywords>keyword(arg='key',value=Lambda)",  # main.py:19873
+    "Call.keywords>keyword(arg='key',value=Name)",  # main.py:18844
+    "Call.keywords>keyword(arg='le',value=Constant)",  # main.py:55811
+    "Call.keywords>keyword(arg='live_p1_points',value=Constant)",  # main.py:22987
+    "Call.keywords>keyword(arg='live_p2_points',value=Constant)",  # main.py:22987
+    "Call.keywords>keyword(arg='margin_ms',value=Name)",  # main.py:21260
+    "Call.keywords>keyword(arg='match_age_seconds',value=Constant)",  # main.py:56854
+    "Call.keywords>keyword(arg='match_age_seconds',value=IfExp)",  # main.py:56266
+    "Call.keywords>keyword(arg='max_age_s',value=Name)",  # main.py:21261
+    "Call.keywords>keyword(arg='max_total_seconds',value=Name)",  # main.py:55934
+    "Call.keywords>keyword(arg='minutes',value=Name)",  # main.py:58438
+    "Call.keywords>keyword(arg='my_pid',value=Name)",  # main.py:22953
+    "Call.keywords>keyword(arg='my_pid',value=Subscript)",  # main.py:60597
+    "Call.keywords>keyword(arg='my_ready',value=Call)",  # main.py:56267
+    "Call.keywords>keyword(arg='my_ready',value=Constant)",  # main.py:23270 TWO-SHORT-1V1: a pair formed in this poll, no seat has pressed Ready
+    "Call.keywords>keyword(arg='now',value=Call)",  # main.py:21261
+    "Call.keywords>keyword(arg='now',value=Name)",  # main.py:58439
+    "Call.keywords>keyword(arg='only',value=Constant)",  # main.py:23173
+    "Call.keywords>keyword(arg='only',value=ListComp)",  # main.py:56436
+    "Call.keywords>keyword(arg='only',value=Name)",  # main.py:56594
+    "Call.keywords>keyword(arg='only',value=Subscript)",  # main.py:23192
+    "Call.keywords>keyword(arg='opponent_name',value=Subscript)",  # main.py:23056
+    "Call.keywords>keyword(arg='opponent_rating',value=Subscript)",  # main.py:23057
+    "Call.keywords>keyword(arg='opponent_ready',value=Constant)",  # main.py:23058
+    "Call.keywords>keyword(arg='opponent_ready',value=Name)",  # main.py:23091
+    "Call.keywords>keyword(arg='opponent_steam_id',value=Subscript)",  # main.py:23055
+    "Call.keywords>keyword(arg='opponents',value=List)",  # main.py:58695
+    "Call.keywords>keyword(arg='opponents',value=Name)",  # main.py:56263
+    "Call.keywords>keyword(arg='p1_pings',value=Subscript)",  # main.py:22931
+    "Call.keywords>keyword(arg='p1_pings_at',value=Subscript)",  # main.py:22932
+    "Call.keywords>keyword(arg='p1_series_wins',value=Constant)",  # main.py:22986
+    "Call.keywords>keyword(arg='p1_steam_id',value=IfExp)",  # main.py:23062
+    "Call.keywords>keyword(arg='p1_wins',value=Attribute)",  # main.py:23064
+    "Call.keywords>keyword(arg='p1_wins',value=IfExp)",  # main.py:23099
+    "Call.keywords>keyword(arg='p2_pings',value=Subscript)",  # main.py:22931
+    "Call.keywords>keyword(arg='p2_pings_at',value=Subscript)",  # main.py:22932
+    "Call.keywords>keyword(arg='p2_series_wins',value=Constant)",  # main.py:22986
+    "Call.keywords>keyword(arg='p2_steam_id',value=IfExp)",  # main.py:23063
+    "Call.keywords>keyword(arg='p2_wins',value=Attribute)",  # main.py:23065
+    "Call.keywords>keyword(arg='p2_wins',value=IfExp)",  # main.py:23100
+    "Call.keywords>keyword(arg='parents',value=List)",  # main.py:56429
+    "Call.keywords>keyword(arg='photon_region',value=BoolOp)",  # main.py:23093
+    "Call.keywords>keyword(arg='photon_region',value=Name)",  # main.py:23060
+    "Call.keywords>keyword(arg='player1_id',value=Name)",  # main.py:22985
+    "Call.keywords>keyword(arg='player2_id',value=Subscript)",  # main.py:22985
+    "Call.keywords>keyword(arg='player_id',value=Name)",  # main.py:31991
+    "Call.keywords>keyword(arg='player_id',value=Subscript)",  # main.py:57814
+    "Call.keywords>keyword(arg='player_ids',value=BinOp)",  # main.py:56557
+    "Call.keywords>keyword(arg='player_ids',value=List)",  # main.py:23181
+    "Call.keywords>keyword(arg='player_ids',value=ListComp)",  # main.py:56109
+    "Call.keywords>keyword(arg='player_ids',value=Name)",  # main.py:56016
+    "Call.keywords>keyword(arg='queue_count',value=Call)",  # main.py:55959
+    "Call.keywords>keyword(arg='queue_count',value=Constant)",  # main.py:56325
+    "Call.keywords>keyword(arg='queue_count',value=Name)",  # main.py:56655
+    "Call.keywords>keyword(arg='queue_size',value=Name)",  # main.py:23293
+    "Call.keywords>keyword(arg='rating',value=Call)",  # main.py:56036
+    "Call.keywords>keyword(arg='ready',value=Call)",  # main.py:56042
+    "Call.keywords>keyword(arg='reason',value=Constant)",  # main.py:57815
+    "Call.keywords>keyword(arg='reason',value=Name)",  # main.py:31992
+    "Call.keywords>keyword(arg='reference_id',value=Call)",  # main.py:31992
+    "Call.keywords>keyword(arg='region',value=Subscript)",  # main.py:56037
+    "Call.keywords>keyword(arg='regret_ms',value=Name)",  # main.py:21260
+    "Call.keywords>keyword(arg='request',value=Name)",  # main.py:22953
+    "Call.keywords>keyword(arg='require',value=Constant)",  # main.py:56101
+    "Call.keywords>keyword(arg='response_model',value=Name)",  # main.py:22606
+    "Call.keywords>keyword(arg='reverse',value=Constant)",  # main.py:58523
+    "Call.keywords>keyword(arg='room',value=Name)",  # main.py:56125
+    "Call.keywords>keyword(arg='room_id',value=Name)",  # main.py:22946
+    "Call.keywords>keyword(arg='room_name',value=Name)",  # main.py:23059
+    "Call.keywords>keyword(arg='room_region',value=Name)",  # main.py:56265
+    "Call.keywords>keyword(arg='rules',value=Call)",  # main.py:23066
+    "Call.keywords>keyword(arg='rules',value=Name)",  # main.py:22959
+    "Call.keywords>keyword(arg='rules_prop',value=Call)",  # main.py:23067
+    "Call.keywords>keyword(arg='seconds',value=Name)",  # main.py:22800
+    "Call.keywords>keyword(arg='separators',value=Tuple)",  # main.py:63205
+    "Call.keywords>keyword(arg='series_id',value=Call)",  # main.py:23061
+    "Call.keywords>keyword(arg='series_id',value=Name)",  # main.py:23094
+    "Call.keywords>keyword(arg='sort_keys',value=Constant)",  # main.py:63205
+    "Call.keywords>keyword(arg='status',value=Constant)",  # main.py:22677
+    "Call.keywords>keyword(arg='status',value=IfExp)",  # main.py:22923
+    "Call.keywords>keyword(arg='status_code',value=Constant)",  # main.py:19328
+    "Call.keywords>keyword(arg='steam_id',value=Subscript)",  # main.py:56034
+    "Call.keywords>keyword(arg='strict_team_ovt_queue',value=Name)",  # main.py:19417
+    "Call.keywords>keyword(arg='tags',value=List)",  # main.py:22606
+    "Call.keywords>keyword(arg='team_assigned',value=Name)",  # main.py:56261
+    "Call.keywords>keyword(arg='team_assigned',value=Subscript)",  # main.py:56038
+    "Call.keywords>keyword(arg='teammates',value=List)",  # main.py:58694
+    "Call.keywords>keyword(arg='teammates',value=Name)",  # main.py:56262
+    "Call.keywords>keyword(arg='tzinfo',value=Attribute)",  # main.py:21249
+    "Call.keywords>keyword(arg='using_fallback_rating',value=Name)",  # main.py:56039
+    "Call.keywords>keyword(arg='wait_time',value=Constant)",  # main.py:23126
+    "Call.keywords>keyword(arg='wait_time',value=Name)",  # main.py:22826
+    "Call.keywords>keyword(arg='window',value=Name)",  # main.py:58439
     "Compare.comparators>Attribute(value=Name,attr='map',ctx=Load)",  # region_pick.py:83
-    'Compare.comparators>BinOp(left=Constant,op=Mult,right=Constant)',  # main.py:59700
-    'Compare.comparators>BinOp(left=Name,op=Mult,right=Constant)',  # main.py:22436
-    'Compare.comparators>Call(func=Attribute,args=[Attribute],keywords=[])',  # main.py:71548
-    'Compare.comparators>Call(func=Attribute,args=[],keywords=[])',  # main.py:63594
-    'Compare.comparators>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:71618
-    'Compare.comparators>Call(func=Name,args=[GeneratorExp],keywords=[keyword])',  # main.py:71839
-    'Compare.comparators>Call(func=Name,args=[Name],keywords=[])',  # main.py:55821
-    'Compare.comparators>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:55981
-    'Compare.comparators>Constant(value=NoneType)',  # main.py:18486
-    'Compare.comparators>Constant(value=bool)',  # main.py:22638
-    'Compare.comparators>Constant(value=float)',  # main.py:71758
-    'Compare.comparators>Constant(value=int)',  # main.py:22339
-    'Compare.comparators>Constant(value=str)',  # main.py:18496
-    'Compare.comparators>Name(id=str,ctx=Load)',  # main.py:18482
-    'Compare.comparators>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:20717
-    'Compare.comparators>Tuple(elts=[Constant],ctx=Load)',  # main.py:18971
-    'Compare.comparators>Tuple(elts=[Name],ctx=Load)',  # main.py:58008
+    'Compare.comparators>BinOp(left=Constant,op=Mult,right=Constant)',  # main.py:60317
+    'Compare.comparators>BinOp(left=Name,op=Mult,right=Constant)',  # main.py:22820
+    'Compare.comparators>Call(func=Attribute,args=[Attribute],keywords=[])',  # main.py:72139
+    'Compare.comparators>Call(func=Attribute,args=[],keywords=[])',  # main.py:64212
+    'Compare.comparators>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:72209
+    'Compare.comparators>Call(func=Name,args=[GeneratorExp],keywords=[keyword])',  # main.py:72431
+    'Compare.comparators>Call(func=Name,args=[Name],keywords=[])',  # main.py:56437
+    'Compare.comparators>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:56597
+    'Compare.comparators>Constant(value=NoneType)',  # main.py:18842
+    'Compare.comparators>Constant(value=bool)',  # main.py:23022
+    'Compare.comparators>Constant(value=float)',  # main.py:72350
+    'Compare.comparators>Constant(value=int)',  # main.py:22723
+    'Compare.comparators>Constant(value=str)',  # main.py:18852
+    'Compare.comparators>Name(id=str,ctx=Load)',  # main.py:18838
+    'Compare.comparators>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:21073
+    'Compare.comparators>Tuple(elts=[Constant],ctx=Load)',  # main.py:19327
+    'Compare.comparators>Tuple(elts=[Name],ctx=Load)',  # main.py:58624
     "Compare.left>Attribute(value=Name,attr='home',ctx=Load)",  # region_pick.py:83
-    "Compare.left>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:31481
+    "Compare.left>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:31988
     "Compare.left>Attribute(value=Name,attr='map',ctx=Load)",  # region_pick.py:211
-    "Compare.left>Attribute(value=Name,attr='player1_id',ctx=Load)",  # main.py:22678
-    "Compare.left>Attribute(value=Name,attr='tzinfo',ctx=Load)",  # main.py:20892
-    'Compare.left>Await(value=Call)',  # main.py:22523
+    "Compare.left>Attribute(value=Name,attr='player1_id',ctx=Load)",  # main.py:23062
+    "Compare.left>Attribute(value=Name,attr='tzinfo',ctx=Load)",  # main.py:21248
+    'Compare.left>Await(value=Call)',  # main.py:22907
     'Compare.left>BinOp(left=BinOp,op=Sub,right=Call)',  # match_report_window.py:74
     'Compare.left>BinOp(left=Constant,op=Mult,right=Name)',  # region_pick.py:248
-    'Compare.left>BinOp(left=Name,op=Sub,right=Name)',  # main.py:71758
-    'Compare.left>BinOp(left=Name,op=Sub,right=Subscript)',  # main.py:20825
-    'Compare.left>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:57819
-    'Compare.left>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:62576
-    'Compare.left>Call(func=Attribute,args=[],keywords=[])',  # main.py:55682
+    'Compare.left>BinOp(left=Name,op=Sub,right=Name)',  # main.py:72350
+    'Compare.left>BinOp(left=Name,op=Sub,right=Subscript)',  # main.py:21181
+    'Compare.left>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:58435
+    'Compare.left>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:63193
+    'Compare.left>Call(func=Attribute,args=[],keywords=[])',  # main.py:56298
     'Compare.left>Call(func=Name,args=[Attribute],keywords=[])',  # region_pick.py:261
-    'Compare.left>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:59780
-    'Compare.left>Call(func=Name,args=[Call],keywords=[])',  # main.py:62621
-    'Compare.left>Call(func=Name,args=[Name],keywords=[])',  # main.py:18971
-    'Compare.left>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19000
-    'Compare.left>Constant(value=str)',  # main.py:20794
-    'Compare.left>Name(id=str,ctx=Load)',  # main.py:18482
-    'Compare.left>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:19020
-    'Compare.ops>Eq()',  # main.py:18496
-    'Compare.ops>Gt()',  # main.py:22436
-    'Compare.ops>GtE()',  # main.py:54574
-    'Compare.ops>In()',  # main.py:18971
-    'Compare.ops>Is()',  # main.py:18903
-    'Compare.ops>IsNot()',  # main.py:18486
-    'Compare.ops>Lt()',  # main.py:20719
-    'Compare.ops>LtE()',  # main.py:31451
-    'Compare.ops>NotEq()',  # main.py:19021
-    'Compare.ops>NotIn()',  # main.py:18482
-    'Dict.keys>Constant(value=str)',  # main.py:4691
-    'Dict.keys>Name(id=str,ctx=Load)',  # main.py:55879
-    "Dict.values>Attribute(value=Name,attr='HOLD_CAPS_TOKEN',ctx=Load)",  # main.py:55627
+    'Compare.left>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:60397
+    'Compare.left>Call(func=Name,args=[Call],keywords=[])',  # main.py:63238
+    'Compare.left>Call(func=Name,args=[Name],keywords=[])',  # main.py:19327
+    'Compare.left>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19356
+    'Compare.left>Constant(value=str)',  # main.py:21150
+    'Compare.left>Name(id=str,ctx=Load)',  # main.py:18838
+    'Compare.left>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:19376
+    'Compare.ops>Eq()',  # main.py:18852
+    'Compare.ops>Gt()',  # main.py:22820
+    'Compare.ops>GtE()',  # main.py:55189
+    'Compare.ops>In()',  # main.py:19327
+    'Compare.ops>Is()',  # main.py:19259
+    'Compare.ops>IsNot()',  # main.py:18842
+    'Compare.ops>Lt()',  # main.py:21075
+    'Compare.ops>LtE()',  # main.py:31958
+    'Compare.ops>NotEq()',  # main.py:19377
+    'Compare.ops>NotIn()',  # main.py:18838
+    'Dict.keys>Constant(value=str)',  # main.py:4825
+    'Dict.keys>Name(id=str,ctx=Load)',  # main.py:56495
+    "Dict.values>Attribute(value=Name,attr='HOLD_CAPS_TOKEN',ctx=Load)",  # main.py:56243
     "Dict.values>Attribute(value=Name,attr='id',ctx=Load)",  # region_pick.py:222
-    'Dict.values>BinOp(left=Name,op=Add,right=Name)',  # main.py:56190
-    'Dict.values>BoolOp(op=And,values=[Compare])',  # main.py:71429
-    'Dict.values>BoolOp(op=Or,values=[Constant|Name])',  # main.py:63629
-    'Dict.values>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:55879
-    'Dict.values>Call(func=Name,args=[Call],keywords=[])',  # main.py:56051
-    'Dict.values>Call(func=Name,args=[Name],keywords=[])',  # main.py:19041
-    'Dict.values>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:20895
-    'Dict.values>Compare(left=Name,ops=[Eq],comparators=[Subscript])',  # main.py:71428
-    'Dict.values>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:71448
-    'Dict.values>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:55535
+    'Dict.values>BinOp(left=Name,op=Add,right=Name)',  # main.py:56806
+    'Dict.values>BoolOp(op=And,values=[Compare])',  # main.py:72020
+    'Dict.values>BoolOp(op=Or,values=[Constant|Name])',  # main.py:64247
+    'Dict.values>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:56495
+    'Dict.values>Call(func=Name,args=[Call],keywords=[])',  # main.py:56667
+    'Dict.values>Call(func=Name,args=[Name],keywords=[])',  # main.py:19397
+    'Dict.values>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:21251
+    'Dict.values>Compare(left=Name,ops=[Eq],comparators=[Subscript])',  # main.py:72019
+    'Dict.values>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:72039
+    'Dict.values>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:56151
     'Dict.values>Constant(value=NoneType)',  # region_pick.py:227
-    'Dict.values>Constant(value=bool)',  # main.py:62676
-    'Dict.values>Constant(value=int)',  # main.py:59653
-    'Dict.values>Constant(value=str)',  # main.py:59653
+    'Dict.values>Constant(value=bool)',  # main.py:63293
+    'Dict.values>Constant(value=int)',  # main.py:60270
+    'Dict.values>Constant(value=str)',  # main.py:60270
     'Dict.values>IfExp(test=Attribute,body=Call,orelse=Constant)',  # region_pick.py:223
-    'Dict.values>IfExp(test=Compare,body=Call,orelse=Constant)',  # main.py:20896
-    'Dict.values>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:71662
-    'Dict.values>IfExp(test=Subscript,body=Call,orelse=Constant)',  # main.py:71449
-    'Dict.values>JoinedStr(values=[Constant|FormattedValue])',  # main.py:20907
+    'Dict.values>IfExp(test=Compare,body=Call,orelse=Constant)',  # main.py:21252
+    'Dict.values>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:72253
+    'Dict.values>IfExp(test=Subscript,body=Call,orelse=Constant)',  # main.py:72040
+    'Dict.values>JoinedStr(values=[Constant|FormattedValue])',  # main.py:21263
     'Dict.values>List(elts=[],ctx=Load)',  # region_pick.py:229
-    'Dict.values>ListComp(elt=Call,generators=[comprehension])',  # main.py:57959
-    'Dict.values>ListComp(elt=Dict,generators=[comprehension])',  # main.py:71444
-    'Dict.values>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:56170
-    'Dict.values>Name(id=str,ctx=Load)',  # main.py:4691
-    'Dict.values>Subscript(value=BoolOp,slice=Slice,ctx=Load)',  # main.py:59987
-    'Dict.values>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22458
-    'Dict.values>Subscript(value=Subscript,slice=Constant,ctx=Load)',  # main.py:59986
-    'Dict.values>UnaryOp(op=USub,operand=Constant)',  # main.py:71741
-    'DictComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:18999
-    'DictComp.generators>comprehension(target=Tuple,iter=Call,ifs=[],is_async=0)',  # main.py:57957
-    "DictComp.key>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:31502
+    'Dict.values>ListComp(elt=Call,generators=[comprehension])',  # main.py:58575
+    'Dict.values>ListComp(elt=Dict,generators=[comprehension])',  # main.py:72035
+    'Dict.values>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:56786
+    'Dict.values>Name(id=str,ctx=Load)',  # main.py:4825
+    'Dict.values>Subscript(value=BoolOp,slice=Slice,ctx=Load)',  # main.py:60604
+    'Dict.values>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22842
+    'Dict.values>Subscript(value=Subscript,slice=Constant,ctx=Load)',  # main.py:60603
+    'Dict.values>UnaryOp(op=USub,operand=Constant)',  # main.py:72333
+    'DictComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:19355
+    'DictComp.generators>comprehension(target=Tuple,iter=Call,ifs=[],is_async=0)',  # main.py:58573
+    "DictComp.key>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:32009
     "DictComp.key>Attribute(value=Name,attr='region',ctx=Load)",  # tournaments.py:310
-    'DictComp.key>Call(func=Name,args=[Name],keywords=[])',  # main.py:57957
-    'DictComp.key>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:18999
-    'DictComp.key>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:56094
+    'DictComp.key>Call(func=Name,args=[Name],keywords=[])',  # main.py:58573
+    'DictComp.key>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19355
+    'DictComp.key>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:56710
     'DictComp.value>Call(func=Name,args=[Attribute],keywords=[])',  # tournaments.py:310
-    'DictComp.value>Name(id=str,ctx=Load)',  # main.py:18999
-    'DictComp.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:56094
-    'DictComp.value>Tuple(elts=[Constant],ctx=Load)',  # main.py:62697
-    'ExceptHandler.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:20891
-    'ExceptHandler.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:82601
-    'ExceptHandler.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:20907
-    'ExceptHandler.body>Expr(value=Await)',  # main.py:18970
-    'ExceptHandler.body>Expr(value=Call)',  # main.py:20833
-    'ExceptHandler.body>If(test=BoolOp,body=[Expr|Raise],orelse=[])',  # main.py:82602
-    'ExceptHandler.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:18971
-    'ExceptHandler.body>If(test=UnaryOp,body=[Expr|Raise],orelse=[])',  # main.py:82587
-    'ExceptHandler.body>Pass()',  # main.py:4693
-    'ExceptHandler.body>Raise(exc=-,cause=-)',  # main.py:18973
-    'ExceptHandler.body>Return(value=Constant)',  # main.py:62623
-    'ExceptHandler.body>Return(value=Tuple)',  # main.py:6891
-    'ExceptHandler.type>Name(id=str,ctx=Load)',  # main.py:4692
-    'Expr.value>Await(value=Call)',  # main.py:4687
-    'Expr.value>Call(func=Attribute,args=[BoolOp],keywords=[])',  # main.py:62721
-    'Expr.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:31483
-    'Expr.value>Call(func=Attribute,args=[Dict],keywords=[])',  # main.py:20895
-    'Expr.value>Call(func=Attribute,args=[GeneratorExp],keywords=[])',  # main.py:18983
-    'Expr.value>Call(func=Attribute,args=[List],keywords=[])',  # main.py:56156
-    'Expr.value>Call(func=Attribute,args=[List|Name],keywords=[])',  # main.py:31482
-    'Expr.value>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:18487
-    'Expr.value>Call(func=Attribute,args=[Subscript],keywords=[])',  # main.py:55443
-    'Expr.value>Call(func=Attribute,args=[Tuple],keywords=[])',  # main.py:63570
-    'Expr.value>Call(func=Attribute,args=[],keywords=[keyword])',  # main.py:57905
-    'Expr.value>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:20915
-    'Expr.value>Call(func=Name,args=[JoinedStr],keywords=[])',  # main.py:20833
-    'Expr.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:22250
-    'Expr.value>Constant(value=str)',  # main.py:4641
-    'For.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:19592
-    'For.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:20894
-    'For.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:18958
+    'DictComp.value>Name(id=str,ctx=Load)',  # main.py:19355
+    'DictComp.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:56710
+    'DictComp.value>Tuple(elts=[Constant],ctx=Load)',  # main.py:63314
+    'ExceptHandler.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:21247
+    'ExceptHandler.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:83211
+    'ExceptHandler.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:21263
+    'ExceptHandler.body>Expr(value=Await)',  # main.py:19326
+    'ExceptHandler.body>Expr(value=Call)',  # main.py:21189
+    'ExceptHandler.body>If(test=BoolOp,body=[Expr|Raise],orelse=[])',  # main.py:83212
+    'ExceptHandler.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:19327
+    'ExceptHandler.body>If(test=UnaryOp,body=[Expr|Raise],orelse=[])',  # main.py:83197
+    'ExceptHandler.body>Pass()',  # main.py:4827
+    'ExceptHandler.body>Raise(exc=-,cause=-)',  # main.py:19329
+    'ExceptHandler.body>Return(value=Constant)',  # main.py:63240
+    'ExceptHandler.body>Return(value=Tuple)',  # main.py:7096
+    'ExceptHandler.type>Name(id=str,ctx=Load)',  # main.py:4826
+    'Expr.value>Await(value=Call)',  # main.py:4821
+    'Expr.value>Call(func=Attribute,args=[BoolOp],keywords=[])',  # main.py:63338
+    'Expr.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:31990
+    'Expr.value>Call(func=Attribute,args=[Dict],keywords=[])',  # main.py:21251
+    'Expr.value>Call(func=Attribute,args=[GeneratorExp],keywords=[])',  # main.py:19339
+    'Expr.value>Call(func=Attribute,args=[List],keywords=[])',  # main.py:56772
+    'Expr.value>Call(func=Attribute,args=[List|Name],keywords=[])',  # main.py:31989
+    'Expr.value>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:18843
+    'Expr.value>Call(func=Attribute,args=[Subscript],keywords=[])',  # main.py:56059
+    'Expr.value>Call(func=Attribute,args=[Tuple],keywords=[])',  # main.py:64188
+    'Expr.value>Call(func=Attribute,args=[],keywords=[keyword])',  # main.py:58521
+    'Expr.value>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:21271
+    'Expr.value>Call(func=Name,args=[JoinedStr],keywords=[])',  # main.py:21189
+    'Expr.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:22634
+    'Expr.value>Constant(value=str)',  # main.py:4775
+    'For.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:19948
+    'For.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:21250
+    'For.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:19314
     'For.body>Assign(targets=[Name],value=Compare,type_comment=-)',  # region_pick.py:249
-    'For.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:59936
-    'For.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:22780
-    'For.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:20794
-    'For.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:59893
-    'For.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:22776
-    'For.body>Assign(targets=[Name],value=Tuple,type_comment=-)',  # main.py:19597
+    'For.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:60553
+    'For.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:23164
+    'For.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:21150
+    'For.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:60510
+    'For.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:23160
+    'For.body>Assign(targets=[Name],value=Tuple,type_comment=-)',  # main.py:19953
     'For.body>Assign(targets=[Subscript],value=Name,type_comment=-)',  # region_pick.py:58
-    'For.body>Assign(targets=[Subscript],value=Subscript,type_comment=-)',  # main.py:55881
-    'For.body>Assign(targets=[Subscript],value=Tuple,type_comment=-)',  # main.py:20878
-    'For.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:63568
-    'For.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:20886
+    'For.body>Assign(targets=[Subscript],value=Subscript,type_comment=-)',  # main.py:56497
+    'For.body>Assign(targets=[Subscript],value=Tuple,type_comment=-)',  # main.py:21234
+    'For.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:64186
+    'For.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:21242
     'For.body>AugAssign(target=Name,op=BitAnd,value=Call)',  # region_pick.py:239
-    'For.body>Break()',  # main.py:59937
-    'For.body>Expr(value=Await)',  # main.py:19117
-    'For.body>Expr(value=Call)',  # main.py:20895
-    'For.body>For(target=Tuple,iter=List,body=[Expr],orelse=[],type_comment=-)',  # main.py:22848
-    'For.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:20892
-    'For.body>If(test=BoolOp,body=[Assign|Continue|Expr],orelse=[])',  # main.py:22809
-    'For.body>If(test=BoolOp,body=[Assign|Continue|Expr|If],orelse=[])',  # main.py:71809
-    'For.body>If(test=BoolOp,body=[Assign|If],orelse=[])',  # main.py:57896
-    'For.body>If(test=BoolOp,body=[Continue],orelse=[])',  # main.py:57910
-    'For.body>If(test=BoolOp,body=[Expr],orelse=[Expr])',  # main.py:62720
-    'For.body>If(test=BoolOp,body=[Expr],orelse=[If])',  # main.py:56073
-    'For.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:18486
-    'For.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:19020
-    'For.body>If(test=Call,body=[Assign],orelse=[])',  # main.py:62572
-    'For.body>If(test=Call,body=[AugAssign],orelse=[])',  # main.py:20899
-    'For.body>If(test=Call,body=[Try],orelse=[])',  # main.py:20887
-    'For.body>If(test=Compare,body=[Assign],orelse=[Assign])',  # main.py:57164
-    'For.body>If(test=Compare,body=[Assign],orelse=[])',  # main.py:71806
-    'For.body>If(test=Compare,body=[Assign|Break],orelse=[])',  # main.py:18961
-    'For.body>If(test=Compare,body=[Assign|Continue|Expr],orelse=[])',  # main.py:59913
-    'For.body>If(test=Compare,body=[Assign|Continue|Expr|If],orelse=[])',  # main.py:22830
+    'For.body>Break()',  # main.py:60554
+    'For.body>Expr(value=Await)',  # main.py:19473
+    'For.body>Expr(value=Call)',  # main.py:21251
+    'For.body>For(target=Tuple,iter=List,body=[Expr],orelse=[],type_comment=-)',  # main.py:23232
+    'For.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:21248
+    'For.body>If(test=BoolOp,body=[Assign|Continue|Expr],orelse=[])',  # main.py:23193
+    'For.body>If(test=BoolOp,body=[Assign|Continue|Expr|If],orelse=[])',  # main.py:72401
+    'For.body>If(test=BoolOp,body=[Assign|If],orelse=[])',  # main.py:58512
+    'For.body>If(test=BoolOp,body=[Continue],orelse=[])',  # main.py:58526
+    'For.body>If(test=BoolOp,body=[Expr],orelse=[Expr])',  # main.py:63337
+    'For.body>If(test=BoolOp,body=[Expr],orelse=[If])',  # main.py:56689
+    'For.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:18842
+    'For.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:19376
+    'For.body>If(test=Call,body=[Assign],orelse=[])',  # main.py:63189
+    'For.body>If(test=Call,body=[AugAssign],orelse=[])',  # main.py:21255
+    'For.body>If(test=Call,body=[Try],orelse=[])',  # main.py:21243
+    'For.body>If(test=Compare,body=[Assign],orelse=[Assign])',  # main.py:57780
+    'For.body>If(test=Compare,body=[Assign],orelse=[])',  # main.py:72398
+    'For.body>If(test=Compare,body=[Assign|Break],orelse=[])',  # main.py:19317
+    'For.body>If(test=Compare,body=[Assign|Continue|Expr],orelse=[])',  # main.py:60530
+    'For.body>If(test=Compare,body=[Assign|Continue|Expr|If],orelse=[])',  # main.py:23214
     'For.body>If(test=Compare,body=[AugAssign],orelse=[])',  # match_report_window.py:63
-    'For.body>If(test=Compare,body=[AugAssign|If],orelse=[AugAssign|Expr])',  # main.py:57190
-    'For.body>If(test=Compare,body=[Break],orelse=[])',  # main.py:22790
-    'For.body>If(test=Compare,body=[Continue],orelse=[])',  # main.py:19023
-    'For.body>If(test=Compare,body=[Continue|If],orelse=[])',  # main.py:19593
-    'For.body>If(test=Compare,body=[Expr],orelse=[If])',  # main.py:18496
-    'For.body>If(test=Compare,body=[Expr],orelse=[])',  # main.py:18489
-    'For.body>If(test=Compare,body=[Expr|Raise],orelse=[])',  # main.py:22764
-    'For.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:22761
-    'For.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:19519
-    'For.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:57882
-    'For.body>If(test=Name,body=[Assign],orelse=[])',  # main.py:20795
-    'For.body>If(test=Name,body=[Expr],orelse=[])',  # main.py:63569
+    'For.body>If(test=Compare,body=[AugAssign|If],orelse=[AugAssign|Expr])',  # main.py:57806
+    'For.body>If(test=Compare,body=[Break],orelse=[])',  # main.py:23174
+    'For.body>If(test=Compare,body=[Continue],orelse=[])',  # main.py:19379
+    'For.body>If(test=Compare,body=[Continue|If],orelse=[])',  # main.py:19949
+    'For.body>If(test=Compare,body=[Expr],orelse=[If])',  # main.py:18852
+    'For.body>If(test=Compare,body=[Expr],orelse=[])',  # main.py:18845
+    'For.body>If(test=Compare,body=[Expr|Raise],orelse=[])',  # main.py:23148
+    'For.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:23145
+    'For.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:19875
+    'For.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:58498
+    'For.body>If(test=Name,body=[Assign],orelse=[])',  # main.py:21151
+    'For.body>If(test=Name,body=[Expr],orelse=[])',  # main.py:64187
     'For.body>If(test=UnaryOp,body=[Assign],orelse=[])',  # region_pick.py:198
-    'For.body>If(test=UnaryOp,body=[Continue],orelse=[])',  # main.py:57893
-    'For.body>Return(value=Call)',  # main.py:22880
-    'For.body>Return(value=Tuple)',  # main.py:19600
+    'For.body>If(test=UnaryOp,body=[Continue],orelse=[])',  # main.py:58509
+    'For.body>Return(value=Call)',  # main.py:23264
+    'For.body>Return(value=Tuple)',  # main.py:19956
     'For.iter>BoolOp(op=Or,values=[Name|Tuple])',  # region_pick.py:197
-    'For.iter>Call(func=Attribute,args=[],keywords=[])',  # main.py:20876
+    'For.iter>Call(func=Attribute,args=[],keywords=[])',  # main.py:21232
     'For.iter>Call(func=Name,args=[BinOp],keywords=[])',  # region_pick.py:244
-    'For.iter>Call(func=Name,args=[BinOp|Constant],keywords=[])',  # main.py:22753
-    'For.iter>Call(func=Name,args=[Name],keywords=[])',  # main.py:71907
-    'For.iter>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:18488
-    'For.iter>Call(func=Name,args=[SetComp],keywords=[keyword])',  # main.py:19515
-    'For.iter>List(elts=[Tuple],ctx=Load)',  # main.py:22848
-    'For.iter>Name(id=str,ctx=Load)',  # main.py:18485
+    'For.iter>Call(func=Name,args=[BinOp|Constant],keywords=[])',  # main.py:23137
+    'For.iter>Call(func=Name,args=[Name],keywords=[])',  # main.py:72499
+    'For.iter>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:18844
+    'For.iter>Call(func=Name,args=[SetComp],keywords=[keyword])',  # main.py:19871
+    'For.iter>List(elts=[Tuple],ctx=Load)',  # main.py:23232
+    'For.iter>Name(id=str,ctx=Load)',  # main.py:18841
     'For.iter>Subscript(value=Name,slice=Slice,ctx=Load)',  # region_pick.py:238
-    'For.iter>Tuple(elts=[Constant],ctx=Load)',  # main.py:62570
-    'For.iter>Tuple(elts=[Name],ctx=Load)',  # main.py:56155
-    'For.orelse>Expr(value=Await)',  # main.py:22894
-    'For.orelse>Expr(value=Call)',  # main.py:22895
-    'For.orelse>Raise(exc=Call,cause=-)',  # main.py:22897
-    'For.target>Name(id=str,ctx=Store)',  # main.py:18485
-    'For.target>Tuple(elts=[Name],ctx=Store)',  # main.py:19515
-    'For.target>Tuple(elts=[Name|Tuple],ctx=Store)',  # main.py:62718
-    'FormattedValue.format_spec>JoinedStr(values=[Constant])',  # main.py:56037
-    "FormattedValue.value>Attribute(value=Call,attr='__name__',ctx=Load)",  # main.py:20833
-    'FormattedValue.value>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:20913
-    'FormattedValue.value>Call(func=Name,args=[Call],keywords=[])',  # main.py:20913
+    'For.iter>Tuple(elts=[Constant],ctx=Load)',  # main.py:63187
+    'For.iter>Tuple(elts=[Name],ctx=Load)',  # main.py:56771
+    'For.orelse>Expr(value=Await)',  # main.py:23278
+    'For.orelse>Expr(value=Call)',  # main.py:23279
+    'For.orelse>Raise(exc=Call,cause=-)',  # main.py:23281
+    'For.target>Name(id=str,ctx=Store)',  # main.py:18841
+    'For.target>Tuple(elts=[Name],ctx=Store)',  # main.py:19871
+    'For.target>Tuple(elts=[Name|Tuple],ctx=Store)',  # main.py:63335
+    'FormattedValue.format_spec>JoinedStr(values=[Constant])',  # main.py:56653
+    "FormattedValue.value>Attribute(value=Call,attr='__name__',ctx=Load)",  # main.py:21189
+    'FormattedValue.value>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:21269
+    'FormattedValue.value>Call(func=Name,args=[Call],keywords=[])',  # main.py:21269
     'FormattedValue.value>Call(func=Name,args=[Constant],keywords=[])',  # match_hold.py:360
-    'FormattedValue.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:41953
-    'FormattedValue.value>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:55363
-    'FormattedValue.value>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:56042
-    'FormattedValue.value>Name(id=str,ctx=Load)',  # main.py:18483
-    'FormattedValue.value>Subscript(value=Attribute,slice=Slice,ctx=Load)',  # main.py:22541
-    'FormattedValue.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22472
+    'FormattedValue.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:42463
+    'FormattedValue.value>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:55979
+    'FormattedValue.value>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:56658
+    'FormattedValue.value>Name(id=str,ctx=Load)',  # main.py:18839
+    'FormattedValue.value>Subscript(value=Attribute,slice=Slice,ctx=Load)',  # main.py:22925
+    'FormattedValue.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22856
     'FormattedValue.value>Subscript(value=Name,slice=Name,ctx=Load)',  # match_hold.py:356
-    'FunctionDef.args>arguments(posonlyargs=[],args=[],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:60355
-    'FunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Constant])',  # main.py:20784
-    'FunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:6887
+    'FunctionDef.args>arguments(posonlyargs=[],args=[],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:60972
+    'FunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[Constant])',  # main.py:21140
+    'FunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:7092
     'FunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[])',  # region_pick.py:101
     'FunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[NoneType],kwarg=-,defaults=[])',  # match_report_window.py:68
-    'FunctionDef.body>Assert(test=Compare,msg=-)',  # main.py:31455
-    'FunctionDef.body>Assign(targets=[Name],value=BinOp,type_comment=-)',  # main.py:31450
-    'FunctionDef.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:55414
-    'FunctionDef.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:20799
-    'FunctionDef.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:20792
-    'FunctionDef.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:55416
-    'FunctionDef.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:54555
+    'FunctionDef.body>Assert(test=Compare,msg=-)',  # main.py:31962
+    'FunctionDef.body>Assign(targets=[Name],value=BinOp,type_comment=-)',  # main.py:31957
+    'FunctionDef.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:56030
+    'FunctionDef.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:21155
+    'FunctionDef.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:21148
+    'FunctionDef.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:56032
+    'FunctionDef.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:55170
     'FunctionDef.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # region_pick.py:74
-    'FunctionDef.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:54554
+    'FunctionDef.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:55169
     'FunctionDef.body>Assign(targets=[Name],value=SetComp,type_comment=-)',  # region_pick.py:189
-    'FunctionDef.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:57824
+    'FunctionDef.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:58440
     'FunctionDef.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # region_pick.py:208
     'FunctionDef.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # region_pick.py:241
     'FunctionDef.body>Expr(value=Call)',  # region_pick.py:259
-    'FunctionDef.body>Expr(value=Constant)',  # main.py:20707
+    'FunctionDef.body>Expr(value=Constant)',  # main.py:21063
     'FunctionDef.body>For(target=Name,iter=BoolOp,body=[Assign|Expr|If],orelse=[],type_comment=-)',  # region_pick.py:197
     'FunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr],orelse=[],type_comment=-)',  # region_pick.py:244
-    'FunctionDef.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:20793
+    'FunctionDef.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:21149
     'FunctionDef.body>For(target=Name,iter=Subscript,body=[AugAssign],orelse=[],type_comment=-)',  # region_pick.py:238
     'FunctionDef.body>For(target=Tuple,iter=Call,body=[Assign|If],orelse=[],type_comment=-)',  # region_pick.py:51
-    'FunctionDef.body>FunctionDef(name=str,args=arguments,body=[Assign|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:54560
+    'FunctionDef.body>FunctionDef(name=str,args=arguments,body=[Assign|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:55175
     'FunctionDef.body>FunctionDef(name=str,args=arguments,body=[If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # region_pick.py:210
     'FunctionDef.body>FunctionDef(name=str,args=arguments,body=[Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # region_pick.py:221
-    'FunctionDef.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:31451
-    'FunctionDef.body>If(test=Call,body=[Assign],orelse=[])',  # main.py:62586
-    'FunctionDef.body>If(test=Call,body=[For|If],orelse=[])',  # main.py:62569
-    'FunctionDef.body>If(test=Call,body=[Try],orelse=[])',  # main.py:62564
+    'FunctionDef.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:31958
+    'FunctionDef.body>If(test=Call,body=[Assign],orelse=[])',  # main.py:63203
+    'FunctionDef.body>If(test=Call,body=[For|If],orelse=[])',  # main.py:63186
+    'FunctionDef.body>If(test=Call,body=[Try],orelse=[])',  # main.py:63181
     'FunctionDef.body>If(test=Compare,body=[Assign],orelse=[])',  # region_pick.py:187
-    'FunctionDef.body>If(test=Compare,body=[If|Return],orelse=[])',  # main.py:20716
+    'FunctionDef.body>If(test=Compare,body=[If|Return],orelse=[])',  # main.py:21072
     'FunctionDef.body>If(test=Compare,body=[Raise],orelse=[])',  # match_hold.py:236
-    'FunctionDef.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:54574
+    'FunctionDef.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:55189
     'FunctionDef.body>If(test=Name,body=[Assign],orelse=[Assign])',  # region_pick.py:263
-    'FunctionDef.body>If(test=UnaryOp,body=[Return],orelse=[])',  # main.py:20797
-    "FunctionDef.body>Import(names=['match_report_window'])",  # main.py:60357
+    'FunctionDef.body>If(test=UnaryOp,body=[Return],orelse=[])',  # main.py:21153
+    "FunctionDef.body>Import(names=['match_report_window'])",  # main.py:60974
     'FunctionDef.body>Return(value=BinOp)',  # region_pick.py:257
-    'FunctionDef.body>Return(value=BoolOp)',  # main.py:20720
-    'FunctionDef.body>Return(value=Call)',  # main.py:20800
+    'FunctionDef.body>Return(value=BoolOp)',  # main.py:21076
+    'FunctionDef.body>Return(value=Call)',  # main.py:21156
     'FunctionDef.body>Return(value=Compare)',  # match_report_window.py:74
-    'FunctionDef.body>Return(value=Constant)',  # main.py:57831
-    'FunctionDef.body>Return(value=Dict)',  # main.py:62676
-    'FunctionDef.body>Return(value=IfExp)',  # main.py:20910
+    'FunctionDef.body>Return(value=Constant)',  # main.py:58447
+    'FunctionDef.body>Return(value=Dict)',  # main.py:63293
+    'FunctionDef.body>Return(value=IfExp)',  # main.py:21266
     'FunctionDef.body>Return(value=JoinedStr)',  # match_hold.py:220
     'FunctionDef.body>Return(value=ListComp)',  # region_pick.py:222
-    'FunctionDef.body>Return(value=Name)',  # main.py:54578
-    'FunctionDef.body>Return(value=Tuple)',  # main.py:18903
-    'FunctionDef.body>Try(body=[Return],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:6888
-    'FunctionDef.body>While(test=Name,body=[Assign|Expr|For|If],orelse=[])',  # main.py:68542
-    'FunctionDef.returns>Name(id=str,ctx=Load)',  # main.py:54568
-    'FunctionDef.returns>Subscript(value=Name,slice=Tuple,ctx=Load)',  # main.py:6887
+    'FunctionDef.body>Return(value=Name)',  # main.py:55193
+    'FunctionDef.body>Return(value=Tuple)',  # main.py:19259
+    'FunctionDef.body>Try(body=[Return],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:7093
+    'FunctionDef.body>While(test=Name,body=[Assign|Expr|For|If],orelse=[])',  # main.py:69164
+    'FunctionDef.returns>Name(id=str,ctx=Load)',  # main.py:55183
+    'FunctionDef.returns>Subscript(value=Name,slice=Tuple,ctx=Load)',  # main.py:7092
     'GeneratorExp.elt>BinOp(left=Constant,op=Add,right=Name)',  # match_hold.py:353
     'GeneratorExp.elt>BinOp(left=Name,op=Sub,right=Name)',  # region_pick.py:247
     'GeneratorExp.elt>BoolOp(op=And,values=[Attribute|Compare])',  # region_pick.py:83
     'GeneratorExp.elt>Call(func=Name,args=[Call|Name],keywords=[keyword])',  # match_report_window.py:81
-    'GeneratorExp.elt>Call(func=Name,args=[Name],keywords=[])',  # main.py:6889
-    'GeneratorExp.elt>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:59962
-    'GeneratorExp.elt>Compare(left=Call,ops=[GtE],comparators=[Name])',  # main.py:62637
-    'GeneratorExp.elt>Compare(left=Call,ops=[In],comparators=[Name])',  # main.py:19042
-    'GeneratorExp.elt>Compare(left=Call,ops=[NotIn],comparators=[Name])',  # main.py:19000
-    'GeneratorExp.elt>Compare(left=Name,ops=[In],comparators=[Tuple])',  # main.py:55882
+    'GeneratorExp.elt>Call(func=Name,args=[Name],keywords=[])',  # main.py:7094
+    'GeneratorExp.elt>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:60579
+    'GeneratorExp.elt>Compare(left=Call,ops=[GtE],comparators=[Name])',  # main.py:63254
+    'GeneratorExp.elt>Compare(left=Call,ops=[In],comparators=[Name])',  # main.py:19398
+    'GeneratorExp.elt>Compare(left=Call,ops=[NotIn],comparators=[Name])',  # main.py:19356
+    'GeneratorExp.elt>Compare(left=Name,ops=[In],comparators=[Tuple])',  # main.py:56498
     'GeneratorExp.elt>Compare(left=Name,ops=[NotEq],comparators=[Constant])',  # region_pick.py:232
     'GeneratorExp.elt>Constant(value=int)',  # region_pick.py:246
-    'GeneratorExp.elt>JoinedStr(values=[Constant|FormattedValue])',  # main.py:20913
-    'GeneratorExp.elt>Name(id=str,ctx=Load)',  # main.py:20800
-    'GeneratorExp.elt>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:54561
-    'GeneratorExp.generators>comprehension(target=Name,iter=Call,ifs=[],is_async=0)',  # main.py:6889
-    'GeneratorExp.generators>comprehension(target=Name,iter=Name,ifs=[Compare],is_async=0)',  # main.py:18983
-    'GeneratorExp.generators>comprehension(target=Name,iter=Name,ifs=[Subscript],is_async=0)',  # main.py:71417
-    'GeneratorExp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:19000
-    'GeneratorExp.generators>comprehension(target=Tuple,iter=Call,ifs=[Compare],is_async=0)',  # main.py:20800
+    'GeneratorExp.elt>JoinedStr(values=[Constant|FormattedValue])',  # main.py:21269
+    'GeneratorExp.elt>Name(id=str,ctx=Load)',  # main.py:21156
+    'GeneratorExp.elt>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:55176
+    'GeneratorExp.generators>comprehension(target=Name,iter=Call,ifs=[],is_async=0)',  # main.py:7094
+    'GeneratorExp.generators>comprehension(target=Name,iter=Name,ifs=[Compare],is_async=0)',  # main.py:19339
+    'GeneratorExp.generators>comprehension(target=Name,iter=Name,ifs=[Subscript],is_async=0)',  # main.py:72008
+    'GeneratorExp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:19356
+    'GeneratorExp.generators>comprehension(target=Tuple,iter=Call,ifs=[Compare],is_async=0)',  # main.py:21156
     'GeneratorExp.generators>comprehension(target=Tuple,iter=Call,ifs=[],is_async=0)',  # region_pick.py:247
-    'GeneratorExp.generators>comprehension(target=Tuple,iter=Name,ifs=[],is_async=0)',  # main.py:18990
+    'GeneratorExp.generators>comprehension(target=Tuple,iter=Name,ifs=[],is_async=0)',  # main.py:19346
     'GeneratorExp.generators>comprehension(target=Tuple,iter=Subscript,ifs=[],is_async=0)',  # match_hold.py:353
-    'If.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:22451
-    'If.body>Assign(targets=[Name],value=BinOp,type_comment=-)',  # main.py:22416
-    'If.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:22512
-    'If.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:18935
-    'If.body>Assign(targets=[Name],value=Compare,type_comment=-)',  # main.py:57165
-    'If.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:18962
-    'If.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:55786
-    'If.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:22689
-    'If.body>Assign(targets=[Name],value=JoinedStr,type_comment=-)',  # main.py:22541
-    'If.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:22521
-    'If.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:22522
-    'If.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:22549
-    'If.body>Assign(targets=[Name],value=Set,type_comment=-)',  # main.py:57897
-    'If.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:22480
-    'If.body>Assign(targets=[Name],value=UnaryOp,type_comment=-)',  # main.py:22501
-    'If.body>Assign(targets=[Subscript],value=BinOp,type_comment=-)',  # main.py:20796
-    'If.body>Assign(targets=[Subscript],value=Constant,type_comment=-)',  # main.py:71737
-    'If.body>Assign(targets=[Subscript],value=Name,type_comment=-)',  # main.py:20926
-    'If.body>Assign(targets=[Subscript],value=Subscript,type_comment=-)',  # main.py:62577
-    'If.body>Assign(targets=[Subscript],value=Tuple,type_comment=-)',  # main.py:20883
-    'If.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:19057
-    'If.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:71834
-    'If.body>Assign(targets=[Tuple],value=IfExp,type_comment=-)',  # main.py:57167
-    'If.body>Assign(targets=[Tuple],value=Name,type_comment=-)',  # main.py:20880
-    'If.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:56070
+    'If.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:22835
+    'If.body>Assign(targets=[Name],value=BinOp,type_comment=-)',  # main.py:22800
+    'If.body>Assign(targets=[Name],value=BoolOp,type_comment=-)',  # main.py:22896
+    'If.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:19291
+    'If.body>Assign(targets=[Name],value=Compare,type_comment=-)',  # main.py:57781
+    'If.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:19318
+    'If.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:56402
+    'If.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:23073
+    'If.body>Assign(targets=[Name],value=JoinedStr,type_comment=-)',  # main.py:22925
+    'If.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:22905
+    'If.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:22906
+    'If.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:22933
+    'If.body>Assign(targets=[Name],value=Set,type_comment=-)',  # main.py:58513
+    'If.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:22864
+    'If.body>Assign(targets=[Name],value=UnaryOp,type_comment=-)',  # main.py:22885
+    'If.body>Assign(targets=[Subscript],value=BinOp,type_comment=-)',  # main.py:21152
+    'If.body>Assign(targets=[Subscript],value=Constant,type_comment=-)',  # main.py:72329
+    'If.body>Assign(targets=[Subscript],value=Name,type_comment=-)',  # main.py:21282
+    'If.body>Assign(targets=[Subscript],value=Subscript,type_comment=-)',  # main.py:63194
+    'If.body>Assign(targets=[Subscript],value=Tuple,type_comment=-)',  # main.py:21239
+    'If.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:19413
+    'If.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:72426
+    'If.body>Assign(targets=[Tuple],value=IfExp,type_comment=-)',  # main.py:57783
+    'If.body>Assign(targets=[Tuple],value=Name,type_comment=-)',  # main.py:21236
+    'If.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:56686
     'If.body>AugAssign(target=Name,op=Add,value=BinOp)',  # match_report_window.py:64
-    'If.body>AugAssign(target=Name,op=Add,value=Constant)',  # main.py:57191
-    'If.body>AugAssign(target=Name,op=BitOr,value=Call)',  # main.py:20900
-    'If.body>Break()',  # main.py:18963
-    'If.body>Continue()',  # main.py:19024
-    'If.body>Expr(value=Await)',  # main.py:18490
-    'If.body>Expr(value=Call)',  # main.py:18487
-    'If.body>For(target=Name,iter=Name,body=[Assign],orelse=[],type_comment=-)',  # main.py:55880
-    'If.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:56071
-    'If.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:55441
-    'If.body>For(target=Name,iter=Tuple,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:62570
-    'If.body>FunctionDef(name=str,args=arguments,body=[Assign|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:55411
-    'If.body>If(test=BoolOp,body=[Assign],orelse=[If])',  # main.py:59782
-    'If.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:20882
-    'If.body>If(test=BoolOp,body=[Assign|Break],orelse=[])',  # main.py:71837
-    'If.body>If(test=BoolOp,body=[Assign|Expr],orelse=[])',  # main.py:59848
-    'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:22500
-    'If.body>If(test=BoolOp,body=[Assign|Expr|Return],orelse=[])',  # main.py:55395
-    'If.body>If(test=BoolOp,body=[Assign|If],orelse=[If])',  # main.py:59809
-    'If.body>If(test=BoolOp,body=[Assign|If],orelse=[])',  # main.py:59801
-    'If.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:71356
-    'If.body>If(test=BoolOp,body=[Expr|If|Return],orelse=[])',  # main.py:71349
-    'If.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',  # main.py:22487
-    'If.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:20717
-    'If.body>If(test=Call,body=[Assign|If],orelse=[])',  # main.py:55882
-    'If.body>If(test=Compare,body=[Assign],orelse=[Assign])',  # main.py:22564
-    'If.body>If(test=Compare,body=[Assign],orelse=[])',  # main.py:62576
-    'If.body>If(test=Compare,body=[Assign|Break],orelse=[])',  # main.py:56007
-    'If.body>If(test=Compare,body=[Assign|Expr],orelse=[])',  # main.py:22599
-    'If.body>If(test=Compare,body=[Assign|Expr|Return],orelse=[])',  # main.py:55357
-    'If.body>If(test=Compare,body=[Assign|If],orelse=[])',  # main.py:71416
-    'If.body>If(test=Compare,body=[Break],orelse=[])',  # main.py:22836
-    'If.body>If(test=Compare,body=[Expr],orelse=[Expr])',  # main.py:22528
-    'If.body>If(test=Compare,body=[Expr],orelse=[])',  # main.py:56036
-    'If.body>If(test=Compare,body=[Expr|If],orelse=[])',  # main.py:71811
-    'If.body>If(test=Compare,body=[Expr|Raise],orelse=[])',  # main.py:22635
-    'If.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:22624
-    'If.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:71697
-    'If.body>If(test=Name,body=[Assign],orelse=[])',  # main.py:55448
-    'If.body>If(test=Name,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:55431
-    'If.body>If(test=Name,body=[Assign|Expr|Return],orelse=[])',  # main.py:22687
-    'If.body>If(test=Name,body=[Expr],orelse=[])',  # main.py:22657
-    'If.body>If(test=Name,body=[Expr|If|Return],orelse=[])',  # main.py:22524
-    'If.body>If(test=Name,body=[Expr|Return],orelse=[])',  # main.py:59837
-    'If.body>If(test=Name,body=[Return],orelse=[])',  # main.py:19594
-    'If.body>If(test=Subscript,body=[Assign|If],orelse=[])',  # main.py:22485
-    'If.body>If(test=UnaryOp,body=[Assign],orelse=[])',  # main.py:22597
-    'If.body>If(test=UnaryOp,body=[Assign|Expr|For|If],orelse=[Assign])',  # main.py:55434
-    'If.body>If(test=UnaryOp,body=[Assign|If],orelse=[If])',  # main.py:22513
-    'If.body>If(test=UnaryOp,body=[Continue],orelse=[])',  # main.py:57899
-    'If.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',  # main.py:22462
-    'If.body>If(test=UnaryOp,body=[Return],orelse=[])',  # main.py:19062
-    'If.body>Raise(exc=Call,cause=-)',  # main.py:18483
-    'If.body>Raise(exc=Call,cause=Constant)',  # main.py:18972
-    'If.body>Return(value=-)',  # main.py:31471
-    'If.body>Return(value=Await)',  # main.py:59864
-    'If.body>Return(value=BoolOp)',  # main.py:57828
-    'If.body>Return(value=Call)',  # main.py:22293
-    'If.body>Return(value=Compare)',  # main.py:20719
-    'If.body>Return(value=Constant)',  # main.py:19063
-    'If.body>Return(value=Dict)',  # main.py:59653
-    'If.body>Return(value=Name)',  # main.py:20798
-    'If.body>Return(value=Subscript)',  # main.py:20826
-    'If.body>Return(value=Tuple)',  # main.py:18936
-    'If.body>Try(body=[Assign],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:20888
-    'If.body>Try(body=[Assign|AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:82538
-    'If.body>Try(body=[AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:55314
-    'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',  # main.py:55787
-    'If.orelse>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:22567
-    'If.orelse>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:22591
-    'If.orelse>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:57173
-    'If.orelse>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:55613
-    'If.orelse>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:56087
+    'If.body>AugAssign(target=Name,op=Add,value=Constant)',  # main.py:57807
+    'If.body>AugAssign(target=Name,op=BitOr,value=Call)',  # main.py:21256
+    'If.body>Break()',  # main.py:19319
+    'If.body>Continue()',  # main.py:19380
+    'If.body>Expr(value=Await)',  # main.py:18846
+    'If.body>Expr(value=Call)',  # main.py:18843
+    'If.body>For(target=Name,iter=Name,body=[Assign],orelse=[],type_comment=-)',  # main.py:56496
+    'If.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:56687
+    'If.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:56057
+    'If.body>For(target=Name,iter=Tuple,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:63187
+    'If.body>FunctionDef(name=str,args=arguments,body=[Assign|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:56027
+    'If.body>If(test=BoolOp,body=[Assign],orelse=[If])',  # main.py:60399
+    'If.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:21238
+    'If.body>If(test=BoolOp,body=[Assign|Break],orelse=[])',  # main.py:72429
+    'If.body>If(test=BoolOp,body=[Assign|Expr],orelse=[])',  # main.py:60465
+    'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:22884
+    'If.body>If(test=BoolOp,body=[Assign|Expr|Return],orelse=[])',  # main.py:56011
+    'If.body>If(test=BoolOp,body=[Assign|If],orelse=[If])',  # main.py:60426
+    'If.body>If(test=BoolOp,body=[Assign|If],orelse=[])',  # main.py:60418
+    'If.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:71947
+    'If.body>If(test=BoolOp,body=[Expr|If|Return],orelse=[])',  # main.py:71940
+    'If.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',  # main.py:22871
+    'If.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:21073
+    'If.body>If(test=Call,body=[Assign|If],orelse=[])',  # main.py:56498
+    'If.body>If(test=Compare,body=[Assign],orelse=[Assign])',  # main.py:22948
+    'If.body>If(test=Compare,body=[Assign],orelse=[])',  # main.py:63193
+    'If.body>If(test=Compare,body=[Assign|Break],orelse=[])',  # main.py:56623
+    'If.body>If(test=Compare,body=[Assign|Expr],orelse=[])',  # main.py:22983
+    'If.body>If(test=Compare,body=[Assign|Expr|Return],orelse=[])',  # main.py:55973
+    'If.body>If(test=Compare,body=[Assign|If],orelse=[])',  # main.py:72007
+    'If.body>If(test=Compare,body=[Break],orelse=[])',  # main.py:23220
+    'If.body>If(test=Compare,body=[Expr],orelse=[Expr])',  # main.py:22912
+    'If.body>If(test=Compare,body=[Expr],orelse=[])',  # main.py:56652
+    'If.body>If(test=Compare,body=[Expr|If],orelse=[])',  # main.py:72403
+    'If.body>If(test=Compare,body=[Expr|Raise],orelse=[])',  # main.py:23019
+    'If.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:23008
+    'If.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:72288
+    'If.body>If(test=Name,body=[Assign],orelse=[])',  # main.py:56064
+    'If.body>If(test=Name,body=[Assign|Expr|If|Return],orelse=[])',  # main.py:56047
+    'If.body>If(test=Name,body=[Assign|Expr|Return],orelse=[])',  # main.py:23071
+    'If.body>If(test=Name,body=[Expr],orelse=[])',  # main.py:23041
+    'If.body>If(test=Name,body=[Expr|If|Return],orelse=[])',  # main.py:22908
+    'If.body>If(test=Name,body=[Expr|Return],orelse=[])',  # main.py:60454
+    'If.body>If(test=Name,body=[Return],orelse=[])',  # main.py:19950
+    'If.body>If(test=Subscript,body=[Assign|If],orelse=[])',  # main.py:22869
+    'If.body>If(test=UnaryOp,body=[Assign],orelse=[])',  # main.py:22981
+    'If.body>If(test=UnaryOp,body=[Assign|Expr|For|If],orelse=[Assign])',  # main.py:56050
+    'If.body>If(test=UnaryOp,body=[Assign|If],orelse=[If])',  # main.py:22897
+    'If.body>If(test=UnaryOp,body=[Continue],orelse=[])',  # main.py:58515
+    'If.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',  # main.py:22846
+    'If.body>If(test=UnaryOp,body=[Return],orelse=[])',  # main.py:19418
+    'If.body>Raise(exc=Call,cause=-)',  # main.py:18839
+    'If.body>Raise(exc=Call,cause=Constant)',  # main.py:19328
+    'If.body>Return(value=-)',  # main.py:31978
+    'If.body>Return(value=Await)',  # main.py:60481
+    'If.body>Return(value=BoolOp)',  # main.py:58444
+    'If.body>Return(value=Call)',  # main.py:22677
+    'If.body>Return(value=Compare)',  # main.py:21075
+    'If.body>Return(value=Constant)',  # main.py:19419
+    'If.body>Return(value=Dict)',  # main.py:60270
+    'If.body>Return(value=Name)',  # main.py:21154
+    'If.body>Return(value=Subscript)',  # main.py:21182
+    'If.body>Return(value=Tuple)',  # main.py:19292
+    'If.body>Try(body=[Assign],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:21244
+    'If.body>Try(body=[Assign|AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:83148
+    'If.body>Try(body=[AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:55930
+    'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',  # main.py:56403
+    'If.orelse>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:22951
+    'If.orelse>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:22975
+    'If.orelse>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:57789
+    'If.orelse>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:56229
+    'If.orelse>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:56703
     'If.orelse>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # region_pick.py:268
-    'If.orelse>AugAssign(target=Name,op=Add,value=Constant)',  # main.py:57204
-    'If.orelse>Expr(value=Await)',  # main.py:22430
-    'If.orelse>Expr(value=Call)',  # main.py:56078
-    'If.orelse>If(test=BoolOp,body=[Assign],orelse=[If])',  # main.py:71489
-    'If.orelse>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:59827
-    'If.orelse>If(test=BoolOp,body=[Expr],orelse=[Expr])',  # main.py:56075
-    'If.orelse>If(test=Compare,body=[Expr],orelse=[If])',  # main.py:18499
-    'If.orelse>If(test=Compare,body=[Expr],orelse=[])',  # main.py:18505
-    'If.orelse>If(test=Compare,body=[Expr|Return],orelse=[Assign])',  # main.py:22580
-    'If.orelse>If(test=Name,body=[Assign],orelse=[])',  # main.py:59788
-    'If.test>Await(value=Call)',  # main.py:55707
-    'If.test>BoolOp(op=And,values=[BoolOp|Name])',  # main.py:71579
-    'If.test>BoolOp(op=And,values=[Call|Compare|Name|UnaryOp])',  # main.py:59827
-    'If.test>BoolOp(op=And,values=[Call|Name])',  # main.py:68549
-    'If.test>BoolOp(op=And,values=[Compare])',  # main.py:18486
-    'If.test>BoolOp(op=And,values=[Compare|Name])',  # main.py:19020
-    'If.test>BoolOp(op=And,values=[Compare|Subscript])',  # main.py:20825
-    'If.test>BoolOp(op=And,values=[Compare|UnaryOp])',  # main.py:22487
-    'If.test>BoolOp(op=And,values=[Name])',  # main.py:22500
-    'If.test>BoolOp(op=And,values=[Name|UnaryOp])',  # main.py:59782
-    'If.test>BoolOp(op=Or,values=[BoolOp|Compare])',  # main.py:62087
-    'If.test>BoolOp(op=Or,values=[Call|Compare])',  # main.py:20882
+    'If.orelse>AugAssign(target=Name,op=Add,value=Constant)',  # main.py:57820
+    'If.orelse>Expr(value=Await)',  # main.py:22814
+    'If.orelse>Expr(value=Call)',  # main.py:56694
+    'If.orelse>If(test=BoolOp,body=[Assign],orelse=[If])',  # main.py:72080
+    'If.orelse>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:60444
+    'If.orelse>If(test=BoolOp,body=[Expr],orelse=[Expr])',  # main.py:56691
+    'If.orelse>If(test=Compare,body=[Expr],orelse=[If])',  # main.py:18855
+    'If.orelse>If(test=Compare,body=[Expr],orelse=[])',  # main.py:18861
+    'If.orelse>If(test=Compare,body=[Expr|Return],orelse=[Assign])',  # main.py:22964
+    'If.orelse>If(test=Name,body=[Assign],orelse=[])',  # main.py:60405
+    'If.test>Await(value=Call)',  # main.py:56323
+    'If.test>BoolOp(op=And,values=[BoolOp|Name])',  # main.py:72170
+    'If.test>BoolOp(op=And,values=[Call|Compare|Name|UnaryOp])',  # main.py:60444
+    'If.test>BoolOp(op=And,values=[Call|Name])',  # main.py:69171
+    'If.test>BoolOp(op=And,values=[Compare])',  # main.py:18842
+    'If.test>BoolOp(op=And,values=[Compare|Name])',  # main.py:19376
+    'If.test>BoolOp(op=And,values=[Compare|Subscript])',  # main.py:21181
+    'If.test>BoolOp(op=And,values=[Compare|UnaryOp])',  # main.py:22871
+    'If.test>BoolOp(op=And,values=[Name])',  # main.py:22884
+    'If.test>BoolOp(op=And,values=[Name|UnaryOp])',  # main.py:60399
+    'If.test>BoolOp(op=Or,values=[BoolOp|Compare])',  # main.py:62704
+    'If.test>BoolOp(op=Or,values=[Call|Compare])',  # main.py:21238
     'If.test>BoolOp(op=Or,values=[Call|UnaryOp])',  # region_pick.py:54
-    'If.test>BoolOp(op=Or,values=[Compare])',  # main.py:20717
-    'If.test>BoolOp(op=Or,values=[Compare|UnaryOp])',  # main.py:63558
-    'If.test>BoolOp(op=Or,values=[Name])',  # main.py:57212
+    'If.test>BoolOp(op=Or,values=[Compare])',  # main.py:21073
+    'If.test>BoolOp(op=Or,values=[Compare|UnaryOp])',  # main.py:64176
+    'If.test>BoolOp(op=Or,values=[Name])',  # main.py:57828
     'If.test>BoolOp(op=Or,values=[UnaryOp])',  # region_pick.py:52
-    'If.test>Call(func=Attribute,args=[Await],keywords=[])',  # main.py:82482
-    'If.test>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:62586
-    'If.test>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:82470
-    'If.test>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:19000
-    'If.test>Call(func=Name,args=[Name],keywords=[])',  # main.py:62569
-    'If.test>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:20899
-    'If.test>Call(func=Name,args=[Name|Tuple],keywords=[])',  # main.py:20887
+    'If.test>Call(func=Attribute,args=[Await],keywords=[])',  # main.py:83092
+    'If.test>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:63203
+    'If.test>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:83080
+    'If.test>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:19356
+    'If.test>Call(func=Name,args=[Name],keywords=[])',  # main.py:63186
+    'If.test>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:21255
+    'If.test>Call(func=Name,args=[Name|Tuple],keywords=[])',  # main.py:21243
     'If.test>Compare(left=Attribute,ops=[Is],comparators=[Constant])',  # region_pick.py:211
-    'If.test>Compare(left=Await,ops=[IsNot],comparators=[Constant])',  # main.py:22738
-    'If.test>Compare(left=Await,ops=[Is],comparators=[Constant])',  # main.py:22635
-    'If.test>Compare(left=Call,ops=[Eq],comparators=[Call])',  # main.py:71806
-    'If.test>Compare(left=Call,ops=[Eq],comparators=[Constant])',  # main.py:55682
-    'If.test>Compare(left=Call,ops=[In],comparators=[Tuple])',  # main.py:18971
-    'If.test>Compare(left=Call,ops=[Lt],comparators=[Constant])',  # main.py:55376
-    'If.test>Compare(left=Call,ops=[Lt],comparators=[Name])',  # main.py:71738
-    'If.test>Compare(left=Call,ops=[NotEq],comparators=[Call])',  # main.py:55821
-    'If.test>Compare(left=Call,ops=[NotEq],comparators=[Constant])',  # main.py:55987
-    'If.test>Compare(left=Call,ops=[NotEq],comparators=[Name])',  # main.py:62633
-    'If.test>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:18496
-    'If.test>Compare(left=Name,ops=[GtE],comparators=[Constant])',  # main.py:56036
-    'If.test>Compare(left=Name,ops=[GtE],comparators=[Name])',  # main.py:54574
-    'If.test>Compare(left=Name,ops=[Gt],comparators=[BinOp])',  # main.py:59700
-    'If.test>Compare(left=Name,ops=[Gt],comparators=[Constant])',  # main.py:57192
+    'If.test>Compare(left=Await,ops=[IsNot],comparators=[Constant])',  # main.py:23122
+    'If.test>Compare(left=Await,ops=[Is],comparators=[Constant])',  # main.py:23019
+    'If.test>Compare(left=Call,ops=[Eq],comparators=[Call])',  # main.py:72398
+    'If.test>Compare(left=Call,ops=[Eq],comparators=[Constant])',  # main.py:56298
+    'If.test>Compare(left=Call,ops=[In],comparators=[Tuple])',  # main.py:19327
+    'If.test>Compare(left=Call,ops=[Lt],comparators=[Constant])',  # main.py:55992
+    'If.test>Compare(left=Call,ops=[Lt],comparators=[Name])',  # main.py:72330
+    'If.test>Compare(left=Call,ops=[NotEq],comparators=[Call])',  # main.py:56437
+    'If.test>Compare(left=Call,ops=[NotEq],comparators=[Constant])',  # main.py:56603
+    'If.test>Compare(left=Call,ops=[NotEq],comparators=[Name])',  # main.py:63250
+    'If.test>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:18852
+    'If.test>Compare(left=Name,ops=[GtE],comparators=[Constant])',  # main.py:56652
+    'If.test>Compare(left=Name,ops=[GtE],comparators=[Name])',  # main.py:55189
+    'If.test>Compare(left=Name,ops=[Gt],comparators=[BinOp])',  # main.py:60317
+    'If.test>Compare(left=Name,ops=[Gt],comparators=[Constant])',  # main.py:57808
     'If.test>Compare(left=Name,ops=[Gt],comparators=[Name])',  # match_report_window.py:63
-    'If.test>Compare(left=Name,ops=[In],comparators=[Name])',  # main.py:19598
-    'If.test>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:18489
-    'If.test>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:18961
-    'If.test>Compare(left=Name,ops=[LtE],comparators=[Constant])',  # main.py:31470
-    'If.test>Compare(left=Name,ops=[Lt],comparators=[Name])',  # main.py:71734
-    'If.test>Compare(left=Name,ops=[NotEq],comparators=[Constant])',  # main.py:55294
-    'If.test>Compare(left=Name,ops=[NotEq],comparators=[Name])',  # main.py:59895
+    'If.test>Compare(left=Name,ops=[In],comparators=[Name])',  # main.py:19954
+    'If.test>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:18845
+    'If.test>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:19317
+    'If.test>Compare(left=Name,ops=[LtE],comparators=[Constant])',  # main.py:31977
+    'If.test>Compare(left=Name,ops=[Lt],comparators=[Name])',  # main.py:72326
+    'If.test>Compare(left=Name,ops=[NotEq],comparators=[Constant])',  # main.py:55910
+    'If.test>Compare(left=Name,ops=[NotEq],comparators=[Name])',  # main.py:60512
     'If.test>Compare(left=Name,ops=[NotIn],comparators=[Attribute])',  # region_pick.py:215
-    'If.test>Compare(left=Name,ops=[NotIn],comparators=[Name])',  # main.py:18482
-    'If.test>Compare(left=Subscript,ops=[Eq],comparators=[Constant])',  # main.py:19023
-    'If.test>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:22836
-    'If.test>Compare(left=Subscript,ops=[In],comparators=[Name])',  # main.py:22533
-    'If.test>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:71416
-    'If.test>Compare(left=Subscript,ops=[NotEq],comparators=[Constant])',  # main.py:22764
-    'If.test>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:22580
-    'If.test>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:22378
-    'If.test>Name(id=str,ctx=Load)',  # main.py:18974
-    'If.test>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22485
+    'If.test>Compare(left=Name,ops=[NotIn],comparators=[Name])',  # main.py:18838
+    'If.test>Compare(left=Subscript,ops=[Eq],comparators=[Constant])',  # main.py:19379
+    'If.test>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:23220
+    'If.test>Compare(left=Subscript,ops=[In],comparators=[Name])',  # main.py:22917
+    'If.test>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:72007
+    'If.test>Compare(left=Subscript,ops=[NotEq],comparators=[Constant])',  # main.py:23148
+    'If.test>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:22964
+    'If.test>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:22762
+    'If.test>Name(id=str,ctx=Load)',  # main.py:19330
+    'If.test>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22869
     'If.test>UnaryOp(op=Not,operand=Attribute)',  # region_pick.py:213
-    'If.test>UnaryOp(op=Not,operand=Await)',  # main.py:22248
-    'If.test>UnaryOp(op=Not,operand=BoolOp)',  # main.py:57899
-    'If.test>UnaryOp(op=Not,operand=Call)',  # main.py:22471
+    'If.test>UnaryOp(op=Not,operand=Await)',  # main.py:22632
+    'If.test>UnaryOp(op=Not,operand=BoolOp)',  # main.py:58515
+    'If.test>UnaryOp(op=Not,operand=Call)',  # main.py:22855
     'If.test>UnaryOp(op=Not,operand=Compare)',  # region_pick.py:56
-    'If.test>UnaryOp(op=Not,operand=Name)',  # main.py:18934
-    'If.test>UnaryOp(op=Not,operand=Subscript)',  # main.py:55434
-    'IfExp.body>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:63592
-    'IfExp.body>Call(func=Attribute,args=[],keywords=[])',  # main.py:20896
-    'IfExp.body>Call(func=Name,args=[Attribute],keywords=[])',  # main.py:22689
-    'IfExp.body>Call(func=Name,args=[Attribute|Constant],keywords=[])',  # main.py:62646
-    'IfExp.body>Call(func=Name,args=[Call],keywords=[])',  # main.py:55416
-    'IfExp.body>Call(func=Name,args=[Name],keywords=[])',  # main.py:56107
-    'IfExp.body>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:59894
-    'IfExp.body>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:57167
-    'IfExp.body>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:58006
-    'IfExp.body>Call(func=Name,args=[],keywords=[])',  # main.py:18982
+    'If.test>UnaryOp(op=Not,operand=Name)',  # main.py:19290
+    'If.test>UnaryOp(op=Not,operand=Subscript)',  # main.py:56050
+    'IfExp.body>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:64210
+    'IfExp.body>Call(func=Attribute,args=[],keywords=[])',  # main.py:21252
+    'IfExp.body>Call(func=Name,args=[Attribute],keywords=[])',  # main.py:23073
+    'IfExp.body>Call(func=Name,args=[Attribute|Constant],keywords=[])',  # main.py:63263
+    'IfExp.body>Call(func=Name,args=[Call],keywords=[])',  # main.py:56032
+    'IfExp.body>Call(func=Name,args=[Name],keywords=[])',  # main.py:56723
+    'IfExp.body>Call(func=Name,args=[Name],keywords=[keyword])',  # main.py:60511
+    'IfExp.body>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:57783
+    'IfExp.body>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:58622
+    'IfExp.body>Call(func=Name,args=[],keywords=[])',  # main.py:19338
     'IfExp.body>Compare(left=BinOp,ops=[Gt],comparators=[Name])',  # region_pick.py:248
-    'IfExp.body>Constant(value=NoneType)',  # main.py:18903
-    'IfExp.body>Constant(value=int)',  # main.py:22715
-    'IfExp.body>Constant(value=str)',  # main.py:20910
-    'IfExp.body>JoinedStr(values=[Constant|FormattedValue])',  # main.py:20921
-    'IfExp.body>Name(id=str,ctx=Load)',  # main.py:22678
-    'IfExp.body>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:20794
+    'IfExp.body>Constant(value=NoneType)',  # main.py:19259
+    'IfExp.body>Constant(value=int)',  # main.py:23099
+    'IfExp.body>Constant(value=str)',  # main.py:21266
+    'IfExp.body>JoinedStr(values=[Constant|FormattedValue])',  # main.py:21277
+    'IfExp.body>Name(id=str,ctx=Load)',  # main.py:23062
+    'IfExp.body>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:21150
     'IfExp.body>Tuple(elts=[Name],ctx=Load)',  # region_pick.py:254
-    'IfExp.body>Tuple(elts=[Subscript],ctx=Load)',  # main.py:20877
-    "IfExp.orelse>Attribute(value=Name,attr='p1_series_wins',ctx=Load)",  # main.py:22715
-    "IfExp.orelse>Attribute(value=Name,attr='p2_series_wins',ctx=Load)",  # main.py:22716
-    'IfExp.orelse>BinOp(left=Name,op=Sub,right=BinOp)',  # main.py:82556
-    'IfExp.orelse>Call(func=Name,args=[Call],keywords=[])',  # main.py:55416
-    'IfExp.orelse>Call(func=Name,args=[Name],keywords=[])',  # main.py:18903
+    'IfExp.body>Tuple(elts=[Subscript],ctx=Load)',  # main.py:21233
+    "IfExp.orelse>Attribute(value=Name,attr='p1_series_wins',ctx=Load)",  # main.py:23099
+    "IfExp.orelse>Attribute(value=Name,attr='p2_series_wins',ctx=Load)",  # main.py:23100
+    'IfExp.orelse>BinOp(left=Name,op=Sub,right=BinOp)',  # main.py:83166
+    'IfExp.orelse>Call(func=Name,args=[Call],keywords=[])',  # main.py:56032
+    'IfExp.orelse>Call(func=Name,args=[Name],keywords=[])',  # main.py:19259
     'IfExp.orelse>Compare(left=BinOp,ops=[GtE],comparators=[Name])',  # region_pick.py:248
-    'IfExp.orelse>Constant(value=NoneType)',  # main.py:20794
-    'IfExp.orelse>Constant(value=bool)',  # main.py:71442
-    'IfExp.orelse>Constant(value=int)',  # main.py:55650
-    'IfExp.orelse>Constant(value=str)',  # main.py:20921
+    'IfExp.orelse>Constant(value=NoneType)',  # main.py:21150
+    'IfExp.orelse>Constant(value=bool)',  # main.py:72033
+    'IfExp.orelse>Constant(value=int)',  # main.py:56266
+    'IfExp.orelse>Constant(value=str)',  # main.py:21277
     'IfExp.orelse>Dict(keys=[],values=[])',  # region_pick.py:190
-    'IfExp.orelse>IfExp(test=Compare,body=Name,orelse=Subscript)',  # main.py:22712
-    'IfExp.orelse>IfExp(test=Compare,body=Subscript,orelse=Name)',  # main.py:22714
-    'IfExp.orelse>IfExp(test=Compare,body=Tuple,orelse=Tuple)',  # main.py:57145
+    'IfExp.orelse>IfExp(test=Compare,body=Name,orelse=Subscript)',  # main.py:23096
+    'IfExp.orelse>IfExp(test=Compare,body=Subscript,orelse=Name)',  # main.py:23098
+    'IfExp.orelse>IfExp(test=Compare,body=Tuple,orelse=Tuple)',  # main.py:57761
     'IfExp.orelse>IfExp(test=Name,body=Name,orelse=Constant)',  # region_pick.py:250
-    'IfExp.orelse>Name(id=str,ctx=Load)',  # main.py:20910
-    'IfExp.orelse>Set(elts=[Call])',  # main.py:18982
-    'IfExp.orelse>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22678
+    'IfExp.orelse>Name(id=str,ctx=Load)',  # main.py:21266
+    'IfExp.orelse>Set(elts=[Call])',  # main.py:19338
+    'IfExp.orelse>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:23062
     'IfExp.orelse>Subscript(value=Name,slice=Name,ctx=Load)',  # match_report_window.py:48
-    'IfExp.orelse>Subscript(value=Subscript,slice=Constant,ctx=Load)',  # main.py:59894
-    'IfExp.orelse>Tuple(elts=[Constant],ctx=Load)',  # main.py:57169
+    'IfExp.orelse>Subscript(value=Subscript,slice=Constant,ctx=Load)',  # main.py:60511
+    'IfExp.orelse>Tuple(elts=[Constant],ctx=Load)',  # main.py:57785
     'IfExp.orelse>Tuple(elts=[Name],ctx=Load)',  # region_pick.py:254
-    'IfExp.orelse>Tuple(elts=[],ctx=Load)',  # main.py:57146
+    'IfExp.orelse>Tuple(elts=[],ctx=Load)',  # main.py:57762
     "IfExp.test>Attribute(value=Name,attr='map',ctx=Load)",  # region_pick.py:223
     'IfExp.test>BoolOp(op=And,values=[Call|Name])',  # region_pick.py:204
-    'IfExp.test>BoolOp(op=And,values=[Compare])',  # main.py:57135
+    'IfExp.test>BoolOp(op=And,values=[Compare])',  # main.py:57751
     'IfExp.test>Call(func=Name,args=[Constant|Name],keywords=[])',  # match_report_window.py:48
     'IfExp.test>Call(func=Name,args=[Name],keywords=[])',  # region_pick.py:190
-    'IfExp.test>Compare(left=Attribute,ops=[Eq],comparators=[Name])',  # main.py:22678
-    'IfExp.test>Compare(left=BoolOp,ops=[Gt],comparators=[Constant])',  # main.py:71446
-    'IfExp.test>Compare(left=Constant,ops=[In],comparators=[Name])',  # main.py:20794
-    'IfExp.test>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:18982
+    'IfExp.test>Compare(left=Attribute,ops=[Eq],comparators=[Name])',  # main.py:23062
+    'IfExp.test>Compare(left=BoolOp,ops=[Gt],comparators=[Constant])',  # main.py:72037
+    'IfExp.test>Compare(left=Constant,ops=[In],comparators=[Name])',  # main.py:21150
+    'IfExp.test>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:19338
     'IfExp.test>Compare(left=Name,ops=[Gt],comparators=[Name])',  # match_report_window.py:61
-    'IfExp.test>Compare(left=Name,ops=[In],comparators=[Name])',  # main.py:22539
-    'IfExp.test>Compare(left=Name,ops=[In],comparators=[Tuple])',  # main.py:58008
-    'IfExp.test>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:20896
-    'IfExp.test>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:18903
+    'IfExp.test>Compare(left=Name,ops=[In],comparators=[Name])',  # main.py:22923
+    'IfExp.test>Compare(left=Name,ops=[In],comparators=[Tuple])',  # main.py:58624
+    'IfExp.test>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:21252
+    'IfExp.test>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:19259
     'IfExp.test>Compare(left=Name,ops=[Lt],comparators=[Name])',  # match_report_window.py:62
-    'IfExp.test>Compare(left=Subscript,ops=[Eq],comparators=[Subscript])',  # main.py:59993
-    'IfExp.test>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:20877
-    'IfExp.test>Name(id=str,ctx=Load)',  # main.py:55363
-    'IfExp.test>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:55650
-    "Import.names>alias(name='match_report_window',asname=None)",  # main.py:60357
-    "Import.names>alias(name='uuid',asname='uuid_mod')",  # main.py:22246
-    "ImportFrom.names>alias(name='_region_candidate_volumes',asname=None)",  # main.py:20828
-    'JoinedStr.values>Constant(value=str)',  # main.py:18483
-    'JoinedStr.values>FormattedValue(value=Attribute,conversion=-1,format_spec=-)',  # main.py:20833
-    'JoinedStr.values>FormattedValue(value=Call,conversion=-1,format_spec=-)',  # main.py:20913
-    'JoinedStr.values>FormattedValue(value=IfExp,conversion=-1,format_spec=-)',  # main.py:55363
-    'JoinedStr.values>FormattedValue(value=ListComp,conversion=-1,format_spec=-)',  # main.py:56042
-    'JoinedStr.values>FormattedValue(value=Name,conversion=-1,format_spec=-)',  # main.py:19522
-    'JoinedStr.values>FormattedValue(value=Name,conversion=114,format_spec=-)',  # main.py:18483
-    'JoinedStr.values>FormattedValue(value=Subscript,conversion=-1,format_spec=-)',  # main.py:22472
-    'JoinedStr.values>FormattedValue(value=Subscript,conversion=-1,format_spec=JoinedStr)',  # main.py:56037
-    'Lambda.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:19517
-    'Lambda.body>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:54564
-    'Lambda.body>Subscript(value=Name,slice=Name,ctx=Load)',  # main.py:56095
-    'Lambda.body>Tuple(elts=[BinOp|Subscript],ctx=Load)',  # main.py:57905
-    'Lambda.body>Tuple(elts=[Call|Subscript],ctx=Load)',  # main.py:19517
+    'IfExp.test>Compare(left=Subscript,ops=[Eq],comparators=[Subscript])',  # main.py:60610
+    'IfExp.test>Compare(left=Subscript,ops=[IsNot],comparators=[Constant])',  # main.py:21233
+    'IfExp.test>Name(id=str,ctx=Load)',  # main.py:55979
+    'IfExp.test>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:56266
+    "Import.names>alias(name='match_report_window',asname=None)",  # main.py:60974
+    "Import.names>alias(name='uuid',asname='uuid_mod')",  # main.py:22630
+    "ImportFrom.names>alias(name='_region_candidate_volumes',asname=None)",  # main.py:21184
+    'JoinedStr.values>Constant(value=str)',  # main.py:18839
+    'JoinedStr.values>FormattedValue(value=Attribute,conversion=-1,format_spec=-)',  # main.py:21189
+    'JoinedStr.values>FormattedValue(value=Call,conversion=-1,format_spec=-)',  # main.py:21269
+    'JoinedStr.values>FormattedValue(value=IfExp,conversion=-1,format_spec=-)',  # main.py:55979
+    'JoinedStr.values>FormattedValue(value=ListComp,conversion=-1,format_spec=-)',  # main.py:56658
+    'JoinedStr.values>FormattedValue(value=Name,conversion=-1,format_spec=-)',  # main.py:19878
+    'JoinedStr.values>FormattedValue(value=Name,conversion=114,format_spec=-)',  # main.py:18839
+    'JoinedStr.values>FormattedValue(value=Subscript,conversion=-1,format_spec=-)',  # main.py:22856
+    'JoinedStr.values>FormattedValue(value=Subscript,conversion=-1,format_spec=JoinedStr)',  # main.py:56653
+    'Lambda.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[],kw_defaults=[],kwarg=-,defaults=[])',  # main.py:19873
+    'Lambda.body>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:55179
+    'Lambda.body>Subscript(value=Name,slice=Name,ctx=Load)',  # main.py:56711
+    'Lambda.body>Tuple(elts=[BinOp|Subscript],ctx=Load)',  # main.py:58521
+    'Lambda.body>Tuple(elts=[Call|Subscript],ctx=Load)',  # main.py:19873
     'Lambda.body>Tuple(elts=[Name|Subscript],ctx=Load)',  # region_pick.py:98
-    'List.ctx>Load()',  # main.py:18484
-    'List.elts>Constant(value=str)',  # main.py:22222
-    'List.elts>Dict(keys=[Constant],values=[Call|Name|Subscript])',  # main.py:56048
-    'List.elts>Name(id=str,ctx=Load)',  # main.py:19058
-    'List.elts>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22304
-    'List.elts>Tuple(elts=[Constant|Subscript],ctx=Load)',  # main.py:55813
-    'List.elts>Tuple(elts=[List],ctx=Load)',  # main.py:54556
-    'List.elts>Tuple(elts=[Name],ctx=Load)',  # main.py:22521
-    'List.elts>Tuple(elts=[Name|Subscript],ctx=Load)',  # main.py:22848
-    'List.elts>Tuple(elts=[Subscript],ctx=Load)',  # main.py:22521
+    'List.ctx>Load()',  # main.py:18840
+    'List.elts>Constant(value=str)',  # main.py:22606
+    'List.elts>Dict(keys=[Constant],values=[Call|Name|Subscript])',  # main.py:56664
+    'List.elts>Name(id=str,ctx=Load)',  # main.py:19414
+    'List.elts>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22688
+    'List.elts>Tuple(elts=[Constant|Subscript],ctx=Load)',  # main.py:56429
+    'List.elts>Tuple(elts=[List],ctx=Load)',  # main.py:55171
+    'List.elts>Tuple(elts=[Name],ctx=Load)',  # main.py:22905
+    'List.elts>Tuple(elts=[Name|Subscript],ctx=Load)',  # main.py:23232
+    'List.elts>Tuple(elts=[Subscript],ctx=Load)',  # main.py:22905
     "ListComp.elt>Attribute(value=Name,attr='home',ctx=Load)",  # region_pick.py:74
-    'ListComp.elt>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:62696
+    'ListComp.elt>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:63313
     'ListComp.elt>Call(func=Attribute,args=[],keywords=[])',  # region_pick.py:274
-    'ListComp.elt>Call(func=Name,args=[Name],keywords=[])',  # main.py:18937
-    'ListComp.elt>Call(func=Name,args=[],keywords=[keyword])',  # main.py:56222
+    'ListComp.elt>Call(func=Name,args=[Name],keywords=[])',  # main.py:19293
+    'ListComp.elt>Call(func=Name,args=[],keywords=[keyword])',  # main.py:56838
     'ListComp.elt>Dict(keys=[Constant],values=[Attribute|IfExp|Name])',  # region_pick.py:222
-    'ListComp.elt>Dict(keys=[Constant],values=[Call|Compare|IfExp|Subscript])',  # main.py:71445
-    'ListComp.elt>Name(id=str,ctx=Load)',  # main.py:22522
+    'ListComp.elt>Dict(keys=[Constant],values=[Call|Compare|IfExp|Subscript])',  # main.py:72036
+    'ListComp.elt>Name(id=str,ctx=Load)',  # main.py:22906
     'ListComp.elt>Subscript(value=Attribute,slice=Name,ctx=Load)',  # region_pick.py:240
-    'ListComp.elt>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:20869
-    'ListComp.elt>Tuple(elts=[Call|Name],ctx=Load)',  # main.py:57961
-    'ListComp.elt>Tuple(elts=[Constant|Name],ctx=Load)',  # main.py:55854
-    'ListComp.elt>Tuple(elts=[Name],ctx=Load)',  # main.py:63599
-    'ListComp.elt>Tuple(elts=[Subscript],ctx=Load)',  # main.py:55484
+    'ListComp.elt>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:21225
+    'ListComp.elt>Tuple(elts=[Call|Name],ctx=Load)',  # main.py:58577
+    'ListComp.elt>Tuple(elts=[Constant|Name],ctx=Load)',  # main.py:56470
+    'ListComp.elt>Tuple(elts=[Name],ctx=Load)',  # main.py:64217
+    'ListComp.elt>Tuple(elts=[Subscript],ctx=Load)',  # main.py:56100
     'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[Attribute],is_async=0)',  # region_pick.py:74
     'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[BoolOp],is_async=0)',  # region_pick.py:260
-    'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[Call],is_async=0)',  # main.py:59893
-    'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[Compare],is_async=0)',  # main.py:55387
-    'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:18937
-    'ListComp.generators>comprehension(target=Name,iter=Subscript,ifs=[],is_async=0)',  # main.py:54565
-    'ListComp.generators>comprehension(target=Tuple,iter=Call,ifs=[Compare],is_async=0)',  # main.py:55883
+    'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[Call],is_async=0)',  # main.py:60510
+    'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[Compare],is_async=0)',  # main.py:56003
+    'ListComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:19293
+    'ListComp.generators>comprehension(target=Name,iter=Subscript,ifs=[],is_async=0)',  # main.py:55180
+    'ListComp.generators>comprehension(target=Tuple,iter=Call,ifs=[Compare],is_async=0)',  # main.py:56499
     'ListComp.generators>comprehension(target=Tuple,iter=Call,ifs=[],is_async=0)',  # region_pick.py:222
-    'ListComp.generators>comprehension(target=Tuple,iter=Name,ifs=[Compare],is_async=0)',  # main.py:22522
-    'Name.ctx>Load()',  # main.py:4686
-    'Name.ctx>Store()',  # main.py:6889
-    'Raise.cause>Constant(value=NoneType)',  # main.py:18972
+    'ListComp.generators>comprehension(target=Tuple,iter=Name,ifs=[Compare],is_async=0)',  # main.py:22906
+    'Name.ctx>Load()',  # main.py:4820
+    'Name.ctx>Store()',  # main.py:7094
+    'Raise.cause>Constant(value=NoneType)',  # main.py:19328
     'Raise.exc>Call(func=Name,args=[Constant],keywords=[])',  # match_hold.py:237
-    'Raise.exc>Call(func=Name,args=[JoinedStr],keywords=[])',  # main.py:18483
-    'Raise.exc>Call(func=Name,args=[],keywords=[keyword])',  # main.py:18972
-    'Return.value>Await(value=Call)',  # main.py:59864
+    'Raise.exc>Call(func=Name,args=[JoinedStr],keywords=[])',  # main.py:18839
+    'Raise.exc>Call(func=Name,args=[],keywords=[keyword])',  # main.py:19328
+    'Return.value>Await(value=Call)',  # main.py:60481
     'Return.value>BinOp(left=Call,op=Add,right=Tuple)',  # region_pick.py:257
     'Return.value>BoolOp(op=And,values=[Call|UnaryOp])',  # region_pick.py:40
-    'Return.value>BoolOp(op=And,values=[Compare])',  # main.py:57828
-    'Return.value>BoolOp(op=And,values=[Compare|Name])',  # main.py:57830
-    'Return.value>BoolOp(op=Or,values=[Compare])',  # main.py:20720
-    'Return.value>BoolOp(op=Or,values=[Constant|Name])',  # main.py:20928
-    'Return.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:57786
-    'Return.value>Call(func=Attribute,args=[Name],keywords=[keyword])',  # main.py:62588
-    'Return.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:19548
-    'Return.value>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:54563
-    'Return.value>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:6889
-    'Return.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:62724
+    'Return.value>BoolOp(op=And,values=[Compare])',  # main.py:58444
+    'Return.value>BoolOp(op=And,values=[Compare|Name])',  # main.py:58446
+    'Return.value>BoolOp(op=Or,values=[Compare])',  # main.py:21076
+    'Return.value>BoolOp(op=Or,values=[Constant|Name])',  # main.py:21284
+    'Return.value>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:58402
+    'Return.value>Call(func=Attribute,args=[Name],keywords=[keyword])',  # main.py:63205
+    'Return.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:19904
+    'Return.value>Call(func=Name,args=[BinOp],keywords=[])',  # main.py:55178
+    'Return.value>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:7094
+    'Return.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:63341
     'Return.value>Call(func=Name,args=[Name],keywords=[keyword])',  # region_pick.py:98
-    'Return.value>Call(func=Name,args=[],keywords=[keyword])',  # main.py:22293
+    'Return.value>Call(func=Name,args=[],keywords=[keyword])',  # main.py:22677
     'Return.value>Compare(left=BinOp,ops=[Lt],comparators=[Name])',  # match_report_window.py:74
-    'Return.value>Compare(left=Call,ops=[GtE],comparators=[Call])',  # main.py:62621
-    'Return.value>Compare(left=Subscript,ops=[Lt],comparators=[Subscript])',  # main.py:20719
-    'Return.value>Constant(value=NoneType)',  # main.py:19601
-    'Return.value>Constant(value=bool)',  # main.py:19063
+    'Return.value>Compare(left=Call,ops=[GtE],comparators=[Call])',  # main.py:63238
+    'Return.value>Compare(left=Subscript,ops=[Lt],comparators=[Subscript])',  # main.py:21075
+    'Return.value>Constant(value=NoneType)',  # main.py:19957
+    'Return.value>Constant(value=bool)',  # main.py:19419
     'Return.value>Constant(value=str)',  # region_pick.py:212
-    'Return.value>Dict(keys=[Constant],values=[BoolOp|Call|Compare|Constant|IfExp|ListComp|Name|Subscript])',  # main.py:71425
-    'Return.value>Dict(keys=[Constant],values=[Call|Constant])',  # main.py:59750
-    'Return.value>Dict(keys=[Constant],values=[Call|Constant|Name])',  # main.py:71769
-    'Return.value>Dict(keys=[Constant],values=[Call|Constant|Name|UnaryOp])',  # main.py:71740
-    'Return.value>Dict(keys=[Constant],values=[Constant])',  # main.py:59653
-    'Return.value>Dict(keys=[Constant],values=[Constant|Name])',  # main.py:62676
+    'Return.value>Dict(keys=[Constant],values=[BoolOp|Call|Compare|Constant|IfExp|ListComp|Name|Subscript])',  # main.py:72016
+    'Return.value>Dict(keys=[Constant],values=[Call|Constant])',  # main.py:60367
+    'Return.value>Dict(keys=[Constant],values=[Call|Constant|Name])',  # main.py:72361
+    'Return.value>Dict(keys=[Constant],values=[Call|Constant|Name|UnaryOp])',  # main.py:72332
+    'Return.value>Dict(keys=[Constant],values=[Constant])',  # main.py:60270
+    'Return.value>Dict(keys=[Constant],values=[Constant|Name])',  # main.py:63293
     'Return.value>DictComp(key=Attribute,value=Call,generators=[comprehension])',  # tournaments.py:310
     'Return.value>IfExp(test=Call,body=Call,orelse=Subscript)',  # match_report_window.py:48
     'Return.value>IfExp(test=Call,body=Name,orelse=Constant)',  # region_pick.py:194
-    'Return.value>IfExp(test=Compare,body=Call,orelse=Constant)',  # main.py:62646
-    'Return.value>IfExp(test=Compare,body=Constant,orelse=Name)',  # main.py:20910
+    'Return.value>IfExp(test=Compare,body=Call,orelse=Constant)',  # main.py:63263
+    'Return.value>IfExp(test=Compare,body=Constant,orelse=Name)',  # main.py:21266
     'Return.value>IfExp(test=Name,body=Tuple,orelse=Tuple)',  # region_pick.py:254
     'Return.value>JoinedStr(values=[Constant|FormattedValue])',  # match_hold.py:220
     'Return.value>ListComp(elt=Dict,generators=[comprehension])',  # region_pick.py:222
-    'Return.value>Name(id=str,ctx=Load)',  # main.py:19087
-    'Return.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:20826
-    'Return.value>Tuple(elts=[BoolOp],ctx=Load)',  # main.py:63560
-    'Return.value>Tuple(elts=[BoolOp|Call],ctx=Load)',  # main.py:63200
-    'Return.value>Tuple(elts=[Call|Constant],ctx=Load)',  # main.py:62095
-    'Return.value>Tuple(elts=[Call|Name],ctx=Load)',  # main.py:19042
-    'Return.value>Tuple(elts=[Constant],ctx=Load)',  # main.py:6891
-    'Return.value>Tuple(elts=[Constant|Name],ctx=Load)',  # main.py:18936
+    'Return.value>Name(id=str,ctx=Load)',  # main.py:19443
+    'Return.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:21182
+    'Return.value>Tuple(elts=[BoolOp],ctx=Load)',  # main.py:64178
+    'Return.value>Tuple(elts=[BoolOp|Call],ctx=Load)',  # main.py:63817
+    'Return.value>Tuple(elts=[Call|Constant],ctx=Load)',  # main.py:62712
+    'Return.value>Tuple(elts=[Call|Name],ctx=Load)',  # main.py:19398
+    'Return.value>Tuple(elts=[Constant],ctx=Load)',  # main.py:7096
+    'Return.value>Tuple(elts=[Constant|Name],ctx=Load)',  # main.py:19292
     'Return.value>Tuple(elts=[Constant|Subscript],ctx=Load)',  # region_pick.py:81
     'Return.value>Tuple(elts=[Dict|Name],ctx=Load)',  # region_pick.py:183
-    'Return.value>Tuple(elts=[IfExp|Name],ctx=Load)',  # main.py:18903
-    'Return.value>Tuple(elts=[ListComp],ctx=Load)',  # main.py:54565
-    'Return.value>Tuple(elts=[Name],ctx=Load)',  # main.py:31456
-    'Return.value>Tuple(elts=[Name|Subscript],ctx=Load)',  # main.py:20808
-    'Set.elts>Call(func=Name,args=[Name],keywords=[])',  # main.py:18982
+    'Return.value>Tuple(elts=[IfExp|Name],ctx=Load)',  # main.py:19259
+    'Return.value>Tuple(elts=[ListComp],ctx=Load)',  # main.py:55180
+    'Return.value>Tuple(elts=[Name],ctx=Load)',  # main.py:31963
+    'Return.value>Tuple(elts=[Name|Subscript],ctx=Load)',  # main.py:21164
+    'Set.elts>Call(func=Name,args=[Name],keywords=[])',  # main.py:19338
     'Set.elts>Name(id=str,ctx=Load)',  # region_pick.py:244
-    'Set.elts>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:57897
-    'SetComp.elt>Call(func=Name,args=[Name],keywords=[])',  # main.py:18991
-    'SetComp.elt>Name(id=str,ctx=Load)',  # main.py:18933
-    'SetComp.elt>Tuple(elts=[Name],ctx=Load)',  # main.py:19516
+    'Set.elts>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:58513
+    'SetComp.elt>Call(func=Name,args=[Name],keywords=[])',  # main.py:19347
+    'SetComp.elt>Name(id=str,ctx=Load)',  # main.py:19289
+    'SetComp.elt>Tuple(elts=[Name],ctx=Load)',  # main.py:19872
     'SetComp.generators>comprehension(target=Name,iter=BoolOp,ifs=[BoolOp],is_async=0)',  # region_pick.py:189
-    'SetComp.generators>comprehension(target=Name,iter=BoolOp,ifs=[Name],is_async=0)',  # main.py:82469
-    'SetComp.generators>comprehension(target=Name,iter=Name,ifs=[Compare],is_async=0)',  # main.py:18933
-    'SetComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:82544
-    'SetComp.generators>comprehension(target=Tuple,iter=BoolOp,ifs=[BoolOp],is_async=0)',  # main.py:19516
+    'SetComp.generators>comprehension(target=Name,iter=BoolOp,ifs=[Name],is_async=0)',  # main.py:83079
+    'SetComp.generators>comprehension(target=Name,iter=Name,ifs=[Compare],is_async=0)',  # main.py:19289
+    'SetComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:83154
+    'SetComp.generators>comprehension(target=Tuple,iter=BoolOp,ifs=[BoolOp],is_async=0)',  # main.py:19872
     'Slice.lower>Constant(value=int)',  # region_pick.py:238
-    'Slice.upper>Constant(value=int)',  # main.py:22541
-    'Subscript.ctx>Load()',  # main.py:6887
-    'Subscript.ctx>Store()',  # main.py:20796
-    'Subscript.slice>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:62707
-    'Subscript.slice>Constant(value=int)',  # main.py:19017
-    'Subscript.slice>Constant(value=str)',  # main.py:18956
-    'Subscript.slice>Name(id=str,ctx=Load)',  # main.py:20796
-    'Subscript.slice>Slice(lower=-,upper=Constant,step=-)',  # main.py:22541
+    'Slice.upper>Constant(value=int)',  # main.py:22925
+    'Subscript.ctx>Load()',  # main.py:7092
+    'Subscript.ctx>Store()',  # main.py:21152
+    'Subscript.slice>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:63324
+    'Subscript.slice>Constant(value=int)',  # main.py:19373
+    'Subscript.slice>Constant(value=str)',  # main.py:19312
+    'Subscript.slice>Name(id=str,ctx=Load)',  # main.py:21152
+    'Subscript.slice>Slice(lower=-,upper=Constant,step=-)',  # main.py:22925
     'Subscript.slice>Slice(lower=Constant,upper=-,step=-)',  # region_pick.py:238
-    'Subscript.slice>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:20878
-    'Subscript.slice>Tuple(elts=[BinOp|Name],ctx=Load)',  # main.py:18902
-    'Subscript.slice>Tuple(elts=[Constant|Name],ctx=Load)',  # main.py:6887
-    'Subscript.slice>Tuple(elts=[Name],ctx=Load)',  # main.py:18917
-    'Subscript.slice>Tuple(elts=[Subscript],ctx=Load)',  # main.py:54548
-    "Subscript.value>Attribute(value=Call,attr='hex',ctx=Load)",  # main.py:22541
+    'Subscript.slice>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:21234
+    'Subscript.slice>Tuple(elts=[BinOp|Name],ctx=Load)',  # main.py:19258
+    'Subscript.slice>Tuple(elts=[Constant|Name],ctx=Load)',  # main.py:7092
+    'Subscript.slice>Tuple(elts=[Name],ctx=Load)',  # main.py:19273
+    'Subscript.slice>Tuple(elts=[Subscript],ctx=Load)',  # main.py:55163
+    "Subscript.value>Attribute(value=Call,attr='hex',ctx=Load)",  # main.py:22925
     "Subscript.value>Attribute(value=Name,attr='map',ctx=Load)",  # region_pick.py:240
-    'Subscript.value>BoolOp(op=Or,values=[Constant|Name])',  # main.py:59987
-    'Subscript.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:63560
+    'Subscript.value>BoolOp(op=Or,values=[Constant|Name])',  # main.py:60604
+    'Subscript.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:64178
     'Subscript.value>BoolOp(op=Or,values=[Name])',  # region_pick.py:86
-    'Subscript.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:18946
-    'Subscript.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:19017
-    'Subscript.value>Call(func=Name,args=[],keywords=[])',  # main.py:71737
-    'Subscript.value>Name(id=str,ctx=Load)',  # main.py:6887
-    'Subscript.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:59894
-    'Try.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:20901
-    'Try.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:20897
-    'Try.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:20870
-    'Try.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:82553
-    'Try.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:20884
-    'Try.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:20869
-    'Try.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:82562
-    'Try.body>Assign(targets=[Name],value=SetComp,type_comment=-)',  # main.py:82544
-    'Try.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:18946
-    'Try.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:20902
-    'Try.body>Assign(targets=[Tuple],value=IfExp,type_comment=-)',  # main.py:63592
-    'Try.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:20831
-    'Try.body>AsyncWith(items=[withitem],body=[Assign],type_comment=-)',  # main.py:20829
-    'Try.body>AsyncWith(items=[withitem],body=[Assign|Expr|For|If],type_comment=-)',  # main.py:57126
-    'Try.body>AsyncWith(items=[withitem],body=[Assign|For],type_comment=-)',  # main.py:20871
-    'Try.body>AsyncWith(items=[withitem],body=[Expr],type_comment=-)',  # main.py:4686
-    'Try.body>Expr(value=Await)',  # main.py:18964
-    'Try.body>For(target=Name,iter=Name,body=[Assign|Expr|If],orelse=[],type_comment=-)',  # main.py:20885
-    'Try.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:18957
-    'Try.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:20898
-    'Try.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:63594
-    'Try.body>If(test=Compare,body=[Assign|If],orelse=[])',  # main.py:20879
-    "Try.body>ImportFrom(module='tournaments',names=[alias],level=0)",  # main.py:20828
-    'Try.body>Return(value=Call)',  # main.py:6889
-    'Try.body>Return(value=Compare)',  # main.py:62621
-    'Try.body>Return(value=IfExp)',  # main.py:62646
-    'Try.handlers>ExceptHandler(type=Name,name=-,body=[Assign])',  # main.py:20890
-    'Try.handlers>ExceptHandler(type=Name,name=-,body=[Pass])',  # main.py:4692
-    'Try.handlers>ExceptHandler(type=Name,name=-,body=[Return])',  # main.py:6890
-    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign])',  # main.py:20906
-    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign|Expr])',  # main.py:63602
-    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign|Expr|If])',  # main.py:82567
-    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr])',  # main.py:20832
-    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr|If|Raise])',  # main.py:18967
+    'Subscript.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:19302
+    'Subscript.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:19373
+    'Subscript.value>Call(func=Name,args=[],keywords=[])',  # main.py:72329
+    'Subscript.value>Name(id=str,ctx=Load)',  # main.py:7092
+    'Subscript.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:60511
+    'Try.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:21257
+    'Try.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:21253
+    'Try.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:21226
+    'Try.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:83163
+    'Try.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:21240
+    'Try.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:21225
+    'Try.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:83172
+    'Try.body>Assign(targets=[Name],value=SetComp,type_comment=-)',  # main.py:83154
+    'Try.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:19302
+    'Try.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:21258
+    'Try.body>Assign(targets=[Tuple],value=IfExp,type_comment=-)',  # main.py:64210
+    'Try.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:21187
+    'Try.body>AsyncWith(items=[withitem],body=[Assign],type_comment=-)',  # main.py:21185
+    'Try.body>AsyncWith(items=[withitem],body=[Assign|Expr|For|If],type_comment=-)',  # main.py:57742
+    'Try.body>AsyncWith(items=[withitem],body=[Assign|For],type_comment=-)',  # main.py:21227
+    'Try.body>AsyncWith(items=[withitem],body=[Expr],type_comment=-)',  # main.py:4820
+    'Try.body>Expr(value=Await)',  # main.py:19320
+    'Try.body>For(target=Name,iter=Name,body=[Assign|Expr|If],orelse=[],type_comment=-)',  # main.py:21241
+    'Try.body>For(target=Name,iter=Name,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:19313
+    'Try.body>For(target=Name,iter=Name,body=[If],orelse=[],type_comment=-)',  # main.py:21254
+    'Try.body>If(test=BoolOp,body=[Assign],orelse=[])',  # main.py:64212
+    'Try.body>If(test=Compare,body=[Assign|If],orelse=[])',  # main.py:21235
+    "Try.body>ImportFrom(module='tournaments',names=[alias],level=0)",  # main.py:21184
+    'Try.body>Return(value=Call)',  # main.py:7094
+    'Try.body>Return(value=Compare)',  # main.py:63238
+    'Try.body>Return(value=IfExp)',  # main.py:63263
+    'Try.handlers>ExceptHandler(type=Name,name=-,body=[Assign])',  # main.py:21246
+    'Try.handlers>ExceptHandler(type=Name,name=-,body=[Pass])',  # main.py:4826
+    'Try.handlers>ExceptHandler(type=Name,name=-,body=[Return])',  # main.py:7095
+    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign])',  # main.py:21262
+    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign|Expr])',  # main.py:64220
+    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign|Expr|If])',  # main.py:83177
+    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr])',  # main.py:21188
+    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr|If|Raise])',  # main.py:19323
     'Try.handlers>ExceptHandler(type=Name,name=str,body=[Return])',  # region_pick.py:182
-    'Tuple.ctx>Load()',  # main.py:6891
-    'Tuple.ctx>Store()',  # main.py:18990
+    'Tuple.ctx>Load()',  # main.py:7096
+    'Tuple.ctx>Store()',  # main.py:19346
     "Tuple.elts>Attribute(value=Name,attr='admitted_by',ctx=Load)",  # region_pick.py:265
     "Tuple.elts>Attribute(value=Name,attr='gain',ctx=Load)",  # region_pick.py:266
-    "Tuple.elts>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:22623
+    "Tuple.elts>Attribute(value=Name,attr='id',ctx=Load)",  # main.py:23007
     "Tuple.elts>Attribute(value=Name,attr='max_regret',ctx=Load)",  # region_pick.py:266
     "Tuple.elts>Attribute(value=Name,attr='region',ctx=Load)",  # region_pick.py:257
     "Tuple.elts>Attribute(value=Name,attr='sum',ctx=Load)",  # region_pick.py:266
     "Tuple.elts>Attribute(value=Name,attr='worst',ctx=Load)",  # region_pick.py:266
-    'Tuple.elts>BinOp(left=BinOp,op=Add,right=BoolOp)',  # main.py:57906
-    'Tuple.elts>BinOp(left=Name,op=BitOr,right=Constant)',  # main.py:18902
-    'Tuple.elts>BoolOp(op=Or,values=[Constant|Name])',  # main.py:63200
-    'Tuple.elts>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:63560
-    'Tuple.elts>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:57961
-    'Tuple.elts>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:63200
-    'Tuple.elts>Call(func=Name,args=[Call|Constant],keywords=[])',  # main.py:62095
-    'Tuple.elts>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:19042
-    'Tuple.elts>Call(func=Name,args=[Name],keywords=[])',  # main.py:20831
-    'Tuple.elts>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19517
-    'Tuple.elts>Constant(value=NoneType)',  # main.py:20886
-    'Tuple.elts>Constant(value=bool)',  # main.py:18936
-    'Tuple.elts>Constant(value=ellipsis)',  # main.py:6887
-    'Tuple.elts>Constant(value=int)',  # main.py:6891
-    'Tuple.elts>Constant(value=str)',  # main.py:18971
+    'Tuple.elts>BinOp(left=BinOp,op=Add,right=BoolOp)',  # main.py:58522
+    'Tuple.elts>BinOp(left=Name,op=BitOr,right=Constant)',  # main.py:19258
+    'Tuple.elts>BoolOp(op=Or,values=[Constant|Name])',  # main.py:63817
+    'Tuple.elts>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:64178
+    'Tuple.elts>Call(func=Attribute,args=[Call],keywords=[])',  # main.py:58577
+    'Tuple.elts>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:63817
+    'Tuple.elts>Call(func=Name,args=[Call|Constant],keywords=[])',  # main.py:62712
+    'Tuple.elts>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:19398
+    'Tuple.elts>Call(func=Name,args=[Name],keywords=[])',  # main.py:21187
+    'Tuple.elts>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:19873
+    'Tuple.elts>Constant(value=NoneType)',  # main.py:21242
+    'Tuple.elts>Constant(value=bool)',  # main.py:19292
+    'Tuple.elts>Constant(value=ellipsis)',  # main.py:7092
+    'Tuple.elts>Constant(value=int)',  # main.py:7096
+    'Tuple.elts>Constant(value=str)',  # main.py:19327
     'Tuple.elts>Dict(keys=[Constant],values=[Call])',  # region_pick.py:183
-    'Tuple.elts>Dict(keys=[Constant],values=[JoinedStr])',  # main.py:20907
-    'Tuple.elts>Dict(keys=[],values=[])',  # main.py:20867
-    'Tuple.elts>IfExp(test=Compare,body=Constant,orelse=Call)',  # main.py:18903
-    'Tuple.elts>List(elts=[Subscript],ctx=Load)',  # main.py:54556
-    'Tuple.elts>List(elts=[],ctx=Load)',  # main.py:56070
-    'Tuple.elts>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:54565
-    'Tuple.elts>Name(id=str,ctx=Load)',  # main.py:6887
-    'Tuple.elts>Name(id=str,ctx=Store)',  # main.py:18990
+    'Tuple.elts>Dict(keys=[Constant],values=[JoinedStr])',  # main.py:21263
+    'Tuple.elts>Dict(keys=[],values=[])',  # main.py:21223
+    'Tuple.elts>IfExp(test=Compare,body=Constant,orelse=Call)',  # main.py:19259
+    'Tuple.elts>List(elts=[Subscript],ctx=Load)',  # main.py:55171
+    'Tuple.elts>List(elts=[],ctx=Load)',  # main.py:56686
+    'Tuple.elts>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:55180
+    'Tuple.elts>Name(id=str,ctx=Load)',  # main.py:7092
+    'Tuple.elts>Name(id=str,ctx=Store)',  # main.py:19346
     'Tuple.elts>Subscript(value=BoolOp,slice=Constant,ctx=Load)',  # region_pick.py:86
-    'Tuple.elts>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:19517
-    'Tuple.elts>Subscript(value=Name,slice=Constant,ctx=Store)',  # main.py:20831
-    'Tuple.elts>Subscript(value=Name,slice=Name,ctx=Load)',  # main.py:54548
-    'Tuple.elts>Tuple(elts=[Attribute|Constant],ctx=Load)',  # main.py:22623
-    'Tuple.elts>Tuple(elts=[Constant],ctx=Load)',  # main.py:22622
-    'Tuple.elts>Tuple(elts=[Name],ctx=Store)',  # main.py:62718
+    'Tuple.elts>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:19873
+    'Tuple.elts>Subscript(value=Name,slice=Constant,ctx=Store)',  # main.py:21187
+    'Tuple.elts>Subscript(value=Name,slice=Name,ctx=Load)',  # main.py:55163
+    'Tuple.elts>Tuple(elts=[Attribute|Constant],ctx=Load)',  # main.py:23007
+    'Tuple.elts>Tuple(elts=[Constant],ctx=Load)',  # main.py:23006
+    'Tuple.elts>Tuple(elts=[Name],ctx=Store)',  # main.py:63335
     'Tuple.elts>UnaryOp(op=USub,operand=Call)',  # region_pick.py:257
-    'UnaryOp.op>Not()',  # main.py:18934
-    'UnaryOp.op>USub()',  # main.py:71741
+    'UnaryOp.op>Not()',  # main.py:19290
+    'UnaryOp.op>USub()',  # main.py:72333
     "UnaryOp.operand>Attribute(value=Name,attr='fresh',ctx=Load)",  # region_pick.py:213
-    'UnaryOp.operand>Await(value=Call)',  # main.py:22248
-    'UnaryOp.operand>BoolOp(op=And,values=[Name])',  # main.py:22487
-    'UnaryOp.operand>BoolOp(op=Or,values=[BoolOp])',  # main.py:57899
+    'UnaryOp.operand>Await(value=Call)',  # main.py:22632
+    'UnaryOp.operand>BoolOp(op=And,values=[Name])',  # main.py:22871
+    'UnaryOp.operand>BoolOp(op=Or,values=[BoolOp])',  # main.py:58515
     'UnaryOp.operand>Call(func=Name,args=[Attribute],keywords=[])',  # region_pick.py:257
-    'UnaryOp.operand>Call(func=Name,args=[Await|Name],keywords=[])',  # main.py:57893
-    'UnaryOp.operand>Call(func=Name,args=[Name],keywords=[])',  # main.py:22471
-    'UnaryOp.operand>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:59825
-    'UnaryOp.operand>Call(func=Name,args=[],keywords=[])',  # main.py:59782
+    'UnaryOp.operand>Call(func=Name,args=[Await|Name],keywords=[])',  # main.py:58509
+    'UnaryOp.operand>Call(func=Name,args=[Name],keywords=[])',  # main.py:22855
+    'UnaryOp.operand>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:60442
+    'UnaryOp.operand>Call(func=Name,args=[],keywords=[])',  # main.py:60399
     'UnaryOp.operand>Compare(left=Name,ops=[LtE],comparators=[Name])',  # region_pick.py:56
-    'UnaryOp.operand>Constant(value=int)',  # main.py:71741
-    'UnaryOp.operand>Name(id=str,ctx=Load)',  # main.py:18934
-    'UnaryOp.operand>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:55433
-    'While.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:55851
-    'While.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:22342
-    'While.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:55877
-    'While.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:55939
-    'While.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:55824
-    'While.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:55894
-    'While.body>AugAssign(target=Name,op=Add,value=Constant)',  # main.py:22340
-    'While.body>AugAssign(target=Name,op=Sub,value=Constant)',  # main.py:55788
-    'While.body>Break()',  # main.py:55902
-    'While.body>Expr(value=Await)',  # main.py:22341
-    'While.body>Expr(value=Call)',  # main.py:68546
-    'While.body>For(target=Name,iter=Tuple,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:68547
-    'While.body>If(test=BoolOp,body=[Assign|Break|Expr],orelse=[])',  # main.py:55979
-    'While.body>If(test=BoolOp,body=[Continue],orelse=[])',  # main.py:68544
-    'While.body>If(test=Compare,body=[Assign|Break],orelse=[])',  # main.py:55931
-    'While.body>If(test=Compare,body=[Assign|For|If],orelse=[])',  # main.py:55878
-    'While.body>If(test=Compare,body=[Break],orelse=[])',  # main.py:55803
-    'While.body>If(test=Compare,body=[Break|Expr],orelse=[])',  # main.py:55855
-    'While.body>If(test=Compare,body=[Continue|Expr],orelse=[])',  # main.py:55821
-    'While.body>If(test=Compare,body=[Continue|Expr|If],orelse=[])',  # main.py:56002
-    'While.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:55898
-    'While.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:55896
-    'While.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',  # main.py:22351
-    'While.orelse>Expr(value=Await)',  # main.py:55904
-    'While.orelse>Expr(value=Call)',  # main.py:55905
-    'While.orelse>Raise(exc=Call,cause=-)',  # main.py:55907
-    'While.test>BoolOp(op=And,values=[Compare])',  # main.py:22339
-    'While.test>Compare(left=Name,ops=[Gt],comparators=[Constant])',  # main.py:55787
-    'While.test>Name(id=str,ctx=Load)',  # main.py:68542
-    'arg.annotation>BinOp(left=Name,op=BitOr,right=Constant)',  # main.py:31465
-    'arg.annotation>Name(id=str,ctx=Load)',  # main.py:6887
-    'arg.annotation>Subscript(value=Name,slice=Name,ctx=Load)',  # main.py:54548
-    'arg.annotation>Subscript(value=Name,slice=Tuple,ctx=Load)',  # main.py:31495
-    'arguments.args>arg(arg=str,annotation=-,type_comment=-)',  # main.py:4640
-    'arguments.args>arg(arg=str,annotation=BinOp,type_comment=-)',  # main.py:31465
-    'arguments.args>arg(arg=str,annotation=Name,type_comment=-)',  # main.py:6887
-    'arguments.args>arg(arg=str,annotation=Subscript,type_comment=-)',  # main.py:31495
-    'arguments.defaults>Call(func=Name,args=[Constant],keywords=[keyword])',  # main.py:55195
-    'arguments.defaults>Call(func=Name,args=[Name],keywords=[])',  # main.py:22223
-    'arguments.defaults>Constant(value=NoneType)',  # main.py:18910
-    'arguments.defaults>Constant(value=float)',  # main.py:54568
-    'arguments.defaults>Constant(value=str)',  # main.py:20784
-    'arguments.defaults>Name(id=str,ctx=Load)',  # main.py:19046
-    'arguments.defaults>Tuple(elts=[],ctx=Load)',  # main.py:31495
-    'arguments.kw_defaults>Constant(value=NoneType)',  # main.py:18450
-    'arguments.kw_defaults>Constant(value=bool)',  # main.py:18916
-    'arguments.kw_defaults>Constant(value=int)',  # main.py:18915
-    'arguments.kw_defaults>Constant(value=str)',  # main.py:20837
-    'arguments.kw_defaults>Tuple(elts=[],ctx=Load)',  # main.py:18912
-    'arguments.kwonlyargs>arg(arg=str,annotation=-,type_comment=-)',  # main.py:18450
-    'arguments.kwonlyargs>arg(arg=str,annotation=Name,type_comment=-)',  # main.py:18915
+    'UnaryOp.operand>Constant(value=int)',  # main.py:72333
+    'UnaryOp.operand>Name(id=str,ctx=Load)',  # main.py:19290
+    'UnaryOp.operand>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:56049
+    'While.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:56467
+    'While.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:22726
+    'While.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:56493
+    'While.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:56555
+    'While.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:56440
+    'While.body>Assign(targets=[Tuple],value=Await,type_comment=-)',  # main.py:56510
+    'While.body>AugAssign(target=Name,op=Add,value=Constant)',  # main.py:22724
+    'While.body>AugAssign(target=Name,op=Sub,value=Constant)',  # main.py:56404
+    'While.body>Break()',  # main.py:56518
+    'While.body>Expr(value=Await)',  # main.py:22725
+    'While.body>Expr(value=Call)',  # main.py:69168
+    'While.body>For(target=Name,iter=Tuple,body=[Assign|If],orelse=[],type_comment=-)',  # main.py:69169
+    'While.body>If(test=BoolOp,body=[Assign|Break|Expr],orelse=[])',  # main.py:56595
+    'While.body>If(test=BoolOp,body=[Continue],orelse=[])',  # main.py:69166
+    'While.body>If(test=Compare,body=[Assign|Break],orelse=[])',  # main.py:56547
+    'While.body>If(test=Compare,body=[Assign|For|If],orelse=[])',  # main.py:56494
+    'While.body>If(test=Compare,body=[Break],orelse=[])',  # main.py:56419
+    'While.body>If(test=Compare,body=[Break|Expr],orelse=[])',  # main.py:56471
+    'While.body>If(test=Compare,body=[Continue|Expr],orelse=[])',  # main.py:56437
+    'While.body>If(test=Compare,body=[Continue|Expr|If],orelse=[])',  # main.py:56618
+    'While.body>If(test=Compare,body=[Expr|Return],orelse=[])',  # main.py:56514
+    'While.body>If(test=Compare,body=[Return],orelse=[])',  # main.py:56512
+    'While.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',  # main.py:22735
+    'While.orelse>Expr(value=Await)',  # main.py:56520
+    'While.orelse>Expr(value=Call)',  # main.py:56521
+    'While.orelse>Raise(exc=Call,cause=-)',  # main.py:56523
+    'While.test>BoolOp(op=And,values=[Compare])',  # main.py:22723
+    'While.test>Compare(left=Name,ops=[Gt],comparators=[Constant])',  # main.py:56403
+    'While.test>Name(id=str,ctx=Load)',  # main.py:69164
+    'arg.annotation>BinOp(left=Name,op=BitOr,right=Constant)',  # main.py:31972
+    'arg.annotation>Name(id=str,ctx=Load)',  # main.py:7092
+    'arg.annotation>Subscript(value=Name,slice=Name,ctx=Load)',  # main.py:55163
+    'arg.annotation>Subscript(value=Name,slice=Tuple,ctx=Load)',  # main.py:32002
+    'arguments.args>arg(arg=str,annotation=-,type_comment=-)',  # main.py:4774
+    'arguments.args>arg(arg=str,annotation=BinOp,type_comment=-)',  # main.py:31972
+    'arguments.args>arg(arg=str,annotation=Name,type_comment=-)',  # main.py:7092
+    'arguments.args>arg(arg=str,annotation=Subscript,type_comment=-)',  # main.py:32002
+    'arguments.defaults>Call(func=Name,args=[Constant],keywords=[keyword])',  # main.py:55811
+    'arguments.defaults>Call(func=Name,args=[Name],keywords=[])',  # main.py:22607
+    'arguments.defaults>Constant(value=NoneType)',  # main.py:19266
+    'arguments.defaults>Constant(value=float)',  # main.py:55183
+    'arguments.defaults>Constant(value=str)',  # main.py:21140
+    'arguments.defaults>Name(id=str,ctx=Load)',  # main.py:19402
+    'arguments.defaults>Tuple(elts=[],ctx=Load)',  # main.py:32002
+    'arguments.kw_defaults>Constant(value=NoneType)',  # main.py:18806
+    'arguments.kw_defaults>Constant(value=bool)',  # main.py:19272
+    'arguments.kw_defaults>Constant(value=int)',  # main.py:19271
+    'arguments.kw_defaults>Constant(value=str)',  # main.py:21193
+    'arguments.kw_defaults>Tuple(elts=[],ctx=Load)',  # main.py:19268
+    'arguments.kwonlyargs>arg(arg=str,annotation=-,type_comment=-)',  # main.py:18806
+    'arguments.kwonlyargs>arg(arg=str,annotation=Name,type_comment=-)',  # main.py:19271
     "comprehension.ifs>Attribute(value=Name,attr='home',ctx=Load)",  # region_pick.py:74
     'comprehension.ifs>BoolOp(op=And,values=[Attribute|Compare])',  # region_pick.py:261
     'comprehension.ifs>BoolOp(op=And,values=[Call|Name])',  # region_pick.py:189
-    'comprehension.ifs>BoolOp(op=And,values=[Compare|Name])',  # main.py:19516
-    'comprehension.ifs>Call(func=Attribute,args=[],keywords=[])',  # main.py:59893
+    'comprehension.ifs>BoolOp(op=And,values=[Compare|Name])',  # main.py:19872
+    'comprehension.ifs>Call(func=Attribute,args=[],keywords=[])',  # main.py:60510
     'comprehension.ifs>Call(func=Name,args=[GeneratorExp],keywords=[])',  # region_pick.py:83
-    'comprehension.ifs>Compare(left=Await,ops=[IsNot],comparators=[Constant])',  # main.py:22523
+    'comprehension.ifs>Compare(left=Await,ops=[IsNot],comparators=[Constant])',  # main.py:22907
     'comprehension.ifs>Compare(left=BinOp,ops=[GtE],comparators=[Name])',  # region_pick.py:246
-    'comprehension.ifs>Compare(left=Call,ops=[NotEq],comparators=[Call])',  # main.py:63600
-    'comprehension.ifs>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:55883
-    'comprehension.ifs>Compare(left=Name,ops=[Eq],comparators=[Name])',  # main.py:20800
-    'comprehension.ifs>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:18933
-    'comprehension.ifs>Compare(left=Subscript,ops=[Eq],comparators=[Constant])',  # main.py:59957
-    'comprehension.ifs>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:55387
-    'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:55388
-    'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:59958
-    'comprehension.ifs>Compare(left=Subscript,ops=[NotIn],comparators=[Name])',  # main.py:55446
-    'comprehension.ifs>Name(id=str,ctx=Load)',  # main.py:82469
-    'comprehension.ifs>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:71417
-    'comprehension.iter>BoolOp(op=Or,values=[Name|Tuple])',  # main.py:19516
-    'comprehension.iter>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:6889
-    'comprehension.iter>Call(func=Attribute,args=[],keywords=[])',  # main.py:20800
+    'comprehension.ifs>Compare(left=Call,ops=[NotEq],comparators=[Call])',  # main.py:64218
+    'comprehension.ifs>Compare(left=Name,ops=[Eq],comparators=[Constant])',  # main.py:56499
+    'comprehension.ifs>Compare(left=Name,ops=[Eq],comparators=[Name])',  # main.py:21156
+    'comprehension.ifs>Compare(left=Name,ops=[IsNot],comparators=[Constant])',  # main.py:19289
+    'comprehension.ifs>Compare(left=Subscript,ops=[Eq],comparators=[Constant])',  # main.py:60574
+    'comprehension.ifs>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:56003
+    'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:56004
+    'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:60575
+    'comprehension.ifs>Compare(left=Subscript,ops=[NotIn],comparators=[Name])',  # main.py:56062
+    'comprehension.ifs>Name(id=str,ctx=Load)',  # main.py:83079
+    'comprehension.ifs>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:72008
+    'comprehension.iter>BoolOp(op=Or,values=[Name|Tuple])',  # main.py:19872
+    'comprehension.iter>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:7094
+    'comprehension.iter>Call(func=Attribute,args=[],keywords=[])',  # main.py:21156
     'comprehension.iter>Call(func=Name,args=[Name],keywords=[])',  # region_pick.py:225
-    'comprehension.iter>Name(id=str,ctx=Load)',  # main.py:18933
-    'comprehension.iter>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:54565
+    'comprehension.iter>Name(id=str,ctx=Load)',  # main.py:19289
+    'comprehension.iter>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:55180
     'comprehension.iter>Subscript(value=Name,slice=Name,ctx=Load)',  # match_hold.py:353
-    'comprehension.target>Name(id=str,ctx=Store)',  # main.py:6889
-    'comprehension.target>Tuple(elts=[Name],ctx=Store)',  # main.py:18990
-    "keyword.value>Attribute(value=Name,attr='p1_series_wins',ctx=Load)",  # main.py:22680
-    "keyword.value>Attribute(value=Name,attr='p2_series_wins',ctx=Load)",  # main.py:22681
-    "keyword.value>Attribute(value=Name,attr='utc',ctx=Load)",  # main.py:20893
-    'keyword.value>BinOp(left=ListComp,op=Add,right=Call)',  # main.py:57161
-    'keyword.value>BinOp(left=Name,op=Add,right=List)',  # main.py:55941
-    'keyword.value>BinOp(left=Name,op=Add,right=Name)',  # main.py:56122
-    'keyword.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:22709
-    'keyword.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:20905
-    'keyword.value>Call(func=Name,args=[Attribute],keywords=[])',  # main.py:22677
-    'keyword.value>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:55426
-    'keyword.value>Call(func=Name,args=[Call],keywords=[])',  # main.py:55420
-    'keyword.value>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:22682
-    'keyword.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:22693
-    'keyword.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:59970
-    'keyword.value>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:55344
-    'keyword.value>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:22915
-    'keyword.value>Constant(value=NoneType)',  # main.py:22789
-    'keyword.value>Constant(value=bool)',  # main.py:19118
-    'keyword.value>Constant(value=int)',  # main.py:18972
-    'keyword.value>Constant(value=str)',  # main.py:18972
-    'keyword.value>IfExp(test=Compare,body=Constant,orelse=Attribute)',  # main.py:22715
-    'keyword.value>IfExp(test=Compare,body=Constant,orelse=Constant)',  # main.py:22539
-    'keyword.value>IfExp(test=Compare,body=Constant,orelse=IfExp)',  # main.py:22711
-    'keyword.value>IfExp(test=Compare,body=Constant,orelse=Name)',  # main.py:55722
-    'keyword.value>IfExp(test=Compare,body=Name,orelse=Name)',  # main.py:22914
-    'keyword.value>IfExp(test=Compare,body=Name,orelse=Subscript)',  # main.py:22678
-    'keyword.value>IfExp(test=Compare,body=Subscript,orelse=Name)',  # main.py:22679
-    'keyword.value>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:55365
-    'keyword.value>IfExp(test=Name,body=Name,orelse=Constant)',  # main.py:55657
-    'keyword.value>IfExp(test=Subscript,body=Call,orelse=Constant)',  # main.py:55650
-    'keyword.value>Lambda(args=arguments,body=Call)',  # main.py:54564
-    'keyword.value>Lambda(args=arguments,body=Subscript)',  # main.py:56095
-    'keyword.value>Lambda(args=arguments,body=Tuple)',  # main.py:19517
-    'keyword.value>List(elts=[Constant],ctx=Load)',  # main.py:22222
-    'keyword.value>List(elts=[Name],ctx=Load)',  # main.py:22330
-    'keyword.value>List(elts=[Name|Subscript],ctx=Load)',  # main.py:22797
-    'keyword.value>List(elts=[Subscript],ctx=Load)',  # main.py:22330
-    'keyword.value>List(elts=[Tuple],ctx=Load)',  # main.py:55813
-    'keyword.value>List(elts=[],ctx=Load)',  # main.py:58078
-    'keyword.value>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:55493
-    'keyword.value>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:55854
-    'keyword.value>Name(id=str,ctx=Load)',  # main.py:18488
-    'keyword.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22547
-    'keyword.value>Tuple(elts=[Constant],ctx=Load)',  # main.py:62588
-    'keyword.value>Tuple(elts=[Constant|Subscript],ctx=Load)',  # main.py:55485
-    'keyword.value>Tuple(elts=[Tuple],ctx=Load)',  # main.py:22622
-    'withitem.context_expr>Call(func=Attribute,args=[],keywords=[])',  # main.py:4686
+    'comprehension.target>Name(id=str,ctx=Store)',  # main.py:7094
+    'comprehension.target>Tuple(elts=[Name],ctx=Store)',  # main.py:19346
+    "keyword.value>Attribute(value=Name,attr='p1_series_wins',ctx=Load)",  # main.py:23064
+    "keyword.value>Attribute(value=Name,attr='p2_series_wins',ctx=Load)",  # main.py:23065
+    "keyword.value>Attribute(value=Name,attr='utc',ctx=Load)",  # main.py:21249
+    'keyword.value>BinOp(left=ListComp,op=Add,right=Call)',  # main.py:57777
+    'keyword.value>BinOp(left=Name,op=Add,right=List)',  # main.py:56557
+    'keyword.value>BinOp(left=Name,op=Add,right=Name)',  # main.py:56738
+    'keyword.value>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:23093
+    'keyword.value>Call(func=Attribute,args=[],keywords=[])',  # main.py:21261
+    'keyword.value>Call(func=Name,args=[Attribute],keywords=[])',  # main.py:23061
+    'keyword.value>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:56042
+    'keyword.value>Call(func=Name,args=[Call],keywords=[])',  # main.py:56036
+    'keyword.value>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:23066
+    'keyword.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:23067
+    'keyword.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:60587
+    'keyword.value>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:55960
+    'keyword.value>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:23299
+    'keyword.value>Constant(value=NoneType)',  # main.py:23173
+    'keyword.value>Constant(value=bool)',  # main.py:19474
+    'keyword.value>Constant(value=int)',  # main.py:19328
+    'keyword.value>Constant(value=str)',  # main.py:19328
+    'keyword.value>IfExp(test=Compare,body=Constant,orelse=Attribute)',  # main.py:23099
+    'keyword.value>IfExp(test=Compare,body=Constant,orelse=Constant)',  # main.py:22923
+    'keyword.value>IfExp(test=Compare,body=Constant,orelse=IfExp)',  # main.py:23095
+    'keyword.value>IfExp(test=Compare,body=Constant,orelse=Name)',  # main.py:56338
+    'keyword.value>IfExp(test=Compare,body=Name,orelse=Name)',  # main.py:23298
+    'keyword.value>IfExp(test=Compare,body=Name,orelse=Subscript)',  # main.py:23062
+    'keyword.value>IfExp(test=Compare,body=Subscript,orelse=Name)',  # main.py:23063
+    'keyword.value>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:55981
+    'keyword.value>IfExp(test=Name,body=Name,orelse=Constant)',  # main.py:56273
+    'keyword.value>IfExp(test=Subscript,body=Call,orelse=Constant)',  # main.py:56266
+    'keyword.value>Lambda(args=arguments,body=Call)',  # main.py:55179
+    'keyword.value>Lambda(args=arguments,body=Subscript)',  # main.py:56711
+    'keyword.value>Lambda(args=arguments,body=Tuple)',  # main.py:19873
+    'keyword.value>List(elts=[Constant],ctx=Load)',  # main.py:22606
+    'keyword.value>List(elts=[Name],ctx=Load)',  # main.py:22714
+    'keyword.value>List(elts=[Name|Subscript],ctx=Load)',  # main.py:23181
+    'keyword.value>List(elts=[Subscript],ctx=Load)',  # main.py:22714
+    'keyword.value>List(elts=[Tuple],ctx=Load)',  # main.py:56429
+    'keyword.value>List(elts=[],ctx=Load)',  # main.py:58694
+    'keyword.value>ListComp(elt=Subscript,generators=[comprehension])',  # main.py:56109
+    'keyword.value>ListComp(elt=Tuple,generators=[comprehension])',  # main.py:56470
+    'keyword.value>Name(id=str,ctx=Load)',  # main.py:18844
+    'keyword.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:22931
+    'keyword.value>Tuple(elts=[Constant],ctx=Load)',  # main.py:63205
+    'keyword.value>Tuple(elts=[Constant|Subscript],ctx=Load)',  # main.py:56101
+    'keyword.value>Tuple(elts=[Tuple],ctx=Load)',  # main.py:23006
+    'withitem.context_expr>Call(func=Attribute,args=[],keywords=[])',  # main.py:4820
     # MDPL class C (the integrator's rulings of 17 Nov 2026, 09:13:52Z and 10:05:30Z): the lane's own
     # shapes in the five a1 spans it changed, admitted BY HAND; each with its first real file:line at
     # 1b1ecbe6 and the reason. A1_SHAPES is a vocabulary shared by every span: a shape stands only
     # where a frozen order key holds the statement it is in (measured for condition 1, 17 Nov 10:11Z;
     # the ruling of 10:12:24Z: no keying rule).
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[Constant|Name])',  # main.py:57090 _reconcile_team_series_bets' arguments with the lane's keyword-only no_wait (4841af70)
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[Constant])',  # main.py:31459 _credit_bet_fighter_tax's arguments with the lane's keyword-only no_wait (4841af70)
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[Tuple])',  # main.py:31489 _credit_team_bet_fighter_tax's arguments with the lane's keyword-only no_wait (4841af70)
-    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|NoneType],kwarg=-,defaults=[])',  # main.py:41868 _return_stake_exactly's arguments with the lane's keyword-only no_wait (4841af70)
-    'arguments.defaults>Constant(value=bool)',  # main.py:57092 the lane's positional raise_retryable: bool = False (4e2841f1)
-    'Try.handlers>ExceptHandler(type=Tuple,name=-,body=[Raise])',  # main.py:82563 the lane's hand-back clause `except (_DeletionRowHeld, _DeletionPastDeadline): raise` (4841af70)
-    'ExceptHandler.type>Tuple(elts=[Name],ctx=Load)',  # main.py:82563 the hand-back clause's tuple of the two signal classes (4841af70)
-    "Call.keywords>keyword(arg='no_wait',value=Name)",  # main.py:31475 the lane's `no_wait=no_wait`, handed on at 8 sites in the five spans (4841af70)
-    'Await.value>Call(func=Name,args=[Call|Name|Subscript],keywords=[keyword])',  # main.py:57200 _credit_team_bet_fighter_tax(..., no_wait=no_wait) in the payout (4841af70)
-    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr|If])',  # main.py:57215 the reconcile catch with the lane's retryable re-raise before its print (4e2841f1)
-    'ExceptHandler.body>If(test=Call,body=[Raise],orelse=[])',  # main.py:57216 the lane's `if _retryable_for_caller(ex, raise_retryable): raise` (4e2841f1)
-    'If.body>Raise(exc=-,cause=-)',  # main.py:57217 the bare raise of that re-raise (4e2841f1)
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[Constant|Name])',  # main.py:57706 _reconcile_team_series_bets' arguments with the lane's keyword-only no_wait (4841af70)
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[Constant])',  # main.py:31966 _credit_bet_fighter_tax's arguments with the lane's keyword-only no_wait (4841af70)
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[Tuple])',  # main.py:31996 _credit_team_bet_fighter_tax's arguments with the lane's keyword-only no_wait (4841af70)
+    'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|NoneType],kwarg=-,defaults=[])',  # main.py:42375 _return_stake_exactly's arguments with the lane's keyword-only no_wait (4841af70)
+    'arguments.defaults>Constant(value=bool)',  # main.py:57708 the lane's positional raise_retryable: bool = False (4e2841f1)
+    'Try.handlers>ExceptHandler(type=Tuple,name=-,body=[Raise])',  # main.py:83173 the lane's hand-back clause `except (_DeletionRowHeld, _DeletionPastDeadline): raise` (4841af70)
+    'ExceptHandler.type>Tuple(elts=[Name],ctx=Load)',  # main.py:83173 the hand-back clause's tuple of the two signal classes (4841af70)
+    "Call.keywords>keyword(arg='no_wait',value=Name)",  # main.py:31982 the lane's `no_wait=no_wait`, handed on at 8 sites in the five spans (4841af70)
+    'Await.value>Call(func=Name,args=[Call|Name|Subscript],keywords=[keyword])',  # main.py:57816 _credit_team_bet_fighter_tax(..., no_wait=no_wait) in the payout (4841af70)
+    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr|If])',  # main.py:57831 the reconcile catch with the lane's retryable re-raise before its print (4e2841f1)
+    'ExceptHandler.body>If(test=Call,body=[Raise],orelse=[])',  # main.py:57832 the lane's `if _retryable_for_caller(ex, raise_retryable): raise` (4e2841f1)
+    'If.body>Raise(exc=-,cause=-)',  # main.py:57833 the bare raise of that re-raise (4e2841f1)
     # MDPL class C (the integrator's ruling of 17 Nov 2026, 10:53:36Z): the shapes of the three lane
     # helpers the real a1 walks reach (_deletion_bound_acts_on, _retryable_for_caller,
     # _deletion_lock_party_row), admitted BY HAND; each with its first real file:line at 1b1ecbe6 and
     # the reason (the commit is git blame's for that line).
-    'BoolOp.values>Compare(left=Name,ops=[In],comparators=[Name])',  # main.py:48634 _deletion_bound_acts_on: `code in _DELETION_RETRY_SQLSTATES`, the retry set read when called (4841af70)
-    'BoolOp.values>Compare(left=Name,ops=[In],comparators=[Tuple])',  # main.py:48634 _deletion_bound_acts_on: `code in (_DELETION_TIMEOUT_SQLSTATE, _DELETION_DEADLINE_SQLSTATE)`, the two timeouts (4841af70)
-    'FunctionDef.body>If(test=Call,body=[Return],orelse=[])',  # main.py:48653 _retryable_for_caller: `if isinstance(ex, (_DeletionRowHeld, _DeletionPastDeadline)): return True`, the two signals come back whatever raise_retryable says (4841af70)
-    'Return.value>BoolOp(op=And,values=[Call])',  # main.py:48655 _retryable_for_caller: `return bool(raise_retryable) and _deletion_bound_acts_on(...)` (bcc99529)
-    'BoolOp.values>Call(func=Name,args=[Call],keywords=[])',  # main.py:48655 _retryable_for_caller: `_deletion_bound_acts_on(getattr(...))`, the error's SQLSTATE read through the bound's own sets (bcc99529)
-    'Call.args>Call(func=Name,args=[Call|Constant],keywords=[])',  # main.py:48656 _retryable_for_caller: `getattr(getattr(ex, "orig", None), "sqlstate", None)`, the driver error's SQLSTATE or None (bcc99529)
-    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|If|Return],orelse=[])',  # main.py:48926 _deletion_lock_party_row: `if got is None:`, the plain read that tells a row another transaction holds from a missing row (4841af70)
-    'If.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:48928 _deletion_lock_party_row: `if seen is not None: raise _DeletionRowHeld("bet party row")` (4841af70)
-    'If.test>Compare(left=Subscript,ops=[Is],comparators=[Constant])',  # main.py:48931 _deletion_lock_party_row: `if got[0] is None: return`, a row with no steam id takes no key (4841af70)
-    'UnaryOp.operand>BoolOp(op=And,values=[Compare])',  # main.py:48934 _deletion_lock_party_row: `if not (key is not None and key[0] is True)`, the key's try form refused (4841af70)
+    'BoolOp.values>Compare(left=Name,ops=[In],comparators=[Name])',  # main.py:49216 _deletion_bound_acts_on: `code in _DELETION_RETRY_SQLSTATES`, the retry set read when called (4841af70)
+    'BoolOp.values>Compare(left=Name,ops=[In],comparators=[Tuple])',  # main.py:49216 _deletion_bound_acts_on: `code in (_DELETION_TIMEOUT_SQLSTATE, _DELETION_DEADLINE_SQLSTATE)`, the two timeouts (4841af70)
+    'FunctionDef.body>If(test=Call,body=[Return],orelse=[])',  # main.py:49235 _retryable_for_caller: `if isinstance(ex, (_DeletionRowHeld, _DeletionPastDeadline)): return True`, the two signals come back whatever raise_retryable says (4841af70)
+    'Return.value>BoolOp(op=And,values=[Call])',  # main.py:49237 _retryable_for_caller: `return bool(raise_retryable) and _deletion_bound_acts_on(...)` (bcc99529)
+    'BoolOp.values>Call(func=Name,args=[Call],keywords=[])',  # main.py:49237 _retryable_for_caller: `_deletion_bound_acts_on(getattr(...))`, the error's SQLSTATE read through the bound's own sets (bcc99529)
+    'Call.args>Call(func=Name,args=[Call|Constant],keywords=[])',  # main.py:49238 _retryable_for_caller: `getattr(getattr(ex, "orig", None), "sqlstate", None)`, the driver error's SQLSTATE or None (bcc99529)
+    'AsyncFunctionDef.body>If(test=Compare,body=[Assign|If|Return],orelse=[])',  # main.py:49508 _deletion_lock_party_row: `if got is None:`, the plain read that tells a row another transaction holds from a missing row (4841af70)
+    'If.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:49510 _deletion_lock_party_row: `if seen is not None: raise _DeletionRowHeld("bet party row")` (4841af70)
+    'If.test>Compare(left=Subscript,ops=[Is],comparators=[Constant])',  # main.py:49513 _deletion_lock_party_row: `if got[0] is None: return`, a row with no steam id takes no key (4841af70)
+    'UnaryOp.operand>BoolOp(op=And,values=[Compare])',  # main.py:49516 _deletion_lock_party_row: `if not (key is not None and key[0] is True)`, the key's try form refused (4841af70)
 })
 
 
@@ -2003,51 +2003,51 @@ A1_MEANINGFUL = frozenset({
 A1_BINDINGS = frozenset({
     ('db', 'parameter'),
     ('uuid_mod', 'import'),
-    ('rollback', 'end', (  # main.py:18970
+    ('rollback', 'end', (  # main.py:19326
         'AsyncFunctionDef.body>Try(body=[Assign|Expr|For],handlers=[ExceptHandler],orelse=[],finalbody=[])',
         'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr|If|Raise])',
         'ExceptHandler.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22274
+    ('commit', 'end', (  # main.py:22658
         'AsyncFunctionDef.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22292
+    ('commit', 'end', (  # main.py:22676
         'AsyncFunctionDef.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22341
+    ('commit', 'end', (  # main.py:22725
         'AsyncFunctionDef.body>While(test=BoolOp,body=[Assign|AugAssign|Expr|If],orelse=[])',
         'While.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22352
+    ('commit', 'end', (  # main.py:22736
         'AsyncFunctionDef.body>While(test=BoolOp,body=[Assign|AugAssign|Expr|If],orelse=[])',
         'While.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22441
+    ('commit', 'end', (  # main.py:22825
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22465
+    ('commit', 'end', (  # main.py:22849
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22496
+    ('commit', 'end', (  # main.py:22880
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=Subscript,body=[Assign|If],orelse=[])',
         'If.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',
@@ -2055,7 +2055,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22537
+    ('commit', 'end', (  # main.py:22921
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Assign|If],orelse=[If])',
@@ -2064,7 +2064,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22578
+    ('commit', 'end', (  # main.py:22962
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Assign|If],orelse=[If])',
@@ -2073,7 +2073,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22585
+    ('commit', 'end', (  # main.py:22969
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Assign|If],orelse=[If])',
@@ -2082,7 +2082,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22628
+    ('commit', 'end', (  # main.py:23012
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=Compare,body=[Expr|Return],orelse=[])',
@@ -2090,7 +2090,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:22639
+    ('rollback', 'end', (  # main.py:23023
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=Compare,body=[Expr|Raise],orelse=[])',
@@ -2098,104 +2098,104 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22652
+    ('commit', 'end', (  # main.py:23036
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22690
+    ('commit', 'end', (  # main.py:23074
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=Name,body=[Assign|Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22722
+    ('commit', 'end', (  # main.py:23106
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22741
+    ('commit', 'end', (  # main.py:23125
         'AsyncFunctionDef.body>If(test=Compare,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('_form_attempt', 'store', (  # main.py:22753
+    ('_form_attempt', 'store', (  # main.py:23137
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',
         'For.target>Name(id=str,ctx=Store)',
     )),
-    ('commit', 'end', (  # main.py:22762
+    ('commit', 'end', (  # main.py:23146
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',
         'For.body>If(test=Compare,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:22810
+    ('rollback', 'end', (  # main.py:23194
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',
         'For.body>If(test=BoolOp,body=[Assign|Continue|Expr],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:22834
+    ('rollback', 'end', (  # main.py:23218
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',
         'For.body>If(test=Compare,body=[Assign|Continue|Expr|If],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:22876
+    ('rollback', 'end', (  # main.py:23260
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',
         'For.body>If(test=Compare,body=[Expr|Raise],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:22878
+    ('commit', 'end', (  # main.py:23262
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',
         'For.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:22894
+    ('rollback', 'end', (  # main.py:23278
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Expr|For|If|Return],orelse=[Expr|Raise],type_comment=-)',
         'For.orelse>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55308
+    ('commit', 'end', (  # main.py:55924
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return|Try],orelse=[])',
         'If.body>If(test=Compare,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55335
+    ('commit', 'end', (  # main.py:55951
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return|Try],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55342
+    ('commit', 'end', (  # main.py:55958
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return|Try],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55361
+    ('commit', 'end', (  # main.py:55977
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',
         'If.body>If(test=Compare,body=[Assign|Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55406
+    ('commit', 'end', (  # main.py:56022
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',
         'If.body>If(test=Subscript,body=[Assign|If],orelse=[])',
         'If.body>If(test=BoolOp,body=[Assign|Expr|Return],orelse=[])',
@@ -2203,7 +2203,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55463
+    ('commit', 'end', (  # main.py:56079
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',
         'If.body>If(test=Name,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Assign|Expr|For|If],orelse=[Assign])',
@@ -2212,7 +2212,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55500
+    ('commit', 'end', (  # main.py:56116
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',
         'If.body>If(test=Name,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Assign|Expr|For|If],orelse=[Assign])',
@@ -2221,7 +2221,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:55602
+    ('rollback', 'end', (  # main.py:56218
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',
         'If.body>If(test=Name,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=UnaryOp,body=[Assign|Expr|For|If],orelse=[Assign])',
@@ -2230,36 +2230,36 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55632
+    ('commit', 'end', (  # main.py:56248
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',
         'If.body>If(test=Name,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55661
+    ('commit', 'end', (  # main.py:56277
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|FunctionDef|If|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55708
+    ('commit', 'end', (  # main.py:56324
         'AsyncFunctionDef.body>If(test=Await,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('_form_left', 'store', (  # main.py:55783
+    ('_form_left', 'store', (  # main.py:56399
         'AsyncFunctionDef.body>Assign(targets=[Name],value=Name,type_comment=-)',
         'Assign.targets>Name(id=str,ctx=Store)',
     )),
-    ('_form_left', 'store', (  # main.py:55788
+    ('_form_left', 'store', (  # main.py:56404
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',
         'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>AugAssign(target=Name,op=Sub,value=Constant)',
         'AugAssign.target>Name(id=str,ctx=Store)',
     )),
-    ('rollback', 'end', (  # main.py:55822
+    ('rollback', 'end', (  # main.py:56438
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',
         'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=Compare,body=[Continue|Expr],orelse=[])',
@@ -2267,7 +2267,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:55870
+    ('rollback', 'end', (  # main.py:56486
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',
         'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=Compare,body=[Break|Expr],orelse=[])',
@@ -2275,7 +2275,7 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55899
+    ('commit', 'end', (  # main.py:56515
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',
         'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=Compare,body=[Expr|Return],orelse=[])',
@@ -2283,167 +2283,167 @@ A1_BINDINGS = frozenset({
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:55904
+    ('rollback', 'end', (  # main.py:56520
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',
         'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.orelse>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:55913
+    ('commit', 'end', (  # main.py:56529
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|While],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('others', 'store', (  # main.py:55916
+    ('others', 'store', (  # main.py:56532
         'AsyncFunctionDef.body>Assign(targets=[Name],value=Constant,type_comment=-)',
         'Assign.targets>Name(id=str,ctx=Store)',
     )),
-    ('_form_left', 'store', (  # main.py:55923
+    ('_form_left', 'store', (  # main.py:56539
         'AsyncFunctionDef.body>Assign(targets=[Name],value=Call,type_comment=-)',
         'Assign.targets>Name(id=str,ctx=Store)',
     )),
-    ('_form_left', 'store', (  # main.py:55925
+    ('_form_left', 'store', (  # main.py:56541
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>AugAssign(target=Name,op=Sub,value=Constant)',
         'AugAssign.target>Name(id=str,ctx=Store)',
     )),
-    ('others', 'store', (  # main.py:55932
+    ('others', 'store', (  # main.py:56548
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=Compare,body=[Assign|Break],orelse=[])',
         'If.body>Assign(targets=[Name],value=Name,type_comment=-)',
         'Assign.targets>Name(id=str,ctx=Store)',
     )),
-    ('rollback', 'end', (  # main.py:55984
+    ('rollback', 'end', (  # main.py:56600
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=BoolOp,body=[Assign|Break|Expr],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('others', 'store', (  # main.py:55985
+    ('others', 'store', (  # main.py:56601
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=BoolOp,body=[Assign|Break|Expr],orelse=[])',
         'If.body>Assign(targets=[Name],value=List,type_comment=-)',
         'Assign.targets>Name(id=str,ctx=Store)',
     )),
-    ('rollback', 'end', (  # main.py:55988
+    ('rollback', 'end', (  # main.py:56604
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=Compare,body=[Continue|Expr],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:56006
+    ('rollback', 'end', (  # main.py:56622
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=Compare,body=[Continue|Expr|If],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('others', 'store', (  # main.py:56010
+    ('others', 'store', (  # main.py:56626
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>If(test=Compare,body=[Continue|Expr|If],orelse=[])',
         'If.body>If(test=Compare,body=[Assign|Break],orelse=[])',
         'If.body>Assign(targets=[Name],value=List,type_comment=-)',
         'Assign.targets>Name(id=str,ctx=Store)',
     )),
-    ('others', 'store', (  # main.py:56013
+    ('others', 'store', (  # main.py:56629
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.body>Assign(targets=[Name],value=Name,type_comment=-)',
         'Assign.targets>Name(id=str,ctx=Store)',
     )),
-    ('rollback', 'end', (  # main.py:56018
+    ('rollback', 'end', (  # main.py:56634
         'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',
         'While.orelse>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:56038
+    ('rollback', 'end', (  # main.py:56654
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:56202
+    ('rollback', 'end', (  # main.py:56818
         'AsyncFunctionDef.body>If(test=Compare,body=[Expr|Raise],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:59703
+    ('commit', 'end', (  # main.py:60320
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|If],orelse=[])',
         'If.body>If(test=Compare,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:59844
+    ('commit', 'end', (  # main.py:60461
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=Name,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('_form_attempt', 'store', (  # main.py:59883
+    ('_form_attempt', 'store', (  # main.py:60500
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Break|Expr|If],orelse=[Expr|Raise],type_comment=-)',
         'For.target>Name(id=str,ctx=Store)',
     )),
-    ('rollback', 'end', (  # main.py:59914
+    ('rollback', 'end', (  # main.py:60531
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Break|Expr|If],orelse=[Expr|Raise],type_comment=-)',
         'For.body>If(test=Compare,body=[Assign|Continue|Expr],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:59929
+    ('rollback', 'end', (  # main.py:60546
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Break|Expr|If],orelse=[Expr|Raise],type_comment=-)',
         'For.body>If(test=Compare,body=[Assign|Continue|Expr|If],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:59942
+    ('rollback', 'end', (  # main.py:60559
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Break|Expr|If],orelse=[Expr|Raise],type_comment=-)',
         'For.orelse>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:59949
+    ('rollback', 'end', (  # main.py:60566
         'AsyncFunctionDef.body>If(test=UnaryOp,body=[Assign|Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:59960
+    ('rollback', 'end', (  # main.py:60577
         'AsyncFunctionDef.body>If(test=Compare,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:71361
+    ('commit', 'end', (  # main.py:71952
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return|Try],orelse=[])',
         'If.body>If(test=BoolOp,body=[Expr|If|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('commit', 'end', (  # main.py:71552
+    ('commit', 'end', (  # main.py:72143
         'AsyncFunctionDef.body>If(test=BoolOp,body=[Assign|Expr|If|Return],orelse=[])',
         'If.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:71810
+    ('rollback', 'end', (  # main.py:72402
         'AsyncFunctionDef.body>For(target=Name,iter=Call,body=[Assign|Break|Expr|If],orelse=[Expr|Raise],type_comment=-)',
         'For.body>If(test=BoolOp,body=[Assign|Continue|Expr|If],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
         'Await.value>Call(func=Attribute,args=[],keywords=[])',
     )),
-    ('rollback', 'end', (  # main.py:71866
+    ('rollback', 'end', (  # main.py:72458
         'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr|Return],orelse=[])',
         'If.body>Expr(value=Await)',
         'Expr.value>Await(value=Call)',
@@ -2454,7 +2454,7 @@ A1_BINDINGS = frozenset({
 
 # Round 9 (ruling REHEARSAL-R8-A1, G2; finding grammar_shapes_a1:2106): the
 # anchors above are NARROWED by two, never added to: the committing
-# refusals of queue_poll (main.py:22383 and :22770, `await db.commit()`
+# refusals of queue_poll (main.py:22767 and :23154, `await db.commit()`
 # then `raise HTTPException(503, "queue_contended")`) were conformed to
 # `await db.rollback()` (their transactions hold only reads and locks
 # since the last commit or rollback, so the end is the same; production
@@ -2480,35 +2480,35 @@ A1_POSITIONS = frozenset({
     ("' ('", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[4]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("' ('", 'const', 'team_queue_poll', ('body[19]', 'body[1]', 'body[2]', 'value', 'args[0]', 'values[2]')),
     ("' (family resolve, caller='", 'const', '_team_lock_family_pick', ('body[10]', 'body[4]', 'value', 'args[0]', 'values[2]')),
-    ("' (lease expired; lobby left untouched)'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[4]')),
-    ("' (lobby '", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[2]')),
+    ("' (lease expired; lobby left untouched)'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[4]')),
+    ("' (lobby '", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[2]')),
     ("' (lobby '", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[2]')),
     ("' (lobby '", 'const', 'team_queue_poll', ('body[18]', 'body[5]', 'body[3]', 'value', 'args[0]', 'values[2]')),
-    ("' (player '", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
+    ("' (player '", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("' (series '", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[3]', 'value', 'args[0]', 'values[2]')),
     ("' FROM '", 'const', '_latch_sql', ('body[2]', 'value', 'values[4]')),
     ("' WHERE id = :pid FOR UPDATE'", 'const', '_lock_snapshot_rows', ('body[2]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]', 'values[2]')),
     ("' WHERE id = CAST(:sid AS uuid) AND hold_room = CAST(:room AS varchar)'", 'const', '_hold_latch', ('body[6]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'values[2]')),
     ("' attempts left)'", 'const', 'team_queue_poll', ('body[34]', 'body[13]', 'body[0]', 'value', 'args[0]', 'values[6]')),
-    ("' attempts'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'orelse[1]', 'value', 'args[0]', 'values[4]')),
+    ("' attempts'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'orelse[1]', 'value', 'args[0]', 'values[4]')),
     ("' attempts'", 'const', 'ovt_queue_poll', ('body[21]', 'orelse[1]', 'value', 'args[0]', 'values[4]')),
     ("' attempts'", 'const', 'queue_poll', ('body[28]', 'orelse[1]', 'value', 'args[0]', 'values[4]')),
     ("' baseline='", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'left', 'values[8]')),
     ("' caller='", 'const', '_team_relock_existing_series', ('body[9]', 'value', 'args[0]', 'values[2]')),
-    ("' closed, members freed'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[2]')),
+    ("' closed, members freed'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[2]')),
     ("' closed, members freed'", 'const', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[3]', 'value', 'args[0]', 'values[2]')),
-    ("' decider='", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'args[0]', 'values[6]')),
+    ("' decider='", 'const', '_ffa_queue_poll_inner', ('body[45]', 'value', 'args[0]', 'values[6]')),
     ("' drifted under the barrier; the next poll re-reads its own predicate'", 'const', 'team_queue_poll', ('body[34]', 'body[8]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("' elo_range='", 'const', 'team_queue_poll', ('body[35]', 'body[2]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("' error='", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'right', 'body', 'values[0]')),
     ("' extra_pick='", 'const', 'ovt_queue_poll', ('body[37]', 'value', 'args[0]', 'values[6]')),
-    ("' formation contended out after '", 'const', '_ffa_queue_poll_inner', ('body[33]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
+    ("' formation contended out after '", 'const', '_ffa_queue_poll_inner', ('body[31]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
     ("' formation contended out after '", 'const', 'ovt_queue_poll', ('body[21]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
     ("' formation contended out after '", 'const', 'queue_poll', ('body[28]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
     ("' found_others='", 'const', 'team_queue_poll', ('body[35]', 'body[2]', 'body[0]', 'value', 'args[0]', 'values[4]')),
-    ("' from lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[2]')),
+    ("' from lobby '", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[2]')),
     ("' gain='", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'left', 'values[14]')),
-    ("' is already committed ('", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[2]')),
+    ("' is already committed ('", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("' is already committed ('", 'const', '_team_resolve_live_family', ('body[7]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("' is already committed ('", 'const', 'ovt_queue_poll', ('body[21]', 'body[13]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("' is already committed ('", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[8]', 'body[0]', 'value', 'args[0]', 'values[4]')),
@@ -2520,7 +2520,7 @@ A1_POSITIONS = frozenset({
     ("' matched_with='", 'const', 'queue_poll', ('body[24]', 'body[3]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("' seats='", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'left', 'values[18]')),
     ("' my_rating='", 'const', 'team_queue_poll', ('body[35]', 'body[2]', 'body[0]', 'value', 'args[0]', 'values[8]')),
-    ("' n='", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'args[0]', 'values[4]')),
+    ("' n='", 'const', '_ffa_queue_poll_inner', ('body[45]', 'value', 'args[0]', 'values[4]')),
     ("' n='", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'left', 'values[12]')),
     ("' opp_ready='", 'const', 'queue_poll', ('body[24]', 'body[8]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[8]')),
     ("' pair kept changing under lock acquisition; asking for a retry'", 'const', 'queue_poll', ('body[17]', 'body[0]', 'value', 'args[0]', 'values[2]')),
@@ -2532,7 +2532,7 @@ A1_POSITIONS = frozenset({
     ("' reason='", 'const', '_team_relock_existing_series', ('body[9]', 'value', 'args[0]', 'values[4]')),
     ("' refunded'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[11]', 'body[0]', 'value', 'args[0]', 'values[8]')),
     ("' replay room mismatch (ours='", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'orelse[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
-    ("' room '", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'args[0]', 'values[2]')),
+    ("' room '", 'const', '_ffa_queue_poll_inner', ('body[45]', 'value', 'args[0]', 'values[2]')),
     ("' room '", 'const', 'ovt_queue_poll', ('body[37]', 'value', 'args[0]', 'values[2]')),
     ("' room issue refused: '", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[8]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("' room stamp not reciprocal \u2014 dissolving own row'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[9]', 'body[0]', 'value', 'args[0]', 'values[2]')),
@@ -2567,9 +2567,9 @@ A1_POSITIONS = frozenset({
     ("') \u2014 dissolving own row'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'orelse[0]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("') \u2014 dissolving own row'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[8]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("') \u2014 group '", 'const', 'team_queue_poll', ('body[19]', 'body[1]', 'body[2]', 'value', 'args[0]', 'values[4]')),
-    ("') \u2014 healing'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[4]')),
+    ("') \u2014 healing'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("') \u2014 resetting own row'", 'const', 'queue_poll', ('body[24]', 'body[3]', 'body[0]', 'value', 'args[0]', 'values[6]')),
-    ("')'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[4]')),
+    ("')'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[4]')),
     ("')'", 'const', '_team_lock_family_pick', ('body[10]', 'body[4]', 'value', 'args[0]', 'values[4]')),
     ("')'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[4]')),
     ("')'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[3]', 'value', 'args[0]', 'values[8]')),
@@ -2578,7 +2578,7 @@ A1_POSITIONS = frozenset({
     ("'): '", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[11]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("'); deferring'", 'const', '_team_resolve_live_family', ('body[7]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("'); falling through to fresh formation'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'body[10]', 'body[0]', 'value', 'args[0]', 'values[4]')),
-    ("'); rediscovering '", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[4]')),
+    ("'); rediscovering '", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("'); rediscovering '", 'const', 'ovt_queue_poll', ('body[21]', 'body[13]', 'body[0]', 'value', 'args[0]', 'values[4]')),
     ("'); rediscovering '", 'const', 'queue_poll', ('body[28]', 'body[16]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("'); rediscovering ('", 'const', 'team_queue_poll', ('body[34]', 'body[13]', 'body[0]', 'value', 'args[0]', 'values[4]')),
@@ -2594,18 +2594,18 @@ A1_POSITIONS = frozenset({
     ("'-attempt budget is spent'", 'const', 'team_queue_poll', ('body[34]', 'orelse[1]', 'value', 'args[0]', 'values[4]')),
     ("'.'", 'const', '_parse_version', ('body[0]', 'body[0]', 'value', 'args[0]', 'generators[0]', 'iter', 'args[0]')),
     ("'.0f'", 'const', 'team_queue_poll', ('body[35]', 'body[2]', 'body[0]', 'value', 'args[0]', 'values[9]', 'format_spec', 'values[0]')),
-    ("'/'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[6]')),
+    ("'/'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("'/'", 'const', 'ovt_queue_poll', ('body[21]', 'body[13]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("'/'", 'const', 'queue_poll', ('body[28]', 'body[16]', 'body[0]', 'value', 'args[0]', 'values[8]')),
     ("'/api/v1/ovt/queue/poll/{steam_id}'", 'const', 'ovt_queue_poll', ('decorator_list[0]', 'args[0]')),
     ("'/api/v1/queue/poll/{steam_id}'", 'const', 'queue_poll', ('decorator_list[0]', 'args[0]')),
     ("'/api/v1/team/queue/poll/{steam_id}'", 'const', 'team_queue_poll', ('decorator_list[0]', 'args[0]')),
-    ("'0'", 'const', '_ffa_queue_poll_inner', ('body[38]', 'value', 'values[1]', 'args[0]', 'elt', 'left', 'args[0]', 'func', 'value', 'values[1]')),
+    ("'0'", 'const', '_ffa_queue_poll_inner', ('body[36]', 'value', 'values[1]', 'args[0]', 'elt', 'left', 'args[0]', 'func', 'value', 'values[1]')),
     ("'0'", 'const', '_ffa_roster_clears_proximity_floor', ('body[3]', 'value', 'args[0]', 'elt', 'left', 'args[0]', 'func', 'value', 'args[0]', 'values[1]')),
     ("'1v2 Queue'", 'const', 'ovt_queue_poll', ('decorator_list[0]', 'keywords[0]', 'value', 'elts[0]')),
     ("'55P03'", 'const', '_lease_admission_gate', ('body[5]', 'handlers[0]', 'body[1]', 'test', 'comparators[0]', 'elts[0]')),
     ("'57014'", 'const', '_lease_admission_gate', ('body[5]', 'handlers[0]', 'body[1]', 'test', 'comparators[0]', 'elts[1]')),
-    ("': '", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
+    ("': '", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("': '", 'const', '_group_region', ('body[2]', 'handlers[0]', 'body[0]', 'value', 'elts[2]', 'values[0]', 'values[1]')),
     ("': '", 'const', '_region_volumes', ('body[4]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
     ("': '", 'const', '_stamp_team_series_colors', ('body[3]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[2]')),
@@ -2620,11 +2620,11 @@ A1_POSITIONS = frozenset({
     ("'Canonical JSON text for a CAST(:rules AS JSONB) bind (#275/#448 \u2014\\n    bind parameters are typed at the SQL side, never inferred).'", 'const', '_rules_json', ('body[0]', 'value')),
     ("'Canonical identity of a four-player group for advisory locking \u2014\\n    sorted str(uuid) join, the same canonical ordering every other lock pass\\n    uses (#197). Value-keyed because the rows being serialized (a same-four\\n    team_series) may not exist yet (#207).'", 'const', '_team_quartet_key', ('body[0]', 'value')),
     ("'Credit one fighter tax as an atomic balance delta plus ledger row.'", 'const', '_credit_bet_fighter_tax', ('body[0]', 'value')),
-    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'DELETE FROM ffa_queue WHERE series_id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[2]', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'DELETE FROM ffa_queue WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'DELETE FROM ffa_queue WHERE series_id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[2]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'DELETE FROM ovt_queue WHERE player_id = :pid'", 'const', 'ovt_queue_poll', ('body[14]', 'body[1]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'DELETE FROM ovt_queue WHERE player_id = :pid'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'DELETE FROM ovt_queue WHERE series_id = :sid'", 'const', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
@@ -2643,13 +2643,12 @@ A1_POSITIONS = frozenset({
     ("'Polled by all 4 participants. Drives the searching \u2192 matched \u2192 ready_join state machine.\\n    At lock time, runs the balancer to assign teams. Identical safety pattern to 1v1:\\n    SELECT FOR UPDATE SKIP LOCKED on the candidate set, atomic update of all 4 rows.\\n\\n    Session-bound, same reasoning as the 1v2 and FFA polls (#233 find 1). This\\n    poll refreshes last_polled for the CLAIMED steam_id, and queue liveness\\n    inferences treat that freshness as evidence a client is alive \u2014 a\\n    destructive input, since the sweeps act on its absence. Unauthenticated,\\n    anyone could forge freshness for a whole locked group of four.\\n\\n    This was the LAST of the three multi-player polls left ungated: ovt and ffa\\n    were session-bound when that lesson was written and team was missed, so the\\n    fix existed beside the hole for a full release. Found by the Aug-7\\n    post-deploy sweep, which flagged it precisely because the sibling routes\\n    disagreed. `request` is now REQUIRED (it was `Request = None`, which would\\n    have made the check silently unenforceable). Enforcement inherits the\\n    steam-auth arming rollout; unarmed accounts remain soft.'", 'const', 'team_queue_poll', ('body[0]', 'value')),
     ("'Queue'", 'const', 'queue_poll', ('decorator_list[0]', 'keywords[1]', 'value', 'elts[0]')),
     ("'Refuse a competitive/economy mutation involving a service account.\\n\\n    Settlement callers pass DB-row-resolved player UUIDs.  Creation funnels\\n    may additionally pass the claimed Steam ids before get-or-create can dirty\\n    a Player row.  Keeping both inputs in one helper makes the DB identity\\n    resolution authoritative while still closing first-write creation holes.\\n    '", 'const', '_assert_no_service_subject', ('body[0]', 'value')),
-    ("'SELECT * FROM ffa_queue WHERE steam_id = :sid'", 'const', '_ffa_queue_poll_inner', ('body[6]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT 1 FROM '", 'const', '_lock_snapshot_rows', ('body[2]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]', 'values[0]')),
     ("'SELECT 1 FROM ffa_queue WHERE player_id = :pid FOR UPDATE'", 'const', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT 1 FROM ovt_queue WHERE player_id = :pid FOR UPDATE'", 'const', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT 1 FROM ranked_queue WHERE player_id = :pid FOR UPDATE'", 'const', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT 1 FROM team_queue WHERE player_id = :pid FOR UPDATE'", 'const', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'SELECT COALESCE(MAX(m.ended_at),                (SELECT l.start_granted_at FROM ffa_lobbies l                  WHERE l.id = :lid))  FROM ffa_matches m WHERE m.lobby_id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'SELECT COALESCE(MAX(m.ended_at),                (SELECT l.start_granted_at FROM ffa_lobbies l                  WHERE l.id = :lid))  FROM ffa_matches m WHERE m.lobby_id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT MAX(ended_at) FROM ovt_matches WHERE series_id = :sid'", 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT clock_timestamp()'", 'const', '_lease_admission_gate', ('body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT clock_timestamp()'", 'const', '_lease_admission_gate', ('body[6]', 'body[0]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
@@ -2660,11 +2659,11 @@ A1_POSITIONS = frozenset({
     ("'SELECT id FROM players WHERE id = CAST(:pid AS uuid) FOR NO KEY UPDATE'", 'const', '_lease_admission_gate', ('body[5]', 'body[1]', 'body[0]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT id, player_id, amount, odds_multiplier, bet_on_team  FROM team_bets WHERE team_series_id = :sid AND settled_at IS NULL ORDER BY player_id::text, id LIMIT 200'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[6]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT id, steam_id FROM players WHERE id = ANY(CAST(:ids AS uuid[]))'", 'const', '_team_resolve_live_family', ('body[5]', 'value', 'generators[0]', 'iter', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'SELECT l.*,       GREATEST(0.0, 60.0 - EXTRACT(EPOCH FROM (clock_timestamp() - l.settings_changed_at)))           AS settings_lock_remaining  FROM ffa_lobbies l WHERE l.id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'SELECT l.status, l.games_played, l.player_count, l.member_ids,       l.start_granted_at  FROM ffa_lobbies l WHERE l.id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'SELECT mod_version FROM ffa_queue WHERE player_id = ANY(:ids)'", 'const', '_ffa_queue_poll_inner', ('body[35]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'SELECT l.*,       GREATEST(0.0, 60.0 - EXTRACT(EPOCH FROM (clock_timestamp() - l.settings_changed_at)))           AS settings_lock_remaining  FROM ffa_lobbies l WHERE l.id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'SELECT l.status, l.games_played, l.player_count, l.member_ids,       l.start_granted_at  FROM ffa_lobbies l WHERE l.id = :lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'SELECT mod_version FROM ffa_queue WHERE player_id = ANY(:ids)'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT mode, group_id FROM queue_leases WHERE player_id = :pid AND expires_at > clock_timestamp()'", 'const', '_lease_live_claim_strict', ('body[1]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ("'SELECT p.steam_id FROM ffa_lobbies l  JOIN players p ON p.id = ANY(l.member_ids) WHERE l.id = :lid AND p.steam_id <> :me'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'SELECT p.steam_id FROM ffa_lobbies l  JOIN players p ON p.id = ANY(l.member_ids) WHERE l.id = :lid AND p.steam_id <> :me'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))'", 'const', '_team_quartet_lock', ('body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT player_id, pings, measured_at, gen_nonce, gen_seq  FROM player_region_pings WHERE player_id = ANY(:ids)'", 'const', '_group_region', ('body[2]', 'body[2]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'SELECT player_id, rating, status, joined_at, wait_since FROM ranked_queue WHERE player_id = :pid'", 'const', 'queue_poll', ('body[28]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
@@ -2686,7 +2685,6 @@ A1_POSITIONS = frozenset({
     ("'The hold time inside [v, now]: for each hold the overlap of\\n    [held_anchor_at, least(closed_at, held_until)) with [v, now].'", 'const', 'held_overlap', ('body[0]', 'value')),
     ("'The map as {code: ms} with every garbage ENTRY dropped (non-str or\\n    empty key, non-int or bool value, value outside 1..5000). Not a dict, or\\n    nothing left after dropping, is absent (None): an empty map carries no\\n    information and cannot prove anything about a seat.'", 'const', '_clean_map', ('body[0]', 'value')),
     ("'UPDATE '", 'const', '_latch_sql', ('body[2]', 'value', 'values[0]')),
-    ("'UPDATE ffa_queue SET last_polled = NOW() WHERE player_id = :pid'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'UPDATE ovt_queue SET last_polled = NOW(), mod_version = :mv WHERE player_id = :pid'", 'const', 'ovt_queue_poll', ('body[11]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'UPDATE ranked_queue SET last_polled = NOW(), mod_version = :mv WHERE player_id = :pid'", 'const', 'queue_poll', ('body[22]', 'orelse[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'UPDATE ranked_queue\\n                       SET last_polled = NOW(),\\n                           mod_version = :mv,\\n                           region_pings = CAST(:region_pings AS JSONB),\\n                           region_pings_at = CAST(:region_pings_at AS TIMESTAMPTZ)\\n                     WHERE player_id = :pid'", 'const', 'queue_poll', ('body[22]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
@@ -2698,17 +2696,17 @@ A1_POSITIONS = frozenset({
     ("'UPDATE team_series SET photon_room_id = :rn, region = :rr, room_issued_at = NOW(), rules = CASE WHEN CAST(:has_rules AS BOOLEAN)              THEN CAST(:rules AS JSONB) ELSE rules END WHERE id = :sid'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[9]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'UPDATE team_series SET relocked_at = clock_timestamp() WHERE id = :sid'", 'const', '_team_relock_existing_series', ('body[6]', 'body[0]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ("'Use 2v2 rating once a player has either:\\n       - enough completed series (TEAM_TRUST_2V2_RATING_AFTER), OR\\n       - converged RD (rd <= TEAM_TRUST_2V2_RD_BELOW)\\n    Otherwise fall back to their 1v1 rating. RD path catches active players\\n    whose 2v2 rating is meaningful even before they hit the series threshold.'", 'const', '_team_balance_rating', ('body[0]', 'value')),
-    ("'[FFA-LOCK] '", 'const', '_ffa_queue_poll_inner', ('body[33]', 'orelse[1]', 'value', 'args[0]', 'values[0]')),
-    ("'[FFA-LOCK] lobby '", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'args[0]', 'values[0]')),
-    ("'[FFA-LOCK] seat '", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[0]')),
-    ("'[FFA-LOCK] sitting over \u2014 lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[0]')),
+    ("'[FFA-LOCK] '", 'const', '_ffa_queue_poll_inner', ('body[31]', 'orelse[1]', 'value', 'args[0]', 'values[0]')),
+    ("'[FFA-LOCK] lobby '", 'const', '_ffa_queue_poll_inner', ('body[45]', 'value', 'args[0]', 'values[0]')),
+    ("'[FFA-LOCK] seat '", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[0]')),
+    ("'[FFA-LOCK] sitting over \u2014 lobby '", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[0]')),
     ("'[GROUP-REGION] '", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'left', 'values[0]')),
     ("'[GROUP-REGION] volumes unavailable: '", 'const', '_region_volumes', ('body[4]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
-    ("'[LEASE] ffa lobby renew failed for '", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
-    ("'[LEASE] freed '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[0]')),
+    ("'[LEASE] ffa lobby renew failed for '", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
+    ("'[LEASE] freed '", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[0]')),
     ("'[LEASE] open 1v2 lobby seat expired for '", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[0]')),
     ("'[LEASE] open 2v2 lobby seat expired for '", 'const', 'team_queue_poll', ('body[18]', 'body[5]', 'body[3]', 'value', 'args[0]', 'values[0]')),
-    ("'[LEASE] open-lobby seat expired for '", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[0]')),
+    ("'[LEASE] open-lobby seat expired for '", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[0]')),
     ("'[LEASE] ovt lobby renew failed for '", 'const', 'ovt_queue_poll', ('body[15]', 'body[3]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
     ("'[LEASE] team lobby renew failed for '", 'const', 'team_queue_poll', ('body[18]', 'body[4]', 'handlers[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
     ("'[OVT-LOCK] '", 'const', 'ovt_queue_poll', ('body[21]', 'orelse[1]', 'value', 'args[0]', 'values[0]')),
@@ -2760,16 +2758,16 @@ A1_POSITIONS = frozenset({
     ("'\\n        SELECT player_id, mode, group_id\\n          FROM queue_leases\\n         WHERE player_id = ANY(CAST(:pids AS uuid[]))\\n           AND expires_at > CAST(:now AS timestamptz)\\n    '", 'const', '_lease_admission_gate', ('body[12]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ("'\\n        SELECT q.player_id, p.pref_same_cards AS pref, q.mod_version AS mv\\n          FROM '", 'const', '_rules_members', ('body[5]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'values[0]')),
     ("'__cause__'", 'const', '_asm_sqlstate', ('body[3]', 'body[5]', 'value', 'args[0]', 'args[1]')),
-    ("'_ffa_gather_started_mono'", 'const', '_ffa_queue_poll_inner', ('body[20]', 'body[0]', 'targets[0]', 'slice')),
-    ("'_ffa_gather_started_mono'", 'const', '_ffa_queue_poll_inner', ('body[48]', 'targets[0]', 'slice')),
+    ("'_ffa_gather_started_mono'", 'const', '_ffa_queue_poll_inner', ('body[18]', 'body[0]', 'targets[0]', 'slice')),
+    ("'_ffa_gather_started_mono'", 'const', '_ffa_queue_poll_inner', ('body[46]', 'targets[0]', 'slice')),
     ("'a 1v1 match'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[12]', 'body[0]', 'value', 'value', 'args[3]')),
     ("'a 1v2 lobby'", 'const', 'ovt_queue_poll', ('body[38]', 'value', 'value', 'args[3]')),
     ("'a 2v2 match'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[6]', 'body[0]', 'value', 'value', 'args[3]')),
     ("'absent'", 'const', '_pick', ('body[8]', 'body[0]', 'body[0]', 'value')),
-    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'test', 'values[1]', 'comparators[0]')),
-    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'test', 'values[2]', 'comparators[0]')),
-    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[1]', 'comparators[0]')),
-    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[6]', 'value', 'values[1]', 'comparators[0]')),
+    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'test', 'values[1]', 'comparators[0]')),
+    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'test', 'values[2]', 'comparators[0]')),
+    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[1]', 'comparators[0]')),
+    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[6]', 'value', 'values[1]', 'comparators[0]')),
     ("'active'", 'const', '_team_series_resumable', ('body[5]', 'test', 'comparators[0]')),
     ("'active'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'test', 'values[1]', 'comparators[0]')),
     ("'active'", 'const', 'ovt_queue_poll', ('body[16]', 'body[3]', 'value', 'values[1]', 'comparators[0]')),
@@ -2777,7 +2775,7 @@ A1_POSITIONS = frozenset({
     ("'active'", 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'test', 'values[2]', 'comparators[0]')),
     ("'active'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[6]', 'body[0]', 'value', 'keywords[6]', 'value')),
     ("'active'", 'const', 'team_queue_poll', ('body[19]', 'body[1]', 'test', 'comparators[0]')),
-    ("'admission_contended'", 'const', '_ffa_queue_poll_inner', ('body[45]', 'body[1]', 'exc', 'keywords[1]', 'value')),
+    ("'admission_contended'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'body[1]', 'exc', 'keywords[1]', 'value')),
     ("'admission_contended'", 'const', '_lease_admission_gate', ('body[5]', 'handlers[0]', 'body[1]', 'body[0]', 'exc', 'keywords[1]', 'value')),
     ("'admission_contended'", 'const', '_team_relock_existing_series', ('body[4]', 'body[1]', 'exc', 'keywords[1]', 'value')),
     ("'admission_contended'", 'const', 'ovt_queue_poll', ('body[35]', 'body[1]', 'exc', 'keywords[1]', 'value')),
@@ -2790,7 +2788,7 @@ A1_POSITIONS = frozenset({
     ("'amount'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[2]', 'value', 'body', 'args[0]', 'slice')),
     ("'amount'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'orelse[0]', 'value', 'slice')),
     ("'amount'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'orelse[1]', 'value', 'value', 'args[2]', 'slice')),
-    ("'an FFA lobby'", 'const', '_ffa_queue_poll_inner', ('body[49]', 'value', 'value', 'args[3]')),
+    ("'an FFA lobby'", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'value', 'args[3]')),
     ("'assembly_failed'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[0]', 'value', 'body')),
     ("'assembly_timeout'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[0]', 'value', 'orelse')),
     ("'at'", 'const', '_region_volumes', ('body[3]', 'test', 'values[0]', 'slice')),
@@ -2810,13 +2808,13 @@ A1_POSITIONS = frozenset({
     ("'bet_on_team'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[0]', 'value', 'left', 'slice')),
     ("'bid'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[1]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[3]')),
     ("'bid'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[1]', 'orelse[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[2]')),
-    ("'can_start'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[3]')),
+    ("'can_start'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[3]')),
     ("'candidates'", 'const', '_pick', ('body[11]', 'value', 'keys[8]')),
     ("'candidates'", 'const', '_pick', ('body[24]', 'value', 'args[0]', 'keys[6]')),
-    ("'card_candidates'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[9]')),
-    ("'card_candidates'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[9]', 'slice')),
-    ("'card_cap'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[11]')),
-    ("'card_cap'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[11]', 'slice')),
+    ("'card_candidates'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[9]')),
+    ("'card_candidates'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[9]', 'slice')),
+    ("'card_cap'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[11]')),
+    ("'card_cap'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[11]', 'slice')),
     ("'closed_at'", 'const', 'held_overlap', ('body[2]', 'body[2]', 'value', 'args[1]')),
     ("'completed'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[2]', 'value', 'test', 'values[0]', 'comparators[0]')),
     ("'completed_series'", 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[0]', 'value', 'args[0]', 'values[0]', 'args[0]')),
@@ -2837,8 +2835,8 @@ A1_POSITIONS = frozenset({
     ("'defer'", 'const', '_team_resolve_live_family', ('body[7]', 'body[1]', 'value', 'elts[0]')),
     ("'defer'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'body[15]', 'test', 'comparators[0]')),
     ("'defer'", 'const', 'team_queue_poll', ('body[48]', 'test', 'comparators[0]')),
-    ("'display_name'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[1]')),
-    ("'display_name'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[1]', 'slice')),
+    ("'display_name'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[1]')),
+    ("'display_name'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[1]', 'slice')),
     ("'display_name'", 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[3]', 'value', 'slice')),
     ("'display_name'", 'const', 'queue_poll', ('body[24]', 'body[12]', 'value', 'keywords[3]', 'value', 'slice')),
     ("'display_name'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[14]', 'value', 'keywords[3]', 'value', 'slice')),
@@ -2855,11 +2853,11 @@ A1_POSITIONS = frozenset({
     ("'error'", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'right', 'body', 'values[1]', 'value', 'args[0]')),
     ("'error'", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'right', 'test', 'comparators[0]')),
     ("'error'", 'const', 'pick_region_for_group', ('body[1]', 'handlers[0]', 'body[0]', 'value', 'elts[2]', 'keys[0]')),
-    ("'expired'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[2]', 'value', 'values[0]')),
+    ("'expired'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[2]', 'value', 'values[0]')),
     ("'expired'", 'const', 'ovt_queue_poll', ('body[14]', 'body[1]', 'body[2]', 'value', 'values[0]')),
     ("'expired'", 'const', 'queue_poll', ('body[23]', 'body[2]', 'value', 'keywords[0]', 'value')),
     ("'expired'", 'const', 'team_queue_poll', ('body[17]', 'body[2]', 'value', 'keywords[0]', 'value')),
-    ("'fallback_rating'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[3]', 'args[0]', 'args[0]', 'values[0]', 'slice')),
+    ("'fallback_rating'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[3]', 'args[0]', 'args[0]', 'values[0]', 'slice')),
     ("'fallback_rating'", 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[3]', 'value', 'args[0]', 'values[0]', 'args[0]')),
     ("'fallback_rating'", 'const', 'team_queue_poll', ('body[21]', 'value', 'args[2]', 'slice')),
     ("'fallback_rating'", 'const', 'team_queue_poll', ('body[34]', 'body[11]', 'value', 'args[2]', 'slice')),
@@ -2869,16 +2867,16 @@ A1_POSITIONS = frozenset({
     ("'ff'", 'const', '_rules_json', ('body[2]', 'value', 'keys[0]')),
     ("'ff'", 'const', '_rules_json', ('body[2]', 'value', 'values[0]', 'slice')),
     ("'ff'", 'const', '_rules_normalize', ('body[3]', 'body[0]', 'iter', 'elts[0]')),
-    ("'ffa'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'body[0]', 'body[0]', 'value', 'value', 'args[2]')),
+    ("'ffa'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'body[0]', 'body[0]', 'value', 'value', 'args[2]')),
     ("'ffa'", 'const', '_ffa_queue_poll_inner', ('body[3]', 'value', 'value', 'args[2]')),
-    ("'ffa'", 'const', '_ffa_queue_poll_inner', ('body[40]', 'value', 'value', 'args[3]')),
-    ("'ffa'", 'const', '_ffa_queue_poll_inner', ('body[45]', 'test', 'left', 'value', 'args[2]')),
-    ("'ffa_'", 'const', '_ffa_queue_poll_inner', ('body[39]', 'value', 'values[0]')),
-    ("'ffa_queue'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[2]', 'value', 'value', 'args[1]')),
-    ("'ffa_queue'", 'const', '_ffa_queue_poll_inner', ('body[49]', 'value', 'value', 'args[2]')),
+    ("'ffa'", 'const', '_ffa_queue_poll_inner', ('body[38]', 'value', 'value', 'args[3]')),
+    ("'ffa'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'test', 'left', 'value', 'args[2]')),
+    ("'ffa_'", 'const', '_ffa_queue_poll_inner', ('body[37]', 'value', 'values[0]')),
+    ("'ffa_queue'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[2]', 'value', 'value', 'args[1]')),
+    ("'ffa_queue'", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'value', 'args[2]')),
     ("'ffa_queue'", 'const', '_ffa_queue_poll_inner', ('body[4]', 'value', 'value', 'args[1]')),
     ("'ffa_queue'", 'const', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'orelse[0]', 'orelse[0]', 'test', 'comparators[0]')),
-    ("'fresh'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[1]', 'value', 'values[2]', 'comparators[0]', 'args[0]', 'slice')),
+    ("'fresh'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[1]', 'value', 'values[2]', 'comparators[0]', 'args[0]', 'slice')),
     ("'fresh'", 'const', '_pick', ('body[12]', 'test', 'values[1]', 'values[1]', 'args[0]', 'elt', 'comparators[0]')),
     ("'fresh'", 'const', '_pick', ('body[8]', 'body[3]', 'value')),
     ("'fresh'", 'const', '_team_lock_family_pick', ('body[11]', 'body[0]', 'value', 'elts[0]')),
@@ -2893,14 +2891,14 @@ A1_POSITIONS = frozenset({
     ("'games'", 'const', 'ovt_queue_poll', ('body[16]', 'body[3]', 'value', 'values[2]', 'left', 'args[0]', 'values[0]', 'slice')),
     ("'games'", 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'orelse[0]', 'test', 'values[1]', 'left', 'args[0]', 'values[0]', 'slice')),
     ("'games'", 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'test', 'values[1]', 'left', 'args[0]', 'values[0]', 'slice')),
-    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'test', 'left', 'values[0]', 'slice')),
-    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[1]', 'left', 'args[0]', 'values[0]', 'slice')),
-    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'left', 'args[0]', 'values[0]', 'slice')),
-    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[2]', 'left', 'args[0]', 'values[0]', 'slice')),
-    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'keys[3]')),
-    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'body[1]', 'value', 'keys[3]')),
-    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'keys[3]')),
-    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[2]', 'value', 'keys[3]')),
+    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'test', 'left', 'values[0]', 'slice')),
+    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[1]', 'left', 'args[0]', 'values[0]', 'slice')),
+    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'left', 'args[0]', 'values[0]', 'slice')),
+    ("'games_played'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[2]', 'left', 'args[0]', 'values[0]', 'slice')),
+    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[19]', 'body[1]', 'value', 'keys[3]')),
+    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[26]', 'body[1]', 'value', 'keys[3]')),
+    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[29]', 'body[1]', 'value', 'keys[3]')),
+    ("'gather_seconds_left'", 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[2]', 'value', 'keys[3]')),
     ("'gen'", 'const', '_lease_acquire', ('body[3]', 'value', 'value', 'args[1]', 'keys[3]')),
     ("'gen_nonce'", 'const', '_group_region', ('body[2]', 'body[2]', 'body[1]', 'body[0]', 'value', 'body', 'elts[0]', 'slice')),
     ("'gen_nonce'", 'const', '_group_region', ('body[2]', 'body[2]', 'body[1]', 'body[0]', 'value', 'test', 'left', 'slice')),
@@ -2913,9 +2911,9 @@ A1_POSITIONS = frozenset({
     ("'group_id'", 'const', '_lease_admission_gate', ('body[17]', 'body[4]', 'test', 'values[1]', 'left', 'args[1]', 'slice')),
     ("'has_rules'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[9]', 'value', 'value', 'args[1]', 'keys[3]')),
     ("'held_anchor_at'", 'const', 'held_overlap', ('body[2]', 'body[0]', 'value', 'args[1]')),
-    ("'held_lobby'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[7]', 'value', 'values[1]', 'left', 'slice')),
-    ("'held_until'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[7]', 'value', 'values[0]', 'left', 'slice')),
-    ("'held_until'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[7]', 'value', 'values[2]', 'left', 'slice')),
+    ("'held_lobby'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[7]', 'value', 'values[1]', 'left', 'slice')),
+    ("'held_until'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[7]', 'value', 'values[0]', 'left', 'slice')),
+    ("'held_until'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[7]', 'value', 'values[2]', 'left', 'slice')),
     ("'held_until'", 'const', 'held_overlap', ('body[2]', 'body[1]', 'value', 'args[1]')),
     ("'hold_room'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[3]', 'value', 'args[0]', 'values[3]', 'left', 'slice')),
     ("'hold_v2'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[3]', 'value', 'args[0]', 'values[1]', 'slice')),
@@ -2923,7 +2921,7 @@ A1_POSITIONS = frozenset({
     ("'home'", 'const', '_pick', ('body[5]', 'body[4]', 'value', 'args[0]')),
     ("'home_region'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[4]', 'value', 'args[1]', 'slice')),
     ("'home_region'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[4]', 'value', 'args[3]', 'slice')),
-    ("'host_player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[6]', 'value', 'args[0]', 'slice')),
+    ("'host_player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[6]', 'value', 'args[0]', 'slice')),
     ("'id'", 'const', '_group_region', ('body[2]', 'body[5]', 'body[4]', 'value', 'args[0]', 'keys[0]')),
     ("'id'", 'const', '_pick', ('body[10]', 'body[0]', 'value', 'elt', 'keys[0]')),
     ("'id'", 'const', '_pick', ('body[5]', 'body[6]', 'value', 'args[0]', 'args[0]', 'args[0]')),
@@ -2945,27 +2943,27 @@ A1_POSITIONS = frozenset({
     ("'id'", 'const', '_team_resolve_live_family', ('body[6]', 'value', 'value', 'keywords[0]', 'value', 'elts[1]', 'slice')),
     ("'id'", 'const', 'team_queue_poll', ('body[31]', 'body[1]', 'value', 'values[2]', 'slice')),
     ("'id'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'body[4]', 'value', 'value', 'keywords[0]', 'value', 'elts[0]', 'elts[1]', 'slice')),
-    ("'ids'", 'const', '_ffa_queue_poll_inner', ('body[35]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'ids'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'ids'", 'const', '_group_region', ('body[2]', 'body[2]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'ids'", 'const', '_rules_members', ('body[5]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'ids'", 'const', '_team_lock_family_pick', ('body[1]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'ids'", 'const', '_team_resolve_live_family', ('body[5]', 'value', 'generators[0]', 'iter', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'ids'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[2]', 'body[3]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'ids'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'body[8]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'initial_picks'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[10]')),
-    ("'initial_picks'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[10]', 'slice')),
+    ("'initial_picks'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[10]')),
+    ("'initial_picks'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[10]', 'slice')),
     ("'invalidated_at'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[2]', 'value', 'test', 'values[2]', 'left', 'slice')),
     ("'invalidation_reason'", 'const', '_team_series_resumable', ('body[7]', 'body[0]', 'value', 'values[0]', 'left', 'slice')),
-    ("'is_host'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[2]')),
-    ("'is_host'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[4]')),
-    ("'is_ranked'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[14]', 'body', 'args[0]', 'slice')),
-    ("'is_ranked'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[14]', 'test', 'left', 'slice')),
-    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[0]', 'value', 'func', 'value', 'right', 'slice')),
-    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'test', 'values[1]', 'left', 'slice')),
-    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[0]', 'value', 'args[0]', 'elt', 'slice')),
-    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[0]', 'value', 'args[0]', 'generators[0]', 'ifs[0]', 'slice')),
-    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[5]', 'body', 'args[0]', 'func', 'value', 'right', 'slice')),
-    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[5]', 'test', 'slice')),
+    ("'is_host'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[2]')),
+    ("'is_host'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[4]')),
+    ("'is_ranked'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[14]', 'body', 'args[0]', 'slice')),
+    ("'is_ranked'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[14]', 'test', 'left', 'slice')),
+    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[0]', 'value', 'func', 'value', 'right', 'slice')),
+    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'test', 'values[1]', 'left', 'slice')),
+    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[0]', 'value', 'args[0]', 'elt', 'slice')),
+    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[0]', 'value', 'args[0]', 'generators[0]', 'ifs[0]', 'slice')),
+    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[5]', 'body', 'args[0]', 'func', 'value', 'right', 'slice')),
+    ("'joined_at'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[5]', 'test', 'slice')),
     ("'joined_at'", 'const', 'ovt_queue_poll', ('body[14]', 'body[0]', 'value', 'func', 'value', 'right', 'slice')),
     ("'joined_at'", 'const', 'ovt_queue_poll', ('body[14]', 'test', 'values[1]', 'left', 'slice')),
     ("'joined_at'", 'const', 'queue_poll', ('body[19]', 'value', 'args[0]', 'func', 'value', 'right', 'values[1]', 'slice')),
@@ -2974,21 +2972,21 @@ A1_POSITIONS = frozenset({
     ("'k'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[1]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'k'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[1]', 'orelse[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'k'", 'const', '_team_quartet_lock', ('body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'kt'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[5]')),
+    ("'kt'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'keys[5]')),
     ("'lease_expired'", 'const', '_formation_lease_conflict', ('body[3]', 'body[2]', 'body[0]', 'body[0]', 'value', 'elts[1]')),
     ("'lease_held_elsewhere'", 'const', '_formation_lease_conflict', ('body[3]', 'body[5]', 'value', 'elts[1]')),
     ("'lease_lapsed'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[4]', 'body[3]', 'value', 'value', 'args[2]')),
     ("'lexical'", 'const', '_baseline', ('body[9]', 'value', 'elts[1]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[2]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[2]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'lid'", 'const', 'ovt_queue_poll', ('body[15]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'lid'", 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'lid'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
@@ -2998,21 +2996,21 @@ A1_POSITIONS = frozenset({
     ("'lid'", 'const', 'team_queue_poll', ('body[18]', 'body[5]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'lid'", 'const', 'team_queue_poll', ('body[18]', 'body[6]', 'value', 'values[0]', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'live'", 'const', '_region_candidate_volumes', ('body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'lobby'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[0]')),
-    ("'lobby'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'test', 'values[0]', 'comparators[0]')),
+    ("'lobby'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[0]')),
+    ("'lobby'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'test', 'values[0]', 'comparators[0]')),
     ("'lobby'", 'const', '_rules_normalize', ('body[3]', 'body[1]', 'test', 'comparators[0]', 'elts[0]')),
     ("'lobby'", 'const', 'ovt_queue_poll', ('body[15]', 'body[7]', 'value', 'values[0]')),
     ("'lobby'", 'const', 'ovt_queue_poll', ('body[15]', 'test', 'values[0]', 'comparators[0]')),
     ("'lobby'", 'const', 'team_queue_poll', ('body[18]', 'body[8]', 'value', 'keywords[0]', 'value')),
     ("'lobby'", 'const', 'team_queue_poll', ('body[18]', 'test', 'values[0]', 'comparators[0]')),
-    ("'lobby_closed'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[3]', 'value', 'values[0]')),
-    ("'lobby_closed'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[4]', 'value', 'values[0]')),
+    ("'lobby_closed'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[3]', 'value', 'values[0]')),
+    ("'lobby_closed'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[4]', 'value', 'values[0]')),
     ("'lobby_closed'", 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[3]', 'value', 'values[0]')),
     ("'lobby_closed'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[4]', 'value', 'values[0]')),
     ("'lobby_closed'", 'const', 'team_queue_poll', ('body[18]', 'body[5]', 'body[4]', 'value', 'keywords[0]', 'value')),
-    ("'lobby_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[1]')),
+    ("'lobby_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[1]')),
     ("'lobby_id'", 'const', 'ovt_queue_poll', ('body[15]', 'body[7]', 'value', 'keys[2]')),
-    ("'lobby_ranked'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[14]')),
+    ("'lobby_ranked'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[14]')),
     ("'lost'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[3]', 'value', 'orelse')),
     ("'manual'", 'const', 'team_queue_poll', ('body[22]', 'test', 'comparators[0]')),
     ("'manual'", 'const', 'team_queue_poll', ('body[27]', 'value', 'keywords[0]', 'value', 'test', 'comparators[0]')),
@@ -3039,8 +3037,8 @@ A1_POSITIONS = frozenset({
     ("'matched'", 'const', 'team_queue_poll', ('body[19]', 'body[16]', 'value', 'keywords[0]', 'value')),
     ("'matched'", 'const', 'team_queue_poll', ('body[19]', 'test', 'values[0]', 'comparators[0]', 'elts[0]')),
     ("'matched'", 'const', 'team_queue_poll', ('body[71]', 'value', 'keywords[0]', 'value')),
-    ("'matched_at'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'body', 'func', 'value', 'right', 'slice')),
-    ("'matched_at'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'test', 'left', 'slice')),
+    ("'matched_at'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[2]', 'value', 'body', 'func', 'value', 'right', 'slice')),
+    ("'matched_at'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[2]', 'value', 'test', 'left', 'slice')),
     ("'matched_at'", 'const', 'ovt_queue_poll', ('body[16]', 'body[2]', 'value', 'body', 'func', 'value', 'right', 'slice')),
     ("'matched_at'", 'const', 'ovt_queue_poll', ('body[16]', 'body[2]', 'value', 'test', 'left', 'slice')),
     ("'matched_at'", 'const', 'queue_poll', ('body[24]', 'body[8]', 'body[0]', 'value', 'args[0]', 'func', 'value', 'right', 'slice')),
@@ -3062,11 +3060,11 @@ A1_POSITIONS = frozenset({
     ("'matched_with'", 'const', 'queue_poll', ('body[24]', 'body[3]', 'body[0]', 'value', 'args[0]', 'values[5]', 'value', 'slice')),
     ("'matched_with'", 'const', 'queue_poll', ('body[24]', 'test', 'values[1]', 'slice')),
     ("'matched_with'", 'const', 'queue_poll', ('body[9]', 'value', 'value', 'args[2]', 'slice')),
-    ("'max_players'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[5]')),
+    ("'max_players'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[5]')),
     ("'max_regret'", 'const', '_pick', ('body[11]', 'value', 'keys[7]')),
     ("'max_regret'", 'const', '_pick', ('body[24]', 'value', 'args[0]', 'keys[5]')),
-    ("'maxp'", 'const', '_ffa_queue_poll_inner', ('body[16]', 'value', 'keys[0]')),
-    ("'me'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
+    ("'maxp'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'value', 'keys[0]')),
+    ("'me'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'me'", 'const', 'team_queue_poll', ('body[31]', 'body[1]', 'value', 'keys[1]')),
     ("'me_s2'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[4]', 'value', 'args[0]', 'values[1]', 'slice')),
     ("'measured'", 'const', '_baseline', ('body[8]', 'body[0]', 'value', 'elts[1]')),
@@ -3074,10 +3072,10 @@ A1_POSITIONS = frozenset({
     ("'measured_at'", 'const', '_group_region', ('body[2]', 'body[5]', 'body[4]', 'value', 'args[0]', 'keys[3]')),
     ("'measured_at'", 'const', '_pick', ('body[5]', 'body[2]', 'value', 'args[0]')),
     ("'member_banned'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[2]', 'body[5]', 'value', 'value', 'args[2]')),
-    ("'member_ids'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[1]', 'body[0]', 'value', 'value', 'keywords[0]', 'value', 'args[0]', 'values[0]', 'slice')),
-    ("'members'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[16]')),
-    ("'members'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[4]')),
-    ("'min_players'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[6]')),
+    ("'member_ids'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[1]', 'body[0]', 'value', 'value', 'keywords[0]', 'value', 'args[0]', 'values[0]', 'slice')),
+    ("'members'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[16]')),
+    ("'members'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'keys[4]')),
+    ("'min_players'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[6]')),
     ("'missing_baseline'", 'const', '_pick', ('body[8]', 'body[2]', 'body[0]', 'value')),
     ("'mod_version'", 'const', '_request_mod_version', ('body[1]', 'body[0]', 'value', 'body', 'args[1]')),
     ("'mode must be team or ovt'", 'const', '_mode_or_400', ('body[0]', 'body[0]', 'exc', 'args[1]')),
@@ -3095,16 +3093,15 @@ A1_POSITIONS = frozenset({
     ("'my_r'", 'const', 'team_queue_poll', ('body[28]', 'value', 'keys[1]')),
     ("'my_r'", 'const', 'team_queue_poll', ('body[34]', 'body[8]', 'test', 'values[3]', 'comparators[0]', 'args[0]', 'slice')),
     ("'my_rating'", 'const', 'queue_poll', ('body[28]', 'body[7]', 'value', 'keys[4]')),
-    ("'my_series'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'my_series'", 'const', 'ovt_queue_poll', ('body[13]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'my_uncapped'", 'const', 'queue_poll', ('body[28]', 'body[7]', 'value', 'keys[3]')),
-    ("'n'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[3]')),
+    ("'n'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'keys[3]')),
     ("'n'", 'const', '_group_region', ('body[6]', 'value', 'args[0]', 'left', 'values[13]', 'value', 'args[0]', 'args[0]')),
     ("'n'", 'const', '_pick', ('body[11]', 'value', 'keys[1]')),
-    ("'not_in_queue'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]', 'value', 'values[0]')),
-    ("'not_in_queue'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[3]', 'value', 'values[0]')),
+    ("'not_in_queue'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[5]', 'value', 'values[0]')),
+    ("'not_in_queue'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[3]', 'value', 'values[0]')),
     ("'not_in_queue'", 'const', '_ffa_queue_poll_inner', ('body[5]', 'body[0]', 'value', 'values[0]')),
-    ("'not_in_queue'", 'const', '_ffa_queue_poll_inner', ('body[7]', 'body[1]', 'value', 'values[0]')),
+    ("'not_in_queue'", 'const', '_ffa_queue_poll_inner', ('body[8]', 'body[1]', 'value', 'values[0]')),
     ("'not_in_queue'", 'const', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[4]', 'value', 'values[0]')),
     ("'not_in_queue'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[4]', 'body[0]', 'value', 'values[0]')),
     ("'not_in_queue'", 'const', 'ovt_queue_poll', ('body[7]', 'body[0]', 'value', 'values[0]')),
@@ -3130,7 +3127,7 @@ A1_POSITIONS = frozenset({
     ("'odds_multiplier'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[1]', 'value', 'body', 'args[0]', 'args[0]', 'right', 'args[0]', 'slice')),
     ("'odds_multiplier'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[2]', 'value', 'body', 'args[1]', 'slice')),
     ("'oid'", 'const', 'queue_poll', ('body[24]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'open'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
+    ("'open'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
     ("'open'", 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'test', 'comparators[0]')),
     ("'open'", 'const', 'team_queue_poll', ('body[18]', 'body[2]', 'test', 'comparators[0]')),
     ("'opp_id'", 'const', 'queue_poll', ('body[28]', 'body[18]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
@@ -3153,13 +3150,12 @@ A1_POSITIONS = frozenset({
     ("'pgcode'", 'const', '_asm_sqlstate', ('body[3]', 'body[3]', 'iter', 'elts[1]')),
     ("'picked'", 'const', '_team_lock_family_pick', ('body[12]', 'value', 'elts[0]')),
     ("'picked'", 'const', '_team_resolve_live_family', ('body[3]', 'test', 'comparators[0]')),
-    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'keys[4]')),
-    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'keys[4]')),
     ("'pid'", 'const', '_lease_acquire', ('body[3]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'pid'", 'const', '_lease_admission_gate', ('body[5]', 'body[1]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'pid'", 'const', '_lease_live_claim_strict', ('body[1]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
@@ -3206,32 +3202,30 @@ A1_POSITIONS = frozenset({
     ("'pids'", 'const', '_lease_admission_gate', ('body[18]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'pids'", 'const', 'team_queue_poll', ('body[31]', 'body[1]', 'value', 'keys[0]')),
     ("'pings'", 'const', '_group_region', ('body[2]', 'body[2]', 'body[1]', 'body[1]', 'value', 'elts[0]', 'slice')),
-    ("'player_count'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[4]')),
-    ("'player_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'comparators[0]', 'args[0]', 'values[0]', 'slice')),
-    ("'player_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[5]', 'left', 'args[0]', 'values[0]', 'slice')),
+    ("'player_count'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[4]')),
+    ("'player_count'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'comparators[0]', 'args[0]', 'values[0]', 'slice')),
+    ("'player_count'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[5]', 'left', 'args[0]', 'values[0]', 'slice')),
     ("'player_id'", 'const', '_balance_teams', ('body[6]', 'value', 'elts[0]', 'elt', 'slice')),
     ("'player_id'", 'const', '_balance_teams', ('body[6]', 'value', 'elts[1]', 'elt', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[4]', 'left', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[2]', 'comparators[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[3]', 'values[0]', 'comparators[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'body[0]', 'body[0]', 'value', 'value', 'args[1]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'test', 'values[2]', 'left', 'value', 'args[1]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[1]', 'value', 'elt', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[5]', 'body[0]', 'value', 'value', 'args[1]', 'elt', 'elts[1]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[35]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'elt', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[40]', 'value', 'value', 'keywords[0]', 'value', 'args[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'value', 'value', 'keywords[0]', 'value', 'elt', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'values[4]', 'elt', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'values[4]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[45]', 'test', 'left', 'value', 'args[1]', 'elt', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[49]', 'value', 'value', 'args[1]', 'elt', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[8]', 'value', 'value', 'keywords[0]', 'value', 'elts[0]', 'slice')),
-    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[4]', 'left', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[2]', 'comparators[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[3]', 'values[0]', 'comparators[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'body[0]', 'body[0]', 'value', 'value', 'args[1]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'test', 'values[2]', 'left', 'value', 'args[1]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'elt', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[5]', 'body[0]', 'value', 'value', 'args[1]', 'elt', 'elts[1]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'elt', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[38]', 'value', 'value', 'keywords[0]', 'value', 'args[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[40]', 'value', 'value', 'keywords[0]', 'value', 'elt', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'values[4]', 'elt', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'values[4]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'test', 'left', 'value', 'args[1]', 'elt', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[47]', 'value', 'value', 'args[1]', 'elt', 'slice')),
     ("'player_id'", 'const', '_group_region', ('body[2]', 'body[0]', 'value', 'elt', 'slice')),
     ("'player_id'", 'const', '_group_region', ('body[2]', 'body[2]', 'body[1]', 'body[1]', 'targets[0]', 'slice', 'slice')),
     ("'player_id'", 'const', '_group_region', ('body[2]', 'body[5]', 'body[0]', 'value', 'args[0]', 'slice')),
@@ -3251,8 +3245,10 @@ A1_POSITIONS = frozenset({
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[21]', 'body[12]', 'value', 'value', 'args[1]', 'elt', 'elts[1]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[21]', 'body[7]', 'value', 'elt', 'slice')),
-    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'generators[0]', 'ifs[0]', 'comparators[0]', 'slice')),
-    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'generators[0]', 'ifs[0]', 'left', 'slice')),
+    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'args[0]', 'generators[0]', 'ifs[0]', 'comparators[0]', 'slice')),
+    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'args[0]', 'generators[0]', 'ifs[0]', 'left', 'slice')),
+    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'keywords[0]', 'value', 'body', 'elts[1]', 'slice')),
+    ("'steam_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'keywords[0]', 'value', 'body', 'elts[0]', 'args[0]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[28]', 'value', 'value', 'keywords[0]', 'value', 'args[0]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[30]', 'value', 'value', 'keywords[0]', 'value', 'elt', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[31]', 'value', 'value', 'args[1]', 'elt', 'slice')),
@@ -3315,11 +3311,11 @@ A1_POSITIONS = frozenset({
     ("'player_id'", 'const', 'team_queue_poll', ('body[40]', 'body[1]', 'body[1]', 'orelse[0]', 'orelse[0]', 'value', 'args[0]', 'slice')),
     ("'player_id'", 'const', 'team_queue_poll', ('body[41]', 'value', 'key', 'slice')),
     ("'player_id'", 'const', 'team_queue_poll', ('body[46]', 'value', 'value', 'args[2]', 'slice')),
-    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'keys[2]')),
-    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'body[1]', 'value', 'keys[2]')),
-    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'keys[2]')),
-    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[2]', 'value', 'keys[2]')),
-    ("'poll'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'values[2]')),
+    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[19]', 'body[1]', 'value', 'keys[2]')),
+    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[26]', 'body[1]', 'value', 'keys[2]')),
+    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[29]', 'body[1]', 'value', 'keys[2]')),
+    ("'players_needed'", 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[2]', 'value', 'keys[2]')),
+    ("'poll'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'values[2]')),
     ("'pref'", 'const', '_rules_members', ('body[6]', 'body[0]', 'value', 'elts[0]', 'args[0]', 'slice')),
     ("'preferred_side'", 'const', 'ovt_queue_poll', ('body[23]', 'value', 'values[0]', 'args[0]', 'generators[0]', 'ifs[0]', 'left', 'slice')),
     ("'preferred_team'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[0]', 'value', 'values[0]', 'args[0]')),
@@ -3330,7 +3326,7 @@ A1_POSITIONS = frozenset({
     ("'preferred_team'", 'const', 'team_queue_poll', ('body[38]', 'body[0]', 'value', 'args[0]', 'values[6]', 'args[0]')),
     ("'preferred_team'", 'const', 'team_queue_poll', ('body[40]', 'body[1]', 'body[0]', 'value', 'slice')),
     ("'previous'", 'const', '_lease_admission_gate', ('body[5]', 'body[2]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'proximity_capable'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[6]')),
+    ("'proximity_capable'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'keys[6]')),
     ("'q.caps'", 'const', '_latch_sql', ('body[2]', 'value', 'values[9]', 'value', 'args[0]')),
     ("'q.caps'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[2]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'values[1]', 'value', 'args[0]')),
     ("'qt'", 'const', 'team_queue_poll', ('body[28]', 'value', 'keys[3]')),
@@ -3338,25 +3334,25 @@ A1_POSITIONS = frozenset({
     ("'queue'", 'const', '_rules_normalize', ('body[3]', 'body[1]', 'test', 'comparators[0]', 'elts[1]')),
     ("'queue'", 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[13]', 'value', 'args[1]')),
     ("'queue'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[14]', 'value', 'keywords[13]', 'value', 'args[1]')),
-    ("'queue_contended'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'orelse[2]', 'exc', 'keywords[1]', 'value')),
+    ("'queue_contended'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'orelse[2]', 'exc', 'keywords[1]', 'value')),
     ("'queue_contended'", 'const', 'ovt_queue_poll', ('body[21]', 'orelse[2]', 'exc', 'keywords[1]', 'value')),
     ("'queue_contended'", 'const', 'queue_poll', ('body[17]', 'body[2]', 'exc', 'keywords[1]', 'value')),
     ("'queue_contended'", 'const', 'queue_poll', ('body[28]', 'body[2]', 'body[1]', 'exc', 'keywords[1]', 'value')),
     ("'queue_contended'", 'const', 'queue_poll', ('body[28]', 'orelse[2]', 'exc', 'keywords[1]', 'value')),
     ("'queue_contended'", 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'orelse[2]', 'exc', 'keywords[1]', 'value')),
     ("'queue_contended'", 'const', 'team_queue_poll', ('body[34]', 'orelse[2]', 'exc', 'keywords[1]', 'value')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[2]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[7]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[3]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[4]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[3]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'body[1]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[2]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[2]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[7]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[3]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[4]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[5]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[3]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[19]', 'body[1]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[26]', 'body[1]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[29]', 'body[1]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[2]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[5]', 'body[0]', 'value', 'keys[1]')),
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[7]', 'body[1]', 'value', 'keys[1]')),
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[8]', 'body[1]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', 'ovt_queue_poll', ('body[14]', 'body[1]', 'body[2]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[3]', 'value', 'keys[1]')),
     ("'queue_count'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[4]', 'value', 'keys[1]')),
@@ -3386,8 +3382,8 @@ A1_POSITIONS = frozenset({
     ("'ranked_queue'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[12]', 'body[0]', 'value', 'value', 'args[2]')),
     ("'ranked_queue'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[8]', 'orelse[0]', 'value', 'value', 'args[2]')),
     ("'ranked_queue'", 'const', 'queue_poll', ('body[28]', 'body[11]', 'value', 'value', 'args[1]')),
-    ("'rating'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[2]')),
-    ("'rating'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'body', 'args[0]', 'args[0]', 'slice')),
+    ("'rating'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[2]')),
+    ("'rating'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'body', 'args[0]', 'args[0]', 'slice')),
     ("'rating'", 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[4]', 'value', 'slice')),
     ("'rating'", 'const', 'queue_poll', ('body[24]', 'body[12]', 'value', 'keywords[4]', 'value', 'slice')),
     ("'rating'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[14]', 'value', 'keywords[4]', 'value', 'slice')),
@@ -3407,7 +3403,7 @@ A1_POSITIONS = frozenset({
     ("'rating'", 'const', 'team_queue_poll', ('body[38]', 'body[0]', 'value', 'args[0]', 'values[2]', 'slice')),
     ("'rating'", 'const', 'team_queue_poll', ('body[69]', 'value', 'elt', 'keywords[2]', 'value', 'args[0]', 'args[0]', 'slice')),
     ("'rating'", 'const', 'team_queue_poll', ('body[70]', 'value', 'elt', 'keywords[2]', 'value', 'args[0]', 'args[0]', 'slice')),
-    ("'rating_1v1'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[3]')),
+    ("'rating_1v1'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[3]')),
     ("'rating_deviation'", 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[1]', 'value', 'args[0]', 'values[0]', 'args[0]')),
     ("'rating_deviation'", 'const', 'team_queue_poll', ('body[21]', 'value', 'args[3]', 'slice')),
     ("'rating_deviation'", 'const', 'team_queue_poll', ('body[34]', 'body[11]', 'value', 'args[3]', 'slice')),
@@ -3424,21 +3420,21 @@ A1_POSITIONS = frozenset({
     ("'ready'", 'const', 'team_queue_poll', ('body[19]', 'body[16]', 'value', 'keywords[6]', 'value', 'args[0]', 'slice')),
     ("'ready'", 'const', 'team_queue_poll', ('body[19]', 'body[9]', 'value', 'args[0]', 'elt', 'slice')),
     ("'ready'", 'const', 'team_queue_poll', ('body[19]', 'test', 'values[0]', 'comparators[0]', 'elts[1]')),
-    ("'ready_join'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'test', 'values[0]', 'comparators[0]')),
+    ("'ready_join'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'test', 'values[0]', 'comparators[0]')),
     ("'ready_join'", 'const', 'ovt_queue_poll', ('body[16]', 'test', 'values[0]', 'comparators[0]', 'elts[0]')),
     ("'ready_join'", 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[0]', 'value')),
     ("'ready_join'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[14]', 'value', 'keywords[0]', 'value')),
     ("'ready_join'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[8]', 'value', 'keywords[0]', 'value')),
     ("'ready_timeout'", 'const', 'team_queue_poll', ('body[19]', 'body[10]', 'body[1]', 'body[3]', 'value', 'value', 'args[2]')),
-    ("'rec_path'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[1]')),
-    ("'rec_trigger'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[2]')),
+    ("'rec_path'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[1]')),
+    ("'rec_trigger'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'keys[2]')),
     ("'refunded'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'orelse[2]', 'value')),
     ("'refusing rules read for unknown table '", 'const', '_rules_members', ('body[1]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
     ("'refusing to lock unknown parent table '", 'const', '_lock_snapshot_rows', ('body[2]', 'body[0]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
     ("'refusing to lock unknown table '", 'const', '_lock_queue_rows_ordered', ('body[1]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
     ("'refusing to lock unknown table '", 'const', '_lock_snapshot_rows', ('body[1]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
-    ("'reg'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[2]')),
-    ("'reg'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'keys[3]')),
+    ("'reg'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'keys[2]')),
+    ("'reg'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'keys[3]')),
     ("'reg'", 'const', 'ovt_queue_poll', ('body[32]', 'value', 'value', 'args[1]', 'keys[6]')),
     ("'reg'", 'const', 'ovt_queue_poll', ('body[34]', 'body[1]', 'value', 'value', 'args[1]', 'keys[3]')),
     ("'region'", 'const', '_group_region', ('body[2]', 'body[5]', 'body[3]', 'value', 'values[1]', 'slice')),
@@ -3470,8 +3466,8 @@ A1_POSITIONS = frozenset({
     ("'rmin'", 'const', 'queue_poll', ('body[28]', 'body[7]', 'value', 'keys[1]')),
     ("'rn'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[7]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'rn'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[9]', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'room'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'keys[1]')),
-    ("'room'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'keys[2]')),
+    ("'room'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'keys[1]')),
+    ("'room'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'keys[2]')),
     ("'room'", 'const', '_hold_latch', ('body[4]', 'value', 'keys[1]')),
     ("'room'", 'const', 'ovt_queue_poll', ('body[32]', 'value', 'value', 'args[1]', 'keys[5]')),
     ("'room'", 'const', 'ovt_queue_poll', ('body[34]', 'body[1]', 'value', 'value', 'args[1]', 'keys[2]')),
@@ -3504,19 +3500,19 @@ A1_POSITIONS = frozenset({
     ("'s my_ready='", 'const', 'queue_poll', ('body[24]', 'body[8]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ("'s, assembly_failed='", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[3]', 'value', 'args[0]', 'values[6]')),
     ("'s.'", 'const', '_latch_sql', ('body[0]', 'value', 'args[0]', 'elt', 'left')),
-    ("'same_card_rule'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[12]')),
-    ("'same_card_rule'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[12]', 'slice')),
+    ("'same_card_rule'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[12]')),
+    ("'same_card_rule'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[12]', 'slice')),
     ("'sc'", 'const', '_rules_for_queue_match', ('body[4]', 'value', 'keys[1]')),
     ("'sc'", 'const', '_rules_json', ('body[2]', 'value', 'keys[1]')),
     ("'sc'", 'const', '_rules_json', ('body[2]', 'value', 'values[1]', 'slice')),
     ("'sc'", 'const', '_rules_normalize', ('body[3]', 'body[0]', 'iter', 'elts[1]')),
-    ("'score_target'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[8]')),
-    ("'score_target'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[8]', 'slice')),
-    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'test', 'values[0]', 'comparators[0]')),
-    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'values[0]')),
-    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'body[1]', 'value', 'values[0]')),
-    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'values[0]')),
-    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[2]', 'value', 'values[0]')),
+    ("'score_target'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[8]')),
+    ("'score_target'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[8]', 'slice')),
+    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'test', 'values[0]', 'comparators[0]')),
+    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[19]', 'body[1]', 'value', 'values[0]')),
+    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[26]', 'body[1]', 'value', 'values[0]')),
+    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[29]', 'body[1]', 'value', 'values[0]')),
+    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[2]', 'value', 'values[0]')),
     ("'searching'", 'const', '_lease_admission_gate', ('body[17]', 'body[2]', 'test', 'comparators[0]')),
     ("'searching'", 'const', 'ovt_queue_poll', ('body[14]', 'test', 'values[0]', 'comparators[0]')),
     ("'searching'", 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[6]', 'value', 'values[0]')),
@@ -3548,29 +3544,28 @@ A1_POSITIONS = frozenset({
     ("'seats'", 'const', '_pick', ('body[11]', 'value', 'keys[9]')),
     ("'seats'", 'const', '_pick', ('body[24]', 'value', 'args[0]', 'keys[7]')),
     ("'sep'", 'const', 'ovt_queue_poll', ('body[32]', 'value', 'value', 'args[1]', 'keys[4]')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[1]', 'args[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'body[0]', 'body[0]', 'value', 'value', 'args[3]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'values[1]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[3]', 'value', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[5]', 'value', 'value', 'args[1]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'test', 'values[1]', 'left', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[1]', 'test', 'values[2]', 'operand', 'args[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[7]', 'operand', 'args[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[1]', 'value', 'value', 'args[1]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[2]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'test', 'values[1]', 'args[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[7]', 'value', 'values[1]', 'comparators[0]', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[3]', 'value', 'slice')),
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'test', 'values[1]', 'left', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[1]', 'args[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'body[0]', 'body[0]', 'value', 'value', 'args[3]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'values[1]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[3]', 'value', 'args[0]', 'values[3]', 'value', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[5]', 'value', 'value', 'args[1]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'test', 'values[1]', 'left', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[1]', 'test', 'values[2]', 'operand', 'args[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[7]', 'operand', 'args[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[1]', 'value', 'value', 'args[1]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[2]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[4]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'test', 'values[1]', 'args[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[7]', 'value', 'values[1]', 'comparators[0]', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[2]', 'value', 'args[0]', 'values[3]', 'value', 'slice')),
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'test', 'values[1]', 'left', 'slice')),
     ("'series_id'", 'const', 'ovt_queue_poll', ('body[13]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
     ("'series_id'", 'const', 'ovt_queue_poll', ('body[15]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
     ("'series_id'", 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'values[1]', 'slice')),
@@ -3629,19 +3624,17 @@ A1_POSITIONS = frozenset({
     ("'series_id'", 'const', 'team_queue_poll', ('body[19]', 'test', 'values[1]', 'slice')),
     ("'service_account_forbidden'", 'const', '_assert_no_service_subject', ('body[2]', 'body[0]', 'exc', 'keywords[1]', 'value')),
     ("'service_account_forbidden'", 'const', '_assert_no_service_subject', ('body[5]', 'body[0]', 'exc', 'keywords[1]', 'value')),
-    ("'service_ids'", 'const', '_ffa_queue_poll_inner', ('body[16]', 'value', 'keys[1]')),
-    ("'service_ids'", 'const', '_ffa_queue_poll_inner', ('body[18]', 'value', 'values[0]', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'service_ids'", 'const', '_ffa_queue_poll_inner', ('body[19]', 'value', 'values[0]', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'service_ids'", 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[1]', 'value', 'values[0]', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'service_ids'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'value', 'keys[1]')),
+    ("'service_ids'", 'const', '_ffa_queue_poll_inner', ('body[15]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'service_ids'", 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[1]', 'value', 'values[0]', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'service_ids'", 'const', 'ovt_queue_poll', ('body[18]', 'value', 'keys[0]')),
     ("'service_ids'", 'const', 'queue_poll', ('body[28]', 'body[7]', 'value', 'keys[5]')),
     ("'service_ids'", 'const', 'team_queue_poll', ('body[28]', 'value', 'keys[4]')),
     ("'session_required'", 'const', 'queue_poll', ('body[2]', 'body[0]', 'exc', 'keywords[1]', 'value')),
     ("'set[str]'", 'const', '_service_player_uuids', ('returns',)),
-    ("'settings_changed_at'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'test', 'left', 'slice')),
-    ("'settings_lock_remaining'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[3]', 'value', 'args[0]', 'args[0]', 'args[0]', 'values[0]', 'slice')),
-    ("'settings_lock_seconds'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[15]')),
-    ("'sid'", 'const', '_ffa_queue_poll_inner', ('body[6]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'settings_changed_at'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'test', 'left', 'slice')),
+    ("'settings_lock_remaining'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[3]', 'value', 'args[0]', 'args[0]', 'args[0]', 'values[0]', 'slice')),
+    ("'settings_lock_seconds'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[15]')),
     ("'sid'", 'const', '_hold_latch', ('body[4]', 'value', 'keys[0]')),
     ("'sid'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'sid'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[6]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
@@ -3682,9 +3675,9 @@ A1_POSITIONS = frozenset({
     ("'sid'", 'const', 'team_queue_poll', ('body[9]', 'value', 'value', 'args[1]', 'keys[0]')),
     ("'side'", 'const', 'ovt_queue_poll', ('body[34]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'sids'", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'body[0]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    ("'sitting over (all members back at menu)'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[1]', 'value', 'value', 'args[2]')),
-    ("'sitting_over'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'values[1]')),
-    ("'slot'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'keys[1]')),
+    ("'sitting over (all members back at menu)'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[1]', 'value', 'value', 'args[2]')),
+    ("'sitting_over'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[1]', 'values[1]')),
+    ("'slot'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'solo'", 'const', 'ovt_queue_poll', ('body[32]', 'value', 'value', 'args[1]', 'keys[1]')),
     ("'solo_extra_pick'", 'const', 'ovt_queue_poll', ('body[26]', 'value', 'args[0]', 'elt', 'args[0]', 'slice')),
     ("'solo_id'", 'const', 'ovt_queue_poll', ('body[16]', 'body[1]', 'body[0]', 'value', 'value', 'keywords[0]', 'value', 'elts[0]', 'slice')),
@@ -3697,31 +3690,31 @@ A1_POSITIONS = frozenset({
     ("'src'", 'const', '_rules_normalize', ('body[3]', 'body[1]', 'body[0]', 'value', 'slice')),
     ("'src'", 'const', '_rules_normalize', ('body[3]', 'body[1]', 'test', 'left', 'args[0]')),
     ("'stale'", 'const', '_pick', ('body[8]', 'body[1]', 'body[0]', 'value')),
-    ("'start_granted_at'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[3]', 'left', 'slice')),
-    ("'start_granted_at'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[1]', 'left', 'slice')),
-    ("'start_granted_at'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[4]', 'left', 'slice')),
+    ("'start_granted_at'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[3]', 'left', 'slice')),
+    ("'start_granted_at'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[1]', 'left', 'slice')),
+    ("'start_granted_at'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[4]', 'left', 'slice')),
     ("'state'", 'const', '_group_region', ('body[5]', 'value', 'values[0]', 'args[0]', 'elt', 'values[1]', 'value', 'args[0]')),
     ("'state'", 'const', '_pick', ('body[10]', 'body[0]', 'value', 'elt', 'keys[1]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[2]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[12]', 'test', 'values[0]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'test', 'values[1]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[3]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'test', 'values[1]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[4]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'test', 'values[0]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'test', 'values[2]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[1]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[6]', 'value', 'values[1]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[3]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'test', 'values[0]', 'left', 'slice')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'body[1]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[2]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[2]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[9]', 'test', 'values[0]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'test', 'values[1]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[3]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'test', 'values[1]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[4]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'test', 'values[0]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'test', 'values[2]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[5]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[1]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[6]', 'value', 'values[1]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[3]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'test', 'values[0]', 'left', 'slice')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[19]', 'body[1]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[26]', 'body[1]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[29]', 'body[1]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[2]', 'value', 'keys[0]')),
     ("'status'", 'const', '_ffa_queue_poll_inner', ('body[5]', 'body[0]', 'value', 'keys[0]')),
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[7]', 'body[1]', 'value', 'keys[0]')),
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[8]', 'body[1]', 'value', 'keys[0]')),
     ("'status'", 'const', '_lease_admission_gate', ('body[17]', 'body[2]', 'test', 'left', 'slice')),
     ("'status'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[2]', 'value', 'test', 'values[0]', 'left', 'slice')),
     ("'status'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[3]', 'body[0]', 'value', 'args[0]', 'values[5]', 'value', 'slice')),
@@ -3754,13 +3747,13 @@ A1_POSITIONS = frozenset({
     ("'status'", 'const', 'team_queue_poll', ('body[18]', 'test', 'values[0]', 'left', 'slice')),
     ("'status'", 'const', 'team_queue_poll', ('body[19]', 'test', 'values[0]', 'left', 'slice')),
     ("'status'", 'const', 'team_queue_poll', ('body[34]', 'body[8]', 'test', 'values[1]', 'left', 'slice')),
-    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[0]')),
-    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[0]', 'slice')),
-    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[30]', 'value', 'args[0]', 'elt', 'slice')),
-    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[0]', 'value', 'value', 'args[1]', 'elt', 'slice')),
-    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[5]', 'body[0]', 'value', 'value', 'args[1]', 'elt', 'elts[0]', 'slice')),
-    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[5]', 'test', 'values[2]', 'comparators[0]', 'args[0]', 'elt', 'slice')),
-    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[7]', 'value', 'keywords[0]', 'value', 'body', 'args[0]', 'slice')),
+    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[0]')),
+    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[0]', 'slice')),
+    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[28]', 'value', 'args[0]', 'elt', 'slice')),
+    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[0]', 'value', 'value', 'args[1]', 'elt', 'slice')),
+    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[5]', 'body[0]', 'value', 'value', 'args[1]', 'elt', 'elts[0]', 'slice')),
+    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[5]', 'test', 'values[2]', 'comparators[0]', 'args[0]', 'elt', 'slice')),
+    ("'steam_id'", 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[7]', 'value', 'keywords[0]', 'value', 'body', 'args[0]', 'slice')),
     ("'steam_id'", 'const', 'ovt_queue_poll', ('body[21]', 'body[12]', 'value', 'value', 'args[1]', 'elt', 'elts[0]', 'slice')),
     ("'steam_id'", 'const', 'ovt_queue_poll', ('body[21]', 'body[3]', 'value', 'elt', 'slice')),
     ("'steam_id'", 'const', 'ovt_queue_poll', ('body[21]', 'body[3]', 'value', 'generators[0]', 'ifs[0]', 'func', 'value', 'slice')),
@@ -3795,8 +3788,8 @@ A1_POSITIONS = frozenset({
     ("'steam_id'", 'const', 'team_queue_poll', ('body[41]', 'value', 'value', 'slice')),
     ("'steam_id'", 'const', 'team_queue_poll', ('body[69]', 'value', 'elt', 'keywords[0]', 'value', 'slice')),
     ("'steam_id'", 'const', 'team_queue_poll', ('body[70]', 'value', 'elt', 'keywords[0]', 'value', 'slice')),
-    ("'sudden_death'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'keys[13]')),
-    ("'sudden_death'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[13]', 'slice')),
+    ("'sudden_death'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'keys[13]')),
+    ("'sudden_death'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[13]', 'slice')),
     ("'sum_b'", 'const', '_pick', ('body[11]', 'value', 'keys[2]')),
     ("'sum_b'", 'const', '_pick', ('body[24]', 'value', 'args[0]', 'keys[0]')),
     ("'sum_pick'", 'const', '_pick', ('body[11]', 'value', 'keys[3]')),
@@ -3873,29 +3866,29 @@ A1_POSITIONS = frozenset({
     ("'tie'", 'const', '_pick', ('body[11]', 'value', 'keys[10]')),
     ("'tok'", 'const', '_hold_latch', ('body[4]', 'value', 'keys[2]')),
     ("'tok'", 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[2]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[2]')),
-    ("'total'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[1]', 'value', 'values[1]', 'left', 'args[0]', 'values[0]', 'slice')),
-    ("'total'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[1]', 'value', 'values[2]', 'left', 'args[0]', 'slice')),
-    ("'total'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'left', 'args[0]', 'values[0]', 'slice')),
+    ("'total'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[1]', 'value', 'values[1]', 'left', 'args[0]', 'values[0]', 'slice')),
+    ("'total'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[1]', 'value', 'values[2]', 'left', 'args[0]', 'slice')),
+    ("'total'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'left', 'args[0]', 'values[0]', 'slice')),
     ("'total'", 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[1]', 'value', 'values[1]', 'left', 'args[0]', 'values[0]', 'slice')),
     ("'total'", 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[1]', 'value', 'values[2]', 'left', 'args[0]', 'slice')),
     ("'total'", 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'orelse[0]', 'test', 'values[3]', 'left', 'args[0]', 'values[0]', 'slice')),
     ("'ttl'", 'const', '_lease_acquire', ('body[3]', 'value', 'value', 'args[1]', 'keys[4]')),
-    ("'us'", 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'values[2]', 'value', 'values[1]')),
-    ("'us'", 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'values[3]', 'value', 'values[1]')),
+    ("'us'", 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'values[2]', 'value', 'values[1]')),
+    ("'us'", 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'values[3]', 'value', 'values[1]')),
     ("'us'", 'const', '_group_region', ('body[8]', 'value', 'values[2]')),
     ("'us'", 'const', '_region_mode_of', ('args', 'defaults[0]')),
     ("'us'", 'const', 'ovt_queue_poll', ('body[32]', 'value', 'value', 'args[1]', 'values[6]', 'value', 'values[1]')),
     ("'us'", 'const', 'ovt_queue_poll', ('body[34]', 'body[1]', 'value', 'value', 'args[1]', 'values[3]', 'value', 'values[1]')),
     ("'us'", 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[7]', 'value', 'values[2]')),
     ("'us'", 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[3]', 'value', 'values[2]')),
-    ("'vV'", 'const', '_ffa_queue_poll_inner', ('body[38]', 'value', 'values[1]', 'args[0]', 'elt', 'left', 'args[0]', 'args[0]')),
+    ("'vV'", 'const', '_ffa_queue_poll_inner', ('body[36]', 'value', 'values[1]', 'args[0]', 'elt', 'left', 'args[0]', 'args[0]')),
     ("'vV'", 'const', '_ffa_roster_clears_proximity_floor', ('body[3]', 'value', 'args[0]', 'elt', 'left', 'args[0]', 'args[0]')),
     ("'value'", 'const', '_lease_admission_gate', ('body[5]', 'body[0]', 'value', 'slice')),
     ("'volumes'", 'const', '_region_volumes', ('body[3]', 'body[0]', 'value', 'slice')),
     ("'volumes'", 'const', '_region_volumes', ('body[4]', 'body[2]', 'targets[0]', 'elts[1]', 'slice')),
     ("'volumes'", 'const', '_region_volumes', ('body[5]', 'value', 'slice')),
     ("'wab'", 'const', 'team_queue_poll', ('body[52]', 'value', 'value', 'args[1]', 'keys[5]')),
-    ("'wait_seconds'", 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[5]')),
+    ("'wait_seconds'", 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'keys[5]')),
     ("'wait_since'", 'const', 'queue_poll', ('body[19]', 'value', 'args[0]', 'func', 'value', 'right', 'values[0]', 'slice')),
     ("'wait_since'", 'const', 'queue_poll', ('body[28]', 'body[3]', 'value', 'args[0]', 'func', 'value', 'right', 'values[0]', 'slice')),
     ("'why'", 'const', '_group_region', ('body[7]', 'body[0]', 'targets[0]', 'slice')),
@@ -3908,7 +3901,7 @@ A1_POSITIONS = frozenset({
     ("'worst_pick'", 'const', '_pick', ('body[24]', 'value', 'args[0]', 'keys[3]')),
     ("'x-region-pings'", 'const', 'queue_poll', ('body[4]', 'value', 'args[0]', 'args[0]')),
     ("'{ff, sc} from a JSONB value / dict / JSON text / None. Missing or\\n    malformed keys fall to the defaults \u2014 the conservative direction for both\\n    (FF ON is vanilla; SC OFF is a private roll).'", 'const', '_rules_normalize', ('body[0]', 'value')),
-    ('" WHERE id=:lid AND status=\'active\'"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]', 'right')),
+    ('" WHERE id=:lid AND status=\'active\'"', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]', 'right')),
     ('" formation contended out; the poll\'s "', 'const', 'team_queue_poll', ('body[34]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
     ('" resume contended out; the poll\'s "', 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'orelse[1]', 'value', 'args[0]', 'values[2]')),
     ('"(name, hex) of the player\'s equipped body colour, or (None, None).\\n    kind=\'player_color\' \u2014 NOT kind=\'color\', which is the map-colour system."', 'const', '_player_body_color', ('body[0]', 'value')),
@@ -3921,7 +3914,7 @@ A1_POSITIONS = frozenset({
     ('"Compute + persist both teams\' colour identity on a just-created\\n    team_series row. Best-effort: a cosmetic lookup failure must never take\\n    a lock/Start/continuation down with it."', 'const', '_stamp_team_series_colors', ('body[0]', 'value')),
     ('"Core of the same-four family resolution (r1 finding 5; r2 HIGH 2/3\\n    made it a SHARED primitive \u2014 the queue matcher, the hosted-lobby Start\\n    and the continuation endpoint are all same-four creation funnels and\\n    each must resolve the WHOLE family, never a newest-row probe).\\n\\n    CONTRACT: the caller already holds _team_quartet_lock for these four.\\n    Enumerates every live same-four row, locks each (SKIP LOCKED),\\n    supersedes zero-game husks (cancel + bet reconcile), and picks the\\n    authoritative resumable row per _team_series_resumable.\\n\\n    Returns (\'picked\', row) with the authoritative row LOCKED; (\'fresh\',\\n    None) when nothing is resumable and an insert may proceed; (\'defer\',\\n    None) when a family row is visible but locked elsewhere (admin resolve,\\n    DC report, janitor) \u2014 never mint a duplicate while the authoritative\\n    row is in motion.\\n\\n    Partition intent (r1 finding 11): when req_t1/req_t2 are given, a\\n    played series whose stored split differs from the REQUESTED split (side\\n    swap tolerated) is not resumable \u2014 a deliberate re-split starts a fresh\\n    series; the old row is left for the janitor/admin rather than cancelled\\n    (it has real results and bets). Zero-game husks are superseded\\n    regardless of partition."', 'const', '_team_lock_family_pick', ('body[0]', 'value')),
     ('"DELETE FROM ovt_queue WHERE player_id = :pid AND status = \'lobby\'"', 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'ffa\' AND group_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
+    ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'ffa\' AND group_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'ovt\' AND group_id = :lid"', 'const', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'ovt\' AND group_id = :lid"', 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"DELETE FROM queue_leases WHERE player_id = :pid   AND mode = \'team\' AND group_id = :lid"', 'const', 'team_queue_poll', ('body[18]', 'body[2]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
@@ -3938,11 +3931,9 @@ A1_POSITIONS = frozenset({
     ('"Queue-matched rules for a roster: the calling seat is judged by THIS\\n    request\'s header (its row may lag one poll); every other seat by its own\\n    row. Returns the {ff, sc} record to freeze."', 'const', '_rules_for_members', ('body[0]', 'value')),
     ('"Queue-matcher wrapper over _team_lock_family_pick: takes the quartet\\n    lock, resolves the family, and re-locks the four QUEUE rows onto the\\n    authoritative series. Returns (\'relocked\', TeamQueuePollResponse) /\\n    (\'fresh\', None) / (\'defer\', None)."', 'const', '_team_resolve_live_family', ('body[0]', 'value')),
     ('"Return ``(net_payout, tax)`` for a winning bet\'s stored odds.\\n\\n    Tax is floor(profit * BET_TAX_RATE) when the stored odds are at or below\\n    BET_TAX_ODDS_MAX. Tax is on PROFIT only, never stake. Because the rate is\\n    below 1, net stays above stake whenever gross was above stake; zero-rounded\\n    profit wins remain identified by settlement_kind=\'won\' (learning #244).\\n    Persist NET as payout; every read surface renders that stored value and\\n    must never recompute the tax for display.\\n    "', 'const', '_bet_fighter_tax', ('body[0]', 'value')),
-    ('"SELECT COUNT(*) AS total,       COUNT(*) FILTER (WHERE last_polled > NOW() - INTERVAL \'90 seconds\') AS fresh  FROM ffa_queue WHERE series_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ('"SELECT COUNT(*) AS total,       COUNT(*) FILTER (WHERE last_polled > NOW() - INTERVAL \'90 seconds\') AS fresh  FROM ffa_queue WHERE series_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"SELECT COUNT(*) AS total,       COUNT(*) FILTER (WHERE last_polled > NOW() - INTERVAL \'90 seconds\') AS fresh  FROM ovt_queue WHERE series_id = :sid"', 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'10 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[19]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[18]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[1]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[1]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"SELECT COUNT(*) FROM ovt_queue WHERE series_id = :lid   AND status = \'lobby\' AND "', 'const', 'ovt_queue_poll', ('body[15]', 'body[5]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]', 'values[0]')),
     ('"SELECT COUNT(*) FROM ovt_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'"', 'const', 'ovt_queue_poll', ('body[22]', 'body[1]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"SELECT COUNT(*) FROM ovt_queue WHERE status = \'searching\'"', 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[5]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
@@ -3958,7 +3949,7 @@ A1_POSITIONS = frozenset({
     ('"The rule\'s LAST tie-break: matches played per region over the last 45\\n    days \u2014 tournaments._region_candidate_volumes, the count the tournament\\n    region pick already uses (c2 M2; the process\'s 7-day sighting counts\\n    stood in for it before). One query per process per\\n    REGION_VOLUMES_CACHE_S, on the caller\'s session under a savepoint;\\n    unavailable -> the last cached answer, or nothing (a tie-break only,\\n    never liveness)."', 'const', '_region_volumes', ('body[0]', 'value')),
     ('"Today\'s freshness test of `_team_series_resumable` (any of\\n    created_at, room_issued_at, last_game_at under the window) with every\\n    anchor measured by `anchor_fresh`."', 'const', 'series_fresh', ('body[0]', 'value')),
     ('"Today\'s multiplayer pick made deterministic: the most common non-empty\\n    home region among the rows, ties to the lexically first code (the old\\n    `max(set(...), key=count)` broke ties by set order, i.e. by the process\'s\\n    hash seed; 1v2\'s first-non-empty seat-order bias is retired with it \u2014\\n    recorded deviation, R1-22), `default` when nobody has one. The v4 rule\\n    recomputes its own baseline from the same homes with the R3 tie policy;\\n    this value is the fallback the rule returns on any error."', 'const', '_region_mode_of', ('body[0]', 'value')),
-    ('"UPDATE ffa_lobbies SET status=\'completed\', completed_at=NOW(),"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left')),
+    ('"UPDATE ffa_lobbies SET status=\'completed\', completed_at=NOW(),"', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left')),
     ('"UPDATE ovt_series SET status=\'canceled\', invalidation_reason=:rsn,       invalidated_at=NOW() WHERE id=:sid AND status=\'active\'"', 'const', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"UPDATE ovt_series SET status=\'canceled\', invalidation_reason=\'sitting_abandoned\',       invalidated_at=NOW() WHERE id=:sid AND status=\'active\'"', 'const', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"UPDATE team_series SET status=\'cancelled\', invalidated_at=NOW(), invalidation_reason=\'lease_lapsed\' WHERE id = :sid"', 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[4]', 'body[2]', 'value', 'value', 'args[0]', 'args[0]')),
@@ -3966,7 +3957,7 @@ A1_POSITIONS = frozenset({
     ('"UPDATE team_series SET status=\'cancelled\', invalidated_at=NOW(), invalidation_reason=\'ready_timeout\' WHERE id = :sid"', 'const', 'team_queue_poll', ('body[19]', 'body[10]', 'body[1]', 'body[2]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"Whether a map (gen, measured_at) REPLACES a stored one \u2014 the Python\\n    twin of the upsert\'s WHERE in _REGION_PINGS_UPSERT_SQL; the issuance\\n    overlay applies the caller\'s header only when this says the store would\\n    have kept it. A new nonce always wins, the same nonce needs a greater seq,\\n    and a map without a generation falls back to a strictly newer\\n    measured_at. measured_at is derived from the header\'s age at RECEIPT, so\\n    a request delayed in transit can look newer than the sweep that followed\\n    it; the generation exists so the order of sweeps, not of arrivals,\\n    decides (design r2, R1-20)."', 'const', '_region_pings_newer', ('body[0]', 'value')),
     ('"Whether one complete queue-stamped FFA roster clears cr_prox1.\\n\\n    The floor is read on every call so a rolling API deploy can tighten it\\n    between a parent\'s lock and REFORM.  Missing, NULL and malformed stamps\\n    fail toward an unrated room.\\n    "', 'const', '_ffa_roster_clears_proximity_floor', ('body[0]', 'value')),
-    ('"[FFA-LOBBY] INVARIANT: \'lobby\' row survived Start on active lobby "', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
+    ('"[FFA-LOBBY] INVARIANT: \'lobby\' row survived Start on active lobby "', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
     ('"\' is not terminal here"', 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[3]', 'body[0]', 'value', 'args[0]', 'values[6]')),
     ('"\\n                    UPDATE ranked_queue\\n                    SET status = \'matched\', matched_with = :opp_id,\\n                        room_name = NULL, room_region = NULL, ready = false, matched_at = :mat\\n                    WHERE player_id = :pid\\n                "', 'const', 'queue_poll', ('body[28]', 'body[18]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n                UPDATE team_queue\\n                   SET status = \'matched\',\\n                       series_id = :sid,\\n                       team_assigned = :t,\\n                       matched_at = NOW(),\\n                       rules = CAST(:rules AS JSONB)\\n                 WHERE player_id = :pid\\n            "', 'const', '_team_relock_existing_series', ('body[3]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
@@ -3974,17 +3965,15 @@ A1_POSITIONS = frozenset({
     ('"\\n            SELECT id, t1a_id, t1b_id, t2a_id, t2b_id\\n              FROM team_series ts\\n             WHERE :pid IN (t1a_id, t1b_id, t2a_id, t2b_id)\\n               AND ((status = \'dc_paused\' AND dc_grace_until > NOW())\\n                 OR (status = \'dc_incomplete\'\\n                     AND invalidation_reason = \'dc_manual_pending\'\\n                     AND (created_at > NOW() - INTERVAL \'30 minutes\'\\n                          OR EXISTS (SELECT 1 FROM team_matches tm\\n                                      WHERE tm.series_id = ts.id\\n                                        AND tm.ended_at > NOW() - INTERVAL \'30 minutes\'))))\\n             ORDER BY created_at DESC\\n             LIMIT 1\\n        "', 'const', 'team_queue_poll', ('body[29]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            SELECT si.name, si.preview_color\\n              FROM players p\\n              JOIN shop_items si ON si.id = p.active_player_color_id\\n                                AND si.kind = \'player_color\'\\n             WHERE p.id = :pid\\n        "', 'const', '_player_body_color', ('body[1]', 'body[0]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            SELECT ts.id, ts.status, ts.t1a_id, ts.t1b_id, ts.t2a_id, ts.t2b_id,\\n                   ts.t1_series_wins, ts.t2_series_wins, ts.dc_grace_until,\\n                   ts.invalidation_reason, ts.created_at, ts.room_issued_at,\\n                   ts.rules,\\n                   (SELECT COUNT(*) FROM team_matches tm\\n                     WHERE tm.series_id = ts.id\\n                       AND tm.invalidated_at IS NULL) AS games,\\n                   (SELECT MAX(tm.ended_at) FROM team_matches tm\\n                     WHERE tm.series_id = ts.id\\n                       AND tm.invalidated_at IS NULL) AS last_game_at\\n              FROM team_series ts\\n             WHERE ts.id = :sid\\n               AND ts.status IN (\'active\', \'dc_paused\', \'dc_incomplete\')\\n             FOR UPDATE OF ts SKIP LOCKED\\n        "', 'const', '_team_lock_family_pick', ('body[4]', 'body[0]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"\\n            UPDATE ffa_queue SET status=\'ready_join\', series_id=:lid, slot=:slot,\\n                   room_name=:room, room_region=:reg, matched_at=NOW(),\\n                   held_until=NULL, held_lobby=NULL\\n             WHERE player_id=:pid\\n        "', 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
+    ('"\\n            UPDATE ffa_queue SET status=\'ready_join\', series_id=:lid, slot=:slot,\\n                   room_name=:room, room_region=:reg, matched_at=NOW(),\\n                   held_until=NULL, held_lobby=NULL\\n             WHERE player_id=:pid\\n        "', 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            UPDATE ovt_queue SET status=\'ready_join\', series_id=:sid, side_assigned=:side,\\n                   room_name=:room, room_region=:reg, matched_at=NOW()\\n             WHERE player_id=:pid\\n        "', 'const', 'ovt_queue_poll', ('body[34]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            UPDATE team_queue\\n            SET status=\'matched\',\\n                series_id=:sid,\\n                team_assigned = CASE WHEN player_id = ANY(:t1) THEN 1 ELSE 2 END,\\n                matched_at = :mat,\\n                ready = false,\\n                room_name = NULL, room_region = NULL,\\n                rules = CAST(:rules AS JSONB)\\n            WHERE player_id = ANY(:all4)\\n        "', 'const', 'team_queue_poll', ('body[60]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            UPDATE team_series\\n               SET status = \'active\',\\n                   dc_grace_until = NULL,\\n                   dc_team_remaining = NULL,\\n                   dc_player_id = NULL,\\n                   photon_room_id = NULL,\\n                   room_issued_at = NULL,\\n                   -- Stage 2 (V3 S1 step 2) - the hold flag goes with the room\\n                   -- it was latched for; the next room issue re-judges it.\\n                   hold_v2 = FALSE,\\n                   hold_room = NULL,\\n                   spawn_confirmations = 0,\\n                   spawn_confirmed_by = \'[]\'::jsonb,\\n                   invalidation_reason = CASE\\n                       WHEN invalidation_reason = \'dc_manual_pending\' THEN NULL\\n                       ELSE invalidation_reason END\\n             WHERE id = :sid\\n               AND status IN (\'active\', \'dc_paused\', \'dc_incomplete\')\\n        "', 'const', '_team_relock_existing_series', ('body[5]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            UPDATE team_series\\n               SET status = \'cancelled\', completed_at = NOW(),\\n                   invalidation_reason = \'superseded_requeue\'\\n             WHERE id = :sid\\n        "', 'const', '_team_lock_family_pick', ('body[10]', 'body[2]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n            WITH previous AS MATERIALIZED (\\n                SELECT current_setting(\'lock_timeout\') AS value,\\n                       setting::bigint AS milliseconds\\n                  FROM pg_settings WHERE name = \'lock_timeout\' AND unit = \'ms\'\\n            )\\n            SELECT value, set_config(\'lock_timeout\',\\n                LEAST(COALESCE(NULLIF(milliseconds, 0), 1000), 1000)::text || \'ms\',\\n                true)\\n              FROM previous\\n        "', 'const', '_lease_admission_gate', ('body[5]', 'body[0]', 'value', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"\\n        DELETE FROM ffa_queue WHERE player_id IN (\\n            SELECT player_id FROM ffa_queue\\n             WHERE status != \'searching\' AND matched_at IS NOT NULL\\n               AND matched_at < NOW() - INTERVAL \'3 hours\'\\n               AND series_id IS DISTINCT FROM :my_series\\n               AND NOT (held_until IS NOT NULL\\n                        AND held_lobby IS NOT DISTINCT FROM series_id\\n                        AND held_until > clock_timestamp())\\n             FOR UPDATE SKIP LOCKED)\\n    "', 'const', '_ffa_queue_poll_inner', ('body[11]', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"\\n        DELETE FROM ffa_queue WHERE player_id IN (\\n            SELECT player_id FROM ffa_queue\\n             WHERE status = \'searching\' AND last_polled < NOW() - INTERVAL \'75 seconds\'\\n             FOR UPDATE SKIP LOCKED)\\n    "', 'const', '_ffa_queue_poll_inner', ('body[10]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n        DELETE FROM ovt_queue WHERE player_id IN (\\n            SELECT player_id FROM ovt_queue\\n             WHERE status != \'searching\' AND matched_at IS NOT NULL\\n               AND matched_at < NOW() - INTERVAL \'3 hours\'\\n               AND series_id IS DISTINCT FROM :my_series\\n             FOR UPDATE SKIP LOCKED)\\n    "', 'const', 'ovt_queue_poll', ('body[13]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n        DELETE FROM ovt_queue WHERE player_id IN (\\n            SELECT player_id FROM ovt_queue\\n             WHERE status = \'searching\' AND last_polled < NOW() - INTERVAL \'75 seconds\'\\n             FOR UPDATE SKIP LOCKED)\\n    "', 'const', 'ovt_queue_poll', ('body[12]', 'value', 'value', 'args[0]', 'args[0]')),
-    ('"\\n        INSERT INTO ffa_lobbies (id, status, photon_room_id, region, player_count, member_ids,\\n                                 created_at, kills_tiebreak, is_ranked,\\n                                 assembly_v1, admission_v1)\\n        VALUES (:lid, \'active\', :room, :reg, :n, :members, NOW(), :kt,\\n                :proximity_capable, FALSE, FALSE)\\n    "', 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[0]', 'args[0]')),
+    ('"\\n        INSERT INTO ffa_lobbies (id, status, photon_room_id, region, player_count, member_ids,\\n                                 created_at, kills_tiebreak, is_ranked,\\n                                 assembly_v1, admission_v1)\\n        VALUES (:lid, \'active\', :room, :reg, :n, :members, NOW(), :kt,\\n                :proximity_capable, FALSE, FALSE)\\n    "', 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n        INSERT INTO ovt_series (id, solo_id, duo_a_id, duo_b_id, status, is_ranked,\\n                                solo_extra_pick, photon_room_id, region, created_at, rules)\\n        VALUES (:sid, :solo, :da, :db, \'active\', false, :sep, :room, :reg, NOW(),\\n                CAST(:rules AS JSONB))\\n    "', 'const', 'ovt_queue_poll', ('body[32]', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n        SELECT player_id, \'ranked\'::varchar AS mode, NULL::uuid AS group_id, status\\n          FROM ranked_queue WHERE player_id = ANY(CAST(:pids AS uuid[]))\\n        UNION ALL\\n        SELECT player_id, \'team\'::varchar, series_id, status\\n          FROM team_queue WHERE player_id = ANY(CAST(:pids AS uuid[]))\\n        UNION ALL\\n        SELECT player_id, \'ovt\'::varchar, series_id, status\\n          FROM ovt_queue WHERE player_id = ANY(CAST(:pids AS uuid[]))\\n        UNION ALL\\n        SELECT player_id, \'ffa\'::varchar, series_id, status\\n          FROM ffa_queue WHERE player_id = ANY(CAST(:pids AS uuid[]))\\n    "', 'const', '_lease_admission_gate', ('body[15]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
     ('"\\n        SELECT region, COUNT(*) AS n\\n          FROM matches\\n         WHERE created_at > NOW() - make_interval(days => :live)\\n           AND region IS NOT NULL AND region <> \'\'\\n         GROUP BY region\\n    "', 'const', '_region_candidate_volumes', ('body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
@@ -4003,38 +3992,36 @@ A1_POSITIONS = frozenset({
     ('0', 'const', '_credit_team_bet_fighter_tax', ('body[1]', 'test', 'comparators[0]')),
     ('0', 'const', '_ffa_gather_decide', ('body[1]', 'body[0]', 'value', 'elts[1]')),
     ('0', 'const', '_ffa_gather_decide', ('body[4]', 'value', 'elts[1]', 'args[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[2]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[10]', 'value')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'orelse')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'test', 'comparators[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'test', 'left', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[5]', 'orelse')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[3]', 'values[2]', 'comparators[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[3]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[4]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[1]', 'value', 'values[1]', 'comparators[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[1]', 'value', 'values[1]', 'left', 'args[0]', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[1]', 'comparators[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[1]', 'left', 'args[0]', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'comparators[0]', 'args[0]', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'left', 'args[0]', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[5]', 'comparators[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[5]', 'left', 'args[0]', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'comparators[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'left', 'args[0]', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'orelse')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[2]', 'comparators[0]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[2]', 'left', 'args[0]', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[3]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[18]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[19]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[1]', 'value', 'values[3]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[1]', 'test', 'left', 'slice')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[34]', 'body[1]', 'value', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[2]', 'value', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[10]', 'value')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'orelse')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'test', 'comparators[0]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[2]', 'test', 'left', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[5]', 'orelse')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[3]', 'values[2]', 'comparators[0]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[3]', 'value', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[4]', 'value', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[1]', 'value', 'values[1]', 'comparators[0]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[1]', 'value', 'values[1]', 'left', 'args[0]', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[1]', 'comparators[0]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[1]', 'left', 'args[0]', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'comparators[0]', 'args[0]', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[4]', 'left', 'args[0]', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[5]', 'comparators[0]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[5]', 'left', 'args[0]', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'comparators[0]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[0]', 'left', 'args[0]', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[5]', 'value', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[2]', 'value', 'orelse')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[2]', 'comparators[0]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[2]', 'left', 'args[0]', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[3]', 'value', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[29]', 'body[1]', 'value', 'values[3]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[1]', 'test', 'left', 'slice')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[32]', 'body[1]', 'value', 'values[1]')),
     ('0', 'const', '_ffa_queue_poll_inner', ('body[5]', 'body[0]', 'value', 'values[1]')),
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[7]', 'body[1]', 'value', 'values[1]')),
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[8]', 'body[1]', 'value', 'values[1]')),
     ('0', 'const', '_lock_snapshot_rows', ('body[2]', 'iter', 'keywords[0]', 'value', 'body', 'elts[0]', 'slice')),
     ('0', 'const', '_parse_version', ('body[0]', 'handlers[0]', 'body[0]', 'value', 'elts[0]')),
     ('0', 'const', '_pick', ('body[12]', 'test', 'values[0]', 'comparators[0]')),
@@ -4133,9 +4120,9 @@ A1_POSITIONS = frozenset({
     ('0', 'const', 'team_queue_poll', ('body[57]', 'body[0]', 'value', 'args[0]', 'elts[1]', 'elts[1]', 'slice')),
     ('0', 'const', 'team_queue_poll', ('body[58]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'elt', 'slice')),
     ('0', 'const', 'team_queue_poll', ('body[71]', 'value', 'keywords[5]', 'value')),
-    ('0.0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[1]', 'value')),
-    ('0.0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[2]', 'body[0]', 'value', 'args[0]')),
-    ('0.0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[3]', 'value', 'args[0]', 'args[0]', 'args[0]', 'values[1]')),
+    ('0.0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[1]', 'value')),
+    ('0.0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[2]', 'body[0]', 'value', 'args[0]')),
+    ('0.0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[3]', 'value', 'args[0]', 'args[0]', 'args[0]', 'values[1]')),
     ('1', 'const', '_balance_teams', ('body[3]', 'value', 'elts[0]', 'elts[0]', 'elts[1]', 'slice')),
     ('1', 'const', '_balance_teams', ('body[3]', 'value', 'elts[1]', 'elts[1]', 'elts[0]', 'slice')),
     ('1', 'const', '_balance_teams', ('body[3]', 'value', 'elts[2]', 'elts[1]', 'elts[0]', 'slice')),
@@ -4143,10 +4130,10 @@ A1_POSITIONS = frozenset({
     ('1', 'const', '_balance_teams', ('body[6]', 'value', 'elts[1]', 'generators[0]', 'iter', 'slice')),
     ('1', 'const', '_baseline', ('body[6]', 'test', 'comparators[0]')),
     ('1', 'const', '_baseline', ('body[8]', 'test', 'comparators[0]')),
-    ('1', 'const', '_ffa_queue_poll_inner', ('body[21]', 'body[1]', 'value', 'values[3]', 'operand')),
-    ('1', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[3]', 'value', 'slice')),
-    ('1', 'const', '_ffa_queue_poll_inner', ('body[33]', 'iter', 'args[0]')),
-    ('1', 'const', '_ffa_queue_poll_inner', ('body[33]', 'iter', 'args[1]', 'right')),
+    ('1', 'const', '_ffa_queue_poll_inner', ('body[19]', 'body[1]', 'value', 'values[3]', 'operand')),
+    ('1', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[0]', 'value', 'args[0]', 'values[3]', 'value', 'slice')),
+    ('1', 'const', '_ffa_queue_poll_inner', ('body[31]', 'iter', 'args[0]')),
+    ('1', 'const', '_ffa_queue_poll_inner', ('body[31]', 'iter', 'args[1]', 'right')),
     ('1', 'const', '_group_region', ('body[2]', 'body[3]', 'body[2]', 'test', 'values[1]', 'args[3]', 'slice')),
     ('1', 'const', '_lease_admission_gate', ('body[16]', 'value', 'slice')),
     ('1', 'const', '_lease_admission_gate', ('body[17]', 'body[1]', 'test', 'values[2]', 'left', 'slice')),
@@ -4195,13 +4182,13 @@ A1_POSITIONS = frozenset({
     ('1', 'const', 'team_queue_poll', ('body[57]', 'body[0]', 'value', 'args[0]', 'elts[1]', 'elts[0]', 'slice')),
     ('1', 'const', 'team_queue_poll', ('body[58]', 'body[0]', 'value', 'value', 'args[1]', 'values[1]', 'elt', 'slice')),
     ('1000000', 'const', 'team_queue_poll', ('body[22]', 'body[0]', 'value')),
-    ('12', 'const', '_ffa_queue_poll_inner', ('body[39]', 'value', 'values[1]', 'value', 'slice', 'upper')),
+    ('12', 'const', '_ffa_queue_poll_inner', ('body[37]', 'value', 'values[1]', 'value', 'slice', 'upper')),
     ('12', 'const', 'ovt_queue_poll', ('body[27]', 'value', 'values[1]', 'value', 'slice', 'upper')),
     ('12', 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[3]', 'value', 'values[1]', 'value', 'slice', 'upper')),
     ('12', 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[5]', 'value', 'values[1]', 'value', 'slice', 'upper')),
-    ('15.0', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[2]', 'body[0]', 'value', 'args[1]', 'left')),
-    ('15.0', 'const', '_ffa_queue_poll_inner', ('body[24]', 'test', 'values[1]', 'comparators[0]')),
-    ('1500', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[16]', 'elt', 'values[3]', 'args[0]', 'args[0]', 'values[1]')),
+    ('15.0', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[2]', 'body[0]', 'value', 'args[1]', 'left')),
+    ('15.0', 'const', '_ffa_queue_poll_inner', ('body[22]', 'test', 'values[1]', 'comparators[0]')),
+    ('1500', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[16]', 'elt', 'values[3]', 'args[0]', 'args[0]', 'values[1]')),
     ('180', 'const', 'pick_region_for_group', ('args', 'kw_defaults[2]')),
     ('2', 'const', '_balance_teams', ('body[3]', 'value', 'elts[0]', 'elts[1]', 'elts[0]', 'slice')),
     ('2', 'const', '_balance_teams', ('body[3]', 'value', 'elts[1]', 'elts[0]', 'elts[1]', 'slice')),
@@ -4242,10 +4229,10 @@ A1_POSITIONS = frozenset({
     ('3', 'const', 'team_queue_poll', ('body[34]', 'body[2]', 'test', 'comparators[0]')),
     ('3', 'const', 'team_queue_poll', ('body[34]', 'body[9]', 'test', 'comparators[0]')),
     ('3', 'const', 'team_queue_poll', ('body[35]', 'test', 'comparators[0]')),
-    ('30', 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'test', 'comparators[0]', 'left')),
+    ('30', 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'test', 'comparators[0]', 'left')),
     ('30', 'const', 'ovt_queue_poll', ('body[14]', 'body[1]', 'test', 'comparators[0]', 'left')),
     ('30', 'const', 'pick_region_for_group', ('args', 'kw_defaults[1]')),
-    ('300', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[2]', 'comparators[0]')),
+    ('300', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[2]', 'comparators[0]')),
     ('300', 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'orelse[0]', 'test', 'values[2]', 'comparators[0]')),
     ('350.0', 'const', '_team_balance_rating', ('args', 'defaults[0]')),
     ('350.0', 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[1]', 'value', 'args[0]', 'values[1]')),
@@ -4258,8 +4245,8 @@ A1_POSITIONS = frozenset({
     ('401', 'const', 'queue_poll', ('body[2]', 'body[0]', 'exc', 'keywords[0]', 'value')),
     ('403', 'const', '_assert_no_service_subject', ('body[2]', 'body[0]', 'exc', 'keywords[0]', 'value')),
     ('403', 'const', '_assert_no_service_subject', ('body[5]', 'body[0]', 'exc', 'keywords[0]', 'value')),
-    ('503', 'const', '_ffa_queue_poll_inner', ('body[33]', 'orelse[2]', 'exc', 'keywords[0]', 'value')),
-    ('503', 'const', '_ffa_queue_poll_inner', ('body[45]', 'body[1]', 'exc', 'keywords[0]', 'value')),
+    ('503', 'const', '_ffa_queue_poll_inner', ('body[31]', 'orelse[2]', 'exc', 'keywords[0]', 'value')),
+    ('503', 'const', '_ffa_queue_poll_inner', ('body[43]', 'body[1]', 'exc', 'keywords[0]', 'value')),
     ('503', 'const', '_lease_admission_gate', ('body[5]', 'handlers[0]', 'body[1]', 'body[0]', 'exc', 'keywords[0]', 'value')),
     ('503', 'const', '_team_relock_existing_series', ('body[4]', 'body[1]', 'exc', 'keywords[0]', 'value')),
     ('503', 'const', 'ovt_queue_poll', ('body[21]', 'orelse[2]', 'exc', 'keywords[0]', 'value')),
@@ -4273,28 +4260,28 @@ A1_POSITIONS = frozenset({
     ('503', 'const', 'team_queue_poll', ('body[31]', 'body[2]', 'orelse[2]', 'exc', 'keywords[0]', 'value')),
     ('503', 'const', 'team_queue_poll', ('body[34]', 'orelse[2]', 'exc', 'keywords[0]', 'value')),
     ('503', 'const', 'team_queue_poll', ('body[61]', 'body[1]', 'exc', 'keywords[0]', 'value')),
-    ('60', 'const', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'test', 'comparators[0]', 'right')),
+    ('60', 'const', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'test', 'comparators[0]', 'right')),
     ('60', 'const', '_lease_admission_gate', ('args', 'kw_defaults[3]')),
     ('60', 'const', 'ovt_queue_poll', ('body[14]', 'body[1]', 'test', 'comparators[0]', 'right')),
     ('60', 'const', 'queue_poll', ('body[23]', 'test', 'values[1]', 'comparators[0]', 'right')),
     ('60', 'const', 'team_queue_poll', ('body[17]', 'test', 'values[1]', 'comparators[0]', 'right')),
     ('60.0', 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'body[2]', 'value', 'orelse', 'right', 'right')),
-    ('600', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[3]', 'comparators[0]')),
+    ('600', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[3]', 'comparators[0]')),
     ('600', 'const', 'ovt_queue_poll', ('body[16]', 'body[3]', 'value', 'values[3]', 'comparators[0]')),
-    ('8', 'const', '_ffa_queue_poll_inner', ('body[43]', 'value', 'value', 'args[1]', 'values[2]', 'slice', 'upper')),
-    ('8', 'const', '_ffa_queue_poll_inner', ('body[44]', 'body[0]', 'value', 'value', 'args[1]', 'values[3]', 'slice', 'upper')),
+    ('8', 'const', '_ffa_queue_poll_inner', ('body[41]', 'value', 'value', 'args[1]', 'values[2]', 'slice', 'upper')),
+    ('8', 'const', '_ffa_queue_poll_inner', ('body[42]', 'body[0]', 'value', 'value', 'args[1]', 'values[3]', 'slice', 'upper')),
     ('8', 'const', 'ovt_queue_poll', ('body[32]', 'value', 'value', 'args[1]', 'values[6]', 'slice', 'upper')),
     ('8', 'const', 'ovt_queue_poll', ('body[34]', 'body[1]', 'value', 'value', 'args[1]', 'values[3]', 'slice', 'upper')),
     ('9', 'const', '_player_body_color', ('body[3]', 'value', 'elts[1]', 'values[0]', 'slice', 'upper')),
-    ('900', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
+    ('900', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
     ('900', 'const', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
     ('Ellipsis', 'const', '_credit_team_bet_fighter_tax', ('args', 'args[5]', 'annotation', 'slice', 'elts[1]')),
     ('Ellipsis', 'const', '_parse_version', ('returns', 'slice', 'elts[1]')),
     ('False', 'const', '_ffa_gather_decide', ('body[4]', 'value', 'elts[0]')),
-    ('False', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[10]', 'value')),
-    ('False', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[4]', 'value')),
-    ('False', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[9]', 'value')),
-    ('False', 'const', '_ffa_queue_poll_inner', ('body[45]', 'test', 'comparators[0]')),
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[10]', 'value')),
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[4]', 'value')),
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[9]', 'value')),
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[43]', 'test', 'comparators[0]')),
     ('False', 'const', '_ffa_roster_clears_proximity_floor', ('body[1]', 'body[0]', 'value')),
     ('False', 'const', '_formation_lease_conflict', ('args', 'kw_defaults[2]')),
     ('False', 'const', '_hold_latch', ('body[3]', 'body[0]', 'value')),
@@ -4349,42 +4336,42 @@ A1_POSITIONS = frozenset({
     ('None', 'const', '_credit_bet_fighter_tax', ('args', 'defaults[0]')),
     ('None', 'const', '_credit_bet_fighter_tax', ('returns',)),
     ('None', 'const', '_credit_team_bet_fighter_tax', ('returns',)),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[12]', 'test', 'values[1]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[0]', 'value', 'keywords[0]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[2]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[14]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'test', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'test', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[13]', 'test', 'values[1]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[1]', 'value', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[1]', 'test', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[3]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[1]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'test', 'values[1]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[1]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[2]', 'value', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[3]', 'value', 'values[4]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[6]', 'value', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[7]', 'value', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'test', 'values[2]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'test', 'values[1]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[17]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keywords[0]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[20]', 'body[0]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[24]', 'body[0]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[24]', 'test', 'values[0]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[26]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[32]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[4]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[2]', 'value', 'args[0]', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keywords[0]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[5]', 'body[0]', 'value')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'test', 'values[1]', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[34]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[48]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[9]', 'test', 'values[1]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[0]', 'value', 'keywords[0]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[2]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[14]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'test', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'test', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[10]', 'test', 'values[1]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[1]', 'value', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[1]', 'test', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'test', 'values[3]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'test', 'values[1]', 'values[1]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'test', 'values[1]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[1]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[2]', 'value', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[3]', 'value', 'values[4]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[6]', 'value', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[7]', 'value', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'test', 'values[2]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'test', 'values[1]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keywords[0]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[18]', 'body[0]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[22]', 'body[0]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[22]', 'test', 'values[0]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[24]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[30]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[4]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[2]', 'value', 'args[0]', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keywords[0]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[5]', 'body[0]', 'value')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'test', 'values[1]', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[32]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[46]', 'value')),
     ('None', 'const', '_ffa_queue_poll_inner', ('body[5]', 'test', 'comparators[0]')),
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[7]', 'test', 'comparators[0]')),
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[8]', 'test', 'comparators[0]')),
     ('None', 'const', '_formation_lease_conflict', ('args', 'kw_defaults[0]')),
     ('None', 'const', '_formation_lease_conflict', ('body[2]', 'test', 'comparators[0]')),
     ('None', 'const', '_formation_lease_conflict', ('body[3]', 'body[0]', 'test', 'comparators[0]')),
@@ -4575,12 +4562,12 @@ A1_POSITIONS = frozenset({
     ('None', 'const', 'team_queue_poll', ('body[5]', 'test', 'comparators[0]')),
     ('None', 'const', 'team_queue_poll', ('body[8]', 'test', 'comparators[0]')),
     ('True', 'const', '_ffa_gather_decide', ('body[1]', 'body[0]', 'value', 'elts[0]')),
-    ('True', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[12]', 'value', 'values[14]', 'orelse')),
-    ('True', 'const', '_ffa_queue_poll_inner', ('body[13]', 'body[2]', 'value')),
-    ('True', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[1]', 'body[0]', 'value')),
-    ('True', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'body[0]', 'value')),
-    ('True', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'body[0]', 'value')),
-    ('True', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'body[0]', 'value')),
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[12]', 'value', 'values[14]', 'orelse')),
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[10]', 'body[2]', 'value')),
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[1]', 'body[0]', 'value')),
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'body[0]', 'value')),
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'body[0]', 'value')),
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'body[0]', 'value')),
     ('True', 'const', '_lease_acquire_many', ('body[4]', 'body[0]', 'value', 'value', 'keywords[0]', 'value')),
     ('True', 'const', '_lease_acquire_many', ('body[5]', 'value')),
     ('True', 'const', '_lease_admission_gate', ('body[2]', 'body[1]', 'value', 'elts[0]')),
@@ -4600,32 +4587,32 @@ A1_POSITIONS = frozenset({
     ('\'(mode, group_id) of this player\\\'s LIVE lease, or None. Errors PROPAGATE.\\n\\n    A sibling of _lease_live_mode, NOT a strictening of it. That helper turns a\\n    read failure into "free", and its callers -- ranked/team/OVT/FFA join, team\\n    and OVT and FFA lobby create and join, same-mode husk reclamation, FFA\\n    poll\\\'s own expired-lease self-release -- are all built on that polarity;\\n    making it strict globally would newly abort every one of them on a lease\\n    read fault. A fail-soft helper becomes a bug the moment a caller with the\\n    opposite polarity reuses it (#412), so formation gets its own reader.\\n\\n    Here the polarity is inverted deliberately: a formation that cannot READ\\n    the leases must not conclude the players are free. Failing to form is an\\n    availability cost; forming twice is the defect this change exists to\\n    remove.\\n\\n    Note the consequence for deploy order -- this has no savepoint and no\\n    catch, so queue_leases must EXIST before this code is live. Surviving that\\n    window is precisely what _lease_live_mode\\\'s savepoint was written for.\\n    \'', 'const', '_lease_live_claim_strict', ('body[0]', 'value')),
     ('\'B = the mode of the members\\\' non-empty homes; legacy_pick when nobody\\n    has one. Tie policy (R3 as revised by c2 H1): among tied modal homes,\\n    first the ones at least one OTHER member\\\'s map contains (a home nobody\\n    else can even reach is never the room\\\'s default), then the lexically\\n    first code \u2014 never the numbers. A tied home that won on the members\\\'\\n    ping totals became the baseline WITHOUT passing the admission gate, and\\n    the gate is what bounds what the rest of the room pays; from a\\n    map-independent anchor every departure, the numerically best tied home\\n    included, is judged by the same arithmetic. Returns (B, tie) with tie\\n    None (no tie), "measured" (peer measurement alone decided) or\\n    "lexical".\'', 'const', '_baseline', ('body[0]', 'value')),
     ('\'First member whose live lease forbids this formation, else None.\\n\\n    members   iterable of (steam_id, player_id) for the WHOLE roster -- every\\n              identity this transaction will write, not merely the fresh ones.\\n    allow     (mode, group_id) this formation is entitled to supersede, i.e.\\n              its OWN exact predecessor. Hosted Start\\\'s seats already hold a\\n              same-mode lobby lease BY DESIGN, so a blanket "reject any live\\n              lease" would refuse every healthy Start -- fail-closed in the\\n              most operationally severe way available, and a guard is judged by\\n              what its refusal costs (#430).\\n    allow_any several such predecessors, for a formation whose own history is\\n              not single-valued. 1v1 room issuance is the case: the pass that\\n              ISSUES the room holds (ranked, NULL) from discovery, and every\\n              replay of that same branch already holds (ranked, series.id)\\n              from the issuing pass. Both are that pair\\\'s own predecessor.\\n    require   every member must hold one of the admissible pairs; absent is\\n              NOT admissible.\\n              This is queue_ready and delayed activation, which refresh a\\n              possibly stale pair: an expired lease there means the pair is\\n              already gone, and proceeding would resurrect it and make it\\n              cross-mode eligible again.\\n\\n    Returns (steam_id, reason) for the first offender, or None when the whole\\n    roster is admissible. Reasons are stable strings so a test can tell the\\n    three policies apart rather than merely observing that something refused.\\n    \'', 'const', '_formation_lease_conflict', ('body[0]', 'value')),
-    ('\'Return one refunded stake by the EXACT amount, or refuse and move nothing.\\n\\n    ONE definition for every refund in this file, because every one of them\\n    used to write `gold_spent = GREATEST(0, COALESCE(gold_spent,0) - :amt)`\\n    beside a ledger row for the WHOLE stake. The clamp is silent, and what it\\n    produces is not a smaller refund: with `gold_spent = 5` and a 10-gold\\n    stake the ledger records 10 returned while the balance moves 5, so the\\n    ledger\\\'s sum and `gold_earned - gold_spent` stop agreeing and the player is\\n    5 gold short with nothing in the record that says so.\\n\\n    #326 is the rule this restores: a money mutation is a DB delta, and a\\n    delta is the amount or it is wrong. The cover predicate lives IN the\\n    statement, so the check and the write are one operation no concurrent\\n    debit can get between, and the RETURNING is what says whether it applied\\n    -- `0` is a real balance, so the ABSENCE of a row is the only signal read\\n    here.\\n\\n    A balance that cannot cover the exact delta is a corrupt state, so this\\n    RAISES `StakeRefundRefused` rather than paying part of it. Every caller\\n    CLAIMS the stake with a conditional `UPDATE ... RETURNING` in THIS\\n    transaction, so the raise takes the claim down with it and the wager goes\\n    back to unsettled for the next pass to find. The ban is the exception\\n    (`_refund_series_bets_each`): only a tournament forfeit reads its void\\n    series again, so its record and its answer say how many stakes stayed open.\\n\\n    WHAT A REFUSAL COSTS IS THE THING TO JUDGE IT BY (#430), and it is not the\\n    same at the four kinds of call site. Each is named from a resolved caller\\n    rather than covered by one sentence, because the first draft of this list\\n    was written from the shape it expected and got two of them wrong:\\n\\n      * AN UNGUARDED REQUEST HANDLER -- `admin_reverse_series` through\\n        `_refund_series_bets`, and `cancel_lobby_bet` through\\n        `_lobby_bet_pay_refund` -- surfaces it as a 500 over a transaction\\n        that rolled back. Nothing moved, the operator or the bettor retries,\\n        and that is the conservative direction.\\n      * THE CONFIG-SKEW SETTLEMENT does better and deliberately: it catches\\n        the refusal and re-raises it as a 503 `FfaReportRefusal` carrying the\\n        lobby\\\'s progress, so the client\\\'s outbox RETRIES a report that\\n        changed nothing instead of spending it on a 4xx. The settlement does\\n        not commit either way.\\n      * A SAVEPOINTED BATCH (`_refund_lobby_bets`, `_refund_ffa_lobby_bets`,\\n        `_reconcile_team_series_bets`, and so the team reversal that calls the\\n        last of them) loses its own batch and nothing outside it; the caller\\\'s\\n        disband, leave or reversal still commits and the janitor retries.\\n      * A BATCH SWEEP over rows belonging to DIFFERENT players\\n        (`_flush_lobby_bet_refunds`, `_prune_stale_series`) must SKIP the\\n        refused item and keep going. This is why the refusal has its own\\n        class: those two select their work ordered and unfiltered, so a single\\n        uncoverable row at the head of the order is a permanent block on every\\n        other player\\\'s refund if the sweep stops at it. Both now record the\\n        item, log it and take the next one, which is the per-item degradation\\n        #204 asks for -- and neither treats a DBAPI failure that way, because\\n        there is no next row to take when the transaction itself is gone.\\n\\n    The per-bettor loop inside `_refund_series_bets` is not a fifth shape: its\\n    claim covers every bettor of one series in one statement, so a refusal\\n    there is that series, atomically, and it is the caller above it that\\n    decides what the series costs. A ban does not go that way: it pays bet by\\n    bet (`_refund_series_bets_each`), and a refusal there costs the one bet.\\n\\n    The ledger row is added AFTER the balance has moved, so neither half of\\n    the record can be committed without the other, whichever path called.\\n\\n    It writes the ledger row itself, so no caller can keep one half of the\\n    record without the other.\\n\\n    `:amt` is CAST and `:pid` deliberately is NOT, which is the one place this\\n    file departs from "type every bind" (#448) and it departs for a reason the\\n    live control proves rather than asserts. Compared against `id`, the\\n    parameter is typed by that column, and the driver then accepts both shapes\\n    callers arrive with -- a `UUID` off an ORM row and a `str` off a mappings\\n    row. Wrapping it as `CAST(:pid AS uuid)` retypes the parameter itself to\\n    text, and every `UUID`-passing caller becomes a driver type error at the\\n    moment a refund is due. Whichever way it is written, the column is never\\n    the thing cast: casting `id` is what turns this into a sequential scan.\'', 'const', '_return_stake_exactly', ('body[0]', 'value')),
+    ('\'Return one refunded stake by the EXACT amount, or refuse and move nothing.\\n\\n    ONE definition for every refund in this file, because every one of them\\n    used to write `gold_spent = GREATEST(0, COALESCE(gold_spent,0) - :amt)`\\n    beside a ledger row for the WHOLE stake. The clamp is silent, and what it\\n    produces is not a smaller refund: with `gold_spent = 5` and a 10-gold\\n    stake the ledger records 10 returned while the balance moves 5, so the\\n    ledger\\\'s sum and `gold_earned - gold_spent` stop agreeing and the player is\\n    5 gold short with nothing in the record that says so.\\n\\n    #326 is the rule this restores: a money mutation is a DB delta, and a\\n    delta is the amount or it is wrong. The cover predicate lives IN the\\n    statement, so the check and the write are one operation no concurrent\\n    debit can get between, and the RETURNING is what says whether it applied\\n    -- `0` is a real balance, so the ABSENCE of a row is the only signal read\\n    here.\\n\\n    A balance that cannot cover the exact delta is a corrupt state, so this\\n    RAISES `StakeRefundRefused` rather than paying part of it. Every caller\\n    CLAIMS the stake with a conditional `UPDATE ... RETURNING` in THIS\\n    transaction, so the raise takes the claim down with it and the wager goes\\n    back to unsettled for the next pass to find. The ban is the exception\\n    (`_refund_series_bets_each`): no later pass reads its void series, so the\\n    ban\\\'s record and its answer say how many stakes stayed open.\\n\\n    WHAT A REFUSAL COSTS IS THE THING TO JUDGE IT BY (#430), and it is not the\\n    same at the four kinds of call site. Each is named from a resolved caller\\n    rather than covered by one sentence, because the first draft of this list\\n    was written from the shape it expected and got two of them wrong:\\n\\n      * AN UNGUARDED REQUEST HANDLER -- `admin_reverse_series` through\\n        `_refund_series_bets`, and `cancel_lobby_bet` through\\n        `_lobby_bet_pay_refund` -- surfaces it as a 500 over a transaction\\n        that rolled back. Nothing moved, the operator or the bettor retries,\\n        and that is the conservative direction.\\n      * THE CONFIG-SKEW SETTLEMENT does better and deliberately: it catches\\n        the refusal and re-raises it as a 503 `FfaReportRefusal` carrying the\\n        lobby\\\'s progress, so the client\\\'s outbox RETRIES a report that\\n        changed nothing instead of spending it on a 4xx. The settlement does\\n        not commit either way.\\n      * A SAVEPOINTED BATCH (`_refund_lobby_bets`, `_refund_ffa_lobby_bets`,\\n        `_reconcile_team_series_bets`, and so the team reversal that calls the\\n        last of them) loses its own batch and nothing outside it; the caller\\\'s\\n        disband, leave or reversal still commits and the janitor retries.\\n      * A BATCH SWEEP over rows belonging to DIFFERENT players\\n        (`_flush_lobby_bet_refunds`, `_prune_stale_series`) must SKIP the\\n        refused item and keep going. This is why the refusal has its own\\n        class: those two select their work ordered and unfiltered, so a single\\n        uncoverable row at the head of the order is a permanent block on every\\n        other player\\\'s refund if the sweep stops at it. Both now record the\\n        item, log it and take the next one, which is the per-item degradation\\n        #204 asks for -- and neither treats a DBAPI failure that way, because\\n        there is no next row to take when the transaction itself is gone.\\n\\n    The per-bettor loop inside `_refund_series_bets` is not a fifth shape: its\\n    claim covers every bettor of one series in one statement, so a refusal\\n    there is that series, atomically, and it is the caller above it that\\n    decides what the series costs. A ban pays an ordinary series bet by bet\\n    (`_refund_series_bets_each`), and a refusal there costs the one bet.\\n\\n    The ledger row is added AFTER the balance has moved, so neither half of\\n    the record can be committed without the other, whichever path called.\\n\\n    It writes the ledger row itself, so no caller can keep one half of the\\n    record without the other.\\n\\n    `:amt` is CAST and `:pid` deliberately is NOT, which is the one place this\\n    file departs from "type every bind" (#448) and it departs for a reason the\\n    live control proves rather than asserts. Compared against `id`, the\\n    parameter is typed by that column, and the driver then accepts both shapes\\n    callers arrive with -- a `UUID` off an ORM row and a `str` off a mappings\\n    row. Wrapping it as `CAST(:pid AS uuid)` retypes the parameter itself to\\n    text, and every `UUID`-passing caller becomes a driver type error at the\\n    moment a refund is due. Whichever way it is written, the column is never\\n    the thing cast: casting `id` is what turns this into a sequential scan.\'', 'const', '_return_stake_exactly', ('body[0]', 'value')),
     ('\'SQL for "this caps column carries HOLD_CAPS_TOKEN" (a comma list, the\\n    exact token; bind :tok = HOLD_CAPS_TOKEN): the one test the latch applies\\n    per member. A gate deciding who reads the flag evaluates it inside the\\n    statement that reads the flag, so the flag and the caller\\\'s token state\\n    come from one snapshot; for a caller without the token the key is absent,\\n    not false, and a released client reads byte for byte what trunk answers\\n    (bar BV-A, the trunk oracle).\'', 'const', 'caps_token_sql', ('body[0]', 'value')),
     ('\'Serialize every same-four series CREATION/RESUME funnel (r1 finding\\n    4): the queue matcher and the signed continuation endpoint could both\\n    read "no live same-four series" and insert disjoint rows. Both funnels\\n    take this xact-scoped advisory lock BEFORE their live recheck.\\n    Ordering note (A1, 2026-09-17): BOTH funnels now take the four per-steam\\n    identity locks FIRST -- the continuation always did, and the queue poll\\n    acquires them at its phase barrier before it touches a queue row. So two\\n    callers over one quartet contend on identities, and the one that loses is\\n    holding nothing at all. The poll additionally holds its four team_queue\\n    tuples when it takes this lock, which cannot close a cycle: reaching those\\n    tuples requires the same four identities the other caller would need.\'', 'const', '_team_quartet_lock', ('body[0]', 'value')),
     ('\'Take FOR UPDATE locks on the given queue rows in a deterministic GLOBAL\\n    order (ascending player_id), one statement per row.\\n\\n    `before_each`, when given, is awaited before each row\\\'s statement: a caller\\n    under one deadline re-arms its lock_timeout and statement_timeout there\\n    from what is left of that deadline, so the row waits together spend one\\n    budget (merge pass 6, R2-C-L1; _asm_reform_formation). The order and the\\n    statements are the same with or without it.\\n\\n    Why this exists: queue_poll and queue_ready both used to lock the CALLER\\\'s\\n    row first and then the opponent\\\'s. Two players polling at the same instant\\n    therefore grabbed the same two rows in opposite orders \u2014 textbook ABBA.\\n    Postgres logged it twice on 2026-07-26 07:02 ("deadlock detected ... while\\n    locking tuple in relation ranked_queue"), and the loser\\\'s request 500s; the\\n    client silently retries its poll 3s later, so it reads as a stutter in\\n    matchmaking rather than an error anyone reports.\\n\\n    Why one statement per row instead of a single\\n    `WHERE player_id = ANY(...) ORDER BY player_id FOR UPDATE`: that form relies\\n    on the planner putting LockRows above the Sort so rows lock in sorted order.\\n    It normally does, but it is a plan-shape assumption, and this is the one\\n    place where being wrong reintroduces exactly the bug we are fixing. Separate\\n    ordered statements are unambiguous and each is a single indexed lookup.\\n\\n    CRITICAL: the caller must NOT already hold a lock on any of these rows.\\n    Discover the peer ids with an UNLOCKED read, call this, then re-read the\\n    authoritative state under the locks \u2014 a lock acquired before this runs puts\\n    us right back into an inconsistent order.\\n\\n    Missing rows are simply not locked; callers revalidate after the re-read.\\n    \'', 'const', '_lock_queue_rows_ordered', ('body[0]', 'value')),
     ('\'The room\\\'s region for a group issuance: (pick, why, detail).\\n\\n    Disclosure (both sentences travel together \u2014 docstring, log, changelog;\\n    stated at the production constants, margin 20 / regret 30): A move needs\\n    either half the room to gain 20 ms or nobody to lose more than 30 ms, and\\n    then happens only if it lowers the room\\\'s total ping, or keeps the total\\n    and lowers its worst ping \u2014 so a majority can move a minority, but never\\n    by more than the majority gains. The room may be a region no member\\n    calls home.\\n\\n    Inputs. ``members``: seat-ordered dicts ``{"id", "home", "map",\\n    "measured_at"}`` \u2014 ``home`` is what the caller says the seat\\\'s home is\\n    (main derives it from the seat\\\'s own map through ``home_of`` and only\\n    without a map uses the queue row\\\'s region), ``map`` is ``{code: ms}`` or\\n    None, ``measured_at`` an epoch float or None. ``live_regions``: the codes the server considers real\\n    (candidates must be in it; the baseline need not be). ``volumes``: code ->\\n    45-day volume, a tie-break only. ``legacy_pick``: the mode\\\'s existing pick,\\n    used only when no member has a home, or when this function fails.\\n\\n    The rule.\\n      1. B (baseline) = the mode of the members\\\' non-empty homes; the region\\n         every member would get today. Tie among modal homes: the ones at\\n         least one other member\\\'s map contains, then the lexically first\\n         code \u2014 never the members\\\' ping totals (c2 H1: a tied home must not\\n         become the baseline on a ping advantage the gate never judged).\\n         ``detail["tie"]`` records ``measured``, ``lexical`` or None.\\n      2. Quorum: every member has a FRESH map (``now - measured_at <=\\n         max_age_s``) that contains B. Otherwise the verdict is B,\\n         ``why="quorum"``, and ``detail["seats"]`` says per seat why\\n         (``fresh|stale|absent|missing_baseline``). A seat whose cost at B is\\n         unknown can never be moved by the others\\\' numbers.\\n      3. Choosable = live_regions \u2229 (\u2229 over members of the map\\\'s codes). B is\\n         in every map by quorum and is admitted unconditionally.\\n      4. Admission of r \u2260 B: gain = members whose ping drops by at least\\n         ``margin_ms`` (``map[B] - map[r] >= margin_ms``); max_regret = the\\n         largest ``map[r] - map[B]`` over members. Admitted iff\\n         ``2*gain >= N`` (majority arm) OR ``max_regret <= regret_ms``\\n         (bounded arm). Pairs and solos go through the same arithmetic.\\n      5. Selection among the admitted: the lowest total ping, then the lowest\\n         worst, then the HIGHER volume, then the lexically first code. The\\n         room leaves B only for a strictly lower total, or an equal total\\n         with a strictly lower worst (R1: volume and code order only\\n         candidates that already beat B). ``why`` is "baseline" when the pick\\n         is B, "majority" when the majority arm admitted the winner (whether\\n         or not the bounded arm did too), "bounded" when only the regret arm\\n         admitted it.\\n\\n    Outcomes the rule can never reach (sum selection):\\n      * A lone far player never moves a 3+ room unless every other member\\n        pays at most ``regret_ms`` AND the room\\\'s total still falls \u2014 its own\\n        gain must exceed what the others pay, added up.\\n      * A non-majority move requires that nobody pays more than the bound;\\n        with the bound at 0 nobody pays anything \u2014 and a move that costs no\\n        one still happens when it lowers the total (R4).\\n      * A majority move never costs the minority more, in total, than the\\n        majority gains in total: the total must strictly fall. There is no\\n        separate cap; the majority\\\'s own gain is the cap.\\n      * A room with ANY seat lacking a fresh map that contains B never moves\\n        off B.\\n      * The room never leaves B for an equal total unless the worst seat\\n        strictly improves, and never on volume or code alone (R1).\\n      * The host\\\'s home has no role anywhere (H); a tie among modal homes\\n        falls to peer measurement, then to the documented lexical bias \u2014\\n        never to the members\\\' ping totals, so no tied home is ever the\\n        baseline on numbers the gate did not judge.\\n\\n    Never raises and never returns None: any exception inside the body yields\\n    ``(legacy_pick, "error", {"error": repr(exc)})``. Garbage map entries are\\n    dropped before use (see ``_clean_map``); a garbage ``measured_at`` makes\\n    the seat stale; a non-dict member is an absent seat; an empty room has no\\n    quorum. ``detail`` carries ``baseline, n, sum_b, sum_pick, worst_b,\\n    worst_pick, gain, max_regret, candidates`` (selection-ordered\\n    ``{region, sum, worst, gain, max_regret, admitted_by}``), ``seats``\\n    (seat-ordered ``{id, state, cost_b, cost_pick}``) and ``tie`` \u2014 enough to\\n    reconstruct the pick line after the queue rows are gone. The verdict\\n    (pick, why) is invariant under member order.\'', 'const', 'pick_region_for_group', ('body[0]', 'value')),
     ('\'\\n    Poll queue status. Handles searching, matching, mutual ready-up, and timeouts.\\n    Uses SELECT FOR UPDATE SKIP LOCKED for race-safe matching.\\n    Elo range: \xb1100 / \xb1200@30s / \xb1400@60s / \xb1800@120s.\\n    Ready timeout: READY_TIMEOUT_SECONDS (90 s) \u2014 if both players don\\\'t ready\\n    up, the match is canceled.\\n\\n    v1.40.1: requires the caller\\\'s OWN valid Steam session (fail-closed \u2014\\n    _strict_steam_session_ok, the same gate the link-code and artist\\n    endpoints use; _check_steam_session is a compatibility gate keyed on the\\n    client-supplied X-Mod-Version and is not a boundary). The poll answers with\\n    this seat\\\'s own pairing and, at ready-up, the issued room name and region,\\n    so it is served only to the seat that owns the row. The 401 detail literal\\n    is LOAD-BEARING: ApiClient.HandleSessionReject matches "session_required"\\n    to re-mint; the client leaves the queue once its polls have been refused\\n    for 30 s straight (at least three, spanning a session re-mint cycle;\\n    refusals of a superseded credential do not count). Every live client\\n    (>= 1.40.0) stamps its token on every request WHILE IT HOLDS ONE \u2014 a seat\\n    before its first mint, or whose session was refused, is refused here until\\n    the heartbeat re-mints (impl note 65). Presence is touched only AFTER the\\n    gate \u2014 an unaccepted request must not count as an online seat.\\n    \'', 'const', 'queue_poll', ('body[0]', 'value')),
     ('\'{region: matches played there in the last REGION_LIVE_WINDOW_DAYS}.\\n\\n    Two jobs in one query. (a) LIVENESS: a region nobody has played in recently\\n    is not offered, because pinning a region Photon has retired makes both\\n    clients fail to connect identically and both forfeit. (b) The last\\n    numeric tie-break, standing in for "which region is Photon actually\\n    serving well".\\n\\n    The VERDICT specified a 90-day volume for (b); this uses the 45-day\\n    liveness count instead so both jobs come from one query. Stated precisely\\n    rather than hand-waved: the two windows do NOT produce the same ordering\\n    everywhere (measured Aug 13, `au` sits 7th over 120d and 10th over 45d),\\n    but the top six by volume \u2014 ussc, us, eu, usw, ru, cae, i.e. every region\\n    this community actually plays in \u2014 are identically ordered in both, and\\n    this tie-break is only reached when two regions have the SAME minimax cost\\n    AND the same total, which needs identical medians. The window cannot\\n    plausibly decide a pairing on its own.\\n\\n    Deliberately NOT filtered on invalidated_at: an invalidated match still\\n    proves Photon served that region.\\n    \'', 'const', '_region_candidate_volumes', ('body[0]', 'value')),
-    ('_form_attempt', 'store', '_ffa_queue_poll_inner', ('body[33]', 'target')),
+    ('_form_attempt', 'store', '_ffa_queue_poll_inner', ('body[31]', 'target')),
     ('_form_attempt', 'store', 'ovt_queue_poll', ('body[21]', 'target')),
     ('_form_attempt', 'store', 'queue_poll', ('body[28]', 'target')),
     ('_form_left', 'store', 'team_queue_poll', ('body[30]', 'targets[0]')),
     ('_form_left', 'store', 'team_queue_poll', ('body[31]', 'body[2]', 'body[0]', 'target')),
     ('_form_left', 'store', 'team_queue_poll', ('body[33]', 'targets[0]')),
     ('_form_left', 'store', 'team_queue_poll', ('body[34]', 'body[0]', 'target')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[1]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[2]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[2]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[13]', 'body[8]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[3]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[1]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[15]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[21]', 'body[0]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[28]', 'body[0]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[31]', 'body[0]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[46]', 'value', 'value')),
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[7]', 'body[0]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[1]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[2]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[2]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[10]', 'body[8]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[3]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[1]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[12]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[19]', 'body[0]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[26]', 'body[0]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[29]', 'body[0]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[44]', 'value', 'value')),
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[8]', 'body[0]', 'value', 'value')),
     ('commit', 'end', '_team_relock_existing_series', ('body[8]', 'value', 'value')),
     ('commit', 'end', 'ovt_queue_poll', ('body[14]', 'body[1]', 'body[1]', 'value', 'value')),
     ('commit', 'end', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[2]', 'value', 'value')),
@@ -4683,10 +4670,10 @@ A1_POSITIONS = frozenset({
     ('others', 'store', 'team_queue_poll', ('body[34]', 'body[14]', 'targets[0]')),
     ('others', 'store', 'team_queue_poll', ('body[34]', 'body[2]', 'body[0]', 'targets[0]')),
     ('others', 'store', 'team_queue_poll', ('body[34]', 'body[8]', 'body[2]', 'targets[0]')),
-    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[0]', 'value', 'value')),
-    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[33]', 'orelse[0]', 'value', 'value')),
-    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[34]', 'body[0]', 'value', 'value')),
-    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[45]', 'body[0]', 'value', 'value')),
+    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[0]', 'value', 'value')),
+    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[31]', 'orelse[0]', 'value', 'value')),
+    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[32]', 'body[0]', 'value', 'value')),
+    ('rollback', 'end', '_ffa_queue_poll_inner', ('body[43]', 'body[0]', 'value', 'value')),
     ('rollback', 'end', '_lease_admission_gate', ('body[5]', 'handlers[0]', 'body[0]', 'value', 'value')),
     ('rollback', 'end', '_team_relock_existing_series', ('body[4]', 'body[0]', 'value', 'value')),
     ('rollback', 'end', 'ovt_queue_poll', ('body[21]', 'body[10]', 'body[0]', 'value', 'value')),
@@ -4717,135 +4704,135 @@ A1_POSITIONS = frozenset({
     # regenerated; each with its first real file:line at 1b1ecbe6 (re-anchored at the merge with main)
     # and the lane's reason. The 34 positions its insertions vacated are removed (c3probe/keys-new-dead-
     # 1b1ecbe6.txt): 2322 - 34 + 40 = 2328.
-    # main.py:31467 _credit_bet_fighter_tax: the lane's keyword-only no_wait default False (4841af70)
+    # main.py:31974 _credit_bet_fighter_tax: the lane's keyword-only no_wait default False (4841af70)
     ('False', 'const', '_credit_bet_fighter_tax', ('args', 'kw_defaults[0]')),
-    # main.py:31477 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31984 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ("'UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :tax WHERE id = :pid'", 'const', '_credit_bet_fighter_tax', ('body[4]', 'value', 'value', 'args[0]', 'args[0]')),
-    # main.py:31478 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31985 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ("'pid'", 'const', '_credit_bet_fighter_tax', ('body[4]', 'value', 'value', 'args[1]', 'keys[1]')),
-    # main.py:31478 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31985 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ("'tax'", 'const', '_credit_bet_fighter_tax', ('body[4]', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:31481 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31988 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ('None', 'const', '_credit_bet_fighter_tax', ('body[5]', 'test', 'values[0]', 'comparators[0]')),
-    # main.py:31482 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31989 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ("'gold_earned'", 'const', '_credit_bet_fighter_tax', ('body[5]', 'body[0]', 'value', 'args[1]', 'elts[0]')),
-    # main.py:31497 _credit_team_bet_fighter_tax: the lane's keyword-only no_wait default False (4841af70)
+    # main.py:32004 _credit_team_bet_fighter_tax: the lane's keyword-only no_wait default False (4841af70)
     ('False', 'const', '_credit_team_bet_fighter_tax', ('args', 'kw_defaults[0]')),
-    # main.py:41870 _return_stake_exactly: the lane's keyword-only no_wait default False (4841af70)
+    # main.py:42377 _return_stake_exactly: the lane's keyword-only no_wait default False (4841af70)
     ('False', 'const', '_return_stake_exactly', ('args', 'kw_defaults[2]')),
-    # main.py:41947 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42457 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ("'UPDATE players SET gold_spent = COALESCE(gold_spent, 0) - CAST(:amt AS integer) WHERE id = :pid AND COALESCE(gold_spent, 0) >= CAST(:amt AS integer) RETURNING gold_spent'", 'const', '_return_stake_exactly', ('body[2]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    # main.py:41950 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42460 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ("'amt'", 'const', '_return_stake_exactly', ('body[2]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:41950 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42460 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ("'pid'", 'const', '_return_stake_exactly', ('body[2]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
-    # main.py:41951 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42461 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ('None', 'const', '_return_stake_exactly', ('body[3]', 'test', 'comparators[0]')),
-    # main.py:41953 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42463 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ("' ('", 'const', '_return_stake_exactly', ('body[3]', 'body[0]', 'exc', 'args[0]', 'values[4]')),
-    # main.py:41953 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42463 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ("' gold to player '", 'const', '_return_stake_exactly', ('body[3]', 'body[0]', 'exc', 'args[0]', 'values[2]')),
-    # main.py:41953 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42463 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ("') was refused: the balance does not cover the stake the wager records, so no gold and no ledger row were written'", 'const', '_return_stake_exactly', ('body[3]', 'body[0]', 'exc', 'args[0]', 'values[6]')),
-    # main.py:41953 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42463 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ("'refund of '", 'const', '_return_stake_exactly', ('body[3]', 'body[0]', 'exc', 'args[0]', 'values[0]')),
-    # main.py:57092 _reconcile_team_series_bets: raise_retryable's default False, the lane's (4e2841f1)
+    # main.py:57708 _reconcile_team_series_bets: raise_retryable's default False, the lane's (4e2841f1)
     ('False', 'const', '_reconcile_team_series_bets', ('args', 'defaults[1]')),
-    # main.py:57092 _reconcile_team_series_bets: the lane's keyword-only no_wait default False (4841af70)
+    # main.py:57708 _reconcile_team_series_bets: the lane's keyword-only no_wait default False (4841af70)
     ('False', 'const', '_reconcile_team_series_bets', ('args', 'kw_defaults[0]')),
-    # main.py:57153 _reconcile_team_series_bets: moved one place by the lane's lock call on each winner's row before it at main.py:57151 (4841af70)
+    # main.py:57769 _reconcile_team_series_bets: moved one place by the lane's lock call on each winner's row before it at main.py:57767 (4841af70)
     ("'SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[5]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
-    # main.py:57154 _reconcile_team_series_bets: moved one place by the lane's lock call on each winner's row before it at main.py:57151 (4841af70)
+    # main.py:57770 _reconcile_team_series_bets: moved one place by the lane's lock call on each winner's row before it at main.py:57767 (4841af70)
     ("'pid'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[5]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:57194 _reconcile_team_series_bets: inside the lane's lock call on the payee's row at main.py:57194 (4841af70)
+    # main.py:57810 _reconcile_team_series_bets: inside the lane's lock call on the payee's row at main.py:57810 (4841af70)
     ("'player_id'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[0]', 'value', 'value', 'args[1]', 'slice')),
-    # main.py:57196 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57812 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ("'UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :p WHERE id = :pid'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
-    # main.py:57197 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57813 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ("'p'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:57197 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57813 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ("'pid'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'keys[1]')),
-    # main.py:57197 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57813 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ("'player_id'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[1]', 'value', 'value', 'args[1]', 'values[1]', 'slice')),
-    # main.py:57198 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57814 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ("'player_id'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[2]', 'value', 'args[0]', 'keywords[0]', 'value', 'slice')),
-    # main.py:57199 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57815 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ("'team_bet_payout'", 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[2]', 'value', 'args[0]', 'keywords[2]', 'value')),
-    # main.py:57201 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57817 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ('0', 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[3]', 'value', 'value', 'args[1]', 'slice')),
-    # main.py:57201 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57817 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ('1', 'const', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[3]', 'value', 'value', 'args[2]', 'slice')),
-    # main.py:57218 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57216 (4e2841f1)
+    # main.py:57834 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57832 (4e2841f1)
     ("' ('", 'const', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[1]', 'value', 'args[0]', 'values[2]')),
-    # main.py:57218 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57216 (4e2841f1)
+    # main.py:57834 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57832 (4e2841f1)
     ("') \u2014 janitor retries: '", 'const', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[1]', 'value', 'args[0]', 'values[4]')),
-    # main.py:57218 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57216 (4e2841f1)
+    # main.py:57834 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57832 (4e2841f1)
     ("'[TEAM-BETS] reconcile failed for '", 'const', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[1]', 'value', 'args[0]', 'values[0]')),
-    # main.py:82588 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83198 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ("'[SERVICE-POLICY] uuid cache could not be filled: '", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
-    # main.py:82590 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83200 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('503', 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[1]', 'exc', 'keywords[0]', 'value')),
-    # main.py:82591 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83201 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ("'service_policy_unavailable'", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[1]', 'exc', 'keywords[1]', 'value')),
-    # main.py:82602 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83212 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('None', 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'test', 'values[0]', 'comparators[0]')),
-    # main.py:82604 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83214 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ("'[SERVICE-POLICY] uuid cache refresh failed and the previous set is past its age bound: '", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[0]', 'value', 'args[0]', 'values[0]')),
-    # main.py:82607 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83217 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('503', 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[1]', 'exc', 'keywords[0]', 'value')),
-    # main.py:82608 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83218 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ("'service_policy_unavailable'", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[1]', 'exc', 'keywords[1]', 'value')),
-    # main.py:82610 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83220 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ("'[SERVICE-POLICY] uuid cache refresh failed, keeping the previous set within its age bound: '", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[3]', 'value', 'args[0]', 'values[0]')),
     # MDPL class C (the integrator's ruling of 17 Nov 2026, 10:53:36Z): the three lane helpers the real a1
     # walks reach from the changed bet helpers (_deletion_bound_acts_on bcc99529, _retryable_for_caller 4e2841f1,
     # _deletion_lock_party_row 4841af70), admitted as spans BY HAND: every position of each, as measured at
     # 1b1ecbe6 (c3probe/keys-spans3-1b1ecbe6.txt), each with its line and the text it stands on: 2328 + 23 = 2351.
-    # main.py:48631 _deletion_bound_acts_on: a constant on `"""The errors the deletion's bound acts on: the retry set and the two` (4841af70)
+    # main.py:49213 _deletion_bound_acts_on: a constant on `"""The errors the deletion's bound acts on: the retry set and the two` (4841af70)
     ('"The errors the deletion\'s bound acts on: the retry set and the two\\n    timeouts, all read when called, so the bound and the bet helpers\\n    always agree on them."', 'const', '_deletion_bound_acts_on', ('body[0]', 'value')),
-    # main.py:48639 _retryable_for_caller: a constant on `"""MDPL R6b. The bet helpers end their savepoint on an error and go on,` (4e2841f1)
+    # main.py:49221 _retryable_for_caller: a constant on `"""MDPL R6b. The bet helpers end their savepoint on an error and go on,` (4e2841f1)
     ('"MDPL R6b. The bet helpers end their savepoint on an error and go on,\\n    which is right for the errors they were built for. A caller that runs\\n    whole bounded attempts -- only the account deletion passes\\n    raise_retryable=True -- gets back, as its own error, every error its\\n    bound acts on (_deletion_bound_acts_on): a deadlock victim or a\\n    serialization failure, which a new attempt can get past, and a wait its\\n    lock_timeout ended, which the bound refuses at once rather than letting\\n    the attempt go on to later waits. Every other caller, and every other\\n    error, keeps the helper\'s present behaviour (its janitor sweep finishes\\n    the work). A held row (_DeletionRowHeld) and a statement past the\\n    attempt\'s deadline (_DeletionPastDeadline) come back whatever\\n    raise_retryable says: only the deletion raises them (its no-wait guards,\\n    its step-4 locks and its statement arming), and its bound must see\\n    both."', 'const', '_retryable_for_caller', ('body[0]', 'value')),
-    # main.py:48654 _retryable_for_caller: a constant on `return True` (4841af70)
+    # main.py:49236 _retryable_for_caller: a constant on `return True` (4841af70)
     ('True', 'const', '_retryable_for_caller', ('body[1]', 'body[0]', 'value')),
-    # main.py:48656 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
+    # main.py:49238 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
     ("'orig'", 'const', '_retryable_for_caller', ('body[2]', 'value', 'values[1]', 'args[0]', 'args[0]', 'args[1]')),
-    # main.py:48656 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
+    # main.py:49238 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
     ("'sqlstate'", 'const', '_retryable_for_caller', ('body[2]', 'value', 'values[1]', 'args[0]', 'args[1]')),
-    # main.py:48656 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
+    # main.py:49238 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
     ('None', 'const', '_retryable_for_caller', ('body[2]', 'value', 'values[1]', 'args[0]', 'args[0]', 'args[2]')),
-    # main.py:48656 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
+    # main.py:49238 _retryable_for_caller: a constant on `getattr(getattr(ex, "orig", None), "sqlstate", None))` (bcc99529)
     ('None', 'const', '_retryable_for_caller', ('body[2]', 'value', 'values[1]', 'args[0]', 'args[2]')),
-    # main.py:48890 _deletion_lock_party_row: a constant on `async def _deletion_lock_party_row(db: AsyncSession, player_id, *, no_wait: bool = False) -...` (4841af70)
+    # main.py:49472 _deletion_lock_party_row: a constant on `async def _deletion_lock_party_row(db: AsyncSession, player_id, *, no_wait: bool = False) -...` (4841af70)
     ('False', 'const', '_deletion_lock_party_row', ('args', 'kw_defaults[0]')),
-    # main.py:48890 _deletion_lock_party_row: a constant on `async def _deletion_lock_party_row(db: AsyncSession, player_id, *, no_wait: bool = False) -...` (4841af70)
+    # main.py:49472 _deletion_lock_party_row: a constant on `async def _deletion_lock_party_row(db: AsyncSession, player_id, *, no_wait: bool = False) -...` (4841af70)
     ('None', 'const', '_deletion_lock_party_row', ('returns',)),
-    # main.py:48891 _deletion_lock_party_row: a constant on `"""MDPL r1 HIGH. The canonical order takes a player's identity -- the` (4841af70)
+    # main.py:49473 _deletion_lock_party_row: a constant on `"""MDPL r1 HIGH. The canonical order takes a player's identity -- the` (4841af70)
     ('"MDPL r1 HIGH. The canonical order takes a player\'s identity -- the\\n    identity key, the players row, or both -- before lobby, series, queue or\\n    bet rows (admin_ban takes both identities\' rows FOR NO KEY UPDATE before\\n    its core; cancel_lobby_bet takes the bettor\'s key before the wager row),\\n    while a deletion reaches a bet party\'s row (a stake refund, a payout, a\\n    fighter\'s tax) only after its own lobby, series and queue rows. Two\\n    halves of one circle follow:\\n    - a wait for that row closes a circle with any route that holds the row\\n      and waits for one of the deletion\'s rows;\\n    - holding that row while the deletion waits for a later row (another\\n      lobby\'s wager row) closes one with any route that holds that later\\n      row and waits for the party\'s row: cancel_lobby_bet holds the wager\\n      row and then writes the bettor\'s players row.\\n    So in the no-wait mode (no_wait=True: the deletion\'s bet path alone)\\n    the party\'s identity is taken without a wait, both parts of it: the row\\n    SKIP LOCKED, then a plain read, which tells a row another transaction\\n    holds from a row that does not exist; then the identity key in its try\\n    form, exclusive, the same key the routes take (_IDENTITY_KEY_ARG): a\\n    route that takes that key before anything else either holds it already\\n    (the try fails) or then waits for it at its first statement, holding\\n    nothing. A route that writes the party\'s row WITHOUT taking the key\\n    first is not closed by the key; the census of every players-row\\n    statement (test_mdpl_census) classes each such route. A held row or key\\n    ends the attempt (_DeletionRowHeld); a missing row is left to the\\n    caller\'s own statement, as before. A row or key the attempt itself\\n    already holds -- the deleted player\'s own -- is not refused: SKIP LOCKED\\n    passes over rows only other transactions hold, and a session\'s own\\n    advisory lock is granted again. With the default (no_wait=False) this\\n    runs no statement, and each caller issues exactly the statements it\\n    issued before. Called right before each players statement of the bet\\n    helpers on the deletion\'s bet path, each handing on its own no_wait\\n    (#612\'s rule, for the deletion itself)."', 'const', '_deletion_lock_party_row', ('body[0]', 'value')),
-    # main.py:48925 _deletion_lock_party_row: a constant on `got = (await db.execute(text(_DELETION_PARTY_LOCK_SQL), {"pid": player_id})).first()` (4841af70)
+    # main.py:49507 _deletion_lock_party_row: a constant on `got = (await db.execute(text(_DELETION_PARTY_LOCK_SQL), {"pid": player_id})).first()` (4841af70)
     ("'pid'", 'const', '_deletion_lock_party_row', ('body[2]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:48926 _deletion_lock_party_row: a constant on `if got is None:` (4841af70)
+    # main.py:49508 _deletion_lock_party_row: a constant on `if got is None:` (4841af70)
     ('None', 'const', '_deletion_lock_party_row', ('body[3]', 'test', 'comparators[0]')),
-    # main.py:48927 _deletion_lock_party_row: a constant on `seen = (await db.execute(text(_DELETION_PARTY_SEEN_SQL), {"pid": player_id})).first()` (4841af70)
+    # main.py:49509 _deletion_lock_party_row: a constant on `seen = (await db.execute(text(_DELETION_PARTY_SEEN_SQL), {"pid": player_id})).first()` (4841af70)
     ("'pid'", 'const', '_deletion_lock_party_row', ('body[3]', 'body[0]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:48928 _deletion_lock_party_row: a constant on `if seen is not None:` (4841af70)
+    # main.py:49510 _deletion_lock_party_row: a constant on `if seen is not None:` (4841af70)
     ('None', 'const', '_deletion_lock_party_row', ('body[3]', 'body[1]', 'test', 'comparators[0]')),
-    # main.py:48929 _deletion_lock_party_row: a constant on `raise _DeletionRowHeld("bet party row")` (4841af70)
+    # main.py:49511 _deletion_lock_party_row: a constant on `raise _DeletionRowHeld("bet party row")` (4841af70)
     ("'bet party row'", 'const', '_deletion_lock_party_row', ('body[3]', 'body[1]', 'body[0]', 'exc', 'args[0]')),
-    # main.py:48931 _deletion_lock_party_row: a constant on `if got[0] is None:` (4841af70)
+    # main.py:49513 _deletion_lock_party_row: a constant on `if got[0] is None:` (4841af70)
     ('0', 'const', '_deletion_lock_party_row', ('body[4]', 'test', 'left', 'slice')),
-    # main.py:48931 _deletion_lock_party_row: a constant on `if got[0] is None:` (4841af70)
+    # main.py:49513 _deletion_lock_party_row: a constant on `if got[0] is None:` (4841af70)
     ('None', 'const', '_deletion_lock_party_row', ('body[4]', 'test', 'comparators[0]')),
-    # main.py:48933 _deletion_lock_party_row: a constant on `key = (await db.execute(text(_DELETION_PARTY_KEY_SQL), {"sid": got[0]})).first()` (4841af70)
+    # main.py:49515 _deletion_lock_party_row: a constant on `key = (await db.execute(text(_DELETION_PARTY_KEY_SQL), {"sid": got[0]})).first()` (4841af70)
     ("'sid'", 'const', '_deletion_lock_party_row', ('body[5]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:48933 _deletion_lock_party_row: a constant on `key = (await db.execute(text(_DELETION_PARTY_KEY_SQL), {"sid": got[0]})).first()` (4841af70)
+    # main.py:49515 _deletion_lock_party_row: a constant on `key = (await db.execute(text(_DELETION_PARTY_KEY_SQL), {"sid": got[0]})).first()` (4841af70)
     ('0', 'const', '_deletion_lock_party_row', ('body[5]', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    # main.py:48934 _deletion_lock_party_row: a constant on `if not (key is not None and key[0] is True):` (4841af70)
+    # main.py:49516 _deletion_lock_party_row: a constant on `if not (key is not None and key[0] is True):` (4841af70)
     ('0', 'const', '_deletion_lock_party_row', ('body[6]', 'test', 'operand', 'values[1]', 'left', 'slice')),
-    # main.py:48934 _deletion_lock_party_row: a constant on `if not (key is not None and key[0] is True):` (4841af70)
+    # main.py:49516 _deletion_lock_party_row: a constant on `if not (key is not None and key[0] is True):` (4841af70)
     ('None', 'const', '_deletion_lock_party_row', ('body[6]', 'test', 'operand', 'values[0]', 'comparators[0]')),
-    # main.py:48934 _deletion_lock_party_row: a constant on `if not (key is not None and key[0] is True):` (4841af70)
+    # main.py:49516 _deletion_lock_party_row: a constant on `if not (key is not None and key[0] is True):` (4841af70)
     ('True', 'const', '_deletion_lock_party_row', ('body[6]', 'test', 'operand', 'values[1]', 'comparators[0]')),
-    # main.py:48935 _deletion_lock_party_row: a constant on `raise _DeletionRowHeld("bet party's identity key")` (4841af70)
+    # main.py:49517 _deletion_lock_party_row: a constant on `raise _DeletionRowHeld("bet party's identity key")` (4841af70)
     ('"bet party\'s identity key"', 'const', '_deletion_lock_party_row', ('body[6]', 'body[0]', 'exc', 'args[0]')),
     ("' found '", 'const', 'team_queue_poll', ('body[67]', 'body[0]', 'exc', 'args[0]', 'values[2]')),
     ("' peer rows, not 3'", 'const', 'team_queue_poll', ('body[67]', 'body[0]', 'exc', 'args[0]', 'values[4]')),
@@ -4856,98 +4843,106 @@ A1_POSITIONS = frozenset({
     # copied from the sibling's output (ai-collab/qclose-1201/7c-sibling-47b4da0f.txt), its line read at
     # 47b4da0f. The 37 positions the block's new form vacated are removed
     # (ai-collab/qclose-1201/7c-keys-new-dead-47b4da0f.txt): 2355 - 37 + 46 = 2364.
-    # main.py:71650 _ffa_queue_poll_inner: a constant of the reset flag set false ahead of the two ifs, NEW (31f7fd77)
-    ('False', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[13]', 'value')),
-    # main.py:71652 _ffa_queue_poll_inner: a constant of the reset flag set true in the first if, NEW (31f7fd77)
-    ('True', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[0]', 'value')),
-    # main.py:71653 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'test', 'values[0]', 'comparators[0]')),
-    # main.py:71653 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
-    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
-    # main.py:71653 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'test', 'values[1]', 'left', 'slice')),
-    # main.py:71654 _ffa_queue_poll_inner: a constant of the choice of the cancel reason, MOVED (31f7fd77)
-    ("'assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[0]', 'value', 'body')),
-    # main.py:71654 _ffa_queue_poll_inner: a constant of the choice of the cancel reason, MOVED (31f7fd77)
-    ("'assembly_timeout'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[0]', 'value', 'orelse')),
-    # main.py:71659 _ffa_queue_poll_inner: a constant the stored hold adds to the lobby cancel, NEW (1bfe9f67)
-    ("') RETURNING id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'right')),
-    # main.py:71658 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, its text extended by the stored hold (1bfe9f67), MOVED (31f7fd77)
-    ('" WHERE id=:lid AND status=\'active\' AND (CAST(:qheal AS BOOLEAN) OR NOT "', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left', 'right')),
-    # main.py:71656 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ('"UPDATE ffa_lobbies SET status=\'canceled\', invalidation_reason=:rsn,       invalidated_at=NOW(),"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left', 'left', 'left')),
-    # main.py:71661 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:71661 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'rsn'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
-    # main.py:71661 _ffa_queue_poll_inner: a constant the stored hold adds to the lobby cancel, NEW (1bfe9f67)
-    ("'qheal'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[2]')),
-    # main.py:71662 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'rec_path'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[3]')),
-    # main.py:71663 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'rec_trigger'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[4]')),
-    # main.py:71663 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'poll'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[4]')),
-    # main.py:71661 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    # main.py:71662 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'poll_assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[3]', 'body')),
-    # main.py:71662 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ("'poll_dead_lock'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[3]', 'orelse')),
-    # main.py:71664 _ffa_queue_poll_inner: a constant of the test for a returned row ahead of the bet reconcile, NEW (31f7fd77)
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'test', 'comparators[0]')),
-    # main.py:71665 _ffa_queue_poll_inner: a constant of the bet reconcile, only after a returned row, MOVED (31f7fd77)
-    ("'dead lock reset'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'body[0]', 'value', 'value', 'args[2]')),
-    # main.py:71665 _ffa_queue_poll_inner: a constant of the bet reconcile, only after a returned row, MOVED (31f7fd77)
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'body[0]', 'value', 'value', 'args[1]', 'slice')),
-    # main.py:71666 _ffa_queue_poll_inner: a constant of the test for no returned row, NEW (31f7fd77)
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'test', 'comparators[0]')),
-    # main.py:71667 _ffa_queue_poll_inner: a constant of the reset flag set false when no row returns, NEW (31f7fd77)
-    ('False', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[0]', 'value')),
-    # main.py:71668 _ffa_queue_poll_inner: a constant of the log line when no row returns, NEW (31f7fd77)
-    ("'[FFA-LOCK] dead lock reset returned no row (stored hold, or no longer active): lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[1]', 'value', 'args[0]', 'values[0]')),
-    # main.py:71669 _ffa_queue_poll_inner: a constant of the log line when no row returns, NEW (31f7fd77)
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[1]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
-    # main.py:71671 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
-    ('"\\n                UPDATE ffa_queue SET status=\'searching\', series_id=NULL, slot=NULL,\\n                       room_name=NULL, room_region=NULL, matched_at=NULL, joined_at=NOW(),\\n                       held_until=NULL, held_lobby=NULL\\n                 WHERE series_id = :lid\\n            "', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
-    # main.py:71676 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:71676 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    # main.py:71685 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
-    ('"DELETE FROM queue_leases WHERE mode = \'ffa\' AND group_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
-    # main.py:71686 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
-    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
-    # main.py:71686 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
-    # main.py:71687 _ffa_queue_poll_inner: the transaction end, the commit after the members' reset, MOVED (31f7fd77)
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[2]', 'value', 'value')),
-    # main.py:71688 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
-    ("'[FFA-LOCK] dead lock reset (lobby '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[0]')),
-    # main.py:71688 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
-    ("', age '", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[2]')),
-    # main.py:71688 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
-    ("'s, assembly_failed='", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[4]')),
-    # main.py:71688 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
-    ("')'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[6]')),
-    # main.py:71688 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
-    # main.py:71692 _ffa_queue_poll_inner: a constant of the read of the searching count, MOVED (31f7fd77)
-    ('0', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[4]', 'value', 'values[1]')),
-    # main.py:71690 _ffa_queue_poll_inner: a constant of the read of the searching count, MOVED (31f7fd77)
-    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'"', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[4]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
-    # main.py:71693 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
-    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]', 'value', 'keys[0]')),
-    # main.py:71693 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
-    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]', 'value', 'keys[1]')),
-    # main.py:71693 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
-    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]', 'value', 'values[0]')),
-    # main.py:71697 _ffa_queue_poll_inner: a constant of the test of the assembly step's answer, MOVED (31f7fd77)
-    ('None', 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[17]', 'test', 'comparators[0]')),
-    # main.py:71699 _ffa_queue_poll_inner: the transaction end, the commit ahead of the locked payload, MOVED (31f7fd77)
-    ('commit', 'end', '_ffa_queue_poll_inner', ('body[14]', 'body[18]', 'value', 'value')),
-    # main.py:71700 _ffa_queue_poll_inner: a constant of the return of the locked payload, MOVED (31f7fd77)
-    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[14]', 'body[19]', 'value', 'value', 'args[1]', 'slice')),
+    # main.py:72241 _ffa_queue_poll_inner: a constant of the reset flag set false ahead of the two ifs, NEW (31f7fd77)
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[13]', 'value')),
+    # main.py:72243 _ffa_queue_poll_inner: a constant of the reset flag set true in the first if, NEW (31f7fd77)
+    ('True', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[0]', 'value')),
+    # main.py:72244 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'test', 'values[0]', 'comparators[0]')),
+    # main.py:72244 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ("'active'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'test', 'values[1]', 'comparators[0]')),
+    # main.py:72244 _ffa_queue_poll_inner: a constant of the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'test', 'values[1]', 'left', 'slice')),
+    # main.py:72245 _ffa_queue_poll_inner: a constant of the choice of the cancel reason, MOVED (31f7fd77)
+    ("'assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[0]', 'value', 'body')),
+    # main.py:72245 _ffa_queue_poll_inner: a constant of the choice of the cancel reason, MOVED (31f7fd77)
+    ("'assembly_timeout'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[0]', 'value', 'orelse')),
+    # main.py:72250 _ffa_queue_poll_inner: a constant the stored hold adds to the lobby cancel, NEW (1bfe9f67)
+    ("') RETURNING id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'right')),
+    # main.py:72249 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, its text extended by the stored hold (1bfe9f67), MOVED (31f7fd77)
+    ('" WHERE id=:lid AND status=\'active\' AND (CAST(:qheal AS BOOLEAN) OR NOT "', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left', 'right')),
+    # main.py:72247 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ('"UPDATE ffa_lobbies SET status=\'canceled\', invalidation_reason=:rsn,       invalidated_at=NOW(),"', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]', 'left', 'left', 'left', 'left')),
+    # main.py:72252 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    # main.py:72252 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'rsn'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[1]')),
+    # main.py:72252 _ffa_queue_poll_inner: a constant the stored hold adds to the lobby cancel, NEW (1bfe9f67)
+    ("'qheal'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[2]')),
+    # main.py:72253 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'rec_path'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[3]')),
+    # main.py:72254 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'rec_trigger'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'keys[4]')),
+    # main.py:72254 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'poll'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[4]')),
+    # main.py:72252 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    # main.py:72253 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'poll_assembly_failed'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[3]', 'body')),
+    # main.py:72253 _ffa_queue_poll_inner: a constant of the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ("'poll_dead_lock'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]', 'value', 'func', 'value', 'value', 'args[1]', 'values[3]', 'orelse')),
+    # main.py:72255 _ffa_queue_poll_inner: a constant of the test for a returned row ahead of the bet reconcile, NEW (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[2]', 'test', 'comparators[0]')),
+    # main.py:72256 _ffa_queue_poll_inner: a constant of the bet reconcile, only after a returned row, MOVED (31f7fd77)
+    ("'dead lock reset'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[2]', 'body[0]', 'value', 'value', 'args[2]')),
+    # main.py:72256 _ffa_queue_poll_inner: a constant of the bet reconcile, only after a returned row, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[2]', 'body[0]', 'value', 'value', 'args[1]', 'slice')),
+    # main.py:72257 _ffa_queue_poll_inner: a constant of the test for no returned row, NEW (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[3]', 'test', 'comparators[0]')),
+    # main.py:72258 _ffa_queue_poll_inner: a constant of the reset flag set false when no row returns, NEW (31f7fd77)
+    ('False', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[3]', 'body[0]', 'value')),
+    # main.py:72259 _ffa_queue_poll_inner: a constant of the log line when no row returns, NEW (31f7fd77)
+    ("'[FFA-LOCK] dead lock reset returned no row (stored hold, or no longer active): lobby '", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[3]', 'body[1]', 'value', 'args[0]', 'values[0]')),
+    # main.py:72260 _ffa_queue_poll_inner: a constant of the log line when no row returns, NEW (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[3]', 'body[1]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
+    # main.py:72262 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
+    ('"\\n                UPDATE ffa_queue SET status=\'searching\', series_id=NULL, slot=NULL,\\n                       room_name=NULL, room_region=NULL, matched_at=NULL, joined_at=NOW(),\\n                       held_until=NULL, held_lobby=NULL\\n                 WHERE series_id = :lid\\n            "', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[0]', 'value', 'value', 'args[0]', 'args[0]')),
+    # main.py:72267 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[0]', 'value', 'value', 'args[1]', 'keys[0]')),
+    # main.py:72267 _ffa_queue_poll_inner: a constant of the members' queue reset, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[0]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    # main.py:72276 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
+    ('"DELETE FROM queue_leases WHERE mode = \'ffa\' AND group_id = :lid"', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[1]', 'value', 'value', 'args[0]', 'args[0]')),
+    # main.py:72277 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
+    ("'lid'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[1]', 'value', 'value', 'args[1]', 'keys[0]')),
+    # main.py:72277 _ffa_queue_poll_inner: a constant of the release of the lobby's leases, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    # main.py:72278 _ffa_queue_poll_inner: the transaction end, the commit after the members' reset, MOVED (31f7fd77)
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[2]', 'value', 'value')),
+    # main.py:72279 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("'[FFA-LOCK] dead lock reset (lobby '", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[0]')),
+    # main.py:72279 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("', age '", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[2]')),
+    # main.py:72279 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("'s, assembly_failed='", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[4]')),
+    # main.py:72279 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("')'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[6]')),
+    # main.py:72279 _ffa_queue_poll_inner: a constant of the reset's log line, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[3]', 'value', 'args[0]', 'values[1]', 'value', 'slice')),
+    # main.py:72283 _ffa_queue_poll_inner: a constant of the read of the searching count, MOVED (31f7fd77)
+    ('0', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[4]', 'value', 'values[1]')),
+    # main.py:72281 _ffa_queue_poll_inner: a constant of the read of the searching count, MOVED (31f7fd77)
+    ('"SELECT COUNT(*) FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'"', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[4]', 'value', 'values[0]', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    # main.py:72284 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
+    ("'status'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[5]', 'value', 'keys[0]')),
+    # main.py:72284 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
+    ("'queue_count'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[5]', 'value', 'keys[1]')),
+    # main.py:72284 _ffa_queue_poll_inner: a constant of the searching answer, MOVED (31f7fd77)
+    ("'searching'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[5]', 'value', 'values[0]')),
+    # main.py:72288 _ffa_queue_poll_inner: a constant of the test of the assembly step's answer, MOVED (31f7fd77)
+    ('None', 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[17]', 'test', 'comparators[0]')),
+    # main.py:72290 _ffa_queue_poll_inner: the transaction end, the commit ahead of the locked payload, MOVED (31f7fd77)
+    ('commit', 'end', '_ffa_queue_poll_inner', ('body[11]', 'body[18]', 'value', 'value')),
+    # main.py:72291 _ffa_queue_poll_inner: a constant of the return of the locked payload, MOVED (31f7fd77)
+    ("'series_id'", 'const', '_ffa_queue_poll_inner', ('body[11]', 'body[19]', 'value', 'value', 'args[1]', 'slice')),
+    # FFA-POLL (22 Dec 2026): the keys of the statements written anew, measured by ai-collab's grammar.py on this commit's main.py
+    ("'UPDATE ffa_queue SET last_polled = NOW() WHERE player_id = :pid RETURNING *'", 'const', '_ffa_queue_poll_inner', ('body[7]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
+    ("'fresh'", 'const', '_ffa_queue_poll_inner', ('body[16]', 'value', 'args[0]', 'slice')),
+    ("'pid'", 'const', '_ffa_queue_poll_inner', ('body[7]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'keys[0]')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[6]', 'value', 'value', 'keywords[0]', 'value', 'elts[0]', 'slice')),
+    ("'player_id'", 'const', '_ffa_queue_poll_inner', ('body[7]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
+    ("'pool'", 'const', '_ffa_queue_poll_inner', ('body[17]', 'value', 'args[0]', 'slice')),
+    ('"SELECT COUNT(*) AS fresh,       COUNT(*) FILTER (WHERE last_polled > NOW() - INTERVAL \'10 seconds\') AS pool  FROM ffa_queue WHERE status = \'searching\'   AND last_polled > NOW() - INTERVAL \'75 seconds\'   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"', 'const', '_ffa_queue_poll_inner', ('body[15]', 'value', 'func', 'value', 'func', 'value', 'value', 'args[0]', 'args[0]')),
 })
 A1_BINDINGS = A1_BINDINGS | A1_POSITIONS | frozenset({("<positions>",)})
 
@@ -4970,7 +4965,7 @@ A1_ORDERS = frozenset({
     ('0066e18887b779a8', 'order', 'queue_poll', ('body[14]',)),
     ('0066e18887b779a8', 'order', 'queue_poll', ('body[16]', 'body[7]')),
     ('00f4dfea0bcf1696', 'order', '_group_region', ('body[2]', 'body[1]')),
-    ('01298b9b3dc14cc3', 'order', '_ffa_queue_poll_inner', ('body[33]',)),
+    ('01298b9b3dc14cc3', 'order', '_ffa_queue_poll_inner', ('body[31]',)),
     ('013ffe0d6a1959a6', 'order', '_balance_teams', ('body[4]', 'body[1]')),
     ('015bd9c5eebf2f8a', 'order', '_group_region', ('body[2]', 'body[7]', 'body[0]')),
     ('01cec40bd15021c0', 'order', '_rules_members', ('body[5]',)),
@@ -4994,7 +4989,7 @@ A1_ORDERS = frozenset({
     ('06a4e967b4af653e', 'order', 'team_queue_poll', ('body[19]', 'body[1]', 'body[3]')),
     ('06a4e967b4af653e', 'order', 'team_queue_poll', ('body[19]', 'body[4]', 'body[2]')),
     ('06c4254f023b74a7', 'order', 'team_queue_poll', ('body[17]',)),
-    ('06c7b2f15e2db744', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[9]')),
+    ('06c7b2f15e2db744', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[9]')),
     ('06cb43782306437c', 'order', '_asm_sqlstate', ('body[3]', 'body[2]')),
     ('06e1ae1629cfacac', 'order', '_team_resolve_live_family', ('body[3]', 'body[0]')),
     ('073c60e955e4ee16', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[9]')),
@@ -5014,12 +5009,11 @@ A1_ORDERS = frozenset({
     ('0c302968e4f32907', 'order', '_pick', ('body[23]',)),
     ('0c3cce4b7c21fa38', 'order', '_service_player_uuids', ()),
     ('0c726c09c5011d52', 'order', '_region_pings_newer', ()),
-    ('0cba3d4504635607', 'order', '_ffa_queue_poll_inner', ('body[24]',)),
+    ('0cba3d4504635607', 'order', '_ffa_queue_poll_inner', ('body[22]',)),
     ('0cbdb2fb757783af', 'order', '_formation_lease_conflict', ('body[3]', 'body[3]')),
     ('0ccf023667b22f34', 'order', '_lease_acquire_many', ('body[4]',)),
     ('0cd717dffe903b9f', 'order', '_lock_queue_rows_ordered', ('body[3]', 'body[0]')),
     ('0db29e11722c64df', 'order', '_team_lock_family_pick', ('body[3]',)),
-    ('0dc3aa4473be378d', 'order', '_ffa_queue_poll_inner', ('body[8]',)),
     ('0dc3aa4473be378d', 'order', 'ovt_queue_poll', ('body[10]',)),
     ('0dc3aa4473be378d', 'order', 'team_queue_poll', ('body[12]',)),
     ('0dd78fa326f6f2c3', 'order', '_rules_normalize', ('body[3]', 'body[0]', 'body[1]', 'body[0]')),
@@ -5034,7 +5028,7 @@ A1_ORDERS = frozenset({
     ('10c48682fe9fc609', 'order', '_lock_queue_rows_ordered', ('body[3]',)),
     ('10c524dc845ffd04', 'order', '_rules_for_members', ('body[4]',)),
     ('10e644c124acbd50', 'order', '_team_color_holders', ()),
-    ('110b2d320cdd23e9', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[0]')),
+    ('110b2d320cdd23e9', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[0]')),
     ('111abc31953933ca', 'order', 'queue_poll', ('body[28]', 'body[17]')),
     ('111abc31953933ca', 'order', 'team_queue_poll', ('body[59]',)),
     ('111b532fef5a680a', 'order', '_assert_no_service_subject', ('body[0]',)),
@@ -5043,16 +5037,16 @@ A1_ORDERS = frozenset({
     ('1132926c289f0efe', 'order', '_assert_no_service_subject', ('body[1]',)),
     ('113d6c2c780c2b51', 'order', 'queue_poll', ('body[19]',)),
     ('1144e727d2313dd7', 'order', 'home_of', ()),
-    ('1232db70e1c9e2e3', 'order', '_ffa_queue_poll_inner', ('body[12]', 'body[0]')),
+    ('1232db70e1c9e2e3', 'order', '_ffa_queue_poll_inner', ('body[9]', 'body[0]')),
     ('1232db70e1c9e2e3', 'order', 'ovt_queue_poll', ('body[14]', 'body[0]')),
     ('12377bf827c91375', 'order', 'team_queue_poll', ('body[34]', 'body[9]')),
-    ('128b0458681d678f', 'order', '_ffa_queue_poll_inner', ('body[26]',)),
+    ('128b0458681d678f', 'order', '_ffa_queue_poll_inner', ('body[24]',)),
     ('12a01a477ab6dc96', 'order', 'team_queue_poll', ('body[34]', 'body[13]', 'body[2]')),
-    ('12b75c43c79d8961', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[1]')),
+    ('12b75c43c79d8961', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[1]')),
     ('12d30d471631d42e', 'order', 'ovt_queue_poll', ('body[21]', 'body[14]')),
     ('12e967afa0ba7ebd', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[2]')),
     ('132c804f1a9eca4e', 'order', 'queue_poll', ('body[13]',)),
-    ('136703a89a5dbeed', 'order', '_ffa_queue_poll_inner', ('body[7]',)),
+    ('136703a89a5dbeed', 'order', '_ffa_queue_poll_inner', ('body[8]',)),
     ('136703a89a5dbeed', 'order', 'ovt_queue_poll', ('body[9]',)),
     ('136703a89a5dbeed', 'order', 'queue_poll', ('body[28]', 'body[1]')),
     ('1373814b290ac8c9', 'order', 'held_overlap', ('body[0]',)),
@@ -5067,7 +5061,7 @@ A1_ORDERS = frozenset({
     ('14332dd3e2b5329f', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[10]', 'body[0]')),
     ('143abdc0bdd04ee2', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'orelse[0]')),
     ('146aaca05b77eb36', 'order', '_team_series_resumable', ('body[5]',)),
-    ('149b70a756c9fb62', 'order', '_ffa_queue_poll_inner', ('body[45]',)),
+    ('149b70a756c9fb62', 'order', '_ffa_queue_poll_inner', ('body[43]',)),
     ('14c73db9c40d66ba', 'order', 'queue_poll', ('body[28]', 'body[15]')),
     ('14e7bd848b7d6c7c', 'order', '_baseline', ('body[8]', 'body[0]')),
     ('14f8e204f9d48ca4', 'order', 'team_queue_poll', ('body[49]',)),
@@ -5079,7 +5073,6 @@ A1_ORDERS = frozenset({
     ('163d55c7c7f9fc8b', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'orelse[2]')),
     ('167b6fb2352678e6', 'order', 'ovt_queue_poll', ('body[21]', 'body[1]')),
     ('16a040a2e71c9007', 'order', '_mode_or_400', ('body[0]',)),
-    ('16a75d244fea5140', 'order', '_ffa_queue_poll_inner', ('body[11]',)),
     ('16d1275c56d88c98', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'orelse[0]')),
     ('17cc47620b2d931e', 'order', '_group_region', ('body[2]', 'body[3]', 'body[0]')),
     ('1800e85e25aee6a7', 'order', '_team_series_resumable', ('body[6]', 'body[0]')),
@@ -5087,7 +5080,7 @@ A1_ORDERS = frozenset({
     ('18e33075dbb21360', 'order', 'held_overlap', ('body[2]', 'body[6]', 'body[0]')),
     ('1907d9e4b51cb12b', 'order', 'ovt_queue_poll', ('body[34]',)),
     ('195614fd4ae82a1f', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[3]')),
-    ('198ac3752502aeab', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[5]')),
+    ('198ac3752502aeab', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[5]')),
     ('19aae2773db05100', 'order', 'queue_poll', ('body[24]', 'body[1]')),
     ('1a6ec789595a8f82', 'order', '_player_body_color', ()),
     ('1ac7827c6b91f846', 'order', 'queue_poll', ('body[5]',)),
@@ -5097,7 +5090,7 @@ A1_ORDERS = frozenset({
     ('1bd7f031d31805c5', 'order', '_lock_queue_rows_ordered', ('body[0]',)),
     ('1bed68c6fbbaee89', 'order', '_region_mode_of', ('body[2]', 'body[0]')),
     ('1c5c3ade1aba7b59', 'order', 'team_queue_poll', ('body[19]', 'body[10]', 'body[1]', 'body[3]')),
-    ('1cc185948d2057cf', 'order', '_ffa_queue_poll_inner', ('body[35]',)),
+    ('1cc185948d2057cf', 'order', '_ffa_queue_poll_inner', ('body[33]',)),
     ('1ccd7148e6bddea9', 'order', 'team_queue_poll', ('body[18]', 'body[6]')),
     ('1ce4c3fb4e7ba039', 'order', '_team_relock_existing_series', ('body[6]', 'body[0]', 'body[0]')),
     ('1d0423c38e68ff6b', 'order', '_ffa_queue_poll_inner', ('body[4]',)),
@@ -5109,7 +5102,7 @@ A1_ORDERS = frozenset({
     ('1e2f37cec0a57556', 'order', '_pick', ('body[8]', 'body[1]')),
     ('1e98137f7188db89', 'order', '_team_lock_family_pick', ('body[10]',)),
     ('1ee088a4c431a822', 'order', 'anchor_fresh', ('body[0]',)),
-    ('1fb88552705757ed', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[2]')),
+    ('1fb88552705757ed', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[2]')),
     ('1fd2ee6b8399077f', 'order', 'team_queue_poll', ('body[40]', 'body[1]', 'body[1]', 'orelse[0]', 'orelse[0]')),
     ('203b7dfb4dfebd9c', 'order', '_team_lock_family_pick', ('body[4]', 'body[2]')),
     ('20878edc499ea243', 'order', '_stamp_team_series_colors', ('body[2]', 'handlers[0]', 'body[0]')),
@@ -5119,7 +5112,7 @@ A1_ORDERS = frozenset({
     ('210595528c06a7d0', 'order', '_parse_version', ()),
     ('2117e83b92a4930e', 'order', 'team_queue_poll', ('body[34]', 'body[8]', 'body[0]')),
     ('2127581411c5d9ad', 'order', '_formation_lease_conflict', ('body[0]',)),
-    ('216451290ff6235c', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'body[0]')),
+    ('216451290ff6235c', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'body[0]')),
     ('216451290ff6235c', 'order', '_player_body_color', ('body[1]',)),
     ('216451290ff6235c', 'order', '_region_volumes', ('body[4]', 'body[1]')),
     ('216451290ff6235c', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'body[0]')),
@@ -5132,7 +5125,7 @@ A1_ORDERS = frozenset({
     ('217ddce911e2c8f6', 'order', '_region_volumes', ('body[4]', 'body[2]')),
     ('219d196c60052b3f', 'order', '_pick', ('body[5]',)),
     ('21a28279dc05788a', 'order', '_balance_teams', ('body[4]',)),
-    ('21b34bb156dd9666', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[7]')),
+    ('21b34bb156dd9666', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[7]')),
     ('22078d3215bb7ac6', 'order', 'ovt_queue_poll', ('body[21]', 'body[0]')),
     ('22a8ccd0c0045106', 'order', '_baseline', ('body[2]', 'body[0]')),
     ('22decd1254ee198c', 'order', '_hold_latch', ('body[5]',)),
@@ -5157,7 +5150,7 @@ A1_ORDERS = frozenset({
     ('2574c5aeb299a142', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]')),
     ('25b816d82e9c8f68', 'order', 'team_queue_poll', ('body[47]',)),
     ('26631f3ea493c1ac', 'order', '_hold_latch', ('body[6]',)),
-    ('269139153980c1bd', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]')),
+    ('269139153980c1bd', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'orelse[0]')),
     ('269139153980c1bd', 'order', 'ovt_queue_poll', ('body[16]', 'body[5]', 'orelse[0]')),
     ('26c7d1c38b771a24', 'order', '_pick', ('body[23]', 'body[0]')),
     ('280683749bde5bda', 'order', '_get', ('body[0]',)),
@@ -5166,10 +5159,10 @@ A1_ORDERS = frozenset({
     ('289c0a7fd66edef2', 'order', '_asm_sqlstate', ('body[3]',)),
     ('28a4b15118dc078d', 'order', '_asm_sqlstate', ('body[3]', 'body[3]')),
     ('28ba0eb09b72de71', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[4]', 'body[5]')),
-    ('28d1558c1a9f7638', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[2]')),
+    ('28d1558c1a9f7638', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[2]')),
     ('28e026db02287871', 'order', 'team_queue_poll', ('body[18]', 'body[4]', 'body[0]', 'body[0]')),
     ('292f866828e518bf', 'order', 'team_queue_poll', ('body[34]', 'body[4]')),
-    ('2942b22d4b923bc5', 'order', '_ffa_queue_poll_inner', ('body[13]',)),
+    ('2942b22d4b923bc5', 'order', '_ffa_queue_poll_inner', ('body[10]',)),
     ('2a0223875e20b561', 'order', '_bet_fighter_tax', ('body[0]',)),
     ('2a122c7662aba3b5', 'order', 'ovt_queue_poll', ('body[39]',)),
     ('2a378f92acb9a31b', 'order', '_pick', ('body[24]',)),
@@ -5184,7 +5177,7 @@ A1_ORDERS = frozenset({
     ('2ca0473464676d53', 'order', '_lock_snapshot_rows', ('body[2]', 'body[1]')),
     ('2d1b61cf3f4dd896', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[2]', 'body[1]')),
     ('2d335311ec27b50c', 'order', '_mrw_mod', ('body[1]',)),
-    ('2d4e1003c221bbac', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[0]')),
+    ('2d4e1003c221bbac', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[0]')),
     ('2d895f62e55b64c3', 'order', '_pick', ('body[5]', 'body[5]')),
     ('2da604b10df0947e', 'order', 'ovt_queue_poll', ('body[26]',)),
     ('2ecb99d8738ab69c', 'order', '_formation_lease_conflict', ('body[3]', 'body[4]')),
@@ -5217,10 +5210,10 @@ A1_ORDERS = frozenset({
     ('31ea0f85ab371dac', 'order', 'team_queue_poll', ('body[21]',)),
     ('31ea0f85ab371dac', 'order', 'team_queue_poll', ('body[34]', 'body[11]')),
     ('32331de9944f2cab', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[4]')),
-    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[0]')),
-    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[33]', 'orelse[0]')),
-    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[34]', 'body[0]')),
-    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[45]', 'body[0]')),
+    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[0]')),
+    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[31]', 'orelse[0]')),
+    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[32]', 'body[0]')),
+    ('32f0209e5a272d36', 'order', '_ffa_queue_poll_inner', ('body[43]', 'body[0]')),
     ('32f0209e5a272d36', 'order', '_lease_admission_gate', ('body[5]', 'handlers[0]', 'body[0]')),
     ('32f0209e5a272d36', 'order', '_team_relock_existing_series', ('body[4]', 'body[0]')),
     ('32f0209e5a272d36', 'order', 'ovt_queue_poll', ('body[21]', 'body[10]', 'body[0]')),
@@ -5268,7 +5261,7 @@ A1_ORDERS = frozenset({
     ('37f51911869e3ffa', 'order', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'orelse[0]', 'orelse[0]', 'body[0]')),
     ('38880c13979f706d', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[5]')),
     ('38b453c2d166d112', 'order', '_region_mode_of', ('body[2]', 'body[1]')),
-    ('38bdc57d3c7f2b95', 'order', '_ffa_queue_poll_inner', ('body[45]', 'body[1]')),
+    ('38bdc57d3c7f2b95', 'order', '_ffa_queue_poll_inner', ('body[43]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', '_team_relock_existing_series', ('body[4]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'ovt_queue_poll', ('body[35]', 'body[1]')),
     ('38bdc57d3c7f2b95', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[9]', 'body[1]')),
@@ -5281,7 +5274,7 @@ A1_ORDERS = frozenset({
     ('394c00cc374caed3', 'order', '_clean_map', ('body[0]',)),
     ('3983ea7a1b915899', 'order', 'team_queue_poll', ('body[53]',)),
     ('399ea27f0a77b839', 'order', '_team_lock_family_pick', ('body[10]', 'body[0]')),
-    ('39c7c7e3bbc140f2', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[3]')),
+    ('39c7c7e3bbc140f2', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[3]')),
     ('3a2a52272324145b', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[15]', 'body[1]')),
     ('3a2a52272324145b', 'order', 'team_queue_poll', ('body[48]', 'body[1]')),
     ('3a3f2d77a1a2e417', 'order', '_pick', ('body[4]',)),
@@ -5290,7 +5283,7 @@ A1_ORDERS = frozenset({
     ('3aa49409f2a4d13d', 'order', '_region_pings_newer', ('body[0]',)),
     ('3ad6ffca5ef982d6', 'order', '_baseline', ('body[3]',)),
     ('3b455aeefb9e8f4a', 'order', '_ffa_gather_decide', ('body[2]',)),
-    ('3b4b951de8bbd96d', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[5]', 'body[0]')),
+    ('3b4b951de8bbd96d', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[5]', 'body[0]')),
     ('3b59c0bac6b3983c', 'order', '_region_current', ('body[2]',)),
     ('3b672175c1c2bbc3', 'order', '_baseline', ('body[9]',)),
     ('3b8f9e668e124fbe', 'order', '_region_pings_newer', ('body[1]', 'body[0]')),
@@ -5304,9 +5297,9 @@ A1_ORDERS = frozenset({
     ('3c77bf2c0db4a582', 'order', 'ovt_queue_poll', ('body[13]',)),
     ('3ca485c913aa3682', 'order', '_team_quartet_key', ('body[0]',)),
     ('3cc1aa1c9abac663', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[8]')),
-    ('3cf7b0aeca36bb0d', 'order', '_ffa_queue_poll_inner', ('body[42]',)),
+    ('3cf7b0aeca36bb0d', 'order', '_ffa_queue_poll_inner', ('body[40]',)),
     ('3d0a085c815faf02', 'order', '_bet_fighter_tax', ('body[2]', 'body[0]')),
-    ('3d0cfe8a6cd0cae1', 'order', '_ffa_queue_poll_inner', ('body[33]', 'orelse[2]')),
+    ('3d0cfe8a6cd0cae1', 'order', '_ffa_queue_poll_inner', ('body[31]', 'orelse[2]')),
     ('3d0cfe8a6cd0cae1', 'order', 'ovt_queue_poll', ('body[21]', 'orelse[2]')),
     ('3d0cfe8a6cd0cae1', 'order', 'queue_poll', ('body[17]', 'body[2]')),
     ('3d0cfe8a6cd0cae1', 'order', 'queue_poll', ('body[28]', 'body[2]', 'body[1]')),
@@ -5317,7 +5310,7 @@ A1_ORDERS = frozenset({
     ('3d1e0aaa463df3ee', 'order', '_clean_map', ('body[3]', 'body[0]', 'body[0]')),
     ('3d1e0aaa463df3ee', 'order', '_clean_map', ('body[3]', 'body[1]', 'body[0]')),
     ('3d1e0aaa463df3ee', 'order', '_clean_map', ('body[3]', 'body[2]', 'body[0]')),
-    ('3d1e0aaa463df3ee', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[6]')),
+    ('3d1e0aaa463df3ee', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[6]')),
     ('3d1e0aaa463df3ee', 'order', '_formation_lease_conflict', ('body[3]', 'body[0]', 'body[0]')),
     ('3d1e0aaa463df3ee', 'order', '_formation_lease_conflict', ('body[3]', 'body[2]', 'body[1]')),
     ('3d1e0aaa463df3ee', 'order', '_formation_lease_conflict', ('body[3]', 'body[4]', 'body[0]')),
@@ -5340,12 +5333,12 @@ A1_ORDERS = frozenset({
     ('3ddee4b84fe4d96e', 'order', '_ffa_gather_decide', ('body[3]',)),
     ('3e05c90127a2c8db', 'order', 'queue_poll', ('body[24]', 'body[8]', 'body[0]')),
     ('3e23bf76c40264f6', 'order', '_rules_members', ('body[0]',)),
-    ('3e5ac81cf96e50c7', 'order', '_ffa_queue_poll_inner', ('body[27]',)),
+    ('3e5ac81cf96e50c7', 'order', '_ffa_queue_poll_inner', ('body[25]',)),
     ('3e6dec4011a215c0', 'order', 'team_queue_poll', ('body[54]',)),
-    ('3e74604f97269948', 'order', '_ffa_queue_poll_inner', ('body[29]',)),
+    ('3e74604f97269948', 'order', '_ffa_queue_poll_inner', ('body[27]',)),
     ('3ea4aaddd169b175', 'order', 'team_queue_poll', ('body[19]', 'body[1]', 'body[0]')),
     ('3eb07c33e5fe2b17', 'order', 'team_queue_poll', ('body[19]', 'body[9]')),
-    ('3f5db7f8c8c7802c', 'order', '_ffa_queue_poll_inner', ('body[44]', 'body[0]')),
+    ('3f5db7f8c8c7802c', 'order', '_ffa_queue_poll_inner', ('body[42]', 'body[0]')),
     ('3f8a052d61a85a3f', 'order', 'ovt_queue_poll', ('body[3]',)),
     ('3f8a052d61a85a3f', 'order', 'team_queue_poll', ('body[4]',)),
     ('3fb8b3a24de29e68', 'order', 'anchor_fresh', ('body[1]',)),
@@ -5361,12 +5354,12 @@ A1_ORDERS = frozenset({
     ('40ef8704145aa525', 'order', 'team_queue_poll', ('body[40]', 'body[2]', 'body[0]', 'body[0]')),
     ('41160a1184d4c681', 'order', 'team_queue_poll', ('body[41]',)),
     ('4153e2e9d38eee07', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[12]')),
-    ('41622fc3a49af6c6', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[1]')),
+    ('41622fc3a49af6c6', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[1]')),
     ('41fa13565cd0ecd6', 'order', '_group_region', ('body[2]', 'body[4]')),
     ('42040de90f99567a', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[2]')),
     ('427087ad474205d0', 'order', 'queue_poll', ('body[16]', 'body[2]')),
     ('42c7723533d1bea0', 'order', '_pick', ('body[18]', 'body[0]')),
-    ('42cb689e618eef54', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[5]', 'body[0]')),
+    ('42cb689e618eef54', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[5]', 'body[0]')),
     ('433f5d775174df92', 'order', '_rules_json', ('body[4]',)),
     ('434af6f9b735ae0a', 'order', '_ffa_roster_clears_proximity_floor', ('body[3]',)),
     ('438ba6c6006ecb9f', 'order', 'pick_region_for_group', ('body[0]',)),
@@ -5376,7 +5369,7 @@ A1_ORDERS = frozenset({
     ('4477242f2ebac6d6', 'order', 'team_queue_poll', ('body[11]',)),
     ('448c7a24c3c6e6b4', 'order', 'ovt_queue_poll', ('body[4]',)),
     ('448c7a24c3c6e6b4', 'order', 'team_queue_poll', ('body[5]',)),
-    ('44f5a178cc27e9bf', 'order', '_ffa_queue_poll_inner', ('body[22]',)),
+    ('44f5a178cc27e9bf', 'order', '_ffa_queue_poll_inner', ('body[20]',)),
     ('451c4471dc67b023', 'order', '_team_color_holders', ('body[1]',)),
     ('451decd6c00aa812', 'order', 'team_queue_poll', ('body[19]', 'body[10]', 'body[1]', 'body[2]')),
     ('452acfc06fb81f03', 'order', '_group_region', ('body[2]', 'body[7]', 'body[0]', 'body[0]')),
@@ -5384,21 +5377,21 @@ A1_ORDERS = frozenset({
     ('4546faea57c31bb0', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[1]')),
     ('45ac92d82476df4f', 'order', '_region_volumes', ('body[0]',)),
     ('4633837fcacd3989', 'order', '_player_body_color', ('body[0]',)),
-    ('46410ac88c993cc8', 'order', '_ffa_queue_poll_inner', ('body[31]',)),
+    ('46410ac88c993cc8', 'order', '_ffa_queue_poll_inner', ('body[29]',)),
     ('46410ac88c993cc8', 'order', 'ovt_queue_poll', ('body[21]', 'body[5]')),
-    ('465001913bd87f37', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[12]')),
+    ('465001913bd87f37', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[12]')),
     ('4651add04453b8b8', 'order', '_team_lock_family_pick', ('body[0]',)),
     ('467feacab8b3e98f', 'order', 'team_queue_poll', ('body[40]', 'body[1]', 'body[1]', 'orelse[0]', 'body[0]')),
     ('469b02a71af40588', 'order', '_rules_normalize', ('body[2]',)),
-    ('46b8af5bbe2009ac', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[1]')),
+    ('46b8af5bbe2009ac', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[1]')),
     ('47a88b3404264750', 'order', 'queue_poll', ('body[24]', 'body[10]', 'body[0]')),
     ('47a88b3404264750', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[6]')),
     ('47a88b3404264750', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[5]', 'body[0]')),
     ('47a9723b5b589c5c', 'order', '_pick', ('body[11]',)),
     ('47d6375caa37921d', 'order', 'team_queue_poll', ('body[19]', 'body[4]')),
     ('4862ab5cfa463ae3', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[8]', 'body[0]')),
-    ('488bb120551097e7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'body[0]')),
-    ('488bb120551097e7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'body[0]')),
+    ('488bb120551097e7', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'body[0]')),
+    ('488bb120551097e7', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'body[0]')),
     ('488bb120551097e7', 'order', 'ovt_queue_poll', ('body[16]', 'body[5]', 'body[0]')),
     ('4895e41fe9839b79', 'order', '_team_color_holders', ('body[0]',)),
     ('495412fe8e185d60', 'order', '_lock_queue_rows_ordered', ('body[2]',)),
@@ -5415,25 +5408,23 @@ A1_ORDERS = frozenset({
     ('4b28ab54b3673e40', 'order', '_pick', ('body[20]',)),
     ('4b952050a201b6f9', 'order', 'queue_poll', ('body[24]', 'body[9]')),
     ('4bc1f38b981cfe0f', 'order', '_mod_version_at_least', ('body[1]',)),
-    ('4bcea58eed8af306', 'order', '_ffa_queue_poll_inner', ('body[6]',)),
     ('4bda036aa0321e6c', 'order', '_team_quartet_key', ('body[1]',)),
     ('4c1e67ce12da21c8', 'order', '_stamp_team_series_colors', ('body[2]', 'body[0]')),
-    ('4c74303c09efccf7', 'order', '_ffa_queue_poll_inner', ('body[38]',)),
+    ('4c74303c09efccf7', 'order', '_ffa_queue_poll_inner', ('body[36]',)),
     ('4cd4053f7c957c43', 'order', '_region_mode_of', ('body[1]',)),
-    ('4cd9d71981a9a1e8', 'order', '_ffa_queue_poll_inner', ()),
     ('4cdf47e977588866', 'order', 'team_queue_poll', ('body[28]',)),
     ('4ceb3fd2b6d48b3d', 'order', 'ovt_queue_poll', ('body[21]', 'body[11]')),
-    ('4d090c36cbf3997e', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[10]')),
-    ('4d65313bf46f29b3', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[5]')),
+    ('4d090c36cbf3997e', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[10]')),
+    ('4d65313bf46f29b3', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[5]')),
     ('4d691d468a53fa9e', 'order', 'team_queue_poll', ('body[19]', 'body[14]')),
     ('4de438302f50a119', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[7]')),
-    ('4ded7843c0b90ffc', 'order', '_ffa_queue_poll_inner', ('body[26]', 'body[0]')),
+    ('4ded7843c0b90ffc', 'order', '_ffa_queue_poll_inner', ('body[24]', 'body[0]')),
     ('4df5737c58af042d', 'order', '_group_region', ('body[2]', 'body[7]')),
     ('4e1ccda110c91fdb', 'order', '_team_relock_existing_series', ('body[10]',)),
     ('4e3f7258c3ac94d3', 'order', '_stamp_team_series_colors', ('body[2]', 'body[4]', 'body[1]')),
     ('4e99c972d9263bc2', 'order', '_team_resolve_live_family', ()),
     ('4edb2dc8fc72a46b', 'order', 'team_queue_poll', ('body[36]',)),
-    ('4ee364da5483b782', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[7]')),
+    ('4ee364da5483b782', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[7]')),
     ('4eea83856361419c', 'order', '_team_lock_family_pick', ('body[4]', 'body[1]', 'body[0]')),
     ('4eea83856361419c', 'order', '_team_resolve_live_family', ('body[7]', 'body[1]')),
     ('4f0b24524d96da6b', 'order', 'held_overlap', ('body[2]', 'body[5]')),
@@ -5466,17 +5457,17 @@ A1_ORDERS = frozenset({
     ('553aba640ac90dba', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[6]')),
     ('55e71264a9e7bfb0', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[1]')),
     ('55ff0bed8ab0c98a', 'order', '_team_relock_existing_series', ()),
-    ('562c0a71b940d04b', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[3]')),
+    ('562c0a71b940d04b', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[3]')),
     ('5638332df2804b31', 'order', 'queue_poll', ('body[28]',)),
     ('565a38c81b445a5e', 'order', 'queue_poll', ('body[32]',)),
     ('5674d02dfcc83266', 'order', '_is_number', ()),
     ('567768940d96c506', 'order', 'team_queue_poll', ('body[65]',)),
     ('56ab9ad5845cb9e3', 'order', '_group_region', ('body[2]', 'body[5]', 'body[0]')),
     ('57089cc388ebcbb3', 'order', '_region_volumes', ('body[4]',)),
-    ('5745ff906e90bc7d', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[0]')),
-    ('57b78557eaebbb41', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[1]')),
+    ('5745ff906e90bc7d', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[0]')),
+    ('57b78557eaebbb41', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[1]')),
     ('5831b5ecb7c378c5', 'order', 'queue_poll', ('body[24]', 'body[6]')),
-    ('58627fa6638f3293', 'order', '_ffa_queue_poll_inner', ('body[21]', 'body[1]')),
+    ('58627fa6638f3293', 'order', '_ffa_queue_poll_inner', ('body[19]', 'body[1]')),
     ('589e6710267542d7', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[0]')),
     ('58b8b803e687f9ed', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[2]')),
     ('58db6a77091be314', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]')),
@@ -5488,7 +5479,7 @@ A1_ORDERS = frozenset({
     ('59ea2bd51857a6f8', 'order', '_ffa_sort_key', ('body[0]',)),
     ('5a08ec868a3154db', 'order', 'team_queue_poll', ('body[19]', 'body[13]')),
     ('5a38c692b92c23ac', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]')),
-    ('5a4caf86e0bffd91', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]')),
+    ('5a4caf86e0bffd91', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]')),
     ('5aa52facad180274', 'order', '_mod_version_at_least', ('body[2]', 'body[0]')),
     ('5aaf5eb6b2b74919', 'order', 'ovt_queue_poll', ('body[16]', 'body[1]', 'body[0]')),
     ('5b506c80d9d77a56', 'order', '_lease_admission_gate', ('body[14]',)),
@@ -5499,7 +5490,7 @@ A1_ORDERS = frozenset({
     ('5bfa4b7eeaeb2eca', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[3]')),
     ('5c01fcb94463c508', 'order', 'team_queue_poll', ('body[38]',)),
     ('5d12f473e4297f76', 'order', '_team_lock_family_pick', ('body[10]', 'body[1]')),
-    ('5d367b02ebcc8d69', 'order', '_ffa_queue_poll_inner', ('body[49]',)),
+    ('5d367b02ebcc8d69', 'order', '_ffa_queue_poll_inner', ('body[47]',)),
     ('5d75af3175f25de2', 'order', '_team_lock_family_pick', ('body[7]',)),
     ('5db38001ebd1c35b', 'order', '_group_region', ('body[3]',)),
     ('5dc1b903f832f393', 'order', '_baseline', ('body[8]',)),
@@ -5532,7 +5523,7 @@ A1_ORDERS = frozenset({
     ('63668e1beaf7d013', 'order', 'queue_poll', ('body[28]', 'body[9]')),
     ('6370a1aa311ac6d8', 'order', '_rules_for_queue_match', ('body[2]',)),
     ('6379e1a5786a05b9', 'order', '_team_resolve_live_family', ('body[8]',)),
-    ('637f5f6b11b92711', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[3]')),
+    ('637f5f6b11b92711', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[3]')),
     ('639334b4bb1bb8f3', 'order', 'ovt_queue_poll', ('body[21]', 'body[13]')),
     ('63b3468e0e932972', 'order', '_team_relock_existing_series', ('body[7]',)),
     ('b6d92048938c8254', 'order', 'queue_poll', ('body[24]', 'body[10]', 'body[5]')),
@@ -5548,7 +5539,7 @@ A1_ORDERS = frozenset({
     ('658b4c84d9409ec2', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[5]')),
     ('65b26c990d1da506', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[6]')),
     ('65bf04b59115732c', 'order', '_region_mode_of', ('body[3]',)),
-    ('65c986ffc4ece6bc', 'order', '_ffa_queue_poll_inner', ('body[12]', 'body[1]')),
+    ('65c986ffc4ece6bc', 'order', '_ffa_queue_poll_inner', ('body[9]', 'body[1]')),
     ('65c986ffc4ece6bc', 'order', 'ovt_queue_poll', ('body[14]', 'body[1]')),
     ('6601a3e2f89b083f', 'order', 'ovt_queue_poll', ('body[25]',)),
     ('6608adbfa0ca0699', 'order', 'team_queue_poll', ('body[34]', 'body[13]')),
@@ -5557,12 +5548,11 @@ A1_ORDERS = frozenset({
     ('6675fae7dff4146a', 'order', '_team_lock_family_pick', ('body[5]',)),
     ('6698a7ba6af64291', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[2]', 'body[5]')),
     ('66f409f3560f993b', 'order', 'team_queue_poll', ('body[40]', 'body[1]', 'body[1]', 'body[0]')),
-    ('675db70a4ac087ce', 'order', '_ffa_queue_poll_inner', ('body[18]',)),
     ('676c6bfbd6dd6b29', 'order', 'queue_poll', ('body[24]', 'body[3]')),
     ('67c4dd46082b545e', 'order', 'team_queue_poll', ('body[40]', 'body[1]')),
     ('a88cd7507d359efa', 'order', '_group_region', ('body[0]',)),
     ('67d3bbbba47365f7', 'order', '_rules_normalize', ('body[0]',)),
-    ('68239fdd0ff54aeb', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[9]')),
+    ('68239fdd0ff54aeb', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[9]')),
     ('68239fdd0ff54aeb', 'order', 'ovt_queue_poll', ('body[16]', 'body[7]')),
     ('6828cb0709d1ec92', 'order', '_player_body_color', ('body[1]', 'body[0]')),
     ('68696058c0054fe6', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[6]')),
@@ -5570,7 +5560,7 @@ A1_ORDERS = frozenset({
     ('6874d5fd99dd9bd4', 'order', 'caps_token_sql', ('body[1]',)),
     ('68ab79190267ef20', 'order', '_lease_admission_gate', ('body[5]',)),
     ('68b32706fea85202', 'order', 'team_queue_poll', ('body[19]', 'body[11]', 'body[0]')),
-    ('694934aacf93dfa9', 'order', '_ffa_queue_poll_inner', ('body[12]',)),
+    ('694934aacf93dfa9', 'order', '_ffa_queue_poll_inner', ('body[9]',)),
     ('694934aacf93dfa9', 'order', 'ovt_queue_poll', ('body[14]',)),
     ('694df24b2f739276', 'order', 'team_queue_poll', ('body[42]',)),
     ('697e6ecb057d0eee', 'order', '_balance_teams', ('body[3]',)),
@@ -5586,7 +5576,7 @@ A1_ORDERS = frozenset({
     ('6c622a98f1d97d38', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[4]', 'body[1]')),
     ('6c6cdadc3bcf5437', 'order', '_team_series_resumable', ('body[7]',)),
     ('6da71a5b2acafbc5', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[7]')),
-    ('6da7a79281db8949', 'order', '_ffa_queue_poll_inner', ('body[37]',)),
+    ('6da7a79281db8949', 'order', '_ffa_queue_poll_inner', ('body[35]',)),
     ('6dd826efc04383ad', 'order', '_pick', ('body[6]',)),
     ('6e9561f22c3f395e', 'order', '_ffa_gather_decide', ('body[1]',)),
     ('6ea87e258e23f1db', 'order', 'team_queue_poll', ('body[40]', 'body[2]', 'body[0]')),
@@ -5602,9 +5592,9 @@ A1_ORDERS = frozenset({
     ('70994e5635df9760', 'order', '_is_number', ('body[0]',)),
     ('70be4cd962492b09', 'order', 'queue_poll', ('body[16]',)),
     ('70e8fbe588d8f6ce', 'order', '_pick', ('body[3]', 'body[0]')),
-    ('71244d36a310fede', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]')),
+    ('71244d36a310fede', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]')),
     ('717bfa41bf406893', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[8]', 'body[0]')),
-    ('7189c773ecbffc52', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[2]')),
+    ('7189c773ecbffc52', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[2]')),
     ('71a8a6162e948306', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[8]')),
     ('71b1ce6a1252b35a', 'order', '_rules_for_members', ('body[3]', 'body[0]')),
     ('71f83ab327156eaa', 'order', 'queue_poll', ('body[17]',)),
@@ -5615,22 +5605,22 @@ A1_ORDERS = frozenset({
     ('7371473bf1b554ee', 'order', '_team_resolve_live_family', ('body[5]',)),
     ('7416cdf545a336d5', 'order', 'team_queue_poll', ('body[45]',)),
     ('744a1ae56b598887', 'order', '_team_color_holders', ('body[2]', 'body[1]')),
-    ('74a2740c76cf9145', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[4]')),
+    ('74a2740c76cf9145', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[4]')),
     ('74a2740c76cf9145', 'order', 'ovt_queue_poll', ('body[16]', 'body[4]')),
     ('74db11fe8d6e3a77', 'order', '_service_player_uuids', ('body[0]',)),
-    ('74efe3441888011f', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]')),
-    ('7513339a677ff5d2', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]')),
+    ('74efe3441888011f', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]')),
+    ('7513339a677ff5d2', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[0]')),
     ('756cbbaa067c973b', 'order', '_pick', ('body[12]', 'body[0]')),
     ('75b806d466b3d30e', 'order', 'ovt_queue_poll', ('body[21]', 'orelse[1]')),
     ('761bad314a193cc7', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[13]')),
     ('7669ef06c3e58b64', 'order', '_pick', ('body[18]',)),
     ('76ca177529f281c8', 'order', '_pick', ('body[23]', 'orelse[0]')),
     ('776fb45834bc40be', 'order', 'pick_region_for_group', ('body[1]', 'body[0]')),
-    ('778a8e2fc91df28b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[2]')),
+    ('778a8e2fc91df28b', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[2]')),
     ('778a8e2fc91df28b', 'order', 'ovt_queue_poll', ('body[16]', 'body[2]')),
     ('77b78acd1ac5598e', 'order', 'ovt_queue_poll', ('body[21]', 'body[10]')),
     ('77dfb7fbad7f56d3', 'order', '_group_region', ('body[2]',)),
-    ('78273cc2fc8eca1e', 'order', '_ffa_queue_poll_inner', ('body[44]',)),
+    ('78273cc2fc8eca1e', 'order', '_ffa_queue_poll_inner', ('body[42]',)),
     ('783a70cca38098d2', 'order', '_formation_lease_conflict', ('body[2]', 'body[0]')),
     ('784d24b6a9c45971', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[2]', 'body[1]', 'body[0]')),
     ('78879736c930a195', 'order', '_region_volumes', ('body[4]', 'body[0]')),
@@ -5647,7 +5637,7 @@ A1_ORDERS = frozenset({
     ('7a34d51b7817572e', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'orelse[0]', 'body[1]')),
     ('7a34d51b7817572e', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[8]', 'body[1]')),
     ('7a4a4d30ff55c6a3', 'order', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'body[0]')),
-    ('7a5f58a95996bb50', 'order', '_ffa_queue_poll_inner', ('body[40]',)),
+    ('7a5f58a95996bb50', 'order', '_ffa_queue_poll_inner', ('body[38]',)),
     ('7a926139eafcd32d', 'order', 'queue_poll', ('body[29]',)),
     ('7ad43a7b35ec85ad', 'order', '_ffa_sort_key', ('body[1]',)),
     ('7aed6fe66e4e03ca', 'order', 'team_queue_poll', ('body[71]',)),
@@ -5655,20 +5645,20 @@ A1_ORDERS = frozenset({
     ('7b3aa46973d8acf7', 'order', '_group_region', ('body[2]', 'body[2]')),
     ('7bc5ef069a9d05e8', 'order', 'series_fresh', ()),
     ('7bcf594cabaeefff', 'order', 'team_queue_poll', ('body[33]',)),
-    ('7bff5c871b17df2d', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[1]', 'body[0]')),
+    ('7bff5c871b17df2d', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[1]', 'body[0]')),
     ('7bff5c871b17df2d', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'body[1]', 'body[0]')),
     ('7c22d85ef18df88c', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[1]')),
     ('7c4f2b739751f105', 'order', '_lease_acquire_many', ('body[5]',)),
     ('7c4f2b739751f105', 'order', '_region_pings_newer', ('body[1]', 'body[0]', 'body[0]')),
-    ('7c7f2cbefe8bda44', 'order', '_ffa_queue_poll_inner', ('body[20]', 'body[0]')),
-    ('7c7f2cbefe8bda44', 'order', '_ffa_queue_poll_inner', ('body[48]',)),
+    ('7c7f2cbefe8bda44', 'order', '_ffa_queue_poll_inner', ('body[18]', 'body[0]')),
+    ('7c7f2cbefe8bda44', 'order', '_ffa_queue_poll_inner', ('body[46]',)),
     ('7cbd0bc5d6b321c8', 'order', '_mode_or_400', ()),
     ('7d2563963c8001c1', 'order', '_hold_latch', ('body[4]',)),
     ('7d43dad34c59ca0d', 'order', '_pick', ('body[8]',)),
-    ('7d676ffaccb066b8', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[3]')),
+    ('7d676ffaccb066b8', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[3]')),
     ('7d676ffaccb066b8', 'order', 'ovt_queue_poll', ('body[15]', 'body[3]')),
     ('7d676ffaccb066b8', 'order', 'team_queue_poll', ('body[18]', 'body[4]')),
-    ('7d73eceb5a0d5d15', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[1]')),
+    ('7d73eceb5a0d5d15', 'order', '_ffa_queue_poll_inner', ('body[29]', 'body[1]')),
     ('7d8f596267ee1ab7', 'order', 'pick_region_for_group', ('body[1]',)),
     ('7e4d7c064e37605e', 'order', '_team_quartet_lock', ()),
     ('7e6193fe6acdb350', 'order', '_rules_for_members', ('body[0]',)),
@@ -5680,8 +5670,8 @@ A1_ORDERS = frozenset({
     ('8041ecda31276bec', 'order', '_rules_for_queue_match', ('body[3]',)),
     ('8079878614c822d8', 'order', '_group_region', ('body[2]', 'body[3]', 'body[2]')),
     ('c2d7d01c289b6d9a', 'order', 'queue_poll', ('body[24]', 'body[12]')),
-    ('810d8e72f1a15705', 'order', '_ffa_queue_poll_inner', ('body[34]', 'body[1]')),
-    ('8162f92d0239df4b', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[6]')),
+    ('810d8e72f1a15705', 'order', '_ffa_queue_poll_inner', ('body[32]', 'body[1]')),
+    ('8162f92d0239df4b', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[6]')),
     ('8168a16f5b649dac', 'order', 'queue_poll', ('body[24]', 'body[3]', 'body[0]')),
     ('81ba4e6673252b86', 'order', 'queue_poll', ('body[16]', 'body[4]')),
     ('81ba4e6673252b86', 'order', 'queue_poll', ('body[9]',)),
@@ -5700,14 +5690,13 @@ A1_ORDERS = frozenset({
     ('8410f25edc33c598', 'order', 'queue_poll', ()),
     ('8432aefe33f764d9', 'order', '_lease_acquire', ('body[2]',)),
     ('845b49da1b125812', 'order', 'queue_poll', ('body[24]',)),
-    ('84688fdeb59e7ac8', 'order', '_ffa_queue_poll_inner', ('body[16]',)),
-    ('847d0967ed6b9afa', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]', 'body[0]')),
+    ('84688fdeb59e7ac8', 'order', '_ffa_queue_poll_inner', ('body[13]',)),
+    ('847d0967ed6b9afa', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]', 'body[0]')),
     ('84a09977321036dd', 'order', '_team_lock_family_pick', ('body[10]', 'body[3]')),
-    ('85b2817d6608ead9', 'order', '_ffa_queue_poll_inner', ('body[9]',)),
     ('85cd7be03eaa62a5', 'order', '_asm_sqlstate', ('body[3]', 'body[3]', 'body[1]')),
     ('861db95dbb1bcc2d', 'order', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[3]')),
     ('8633039857b55272', 'order', 'ovt_queue_poll', ('body[15]', 'body[0]')),
-    ('864d633d767e0d42', 'order', '_ffa_queue_poll_inner', ('body[47]',)),
+    ('864d633d767e0d42', 'order', '_ffa_queue_poll_inner', ('body[45]',)),
     ('86b1296cb6b5ad85', 'order', '_pick', ('body[14]',)),
     ('86c7cbb763068132', 'order', '_team_relock_existing_series', ('body[2]',)),
     ('870ec7431bbdcec2', 'order', 'ovt_queue_poll', ('body[20]',)),
@@ -5718,7 +5707,7 @@ A1_ORDERS = frozenset({
     ('88187bd93e1d1ad7', 'order', 'team_queue_poll', ('body[40]', 'body[2]', 'body[0]', 'orelse[0]')),
     ('8833719411c49b0d', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[13]')),
     ('8896febdcb1f88f6', 'order', 'team_queue_poll', ('body[0]',)),
-    ('88b9b9af031c31bc', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[10]')),
+    ('88b9b9af031c31bc', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[10]')),
     ('88b9b9af031c31bc', 'order', 'ovt_queue_poll', ('body[16]', 'body[8]')),
     ('8994ed72ef16f71a', 'order', 'team_queue_poll', ('body[34]', 'body[12]')),
     ('89ab09ef1b0580d4', 'order', '_pick', ('body[9]',)),
@@ -5734,8 +5723,7 @@ A1_ORDERS = frozenset({
     ('8a9fb75ce44dc6ef', 'order', '_pick', ('body[5]', 'body[6]')),
     ('8accd76a90c8f3d0', 'order', 'ovt_queue_poll', ('body[16]', 'body[3]')),
     ('8b02e5a43bd498e8', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'body[3]')),
-    ('8b7054c2a8d26481', 'order', '_ffa_queue_poll_inner', ('body[19]',)),
-    ('8b8e159bb71b281f', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[8]')),
+    ('8b8e159bb71b281f', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[8]')),
     ('8bd7a015854c93e0', 'order', 'team_queue_poll', ('body[17]', 'body[2]')),
     ('8c130372080b8541', 'order', '_region_candidate_volumes', ('body[0]',)),
     ('8c5c3f6efebc83a3', 'order', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[0]')),
@@ -5762,14 +5750,14 @@ A1_ORDERS = frozenset({
     ('90ae75984348b2ff', 'order', 'queue_poll', ('body[21]',)),
     ('90d15854407cb8df', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[2]', 'body[4]')),
     ('91278ac4ec125171', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[2]', 'body[0]')),
-    ('91304b383c8fe2c9', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[1]')),
+    ('91304b383c8fe2c9', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[1]')),
     ('91304b383c8fe2c9', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[1]')),
     ('92561f3c890b5fa1', 'order', '_team_resolve_live_family', ('body[7]',)),
     ('926543293f7163d5', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[2]', 'body[3]')),
     ('92a5789302f8924b', 'order', '_team_lock_family_pick', ('body[4]',)),
     ('92ac1a5bc8761da5', 'order', '_team_series_resumable', ('body[7]', 'body[0]')),
     ('92da1267ece979b1', 'order', '_team_lock_family_pick', ('body[10]', 'body[2]')),
-    ('92e1589a7e0bf72b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[1]')),
+    ('92e1589a7e0bf72b', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[5]', 'orelse[0]', 'orelse[0]', 'body[1]')),
     ('92e1589a7e0bf72b', 'order', 'ovt_queue_poll', ('body[16]', 'body[5]', 'orelse[0]', 'body[1]')),
     ('932f265b3d7e4b83', 'order', '_team_lock_family_pick', ()),
     ('933540a27faac847', 'order', 'queue_poll', ('body[24]', 'body[10]', 'body[4]')),
@@ -5786,22 +5774,22 @@ A1_ORDERS = frozenset({
     ('95beca30d41bcd68', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[3]')),
     ('95fae7ec0a5ce16b', 'order', '_team_lock_family_pick', ('body[7]', 'body[1]')),
     ('95fcb15309ea1a06', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[4]', 'body[2]')),
-    ('96b1a78d06a40241', 'order', '_ffa_queue_poll_inner', ('body[21]',)),
+    ('96b1a78d06a40241', 'order', '_ffa_queue_poll_inner', ('body[19]',)),
     ('96bb3a520e7f7e57', 'order', '_ffa_roster_clears_proximity_floor', ('body[1]',)),
-    ('975a27cc6eca7ea8', 'order', '_ffa_queue_poll_inner', ('body[30]',)),
+    ('975a27cc6eca7ea8', 'order', '_ffa_queue_poll_inner', ('body[28]',)),
     ('4afe5454a753bfb5', 'order', 'queue_poll', ('body[28]', 'body[21]')),
     ('97ea4c26d2ae1062', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'body[0]')),
     ('9812fffd17b6165d', 'order', '_group_region', ('body[2]', 'body[8]')),
     ('981e34c1f1f869ed', 'order', '_team_series_resumable', ('body[3]',)),
     ('98453e3ee1425696', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[2]', 'body[2]')),
     ('986ff8e10d36075a', 'order', '_lease_admission_gate', ('body[2]',)),
-    ('9883c3cb82700e6c', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]')),
+    ('9883c3cb82700e6c', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]')),
     ('9892787742d3490d', 'order', '_lease_admission_gate', ('body[8]',)),
     ('98c23dae5010bfb2', 'order', '_team_relock_existing_series', ('body[5]',)),
     ('991e20fc97a5a568', 'order', 'team_queue_poll', ('body[46]',)),
     ('99571cf4cfcbb4fd', 'order', '_region_pings_newer', ('body[1]',)),
     ('996ebdfc08dc8a3b', 'order', '_latch_sql', ('body[1]',)),
-    ('99ac3b5f7906b052', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[0]')),
+    ('99ac3b5f7906b052', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[0]')),
     ('99fb332ea9597af1', 'order', '_team_relock_existing_series', ('body[4]',)),
     ('9a21a4adf3b3bea4', 'order', '_team_resolve_live_family', ('body[1]',)),
     ('9acfee56f4f6d8ed', 'order', '_baseline', ('body[4]',)),
@@ -5811,7 +5799,7 @@ A1_ORDERS = frozenset({
     ('9bc1a421c61211c9', 'order', 'team_queue_poll', ('body[19]', 'body[11]')),
     ('9be8d8314819b851', 'order', 'ovt_queue_poll', ('body[5]',)),
     ('9bfd68bbac05f8c1', 'order', '_ffa_gather_decide', ('body[4]',)),
-    ('9c5bb828be6c7ab2', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[4]')),
+    ('9c5bb828be6c7ab2', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[4]')),
     ('9c5bb828be6c7ab2', 'order', 'ovt_queue_poll', ('body[15]', 'body[4]')),
     ('9c5bb828be6c7ab2', 'order', 'team_queue_poll', ('body[18]', 'body[5]')),
     ('9d0fb3a6380fe848', 'order', '_pick', ('body[8]', 'body[3]')),
@@ -5830,17 +5818,17 @@ A1_ORDERS = frozenset({
     ('9e11a85977e0c12d', 'order', 'home_of', ('body[2]', 'body[0]')),
     ('9e1398fda07cc031', 'order', '_group_region', ('body[2]', 'body[5]', 'body[1]')),
     ('9e3eda57e336777e', 'order', '_service_player_uuids', ('body[2]',)),
-    ('9e77dd339a544491', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[5]')),
-    ('9e77dd339a544491', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[3]')),
+    ('9e77dd339a544491', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[5]')),
+    ('9e77dd339a544491', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[3]')),
     ('9e77dd339a544491', 'order', '_ffa_queue_poll_inner', ('body[5]', 'body[0]')),
-    ('9e77dd339a544491', 'order', '_ffa_queue_poll_inner', ('body[7]', 'body[1]')),
+    ('9e77dd339a544491', 'order', '_ffa_queue_poll_inner', ('body[8]', 'body[1]')),
     ('9e77dd339a544491', 'order', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[4]')),
     ('9e77dd339a544491', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[4]', 'body[0]')),
     ('9e77dd339a544491', 'order', 'ovt_queue_poll', ('body[7]', 'body[0]')),
     ('9e77dd339a544491', 'order', 'ovt_queue_poll', ('body[9]', 'body[1]')),
     ('9e81b3b264f37560', 'order', '_asm_sqlstate', ('body[3]', 'body[5]')),
     ('9e89d52672ee7e54', 'order', 'queue_poll', ('body[24]', 'body[2]')),
-    ('9e92b32aee79c800', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[1]')),
+    ('9e92b32aee79c800', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[1]')),
     ('9e98ef0525285ac3', 'order', 'team_queue_poll', ('body[25]', 'body[1]')),
     ('9f44d4b9fca3e081', 'order', 'team_queue_poll', ('body[19]', 'body[11]', 'body[1]')),
     ('9f5833e9bf2213dc', 'order', '_team_relock_existing_series', ('body[3]',)),
@@ -5860,24 +5848,24 @@ A1_ORDERS = frozenset({
     ('a1c920f9f552b74f', 'order', 'team_queue_poll', ('body[62]',)),
     ('a1f05eaccd39cfcf', 'order', '_lease_admission_gate', ('body[16]',)),
     ('a225d9e331f79bd0', 'order', '_group_region', ('body[2]', 'body[9]')),
-    ('a24aac3abbecc79f', 'order', '_ffa_queue_poll_inner', ('body[20]',)),
+    ('a24aac3abbecc79f', 'order', '_ffa_queue_poll_inner', ('body[18]',)),
     ('a3bb0ae810815258', 'order', '_pick', ('body[10]', 'body[0]')),
     ('a3c744cb74e82a63', 'order', 'ovt_queue_poll', ('body[23]',)),
     ('a4226db78f3ce26e', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[1]')),
-    ('a4307684a3f1b804', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[0]')),
+    ('a4307684a3f1b804', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[0]')),
     ('a47de389bc4b22ae', 'order', 'team_queue_poll', ('body[34]', 'body[7]')),
     ('a48c99b2a3ab88c4', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[3]', 'body[0]')),
     ('a48d1642891bff80', 'order', '_group_region', ()),
     ('a508141b730091ee', 'order', 'team_queue_poll', ('body[52]',)),
     ('a53cb2447575fa5a', 'order', '_clean_map', ('body[3]', 'body[1]')),
     ('a53f148b3c490c05', 'order', 'ovt_queue_poll', ('body[38]',)),
-    ('a59ceeb4e156ee64', 'order', '_ffa_queue_poll_inner', ('body[24]', 'body[0]')),
+    ('a59ceeb4e156ee64', 'order', '_ffa_queue_poll_inner', ('body[22]', 'body[0]')),
     ('a5af48018e73ffb5', 'order', 'team_queue_poll', ('body[60]',)),
     ('a5f8baaeb01e33cc', 'order', '_team_clear_dc_fallback_marker', ('body[0]',)),
     ('a60a8b7859ef4877', 'order', 'team_queue_poll', ('body[34]', 'body[8]')),
     ('a6531f506c07516f', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]')),
     ('a6548908c1c0a043', 'order', '_asm_sqlstate', ()),
-    ('a6663107079a0b03', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[4]')),
+    ('a6663107079a0b03', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[4]')),
     ('a68c520be2676d12', 'order', '_clean_map', ('body[3]', 'body[2]')),
     ('a71ae103158cbf7a', 'order', 'ovt_queue_poll', ('body[16]', 'body[10]', 'body[0]')),
     ('a766826b16f508a3', 'order', 'team_queue_poll', ('body[19]', 'body[16]')),
@@ -5904,11 +5892,11 @@ A1_ORDERS = frozenset({
     ('ab8ed3617e9efbdd', 'order', '_baseline', ('body[6]',)),
     ('ab9eae1bde45a018', 'order', '_bet_fighter_tax', ('body[5]',)),
     ('abc6965c0c9a72d5', 'order', '_service_player_uuids', ('body[5]',)),
-    ('ac3150380a164621', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[2]')),
+    ('ac3150380a164621', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[2]')),
     ('ac36b241dd5311d3', 'order', '_region_pings_newer', ('body[1]', 'body[1]')),
     ('ac3e64f544fd668d', 'order', '_formation_lease_conflict', ('body[3]', 'body[0]')),
     ('aca40187e57b098b', 'order', '_team_lock_family_pick', ('body[9]', 'body[0]')),
-    ('acad70209ef35387', 'order', 'ovt_queue_poll', ('body[24]',)),
+    ('1ae1e51ffff12951', 'order', 'ovt_queue_poll', ('body[24]',)),
     ('acbd4eeb1a9da701', 'order', 'queue_poll', ('body[25]', 'body[2]')),
     ('ad15c0fa9394cdb4', 'order', '_lease_acquire', ('body[4]',)),
     ('ad39babe09aa0d5e', 'order', '_lease_acquire', ('body[1]',)),
@@ -5930,11 +5918,11 @@ A1_ORDERS = frozenset({
     ('b0a92292ad1029b6', 'order', 'team_queue_poll', ('body[18]', 'body[3]')),
     ('b0d188af7e75bd18', 'order', '_lock_queue_rows_ordered', ('body[1]',)),
     ('b0d188af7e75bd18', 'order', '_lock_snapshot_rows', ('body[1]',)),
-    ('b0e631c122efd6e9', 'order', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[2]')),
+    ('b0e631c122efd6e9', 'order', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[2]')),
     ('b0e631c122efd6e9', 'order', 'ovt_queue_poll', ('body[14]', 'body[1]', 'body[2]')),
     ('b0ff999378d6d344', 'order', '_team_lock_family_pick', ('body[7]', 'body[0]')),
     ('b129b42d4f53e5d3', 'order', '_lease_admission_gate', ('body[2]', 'body[1]')),
-    ('b14e1e6cddb99ad8', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[1]')),
+    ('b14e1e6cddb99ad8', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[1]')),
     ('b14e1e6cddb99ad8', 'order', 'ovt_queue_poll', ('body[21]', 'body[13]', 'body[3]')),
     ('b199029912e92552', 'order', '_pick', ('body[19]',)),
     ('b1c234c306c6c46e', 'order', 'queue_poll', ('body[24]', 'body[8]', 'body[1]', 'body[0]')),
@@ -5954,7 +5942,7 @@ A1_ORDERS = frozenset({
     ('b3f6a21646deebf2', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[6]')),
     ('b3f6a21646deebf2', 'order', 'ovt_queue_poll', ('body[22]', 'body[2]')),
     ('b41b756143e0ec82', 'order', '_rules_for_members', ('body[1]',)),
-    ('b42bf9b8c7fefc69', 'order', '_ffa_queue_poll_inner', ('body[25]', 'body[0]')),
+    ('b42bf9b8c7fefc69', 'order', '_ffa_queue_poll_inner', ('body[23]', 'body[0]')),
     ('b441a23488e37bbb', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]')),
     ('b462bd9fff9a1334', 'order', '_rules_for_members', ('body[3]', 'body[1]', 'orelse[0]')),
     ('b471783b183de19a', 'order', '_mrw_mod', ()),
@@ -5962,7 +5950,7 @@ A1_ORDERS = frozenset({
     ('b573f2875418eeac', 'order', '_service_player_uuids', ('body[3]',)),
     ('b5a66fa170bb8336', 'order', '_mrw_mod', ('body[0]',)),
     ('b5c150b681feaac9', 'order', '_formation_lease_conflict', ('body[3]',)),
-    ('b5c75a7a70b2a6ae', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'orelse[0]', 'body[0]')),
+    ('b5c75a7a70b2a6ae', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'orelse[0]', 'body[0]')),
     ('b5c75a7a70b2a6ae', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'orelse[0]', 'body[0]')),
     ('b6259a7360f0390c', 'order', '_region_volumes', ('body[3]',)),
     ('b6739fb175292af8', 'order', '_rules_for_queue_match', ('body[0]',)),
@@ -5971,17 +5959,16 @@ A1_ORDERS = frozenset({
     ('b6962c41f3a87399', 'order', '_rules_members', ('body[7]',)),
     ('b6962c41f3a87399', 'order', '_rules_normalize', ('body[4]',)),
     ('b69a3c0008a1eb8c', 'order', 'team_queue_poll', ('body[40]', 'body[3]')),
-    ('b6ac457fc892357a', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[2]')),
+    ('b6ac457fc892357a', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[2]')),
     ('b707198148a42b4e', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[6]')),
     ('b82b89572e4a3d5f', 'order', 'team_queue_poll', ('body[19]', 'body[10]', 'body[0]')),
-    ('b855bf14ea490671', 'order', '_ffa_queue_poll_inner', ('body[10]',)),
     ('b8853d7f6855bde3', 'order', 'team_queue_poll', ('body[40]', 'body[0]')),
-    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[0]')),
-    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[1]')),
-    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[0]')),
-    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[0]')),
-    ('b8949636a0f5a1ce', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[3]')),
-    ('b8949636a0f5a1ce', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[4]')),
+    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[0]')),
+    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[1]')),
+    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[0]')),
+    ('b889e533489adefb', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[0]')),
+    ('b8949636a0f5a1ce', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[3]')),
+    ('b8949636a0f5a1ce', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[4]')),
     ('b8949636a0f5a1ce', 'order', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[3]')),
     ('b8949636a0f5a1ce', 'order', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[4]')),
     ('b8de3b862c1481f3', 'order', '_team_quartet_lock', ('body[1]',)),
@@ -5992,7 +5979,7 @@ A1_ORDERS = frozenset({
     ('ba02670a8dfb49ce', 'order', '_asm_sqlstate', ('body[1]',)),
     ('ba2bf0fdf636cdcd', 'order', 'home_of', ('body[2]',)),
     ('ba5976a198b1c048', 'order', '_return_stake_exactly', ('body[0]',)),
-    ('ba70bec38cfe98fd', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[0]')),
+    ('ba70bec38cfe98fd', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[0]')),
     ('ba9f75e8e54e2873', 'order', 'ovt_queue_poll', ('body[18]',)),
     ('bb197c6333ed70c9', 'order', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]', 'orelse[0]', 'orelse[0]')),
     ('bb3c1ed92b32d3ad', 'order', '_region_pings_newer', ('body[2]',)),
@@ -6005,7 +5992,7 @@ A1_ORDERS = frozenset({
     ('bcdee9b936ddc3c7', 'order', 'held_overlap', ('body[2]', 'body[1]')),
     ('bd6fc7d57b48d289', 'order', 'queue_poll', ('body[28]', 'body[14]')),
     ('bd79323f4f05d2c6', 'order', '_pick', ('body[20]', 'body[0]')),
-    ('bd96805a4bfee9d2', 'order', '_ffa_queue_poll_inner', ('body[39]',)),
+    ('bd96805a4bfee9d2', 'order', '_ffa_queue_poll_inner', ('body[37]',)),
     ('be383063930bf189', 'order', 'series_holds', ('body[1]',)),
     ('be8d0dcbf54c260b', 'order', '_formation_lease_conflict', ('body[3]', 'body[2]', 'body[0]', 'body[0]')),
     ('be9fda909a5ed081', 'order', '_pick', ('body[21]',)),
@@ -6019,9 +6006,9 @@ A1_ORDERS = frozenset({
     ('c0978600f72101ff', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[2]')),
     ('c0a85f21b33ae24a', 'order', 'queue_poll', ('body[24]', 'body[10]', 'body[1]')),
     ('c0c38b273fa5ef92', 'order', '_team_lock_family_pick', ('body[6]',)),
-    ('c0d25d96e6146e7b', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[1]', 'body[1]', 'body[0]')),
-    ('c0d25d96e6146e7b', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[5]', 'body[1]')),
-    ('c0d25d96e6146e7b', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[8]')),
+    ('c0d25d96e6146e7b', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[1]', 'body[1]', 'body[0]')),
+    ('c0d25d96e6146e7b', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]', 'body[5]', 'body[1]')),
+    ('c0d25d96e6146e7b', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[8]')),
     ('c0d25d96e6146e7b', 'order', '_lease_admission_gate', ('body[5]', 'body[1]', 'body[1]', 'body[1]')),
     ('c0d25d96e6146e7b', 'order', 'ovt_queue_poll', ('body[21]', 'body[13]', 'body[3]', 'body[0]')),
     ('c0d25d96e6146e7b', 'order', 'ovt_queue_poll', ('body[21]', 'body[15]')),
@@ -6056,10 +6043,10 @@ A1_ORDERS = frozenset({
     ('c506c4f69ce538e5', 'order', 'team_queue_poll', ('body[29]',)),
     ('c52d7c727d601c11', 'order', '_bet_fighter_tax', ('body[1]',)),
     ('c5526b4885abe23d', 'order', 'queue_poll', ('body[15]',)),
-    ('c559a2b0bd33c384', 'order', '_ffa_queue_poll_inner', ('body[41]',)),
+    ('c559a2b0bd33c384', 'order', '_ffa_queue_poll_inner', ('body[39]',)),
     ('c578e47b3cdc796c', 'order', '_lease_admission_gate', ('body[17]', 'body[4]')),
     ('c5c029bbab0a00a0', 'order', 'queue_poll', ('body[0]',)),
-    ('c6023c05282fb9b2', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[4]')),
+    ('c6023c05282fb9b2', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[4]')),
     ('c6470ee79dce1058', 'order', 'queue_poll', ('body[24]', 'body[2]', 'body[2]')),
     ('c6470ee79dce1058', 'order', 'queue_poll', ('body[24]', 'body[3]', 'body[3]')),
     ('c6470ee79dce1058', 'order', 'queue_poll', ('body[24]', 'body[8]', 'body[1]', 'body[4]')),
@@ -6069,7 +6056,7 @@ A1_ORDERS = frozenset({
     ('c652e6bc3f936696', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[0]')),
     ('c652e6bc3f936696', 'order', 'team_queue_poll', ('body[34]', 'body[0]')),
     ('c68c802a6bd67d2b', 'order', '_team_lock_family_pick', ('body[7]', 'body[2]')),
-    ('c695097504d14410', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[11]')),
+    ('c695097504d14410', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[11]')),
     ('c6b9f7c20b1d10c0', 'order', '_rules_members', ('body[6]',)),
     ('c706ed47a64880c0', 'order', '_pick', ('body[1]',)),
     ('c7a112dd0dd7f6d5', 'order', '_region_volumes', ('body[3]', 'body[0]')),
@@ -6078,19 +6065,19 @@ A1_ORDERS = frozenset({
     ('c842ca07ebe64745', 'order', '_bet_fighter_tax', ('body[6]',)),
     ('c871fcffce54a55a', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[15]')),
     ('c8eedf950fb919b6', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[2]')),
-    ('c8f9496314e2b704', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]')),
+    ('c8f9496314e2b704', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[12]')),
     ('c8fe5cc1c56f4ec5', 'order', '_ffa_gather_decide', ('body[0]',)),
     ('c900deaed225e541', 'order', 'ovt_queue_poll', ('body[15]', 'body[3]', 'body[0]', 'body[0]')),
     ('c958f1f7645ab938', 'order', '_pick', ('body[8]', 'body[0]', 'body[0]')),
     ('ca0a257c8d62732e', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'orelse[0]', 'body[0]')),
     ('ca0aaf621fb70c97', 'order', '_team_balance_rating', ('body[0]',)),
     ('ca4eb05f53f4b93b', 'order', 'team_queue_poll', ('body[63]',)),
-    ('caba37469d9f6026', 'order', '_ffa_queue_poll_inner', ('body[28]', 'body[1]')),
+    ('caba37469d9f6026', 'order', '_ffa_queue_poll_inner', ('body[26]', 'body[1]')),
     ('cadd992c794f8c9b', 'order', '_group_region', ('body[1]',)),
     ('cb2b72f9f5820ff5', 'order', '_lock_queue_rows_ordered', ('body[4]', 'body[1]', 'orelse[0]')),
     ('cbd218790f4f78b6', 'order', '_pick', ('body[5]', 'body[4]')),
     ('cbe667876a3168f5', 'order', '_mode_or_400', ('body[1]',)),
-    ('cbe85f94a97e727c', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[7]')),
+    ('cbe85f94a97e727c', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[7]')),
     ('cc50d0e77b787c69', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[0]', 'body[0]')),
     ('cc551327b6213b53', 'order', '_stamp_team_series_colors', ('body[3]', 'handlers[0]', 'body[0]')),
     ('cc8ad5504f321ac9', 'order', 'queue_poll', ('body[1]',)),
@@ -6107,11 +6094,11 @@ A1_ORDERS = frozenset({
     ('cdda3fc48a4874f0', 'order', 'team_queue_poll', ('body[19]', 'body[12]')),
     ('cde5ae6c01a8d4b7', 'order', 'ovt_queue_poll', ('body[15]', 'body[1]')),
     ('cde5ae6c01a8d4b7', 'order', 'team_queue_poll', ('body[18]', 'body[2]')),
-    ('cdf0070a2be70611', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[0]')),
+    ('cdf0070a2be70611', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[0]')),
     ('ce26ad2162851e81', 'order', '_team_lock_family_pick', ('body[4]', 'body[0]')),
     ('ce6d9bf65f6f3728', 'order', '_pick', ('body[18]', 'body[4]')),
     ('ce7ea7ac275ff11c', 'order', '_lease_admission_gate', ('body[5]', 'handlers[0]', 'body[1]', 'body[0]')),
-    ('ceaf6133eb5b0558', 'order', '_ffa_queue_poll_inner', ('body[32]',)),
+    ('ceaf6133eb5b0558', 'order', '_ffa_queue_poll_inner', ('body[30]',)),
     ('cec75bd47f04b451', 'order', '_ffa_gather_decide', ()),
     ('cf5bec6ca446b14b', 'order', '_lease_live_claim_strict', ()),
     ('cf853744717cb633', 'order', '_lease_admission_gate', ('body[18]',)),
@@ -6129,20 +6116,20 @@ A1_ORDERS = frozenset({
     ('d2a079338e364f79', 'order', 'team_queue_poll', ('body[19]', 'body[5]')),
     ('d2e7ec1f27d20668', 'order', '_stamp_team_series_colors', ('body[3]', 'body[0]', 'body[0]')),
     ('d30cbfe942814a6a', 'order', 'ovt_queue_poll', ('body[15]', 'body[3]', 'handlers[0]', 'body[0]')),
-    ('d351d55b85a4e0de', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[0]')),
-    ('d3530fa2b2b248b8', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]')),
+    ('d351d55b85a4e0de', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[0]')),
+    ('d3530fa2b2b248b8', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[6]')),
     ('d36ce02535ecd0aa', 'order', 'team_queue_poll', ('body[19]', 'body[11]', 'body[5]')),
     ('d3871732c0178e43', 'order', 'queue_poll', ('body[23]', 'body[2]')),
     ('d3c1483e859403d2', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[0]')),
     ('d3db659f10f0df2f', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[0]')),
     ('d4b944725a10e590', 'order', 'caps_token_sql', ()),
     ('d4e52491291fd9fd', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[5]')),
-    ('d4f031c6cd9b6977', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[0]')),
+    ('d4f031c6cd9b6977', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[0]')),
     ('d51ce59a6d7fd463', 'order', '_lease_acquire_many', ('body[1]',)),
     ('d51ce59a6d7fd463', 'order', '_lease_admission_gate', ('body[1]',)),
-    ('d56e160f7ff771b5', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[2]')),
+    ('d56e160f7ff771b5', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[2]')),
     ('d5aeba0af8ffe7fc', 'order', 'queue_poll', ('body[22]', 'body[3]')),
-    ('d5d09099618d07f1', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[5]')),
+    ('d5d09099618d07f1', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[5]')),
     ('d5d09099618d07f1', 'order', 'ovt_queue_poll', ('body[16]', 'body[5]')),
     ('d604b0a150bc2e73', 'order', '_rules_members', ('body[3]',)),
     ('d60d15c61b8f1c87', 'order', '_ffa_roster_clears_proximity_floor', ()),
@@ -6158,7 +6145,7 @@ A1_ORDERS = frozenset({
     ('d69fb730c9ea0896', 'order', 'queue_poll', ('body[28]', 'body[1]', 'body[1]')),
     ('d69fb730c9ea0896', 'order', 'queue_poll', ('body[8]', 'body[1]')),
     ('d6eee2729256533c', 'order', '_region_mode_of', ()),
-    ('d74546f905d0a073', 'order', '_ffa_queue_poll_inner', ('body[43]',)),
+    ('d74546f905d0a073', 'order', '_ffa_queue_poll_inner', ('body[41]',)),
     ('d79be245cd72aa97', 'order', '_rules_normalize', ('body[3]', 'body[0]')),
     ('d7cc90ecbfb13fce', 'order', '_group_region', ('body[2]', 'body[3]', 'body[2]', 'body[0]')),
     ('d84adc9d19f25f6c', 'order', '_group_region', ('body[2]', 'body[2]', 'body[0]')),
@@ -6168,11 +6155,11 @@ A1_ORDERS = frozenset({
     ('d88e2abd41e54bd6', 'order', '_team_lock_family_pick', ('body[7]', 'body[1]', 'body[1]')),
     ('d8faa1153b03a407', 'order', '_pick', ('body[12]',)),
     ('d920308fc896730e', 'order', 'team_queue_poll', ('body[34]', 'body[5]')),
-    ('d968786bbb94381a', 'order', '_ffa_queue_poll_inner', ('body[23]',)),
+    ('d968786bbb94381a', 'order', '_ffa_queue_poll_inner', ('body[21]',)),
     ('04dea306ed402e58', 'order', '_lease_acquire', ('body[3]',)),
     ('d9b240623d9e1e38', 'order', '_stamp_team_series_colors', ('body[1]',)),
     ('d9b240623d9e1e38', 'order', '_stamp_team_series_colors', ('body[2]', 'handlers[0]', 'body[1]')),
-    ('d9c8d66b0d9284a5', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]')),
+    ('d9c8d66b0d9284a5', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]')),
     ('d9db29a7081d630d', 'order', '_lease_admission_gate', ('body[5]', 'body[0]')),
     ('d9ddcbdcc48b3ae3', 'order', '_pick', ('body[13]',)),
     ('d9fe54326d9b3f55', 'order', '_credit_bet_fighter_tax', ('body[1]',)),
@@ -6189,10 +6176,10 @@ A1_ORDERS = frozenset({
     ('dbd8268543269617', 'order', 'ovt_queue_poll', ('body[21]', 'body[4]')),
     ('dcb3c5c4ab20bca5', 'order', 'team_queue_poll', ('body[19]', 'body[7]')),
     ('dcded1a5c4bddf05', 'order', 'team_queue_poll', ('body[35]', 'body[4]')),
-    ('dd143835c8104de7', 'order', '_ffa_queue_poll_inner', ('body[25]',)),
+    ('dd143835c8104de7', 'order', '_ffa_queue_poll_inner', ('body[23]',)),
     ('dd2cb7cf20001a1a', 'order', '_clean_map', ('body[3]', 'body[0]')),
     ('dd95de12a497e921', 'order', '_region_mode_of', ('body[5]',)),
-    ('ddced25b8cc68549', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[3]')),
+    ('ddced25b8cc68549', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[3]')),
     ('ddcf3c4dd0d7ec43', 'order', '_lease_admission_gate', ('body[9]',)),
     ('de692986dd5c0baf', 'order', 'ovt_queue_poll', ('body[16]', 'body[5]', 'orelse[0]', 'body[0]')),
     ('decc6c5b9442a0d5', 'order', '_ffa_queue_poll_inner', ('body[0]',)),
@@ -6213,22 +6200,22 @@ A1_ORDERS = frozenset({
     ('e18c4b5295e9fc5b', 'order', '_pick', ('body[5]', 'body[0]')),
     ('e1b2fbf66d857764', 'order', '_asm_sqlstate', ('body[3]', 'body[0]')),
     ('e1ce90da939ff14e', 'order', '_team_color_holders', ('body[2]',)),
-    ('e21e187f142fdd81', 'order', '_ffa_queue_poll_inner', ('body[36]',)),
+    ('e21e187f142fdd81', 'order', '_ffa_queue_poll_inner', ('body[34]',)),
     ('e2480eee2d18e929', 'order', '_formation_lease_conflict', ('body[3]', 'body[1]')),
     ('e292cd54b0a21ff6', 'order', '_group_region', ('body[7]', 'body[1]')),
     ('e2a88af984e8f130', 'order', '_region_current', ('body[1]',)),
-    ('e2fbae762f88298b', 'order', '_ffa_queue_poll_inner', ('body[17]',)),
+    ('e2fbae762f88298b', 'order', '_ffa_queue_poll_inner', ('body[14]',)),
     ('e35e92fa2c816357', 'order', '_team_clear_dc_fallback_marker', ('body[1]', 'body[0]', 'body[0]')),
     ('e396348f6d90d246', 'order', 'ovt_queue_poll', ('body[21]', 'body[9]')),
     ('e46559e82c76a471', 'order', 'team_queue_poll', ('body[40]', 'body[1]', 'body[0]')),
     ('e478e352c6155837', 'order', '_lease_admission_gate', ('body[6]',)),
     ('e4aa8d41004cda79', 'order', 'ovt_queue_poll', ('body[16]', 'body[6]')),
     ('e4b451d2769272ec', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[1]', 'body[0]', 'body[0]')),
-    ('e51b3e616dab0f8c', 'order', '_ffa_queue_poll_inner', ('body[33]', 'orelse[1]')),
+    ('e51b3e616dab0f8c', 'order', '_ffa_queue_poll_inner', ('body[31]', 'orelse[1]')),
     ('e5283b5432ee83f9', 'order', 'team_queue_poll', ('body[19]', 'body[4]', 'body[0]')),
     ('e54e169a0b52dc51', 'order', 'ovt_queue_poll', ('body[31]',)),
     ('e554f9fd77ec0be9', 'order', '_team_series_resumable', ('body[6]',)),
-    ('e56832c810b55078', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[3]')),
+    ('e56832c810b55078', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[3]')),
     ('e57c273e32ab16bf', 'order', 'ovt_queue_poll', ('body[37]',)),
     ('e5def64f01c6b60c', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]', 'body[0]')),
     ('e6178f36562814ba', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[9]', 'body[0]')),
@@ -6249,7 +6236,7 @@ A1_ORDERS = frozenset({
     ('e9a73f56c17166b1', 'order', 'ovt_queue_poll', ('body[25]', 'body[1]')),
     ('ea37fd81c3c6acc3', 'order', '_team_relock_existing_series', ('body[0]',)),
     ('ea3a86f949ed84b7', 'order', '_region_volumes', ('body[4]', 'body[1]', 'body[0]')),
-    ('ea642f0352f5bc8f', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[4]')),
+    ('ea642f0352f5bc8f', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[4]')),
     ('eb4cb428904c4725', 'order', '_lease_acquire', ('body[1]', 'body[1]')),
     ('eb4cb428904c4725', 'order', '_lease_acquire_many', ('body[3]',)),
     ('eb4f0cbd788beb19', 'order', 'ovt_queue_poll', ('body[30]',)),
@@ -6267,7 +6254,7 @@ A1_ORDERS = frozenset({
     ('ecffaaeab4d140c2', 'order', '_lease_acquire', ()),
     ('ed062257d61e5dce', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]')),
     ('ed22b4c37341facb', 'order', 'queue_poll', ('body[24]', 'body[7]')),
-    ('ed60529e51e1ecbd', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'body[0]', 'body[0]')),
+    ('ed60529e51e1ecbd', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'body[0]', 'body[0]')),
     ('ede5d2543428e070', 'order', '_ffa_roster_clears_proximity_floor', ('body[1]', 'body[0]')),
     ('ede5d2543428e070', 'order', '_hold_latch', ('body[3]', 'body[0]')),
     ('ede5d2543428e070', 'order', '_lease_acquire', ('body[1]', 'body[1]', 'body[0]')),
@@ -6281,27 +6268,27 @@ A1_ORDERS = frozenset({
     ('ee99c8251c46d375', 'order', '_pick', ('body[2]',)),
     ('eec28254c9962bb3', 'order', '_team_lock_family_pick', ('body[9]', 'body[1]')),
     ('eee20f7c50ecda99', 'order', '_team_lock_family_pick', ('body[11]',)),
-    ('ef4a6c076940912f', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[1]')),
+    ('ef4a6c076940912f', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[1]')),
     ('ef6934f6f5ee2279', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[2]', 'body[2]', 'body[0]')),
     ('ef6b678abd8e5e10', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]')),
     ('ef942c771176feab', 'order', '_stamp_team_series_colors', ('body[2]', 'body[1]')),
-    ('efac647e5cc7c722', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[5]')),
+    ('efac647e5cc7c722', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[5]')),
     ('eff4c03dff2d8973', 'order', '_baseline', ()),
-    ('f01e2674057472e9', 'order', '_ffa_queue_poll_inner', ('body[34]',)),
+    ('f01e2674057472e9', 'order', '_ffa_queue_poll_inner', ('body[32]',)),
     ('f0493fb74d46bd30', 'order', 'team_queue_poll', ('body[22]', 'body[0]')),
     ('f04bf1e858b90f08', 'order', '_team_relock_existing_series', ('body[1]',)),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[12]', 'body[1]', 'body[1]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[1]', 'body[2]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[4]', 'body[2]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[8]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[12]', 'body[3]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[8]', 'body[1]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[15]',)),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[21]', 'body[0]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[28]', 'body[0]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[31]', 'body[0]')),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[46]',)),
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[7]', 'body[0]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[9]', 'body[1]', 'body[1]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[1]', 'body[2]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[4]', 'body[2]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[8]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[12]', 'body[3]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[8]', 'body[1]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[12]',)),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[19]', 'body[0]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[26]', 'body[0]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[29]', 'body[0]')),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[44]',)),
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[8]', 'body[0]')),
     ('f08dddfb3fb221e8', 'order', '_team_relock_existing_series', ('body[8]',)),
     ('f08dddfb3fb221e8', 'order', 'ovt_queue_poll', ('body[14]', 'body[1]', 'body[1]')),
     ('f08dddfb3fb221e8', 'order', 'ovt_queue_poll', ('body[15]', 'body[1]', 'body[2]')),
@@ -6364,7 +6351,7 @@ A1_ORDERS = frozenset({
     ('f18724d8a844f45d', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[1]')),
     ('f1bb645e6e888f54', 'order', '_lease_admission_gate', ('body[13]',)),
     ('f1cbe755223e74ff', 'order', 'ovt_queue_poll', ('body[27]',)),
-    ('f1db8b0266703a55', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[11]', 'body[2]', 'body[0]')),
+    ('f1db8b0266703a55', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[11]', 'body[2]', 'body[0]')),
     ('f212850dcdbc17f9', 'order', '_lock_queue_rows_ordered', ('body[1]', 'body[0]')),
     ('f212850dcdbc17f9', 'order', '_lock_snapshot_rows', ('body[1]', 'body[0]')),
     ('f28603d1d3c00bc4', 'order', 'ovt_queue_poll', ()),
@@ -6382,8 +6369,8 @@ A1_ORDERS = frozenset({
     ('f4dbccb0eb6ad866', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[0]')),
     ('f4e3be19dd808e0c', 'order', '_admission_key', ()),
     ('f50793634ad881e4', 'order', '_region_mode_of', ('body[2]',)),
-    ('f56c1613654be179', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[1]', 'body[0]')),
-    ('f57c215ba3452da1', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[3]', 'handlers[0]', 'body[0]')),
+    ('f56c1613654be179', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[1]', 'body[0]')),
+    ('f57c215ba3452da1', 'order', '_ffa_queue_poll_inner', ('body[10]', 'body[3]', 'handlers[0]', 'body[0]')),
     ('f57e552bba75a3a0', 'order', '_team_series_resumable', ('body[0]',)),
     ('f5a5ef258f23924b', 'order', 'team_queue_poll', ('body[43]',)),
     ('f5a90bd238bf9bca', 'order', '_ffa_roster_clears_proximity_floor', ('body[2]',)),
@@ -6411,11 +6398,11 @@ A1_ORDERS = frozenset({
     ('f9e50501484ddce6', 'order', 'team_queue_poll', ('body[19]', 'body[10]', 'body[1]', 'body[0]')),
     ('f9f163dc92777560', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[9]')),
     ('fa6cd6d9edec8cec', 'order', '_region_volumes', ('body[4]', 'handlers[0]', 'body[0]')),
-    ('fad7c408e96a3258', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[6]')),
+    ('fad7c408e96a3258', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[6]')),
     ('faf9d3eb36972efb', 'order', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[10]')),
     ('fb2d411bb07eec21', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[12]', 'body[0]')),
     ('fb524bbfb28586ba', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[2]', 'body[0]')),
-    ('fb9590efe868386c', 'order', '_ffa_queue_poll_inner', ('body[28]',)),
+    ('fb9590efe868386c', 'order', '_ffa_queue_poll_inner', ('body[26]',)),
     ('fc19b4801c801499', 'order', '_group_region', ('body[7]',)),
     ('fc209b80f7552cb6', 'order', '_rules_json', ('body[3]',)),
     ('fc487e62deb9f3c4', 'order', 'team_queue_poll', ('body[31]', 'body[2]', 'body[12]', 'body[1]')),
@@ -6427,7 +6414,7 @@ A1_ORDERS = frozenset({
     ('fd9f96060cb6817a', 'order', 'team_queue_poll', ('body[35]', 'body[2]', 'body[0]')),
     ('fde140b1e79f2e3e', 'order', 'team_queue_poll', ('body[27]',)),
     ('fdf848c7bac25202', 'order', 'queue_poll', ('body[24]', 'body[8]')),
-    ('fe1fbad014dfcc6a', 'order', '_ffa_queue_poll_inner', ('body[50]',)),
+    ('fe1fbad014dfcc6a', 'order', '_ffa_queue_poll_inner', ('body[48]',)),
     ('fe35be7d7f401cbd', 'order', 'home_of', ('body[0]',)),
     ('fe5bdbed4fede82c', 'order', '_group_region', ('body[3]', 'body[0]')),
     ('fe5c3378168e98b0', 'order', '_balance_teams', ('body[4]', 'body[2]')),
@@ -6436,12 +6423,12 @@ A1_ORDERS = frozenset({
     ('ff0d372f51ce8cfa', 'order', 'queue_poll', ('body[24]', 'body[10]', 'body[3]')),
     ('ff0d372f51ce8cfa', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'orelse[0]', 'orelse[0]')),
     ('ff30e8df2d5ddb2c', 'order', 'queue_poll', ('body[17]', 'body[0]')),
-    ('ff392cdc7d3ffa7d', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[11]', 'body[2]', 'body[1]')),
+    ('ff392cdc7d3ffa7d', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[11]', 'body[2]', 'body[1]')),
     ('ff392cdc7d3ffa7d', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'body[1]')),
     ('ff541e9591afb190', 'order', '_pick', ('body[3]',)),
     ('ff9d0a6e8fee8525', 'order', 'queue_poll', ('body[11]',)),
     ('ffca8955471f4d73', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[8]')),
-    ('ffe28aadcd8089ad', 'order', '_ffa_queue_poll_inner', ('body[34]', 'body[2]')),
+    ('ffe28aadcd8089ad', 'order', '_ffa_queue_poll_inner', ('body[32]', 'body[2]')),
     ('fff646cfc0aab315', 'order', '_mod_version_at_least', ('body[2]',)),
     ('fff646cfc0aab315', 'order', '_parse_version', ('body[0]',)),
     ('fff646cfc0aab315', 'order', '_request_mod_version', ('body[1]',)),
@@ -6453,133 +6440,133 @@ A1_ORDERS = frozenset({
     # regenerated; each with its first real file:line at 1b1ecbe6 (re-anchored at the merge with main)
     # and the lane's reason. The 32 order keys its insertions vacated are removed (c3probe/keys-new-dead-
     # 1b1ecbe6.txt): 1537 - 32 + 39 = 1544.
-    # main.py:31459 _credit_bet_fighter_tax: its def's header: the lane's keyword-only no_wait (4841af70)
+    # main.py:31966 _credit_bet_fighter_tax: its def's header: the lane's keyword-only no_wait (4841af70)
     ('1acc509eaedfdb8e', 'order', '_credit_bet_fighter_tax', ()),
-    # main.py:31475 _credit_bet_fighter_tax: the lane's lock call on the fighter's row at main.py:31475 (4841af70)
+    # main.py:31982 _credit_bet_fighter_tax: the lane's lock call on the fighter's row at main.py:31982 (4841af70)
     ('2d2503f557198a60', 'order', '_credit_bet_fighter_tax', ('body[3]',)),
-    # main.py:31476 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31983 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ('5181a3eb85fa847d', 'order', '_credit_bet_fighter_tax', ('body[4]',)),
-    # main.py:31481 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31988 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ('fe6ef4a5fa6289c2', 'order', '_credit_bet_fighter_tax', ('body[5]',)),
-    # main.py:31482 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31989 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ('a45698f909669e8b', 'order', '_credit_bet_fighter_tax', ('body[5]', 'body[0]')),
-    # main.py:31483 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31475 (4841af70)
+    # main.py:31990 _credit_bet_fighter_tax: moved one place by the lane's lock call on the fighter's row before it at main.py:31982 (4841af70)
     ('feecdb32460870c3', 'order', '_credit_bet_fighter_tax', ('body[6]',)),
-    # main.py:31489 _credit_team_bet_fighter_tax: its def's header: the lane's keyword-only no_wait (4841af70)
+    # main.py:31996 _credit_team_bet_fighter_tax: its def's header: the lane's keyword-only no_wait (4841af70)
     ('21133a8e63710e97', 'order', '_credit_team_bet_fighter_tax', ()),
-    # main.py:31505 _credit_team_bet_fighter_tax: its call hands no_wait on (4841af70)
+    # main.py:32012 _credit_team_bet_fighter_tax: its call hands no_wait on (4841af70)
     ('0e46163e4084d409', 'order', '_credit_team_bet_fighter_tax', ('body[5]',)),
-    # main.py:31510 _credit_team_bet_fighter_tax: its call hands no_wait on (4841af70)
+    # main.py:32017 _credit_team_bet_fighter_tax: its call hands no_wait on (4841af70)
     ('f3a5e969fde7927f', 'order', '_credit_team_bet_fighter_tax', ('body[6]',)),
-    # main.py:41868 _return_stake_exactly: its def's header: the lane's keyword-only no_wait (4841af70)
+    # main.py:42375 _return_stake_exactly: its def's header: the lane's keyword-only no_wait (4841af70)
     ('eb00c2e947b68ebe', 'order', '_return_stake_exactly', ()),
-    # main.py:41945 _return_stake_exactly: the lane's lock call on the bettor's row at main.py:41945 (4841af70)
+    # main.py:42455 _return_stake_exactly: the lane's lock call on the bettor's row at main.py:42455 (4841af70)
     ('688e85fa0dcbd1ed', 'order', '_return_stake_exactly', ('body[1]',)),
-    # main.py:41946 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42456 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ('559e8abf6c6804c2', 'order', '_return_stake_exactly', ('body[2]',)),
-    # main.py:41951 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42461 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ('562fcc3a3a100e52', 'order', '_return_stake_exactly', ('body[3]',)),
-    # main.py:41952 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42462 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ('aa091f19b9a3e90e', 'order', '_return_stake_exactly', ('body[3]', 'body[0]')),
-    # main.py:41956 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:41945 (4841af70)
+    # main.py:42466 _return_stake_exactly: moved one place by the lane's lock call on the bettor's row before it at main.py:42455 (4841af70)
     ('946ad944d2daf1ce', 'order', '_return_stake_exactly', ('body[4]',)),
-    # main.py:57090 _reconcile_team_series_bets: its def's header: the lane's no_wait (4841af70) and raise_retryable (4e2841f1)
+    # main.py:57706 _reconcile_team_series_bets: its def's header: the lane's no_wait (4841af70) and raise_retryable (4e2841f1)
     ('b7659af1cc7d98bb', 'order', '_reconcile_team_series_bets', ()),
-    # main.py:57125 _reconcile_team_series_bets: its header: the lane's retryable re-raise in the catch at main.py:57216 inside it (4e2841f1)
+    # main.py:57741 _reconcile_team_series_bets: its header: the lane's retryable re-raise in the catch at main.py:57832 inside it (4e2841f1)
     ('2b21dec4d60efb69', 'order', '_reconcile_team_series_bets', ('body[1]',)),
-    # main.py:57149 _reconcile_team_series_bets: its header: the lane's lock call on each winner's row at main.py:57151 inside it (4841af70)
+    # main.py:57765 _reconcile_team_series_bets: its header: the lane's lock call on each winner's row at main.py:57767 inside it (4841af70)
     ('40bcf018965bfa6f', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[5]')),
-    # main.py:57151 _reconcile_team_series_bets: the lane's lock call on each winner's row at main.py:57151 (4841af70)
+    # main.py:57767 _reconcile_team_series_bets: the lane's lock call on each winner's row at main.py:57767 (4841af70)
     ('8c19ad55962b53ff', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[5]', 'body[0]')),
-    # main.py:57152 _reconcile_team_series_bets: moved one place by the lane's lock call on each winner's row before it at main.py:57151 (4841af70)
+    # main.py:57768 _reconcile_team_series_bets: moved one place by the lane's lock call on each winner's row before it at main.py:57767 (4841af70)
     ('416c33d71216a91f', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[5]', 'body[1]')),
-    # main.py:57192 _reconcile_team_series_bets: its header: the lane's lock call on the payee's row at main.py:57194 inside it (4841af70)
+    # main.py:57808 _reconcile_team_series_bets: its header: the lane's lock call on the payee's row at main.py:57810 inside it (4841af70)
     ('cffecc08fb59534c', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]')),
-    # main.py:57194 _reconcile_team_series_bets: the lane's lock call on the payee's row at main.py:57194 (4841af70)
+    # main.py:57810 _reconcile_team_series_bets: the lane's lock call on the payee's row at main.py:57810 (4841af70)
     ('cbe6b38e2e522319', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[0]')),
-    # main.py:57195 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57811 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ('928e612937074baf', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[1]')),
-    # main.py:57198 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70)
+    # main.py:57814 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70)
     ('69c229485c98680f', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[2]')),
-    # main.py:57200 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57194 (4841af70); its call hands no_wait on (4841af70)
+    # main.py:57816 _reconcile_team_series_bets: moved one place by the lane's lock call on the payee's row before it at main.py:57810 (4841af70); its call hands no_wait on (4841af70)
     ('1f3cc920cb244966', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'body[1]', 'body[3]')),
-    # main.py:57205 _reconcile_team_series_bets: its call hands no_wait on (4841af70)
+    # main.py:57821 _reconcile_team_series_bets: its call hands no_wait on (4841af70)
     ('2ed8ad1468baf4db', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[3]', 'orelse[1]')),
-    # main.py:57216 _reconcile_team_series_bets: the lane's retryable re-raise in the catch at main.py:57216 (4e2841f1)
+    # main.py:57832 _reconcile_team_series_bets: the lane's retryable re-raise in the catch at main.py:57832 (4e2841f1)
     ('c2fad59b8878dc74', 'order', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[0]')),
-    # main.py:57217 _reconcile_team_series_bets: inside the lane's retryable re-raise in the catch at main.py:57216 (4e2841f1)
+    # main.py:57833 _reconcile_team_series_bets: inside the lane's retryable re-raise in the catch at main.py:57832 (4e2841f1)
     ('5b7bd4df8c70d269', 'order', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[0]', 'body[0]')),
-    # main.py:57218 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57216 (4e2841f1)
+    # main.py:57834 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57832 (4e2841f1)
     ('442805385064e7db', 'order', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[1]')),
-    # main.py:82538 _service_player_uuids: its header: the lane's hand-back clause at main.py:82562 inside it (4841af70)
+    # main.py:83148 _service_player_uuids: its header: the lane's hand-back clause at main.py:83172 inside it (4841af70)
     ('4e8d9f8a2e65a3aa', 'order', '_service_player_uuids', ('body[4]', 'body[0]')),
-    # main.py:82566 _service_player_uuids: inside the lane's hand-back clause at main.py:82562 (4841af70)
+    # main.py:83176 _service_player_uuids: inside the lane's hand-back clause at main.py:83172 (4841af70)
     ('5b7bd4df8c70d269', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[0]', 'body[0]')),
-    # main.py:82587 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83197 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('14ddac345e8eab66', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]')),
-    # main.py:82588 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83198 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('e9b6ddf2b4fb791b', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[0]')),
-    # main.py:82589 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83199 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('464276c09d5d4cb6', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[1]')),
-    # main.py:82601 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83211 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('b2db8feac9a9a697', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[1]')),
-    # main.py:82602 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83212 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('c790f305eb592372', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]')),
-    # main.py:82604 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83214 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('fca8da89bd1bec36', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[0]')),
-    # main.py:82606 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83216 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('464276c09d5d4cb6', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[1]')),
-    # main.py:82610 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82562 (4841af70)
+    # main.py:83220 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:83172 (4841af70)
     ('2abe10cb71dffd66', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[3]')),
     # MDPL class C (the integrator's ruling of 17 Nov 2026, 10:53:36Z): the three lane helpers the real a1
     # walks reach from the changed bet helpers (_deletion_bound_acts_on bcc99529, _retryable_for_caller 4e2841f1,
     # _deletion_lock_party_row 4841af70), admitted as spans BY HAND: every order key of each, as measured at
     # 1b1ecbe6 (c3probe/keys-spans3-1b1ecbe6.txt), each with its line and the text it stands on: 1544 + 23 = 1567.
-    # main.py:48630 _deletion_bound_acts_on: its def's header (bcc99529)
+    # main.py:49212 _deletion_bound_acts_on: its def's header (bcc99529)
     ('34e2c1af5199c5d1', 'order', '_deletion_bound_acts_on', ()),
-    # main.py:48631 _deletion_bound_acts_on: the statement `"""The errors the deletion's bound acts on: the retry set and the two` (4841af70)
+    # main.py:49213 _deletion_bound_acts_on: the statement `"""The errors the deletion's bound acts on: the retry set and the two` (4841af70)
     ('e80cc75f3ad9e691', 'order', '_deletion_bound_acts_on', ('body[0]',)),
-    # main.py:48634 _deletion_bound_acts_on: the statement `return code in _DELETION_RETRY_SQLSTATES or code in (` (4841af70)
+    # main.py:49216 _deletion_bound_acts_on: the statement `return code in _DELETION_RETRY_SQLSTATES or code in (` (4841af70)
     ('0e2dcc200b0e06de', 'order', '_deletion_bound_acts_on', ('body[1]',)),
-    # main.py:48638 _retryable_for_caller: its def's header (4e2841f1)
+    # main.py:49220 _retryable_for_caller: its def's header (4e2841f1)
     ('ee6e1126689375a5', 'order', '_retryable_for_caller', ()),
-    # main.py:48639 _retryable_for_caller: the statement `"""MDPL R6b. The bet helpers end their savepoint on an error and go on,` (4e2841f1)
+    # main.py:49221 _retryable_for_caller: the statement `"""MDPL R6b. The bet helpers end their savepoint on an error and go on,` (4e2841f1)
     ('85a1ed41d295f9e3', 'order', '_retryable_for_caller', ('body[0]',)),
-    # main.py:48653 _retryable_for_caller: the statement `if isinstance(ex, (_DeletionRowHeld, _DeletionPastDeadline)):` (4841af70)
+    # main.py:49235 _retryable_for_caller: the statement `if isinstance(ex, (_DeletionRowHeld, _DeletionPastDeadline)):` (4841af70)
     ('d52bb9771a8323f2', 'order', '_retryable_for_caller', ('body[1]',)),
-    # main.py:48654 _retryable_for_caller: the statement `return True` (4841af70)
+    # main.py:49236 _retryable_for_caller: the statement `return True` (4841af70)
     ('7c4f2b739751f105', 'order', '_retryable_for_caller', ('body[1]', 'body[0]')),
-    # main.py:48655 _retryable_for_caller: the statement `return bool(raise_retryable) and _deletion_bound_acts_on(` (bcc99529)
+    # main.py:49237 _retryable_for_caller: the statement `return bool(raise_retryable) and _deletion_bound_acts_on(` (bcc99529)
     ('5c2cd4d4afb91f14', 'order', '_retryable_for_caller', ('body[2]',)),
-    # main.py:48890 _deletion_lock_party_row: its def's header (4841af70)
+    # main.py:49472 _deletion_lock_party_row: its def's header (4841af70)
     ('8f0dfdc1911e48e4', 'order', '_deletion_lock_party_row', ()),
-    # main.py:48891 _deletion_lock_party_row: the statement `"""MDPL r1 HIGH. The canonical order takes a player's identity -- the` (4841af70)
+    # main.py:49473 _deletion_lock_party_row: the statement `"""MDPL r1 HIGH. The canonical order takes a player's identity -- the` (4841af70)
     ('3aa6db7f63a5de9e', 'order', '_deletion_lock_party_row', ('body[0]',)),
-    # main.py:48923 _deletion_lock_party_row: the statement `if not no_wait:` (4841af70)
+    # main.py:49505 _deletion_lock_party_row: the statement `if not no_wait:` (4841af70)
     ('55ce9eb47440e157', 'order', '_deletion_lock_party_row', ('body[1]',)),
-    # main.py:48924 _deletion_lock_party_row: the statement `return` (4841af70)
+    # main.py:49506 _deletion_lock_party_row: the statement `return` (4841af70)
     ('8a5781016b19ae9a', 'order', '_deletion_lock_party_row', ('body[1]', 'body[0]')),
-    # main.py:48925 _deletion_lock_party_row: the statement `got = (await db.execute(text(_DELETION_PARTY_LOCK_SQL), {"pid": player_id})).first()` (4841af70)
+    # main.py:49507 _deletion_lock_party_row: the statement `got = (await db.execute(text(_DELETION_PARTY_LOCK_SQL), {"pid": player_id})).first()` (4841af70)
     ('9eb7e4568f7b79da', 'order', '_deletion_lock_party_row', ('body[2]',)),
-    # main.py:48926 _deletion_lock_party_row: the statement `if got is None:` (4841af70)
+    # main.py:49508 _deletion_lock_party_row: the statement `if got is None:` (4841af70)
     ('a921ac795004e375', 'order', '_deletion_lock_party_row', ('body[3]',)),
-    # main.py:48927 _deletion_lock_party_row: the statement `seen = (await db.execute(text(_DELETION_PARTY_SEEN_SQL), {"pid": player_id})).first()` (4841af70)
+    # main.py:49509 _deletion_lock_party_row: the statement `seen = (await db.execute(text(_DELETION_PARTY_SEEN_SQL), {"pid": player_id})).first()` (4841af70)
     ('5b46907456398a2d', 'order', '_deletion_lock_party_row', ('body[3]', 'body[0]')),
-    # main.py:48928 _deletion_lock_party_row: the statement `if seen is not None:` (4841af70)
+    # main.py:49510 _deletion_lock_party_row: the statement `if seen is not None:` (4841af70)
     ('08c2ecb57f933b3b', 'order', '_deletion_lock_party_row', ('body[3]', 'body[1]')),
-    # main.py:48929 _deletion_lock_party_row: the statement `raise _DeletionRowHeld("bet party row")` (4841af70)
+    # main.py:49511 _deletion_lock_party_row: the statement `raise _DeletionRowHeld("bet party row")` (4841af70)
     ('c3f014fb45b88e5b', 'order', '_deletion_lock_party_row', ('body[3]', 'body[1]', 'body[0]')),
-    # main.py:48930 _deletion_lock_party_row: the statement `return` (4841af70)
+    # main.py:49512 _deletion_lock_party_row: the statement `return` (4841af70)
     ('8a5781016b19ae9a', 'order', '_deletion_lock_party_row', ('body[3]', 'body[2]')),
-    # main.py:48931 _deletion_lock_party_row: the statement `if got[0] is None:` (4841af70)
+    # main.py:49513 _deletion_lock_party_row: the statement `if got[0] is None:` (4841af70)
     ('d7bbdedf3c9e0f87', 'order', '_deletion_lock_party_row', ('body[4]',)),
-    # main.py:48932 _deletion_lock_party_row: the statement `return` (4841af70)
+    # main.py:49514 _deletion_lock_party_row: the statement `return` (4841af70)
     ('8a5781016b19ae9a', 'order', '_deletion_lock_party_row', ('body[4]', 'body[0]')),
-    # main.py:48933 _deletion_lock_party_row: the statement `key = (await db.execute(text(_DELETION_PARTY_KEY_SQL), {"sid": got[0]})).first()` (4841af70)
+    # main.py:49515 _deletion_lock_party_row: the statement `key = (await db.execute(text(_DELETION_PARTY_KEY_SQL), {"sid": got[0]})).first()` (4841af70)
     ('61bfb62a288280fe', 'order', '_deletion_lock_party_row', ('body[5]',)),
-    # main.py:48934 _deletion_lock_party_row: the statement `if not (key is not None and key[0] is True):` (4841af70)
+    # main.py:49516 _deletion_lock_party_row: the statement `if not (key is not None and key[0] is True):` (4841af70)
     ('668bafce880a1017', 'order', '_deletion_lock_party_row', ('body[6]',)),
-    # main.py:48935 _deletion_lock_party_row: the statement `raise _DeletionRowHeld("bet party's identity key")` (4841af70)
+    # main.py:49517 _deletion_lock_party_row: the statement `raise _DeletionRowHeld("bet party's identity key")` (4841af70)
     ('b1ea3ab685bdfdba', 'order', '_deletion_lock_party_row', ('body[6]', 'body[0]')),
     ('2592efa53e7d5a99', 'order', 'team_queue_poll', ('body[67]', 'body[0]')),
     ('25dd88dad53ac7bf', 'order', 'team_queue_poll', ('body[67]',)),
@@ -6589,54 +6576,61 @@ A1_ORDERS = frozenset({
     # copied from the sibling's output (ai-collab/qclose-1201/7c-sibling-47b4da0f.txt), its line read at
     # 47b4da0f. The 17 order keys the block's new form vacated are removed
     # (ai-collab/qclose-1201/7c-keys-new-dead-47b4da0f.txt): 1569 - 17 + 24 = 1576.
-    # main.py:71455 _ffa_queue_poll_inner: the ready-join branch, whose body gained the two ifs, MOVED (31f7fd77)
-    ('c80ff04a935afafb', 'order', '_ffa_queue_poll_inner', ('body[14]',)),
-    # main.py:71650 _ffa_queue_poll_inner: the reset flag set false ahead of the two ifs, NEW (31f7fd77)
-    ('fa53b44b9986ac13', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[13]')),
-    # main.py:71651 _ffa_queue_poll_inner: the first if, a dead lock or an assembly failure, MOVED (31f7fd77)
-    ('0ff7281f92313510', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]')),
-    # main.py:71670 _ffa_queue_poll_inner: the second if, the members' reset while the flag is set, NEW (31f7fd77)
-    ('5e739a3d1860bf1b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]')),
-    # main.py:71696 _ffa_queue_poll_inner: the assembly step after the two ifs, MOVED (31f7fd77)
-    ('b5c944e9563b3c18', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[16]')),
-    # main.py:71697 _ffa_queue_poll_inner: the test of the assembly step's answer, MOVED (31f7fd77)
-    ('0b871e3ca7c7dd9d', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[17]')),
-    # main.py:71699 _ffa_queue_poll_inner: the commit ahead of the locked payload, MOVED (31f7fd77)
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[18]')),
-    # main.py:71700 _ffa_queue_poll_inner: the return of the locked payload, MOVED (31f7fd77)
-    ('16cdb106c7c6f6ef', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[19]')),
-    # main.py:71652 _ffa_queue_poll_inner: the reset flag set true in the first if, NEW (31f7fd77)
-    ('e0c2b55b227df5db', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[0]')),
-    # main.py:71653 _ffa_queue_poll_inner: the test that the lobby row is active, in the first if, MOVED (31f7fd77)
-    ('537997a2df36b2ef', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]')),
-    # main.py:71654 _ffa_queue_poll_inner: the choice of the cancel reason, MOVED (31f7fd77)
-    ('cc50d0e77b787c69', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[0]')),
-    # main.py:71655 _ffa_queue_poll_inner: the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
-    ('041bac02b20819f8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[1]')),
-    # main.py:71664 _ffa_queue_poll_inner: the test for a returned row ahead of the bet reconcile, NEW (31f7fd77)
-    ('8722f52cf374551e', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]')),
-    # main.py:71666 _ffa_queue_poll_inner: the test for no returned row, NEW (31f7fd77)
-    ('494a6d753bf450f0', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]')),
-    # main.py:71665 _ffa_queue_poll_inner: the bet reconcile, only after a returned row, MOVED (31f7fd77)
-    ('aa3279ea5b05c8b7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[2]', 'body[0]')),
-    # main.py:71667 _ffa_queue_poll_inner: the reset flag set false when no row returns, NEW (31f7fd77)
-    ('fa53b44b9986ac13', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[0]')),
-    # main.py:71668 _ffa_queue_poll_inner: the log line when no row returns, NEW (31f7fd77)
-    ('8fe0157a48a0a12b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[14]', 'body[1]', 'body[3]', 'body[1]')),
-    # main.py:71671 _ffa_queue_poll_inner: the members' queue reset, MOVED (31f7fd77)
-    ('749ad1396ae8066a', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[0]')),
-    # main.py:71684 _ffa_queue_poll_inner: the release of the lobby's leases, MOVED (31f7fd77)
-    ('f4d45f0ca516a7f7', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[1]')),
-    # main.py:71687 _ffa_queue_poll_inner: the commit after the members' reset, MOVED (31f7fd77)
-    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[2]')),
-    # main.py:71688 _ffa_queue_poll_inner: the reset's log line, MOVED (31f7fd77)
-    ('39853a12e3eb8984', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[3]')),
-    # main.py:71689 _ffa_queue_poll_inner: the read of the searching count, MOVED (31f7fd77)
-    ('02e1378a2b621f2a', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[4]')),
-    # main.py:71693 _ffa_queue_poll_inner: the searching answer, MOVED (31f7fd77)
-    ('b3f6a21646deebf2', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[15]', 'body[5]')),
-    # main.py:71698 _ffa_queue_poll_inner: the return of the assembly step's answer, MOVED (31f7fd77)
-    ('137061416a6ec21b', 'order', '_ffa_queue_poll_inner', ('body[14]', 'body[17]', 'body[0]')),
+    # main.py:72046 _ffa_queue_poll_inner: the ready-join branch, whose body gained the two ifs, MOVED (31f7fd77)
+    ('c80ff04a935afafb', 'order', '_ffa_queue_poll_inner', ('body[11]',)),
+    # main.py:72241 _ffa_queue_poll_inner: the reset flag set false ahead of the two ifs, NEW (31f7fd77)
+    ('fa53b44b9986ac13', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[13]')),
+    # main.py:72242 _ffa_queue_poll_inner: the first if, a dead lock or an assembly failure, MOVED (31f7fd77)
+    ('0ff7281f92313510', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]')),
+    # main.py:72261 _ffa_queue_poll_inner: the second if, the members' reset while the flag is set, NEW (31f7fd77)
+    ('5e739a3d1860bf1b', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[15]')),
+    # main.py:72287 _ffa_queue_poll_inner: the assembly step after the two ifs, MOVED (31f7fd77)
+    ('b5c944e9563b3c18', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[16]')),
+    # main.py:72288 _ffa_queue_poll_inner: the test of the assembly step's answer, MOVED (31f7fd77)
+    ('0b871e3ca7c7dd9d', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[17]')),
+    # main.py:72290 _ffa_queue_poll_inner: the commit ahead of the locked payload, MOVED (31f7fd77)
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[18]')),
+    # main.py:72291 _ffa_queue_poll_inner: the return of the locked payload, MOVED (31f7fd77)
+    ('16cdb106c7c6f6ef', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[19]')),
+    # main.py:72243 _ffa_queue_poll_inner: the reset flag set true in the first if, NEW (31f7fd77)
+    ('e0c2b55b227df5db', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[0]')),
+    # main.py:72244 _ffa_queue_poll_inner: the test that the lobby row is active, in the first if, MOVED (31f7fd77)
+    ('537997a2df36b2ef', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]')),
+    # main.py:72245 _ffa_queue_poll_inner: the choice of the cancel reason, MOVED (31f7fd77)
+    ('cc50d0e77b787c69', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[0]')),
+    # main.py:72246 _ffa_queue_poll_inner: the lobby cancel under the stored hold, its returned row kept, MOVED (31f7fd77)
+    ('041bac02b20819f8', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[1]')),
+    # main.py:72255 _ffa_queue_poll_inner: the test for a returned row ahead of the bet reconcile, NEW (31f7fd77)
+    ('8722f52cf374551e', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[2]')),
+    # main.py:72257 _ffa_queue_poll_inner: the test for no returned row, NEW (31f7fd77)
+    ('494a6d753bf450f0', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[3]')),
+    # main.py:72256 _ffa_queue_poll_inner: the bet reconcile, only after a returned row, MOVED (31f7fd77)
+    ('aa3279ea5b05c8b7', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[2]', 'body[0]')),
+    # main.py:72258 _ffa_queue_poll_inner: the reset flag set false when no row returns, NEW (31f7fd77)
+    ('fa53b44b9986ac13', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[3]', 'body[0]')),
+    # main.py:72259 _ffa_queue_poll_inner: the log line when no row returns, NEW (31f7fd77)
+    ('8fe0157a48a0a12b', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[14]', 'body[1]', 'body[3]', 'body[1]')),
+    # main.py:72262 _ffa_queue_poll_inner: the members' queue reset, MOVED (31f7fd77)
+    ('749ad1396ae8066a', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[0]')),
+    # main.py:72275 _ffa_queue_poll_inner: the release of the lobby's leases, MOVED (31f7fd77)
+    ('f4d45f0ca516a7f7', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[1]')),
+    # main.py:72278 _ffa_queue_poll_inner: the commit after the members' reset, MOVED (31f7fd77)
+    ('f08dddfb3fb221e8', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[2]')),
+    # main.py:72279 _ffa_queue_poll_inner: the reset's log line, MOVED (31f7fd77)
+    ('39853a12e3eb8984', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[3]')),
+    # main.py:72280 _ffa_queue_poll_inner: the read of the searching count, MOVED (31f7fd77)
+    ('02e1378a2b621f2a', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[4]')),
+    # main.py:72284 _ffa_queue_poll_inner: the searching answer, MOVED (31f7fd77)
+    ('b3f6a21646deebf2', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[15]', 'body[5]')),
+    # main.py:72289 _ffa_queue_poll_inner: the return of the assembly step's answer, MOVED (31f7fd77)
+    ('137061416a6ec21b', 'order', '_ffa_queue_poll_inner', ('body[11]', 'body[17]', 'body[0]')),
+    # FFA-POLL (22 Dec 2026): the keys of the statements written anew, measured by ai-collab's grammar.py on this commit's main.py
+    ('800819350a2a5d74', 'order', '_ffa_queue_poll_inner', ('body[17]',)),
+    ('8bfde14c3b4d65c3', 'order', '_ffa_queue_poll_inner', ('body[7]',)),
+    ('9965c52f781afa3f', 'order', '_ffa_queue_poll_inner', ()),
+    ('cc544d0085bf1977', 'order', '_ffa_queue_poll_inner', ('body[15]',)),
+    ('ea6f5ab7310760c3', 'order', '_ffa_queue_poll_inner', ('body[16]',)),
+    ('f5000a8ddd319d17', 'order', '_ffa_queue_poll_inner', ('body[6]',)),
 })
 A1_BINDINGS = A1_BINDINGS | A1_ORDERS | frozenset({("<orders>",)})
 
@@ -7253,8 +7247,8 @@ _SIGNAL_TEXT_DELETIONPASTDEADLINE = '''class _DeletionPastDeadline(Exception):
     nothing written."""
 '''
 A1_SIGNAL_LINES = (
-    ('main.py', 48606, '_DeletionRowHeld'),
-    ('main.py', 48622, '_DeletionPastDeadline'),
+    ('main.py', 49188, '_DeletionRowHeld'),
+    ('main.py', 49204, '_DeletionPastDeadline'),
 )
 A1_SIGNAL_USES = (
     ('main.py', '_DeletionRowHeld', (

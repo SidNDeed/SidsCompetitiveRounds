@@ -118,8 +118,17 @@ TIES = [
 # value on the lane. intended_closing() names every row that describes nothing:
 # each row is USED (trunk old, lane new: before the landing) or SETTLED (both
 # hold the lane's value: trunk caught up after the landing). A SETTLED row may
-# be removed.
+# be removed. A key that trunk's answer does not carry at all has NO_KEY as
+# trunk's value; everything else holds for it too. The row names an exact URL,
+# so also the requests of it that are refused: an answer without the key on both
+# sides says nothing for or against such a row, and a row for which every
+# request answers so describes nothing.
+NO_KEY = object()                   # no value of a JSON body is this one
 INTENDED = [
+    ("GET", "/api/v1/queue/poll/" + ME, "/my_ready", NO_KEY, None,
+     "The 1v1 queue poll says whether this player is ready, and null where there is no match to be "
+     "ready for, as here: the player is in no queue. The lane's tests: test_two_short_1v1.py. The "
+     "released clients (v1.40.3 and v1.41.0) read no such key in the 1v1 poll."),
     ("GET", "/api/v1/admin/quarantine", "/detail",
      "Not an admin",
      "This action needs an admin account and a valid admin signature; nothing was changed.",
@@ -130,6 +139,23 @@ INTENDED = [
      "(403 with qapply_texts.tsv's admin sentence). The released client (v1.40.3 and v1.41.0, "
      "ApiClient.FetchAdminQuarantine) puts a refused answer's body into AdminQuarantineError and "
      "shows it; no client code at either tag matches the old text."),
+]
+
+# Headers a landing sets ON PURPOSE on an answer that is trunk's in every other
+# byte: (method, the URL's exact path with the query left out, the header's name
+# as the replay records it, trunk's value or None where trunk sends none, the
+# lane's value, reason). compare() accepts a lane answer that differs from
+# trunk's deterministic one here only when the statuses and the bodies are equal
+# and the headers differ in exactly the headers declared for that request, each
+# holding the row's trunk value on trunk and the row's lane value on the lane.
+# A row here and a row of INTENDED never combine for one answer.
+# intended_headers_closing() holds each row to USED or SETTLED, as
+# intended_closing() holds INTENDED's. A SETTLED row may be removed.
+INTENDED_HEADERS = [
+    ("GET", "/api/v1/team/all-series-paged", "cache-control", None, "no-store, private",
+     "The paged 2v2 history answers by a request header (X-Reads-Not-Recorded), so the report "
+     "mends tell every cache to keep no answer of it, in every mode of the read gate. The lane's "
+     "test: test_history_answer_no_store.py::test_no_cache_keeps_a_page_of_the_2v2_history."),
 ]
 
 
@@ -321,12 +347,20 @@ def _at(doc, path):
     return doc
 
 
+def _at_or_no_key(doc, path):
+    """_at, but NO_KEY where only the path's last key is missing from its object."""
+    parent, _, key = path.strip("/").rpartition("/")
+    holder = _at(doc, parent) if parent else doc
+    return NO_KEY if isinstance(holder, dict) and key not in holder else _at(doc, path)
+
+
 def _paths(a, b, prefix=""):
-    """JSON paths where a and b differ."""
-    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
+    """JSON paths where a and b differ, a key that only one of them has included."""
+    if isinstance(a, dict) and isinstance(b, dict):
         out = set()
-        for k in a:
-            out |= _paths(a[k], b[k], prefix + "/" + str(k))
+        for k in a.keys() | b.keys():
+            here = prefix + "/" + str(k)
+            out |= _paths(a[k], b[k], here) if k in a and k in b else {here}
         return out
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
         out = set()
@@ -420,7 +454,7 @@ def _intended(req, b, l) -> int:
         return 0
     for _method, _url, path, old, new, _reason in rows:
         try:
-            if not (_same(_at(db, path), old) and _same(_at(dl, path), new)):
+            if not (_same(_at_or_no_key(db, path), old) and _same(_at_or_no_key(dl, path), new)):
                 return 0
         except (KeyError, IndexError, ValueError, TypeError):
             return 0
@@ -431,7 +465,8 @@ def intended_closing(requests, base, lane):
     """Every INTENDED row that describes nothing, by name: a row must name at
     least one request of the list, and over the requests it names it must be
     USED (trunk holds the old value and the lane the new one) or SETTLED (both
-    hold the lane's value), the same state at every one of them."""
+    hold the lane's value), the same state at every one of them. For a row with
+    NO_KEY, the requests whose answers lack the key on both sides are left out."""
     problems = []
     for row in INTENDED:
         method, url, path, old, new, _reason = row
@@ -440,11 +475,13 @@ def intended_closing(requests, base, lane):
             if (req["method"], req["url"].split("?")[0]) != (method, url):
                 continue
             try:
-                vb, vl = _at(_decode(_settle(req, b)), path), _at(_decode(_settle(req, l)), path)
+                vb, vl = (_at_or_no_key(_decode(_settle(req, x)), path) for x in (b, l))
             except (KeyError, IndexError, ValueError, TypeError):
                 states.add("neither")
                 continue
-            if _same(vb, old) and _same(vl, new):
+            if old is NO_KEY and vb is NO_KEY and vl is NO_KEY:
+                states.add("no key")
+            elif _same(vb, old) and _same(vl, new):
                 states.add("used")
             elif _same(vb, new) and _same(vl, new):
                 states.add("settled")
@@ -452,8 +489,52 @@ def intended_closing(requests, base, lane):
                 states.add("neither")
         if not states:
             problems.append(("INTENDED row names no request of the list", method, url, path))
-        elif states not in ({"used"}, {"settled"}):
+        elif states - {"no key"} not in ({"used"}, {"settled"}):
             problems.append(("INTENDED row is neither USED nor SETTLED", method, url, path, sorted(states)))
+    return problems
+
+
+def _header(x, name):
+    """The value x's headers give for name: None where they give none, and the
+    list of the values where they give more than one."""
+    got = [v for k, v in x["headers"] if k == name]
+    return got[0] if len(got) == 1 else (got or None)
+
+
+def _intended_headers(req, b, l) -> int:
+    """The number of (request, header) pairs INTENDED_HEADERS accepts for a lane
+    answer l that differs from trunk's deterministic answer b, or 0 when it
+    accepts none: every condition must hold (see INTENDED_HEADERS)."""
+    if b["status"] != l["status"] or b["body"] != l["body"]:
+        return 0
+    path = req["url"].split("?")[0]
+    rows = [row for row in INTENDED_HEADERS if row[0] == req["method"] and row[1] == path]
+    declared = {row[2] for row in rows}
+
+    def rest(x):
+        return sorted((k, v) for k, v in x["headers"] if k not in declared)
+    if not rows or rest(b) != rest(l):
+        return 0
+    if not all(_header(b, name) == old and _header(l, name) == new for _m, _u, name, old, new, _r in rows):
+        return 0
+    return len(rows)
+
+
+def intended_headers_closing(requests, base, lane):
+    """Every INTENDED_HEADERS row that describes nothing, by name: the same rule
+    as intended_closing, over the header's value instead of a path's."""
+    problems = []
+    for method, url, name, old, new, _reason in INTENDED_HEADERS:
+        states = set()
+        for req, b, l in zip(requests, base, lane):
+            if (req["method"], req["url"].split("?")[0]) != (method, url):
+                continue
+            vb, vl = _header(b, name), _header(l, name)
+            states.add("used" if (vb, vl) == (old, new) else "settled" if vb == vl == new else "neither")
+        if not states:
+            problems.append(("INTENDED_HEADERS row names no request of the list", method, url, name))
+        elif states not in ({"used"}, {"settled"}):
+            problems.append(("INTENDED_HEADERS row is neither USED nor SETTLED", method, url, name, sorted(states)))
     return problems
 
 
@@ -462,9 +543,10 @@ def compare(requests, base, lane, ctl):
     replay. Returns (problems, counts).
 
     An answer the control reproduces exactly is DETERMINISTIC: the lane must
-    equal it exactly, or differ from it only as INTENDED declares for that
-    request (_intended; counts["intended"] is the number of (request, path)
-    pairs accepted so). Otherwise every path where any two of the three bodies
+    equal it exactly, or differ from it only as INTENDED or INTENDED_HEADERS
+    declares for that request (_intended, _intended_headers; counts["intended"]
+    is the number of (request, path) and (request, header) pairs accepted so).
+    Otherwise every path where any two of the three bodies
     differ must be a path NOISE declares for this request, every declared
     value present on any side must pass its validator, the statuses must be
     equal, and the headers equal except a content-length that matches its own
@@ -478,7 +560,7 @@ def compare(requests, base, lane, ctl):
         if _answer(b) == _answer(c) and not _carries_declared(req, b):
             counts["deterministic"] += 1
             if _answer(l) != _answer(b):
-                accepted = _intended(req, b, l)
+                accepted = _intended(req, b, l) or _intended_headers(req, b, l)
                 if accepted:
                     counts["intended"] += accepted
                     continue
@@ -554,6 +636,7 @@ def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
     problems, counts = compare(requests, base["results"], lane["results"], ctl["results"])
     # Every INTENDED row is USED or SETTLED over the requests it names (see INTENDED).
     problems += intended_closing(requests, base["results"], lane["results"])
+    problems += intended_headers_closing(requests, base["results"], lane["results"])
     statuses = {}
     for r in base["results"]:
         statuses[r["status"]] = statuses.get(r["status"], 0) + 1
@@ -760,6 +843,44 @@ def test_intended_control():
         assert compare(q, [trunk], [lane], [trunk])[0], (method, sibling)
 
 
+def test_intended_new_key_control(monkeypatch):
+    """A row with NO_KEY accepts the added key with the row's value and nothing
+    else: another value, a second added key, a key gone, another changed value,
+    or a key that trunk has with another value are each a problem. The closing
+    check passes USED and SETTLED beside a refused request that lacks the key
+    on both sides, and names a row whose key no answer has, or only trunk's."""
+    url, path = "/api/v1/zz/one", "/new"
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", [("GET", url, path, NO_KEY, None, "a control")])
+    req = [{"site": "s", "method": "GET", "url": url, "session": s} for s in (False, True)]
+    refused = _r(_encode({"detail": "session_required"}), status=401)
+
+    def ans(**keys):
+        return _r(_encode(dict({"status": "none", "other": None}, **keys)))
+    trunk, lane = ans(), ans(new=None)
+    problems, counts = compare(req, [refused, trunk], [refused, lane], [refused, trunk])
+    assert not problems, problems
+    assert counts == {"deterministic": 2, "varying": 0, "validated": 0, "intended": 1}, counts
+    wrong = {"another value": ans(new=False), "a second added key": ans(new=None, more=None),
+             "another value beside it": ans(new=None, other=1),
+             "a key gone": _r(_encode({"status": "none", "new": None}))}
+    passed = [why for why, bad in wrong.items() if not compare(req[1:], [trunk], [bad], [trunk])[0]]
+    assert passed == [], passed
+    for other in (ans(new=1), ans(new={})):                                   # trunk has the key: not a new one
+        assert compare(req[1:], [other], [lane], [other])[0]
+    assert compare(req[1:], [lane], [trunk], [lane])[0]                       # the lane lost it
+    assert intended_closing(req, [refused, trunk], [refused, lane]) == []     # USED
+    assert intended_closing(req, [refused, lane], [refused, lane]) == []      # SETTLED
+    # no answer has the key: the replay is equal, so only the closing check can say it
+    assert compare(req, [refused, trunk], [refused, trunk], [refused, trunk])[0] == []
+    named = ("INTENDED row is neither USED nor SETTLED", "GET", url, path)
+    assert intended_closing(req, [refused, trunk], [refused, trunk]) == [named + (["no key"],)]
+    assert intended_closing(req, [refused, lane], [refused, trunk]) == [named + (["neither", "no key"],)]
+    assert intended_closing(req, [lane, trunk], [lane, lane]) == [named + (["settled", "used"],)]
+    # an ordinary row, used once: the answer that lacks its key on both sides is not left out
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", [("GET", url, path, 1, 2, "a control")])
+    assert intended_closing(req, [refused, ans(new=1)], [refused, ans(new=2)]) == [named + (["neither", "used"],)]
+
+
 def test_intended_closing_control():
     """The closing check: a USED row and a SETTLED row pass; a row whose request
     holds the OLD value on both sides is named; a row that names no request of
@@ -779,4 +900,48 @@ def test_intended_closing_control():
     assert gone == [("INTENDED row names no request of the list", "GET", url, path)], gone
     calls = {n.func.id for n in ast.walk(ast.parse(inspect.getsource(test_1403_replay_matches_trunk_oracle)))
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    assert "intended_closing" in calls, calls
+    assert {"intended_closing", "intended_headers_closing"} <= calls, calls
+
+
+def test_intended_headers_control(monkeypatch):
+    """INTENDED_HEADERS accepts the declared header with the row's exact values
+    and nothing else: another value on either side, a second header, the header
+    twice, a header gone, another body, another status, a lane that lost what
+    trunk already sends, another route or method are each a problem. The closing
+    check passes USED and SETTLED and names every other state."""
+    (row,) = [r for r in INTENDED_HEADERS if r[:3] == ("GET", "/api/v1/team/all-series-paged", "cache-control")]
+    _m, url, name, old, new, _reason = row
+    req = [{"site": "s", "method": "GET", "url": url + "?page=1&page_size=1", "session": False}]
+
+    def ans(value, body=b'{"series":[]}', status=200):
+        r = _r(body, status=status)
+        return dict(r, headers=r["headers"] + ([] if value is None else [[name, value]]))
+    trunk, lane = ans(old), ans(new)
+    problems, counts = compare(req, [trunk], [lane], [trunk])
+    assert not problems, problems
+    assert counts == {"deterministic": 1, "varying": 0, "validated": 0, "intended": 1}, counts
+    wrong = {"another value": ans("no-store"), "another body": ans(new, b'{"series":[1]}'),
+             "another status": ans(new, status=206),
+             "a second header": dict(lane, headers=lane["headers"] + [["x-more", "1"]]),
+             "the header twice": dict(lane, headers=lane["headers"] + [[name, new]]),
+             "a header gone": dict(lane, headers=[h for h in lane["headers"] if h[0] != "content-type"])}
+    passed = [why for why, bad in wrong.items() if not compare(req, [trunk], [bad], [trunk])[0]]
+    assert passed == [], passed
+    other = ans("public")                                                     # trunk's value is not the row's
+    assert compare(req, [other], [lane], [other])[0]
+    assert compare(req, [lane], [trunk], [lane])[0]                           # the lane lost it
+    for method, sibling in (("POST", url), ("GET", url + "/x"), ("GET", "/api/v1/team/leaderboard")):
+        q = [{"site": "s", "method": method, "url": sibling, "session": False}]
+        assert compare(q, [trunk], [lane], [trunk])[0], (method, sibling)
+    two = [dict(req[0], session=s) for s in (False, True)]
+    assert intended_headers_closing(two, [trunk, trunk], [lane, lane]) == []  # USED
+    assert intended_headers_closing(two, [lane, lane], [lane, lane]) == []    # SETTLED
+    for b, l in (([trunk, trunk], [trunk, trunk]), ([trunk, lane], [lane, lane]), ([lane, lane], [trunk, trunk])):
+        named = intended_headers_closing(two, b, l)
+        assert [p[:4] for p in named] == [
+            ("INTENDED_HEADERS row is neither USED nor SETTLED", "GET", url, name)], named
+    gone = intended_headers_closing([dict(q, url="/api/v1/mod-version") for q in two], [trunk, trunk], [lane, lane])
+    assert gone == [("INTENDED_HEADERS row names no request of the list", "GET", url, name)], gone
+    # negative control: without the declaration the header is a problem
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED_HEADERS", [])
+    assert compare(req, [trunk], [lane], [trunk])[0]

@@ -795,7 +795,7 @@
    ]
   },
   "_mail_lock_identities | SELECT id, steam_id, deleted_at FROM players WHERE id = :pid FOR NO KEY  | 0": {
-   "class": "CLEAR",
+   "class": "KEY",
    "entries": [
     "admin_ban",
     "admin_ban_details",
@@ -815,9 +815,15 @@
     "mail_report",
     "mail_send"
    ],
-   "held": [],
-   "keys": [],
-   "phases": []
+   "held": [
+    "queue_leases"
+   ],
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
+   "phases": [
+    "A"
+   ]
   },
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 0": {
    "class": "KEY",
@@ -871,6 +877,7 @@
     "moderation_cases"
    ],
    "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0",
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
@@ -889,6 +896,7 @@
     "moderation_cases"
    ],
    "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0",
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
@@ -2526,7 +2534,7 @@
     "mail_messages"
    ],
    "keys": [
-    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
    ],
    "phases": [
     "B"
@@ -2938,6 +2946,7 @@
    ],
    "held": [
     "ffa_lobbies",
+    "lobby_bets",
     "team_lobbies"
    ],
    "keys": [

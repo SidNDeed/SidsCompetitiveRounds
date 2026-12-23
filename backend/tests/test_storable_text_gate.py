@@ -676,7 +676,7 @@ def test_small_a_json_body_is_refused_naming_the_leaf_before_the_route():
 
 def test_small_lib_a_bounded_field_with_a_surrogate_is_a_500_without_the_edge():
     """(lib) pydantic refuses a lone surrogate in a bounded str as string_unicode and FastAPI's 422 echoes
-    the input, which cannot be written out (main.py:91003-91006): the edge's own 422 replaces that 500."""
+    the input, which cannot be written out (main.py:91215-91218): the edge's own 422 replaces that 500."""
     c, _ = _small(gated=False)
     assert c.post("/model", content=b'{"name":"\\ud800"}', headers=JSON).status_code == 500
     c, _ = _small()
@@ -1097,7 +1097,7 @@ def test_real_what_reads_a_path_or_a_query_by_hand_is_known_and_holds_it():
             refuses()
         assert ex.value.status_code == 400
     tab = main._admin_cheat_tab._ct_cp
-    assert set(tab.CP_ARGS) == {"game", "player", "findings"}
+    assert set(tab.CP_ARGS) == {"game", "player", "play", "findings"}
     for read, args in tab.CP_ARGS.items():
         for name, parse in args:
             with pytest.raises(HTTPException) as ex:

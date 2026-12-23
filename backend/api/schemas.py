@@ -61,21 +61,21 @@ MATCH_LENGTH_MAX = 86400
 
 
 def _length_or_not_known(mode: str):
-    """The match_duration validator of the four report models. The client
-    measures the length with the PC's clock, which can be set during a game:
-    a whole number (86401.0 too) below 0 or above MATCH_LENGTH_MAX becomes None
-    ("not known") before the field's own bound is asked, so the report is not
-    refused for it. Every other value goes on to the field unchanged. A length
-    that is wrong but inside the bounds is not seen here."""
-    def known(cls, v, info):
+    """The match_duration validator of the four report models. The client measures the length
+    with the PC's clock, which can be set during a game: a whole number (86401.0 too) below 0 or
+    above MATCH_LENGTH_MAX becomes None ("not known") before the field's own bound is asked, so the
+    report is not refused for it. Every other value is read by the field, and a number that the
+    field reads out of a text ("86401") is held to MATCH_LENGTH_MAX too. A length that is wrong but
+    inside the bounds is not seen here."""
+    def known(cls, v, read, info):
         if not (type(v) is int or type(v) is float and v.is_integer()) or 0 <= v <= MATCH_LENGTH_MAX:
-            return v
-        # a longer number is no length of any clock and may be an account's id
-        sent = int(v) if abs(v) < 10 ** 10 else "a longer number"
-        print(f"[REPORT-LENGTH] {mode} room={info.data.get('photon_room_id')!r} "
-              f"sent={sent}: taken as not known")
+            v = read(v)
+            if v is None or v <= MATCH_LENGTH_MAX:
+                return v
+        sent = int(v) if abs(v) < 10 ** 10 else "a longer number"   # no clock's length; may be an account's id
+        print(f"[REPORT-LENGTH] {mode} room={info.data.get('photon_room_id')!r} sent={sent}: taken as not known")
         return None
-    return field_validator("match_duration", mode="before")(known)
+    return field_validator("match_duration", mode="wrap")(known)
 
 
 class PlayerMatchData(BaseModel):
@@ -1626,16 +1626,21 @@ class HealthResponse(BaseModel):
     storable_text_build: int
     # cheat_tab_build: release-train verification plumbing, not a design
     # mechanism (main._CHEAT_TAB_BUILD; 1 = this build serves the mod's Cheats
-    # tab: six admin-signed reads under /api/v1/admin/cheat-tab/). Build
+    # tab: seven admin-signed reads under /api/v1/admin/cheat-tab/). Build
     # identity only. A code constant, equal on both roles by construction;
     # probed by the release train alone (#306). No default.
     cheat_tab_build: int
     # player_reports_build: release-train verification plumbing, not a design
-    # mechanism (main._PLAYER_REPORTS_BUILD; 1 = this build carries landing 2:
-    # the player reports and the rest of its batch). Build identity only. A
+    # mechanism (main._PLAYER_REPORTS_BUILD; 1 = landing 2: the player reports and
+    # the rest of its batch; 2 = with the report mends). Build identity only. A
     # code constant, equal on both roles by construction; probed by the
     # release train alone (#306). No default.
     player_reports_build: int
+    # small_server_build: release-train verification plumbing, not a design
+    # mechanism (main._SMALL_SERVER_BUILD; 1 = small batch 1,
+    # 2 = with the speed batch). Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    small_server_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of

@@ -236,6 +236,10 @@ def test_main_has_no_other_writer_of_admin_actions():
     assert ev.count("INSERT INTO admin_actions") == 1   # _audit, the evidence report's read audit
     cp = open(MODULE_FILES["admin_cheat_page"], encoding="utf-8").read()
     assert cp.count("INSERT INTO admin_actions") == 1   # CP_AUDIT_SQL, run by audit_write (the cheat reads)
+    # Its word is a read of the log's list: unlisted, each read counted as an action.
+    (word,) = [ast.literal_eval(n.value) for n in ast.parse(cp).body
+               if isinstance(n, ast.Assign) and [getattr(t, "id", None) for t in n.targets] == ["CP_AUDIT_ACTION"]]
+    assert word in modlog.READ_ACTIONS, word
 
 
 def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
@@ -255,7 +259,7 @@ def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
     assert m, "420's fill has no NOT IN list"
     # A word added after 420 has no row 420 filled: it joins NAMES_NONE and
     # this list, never 420's (434, TRADE-GOLD-1: the parameters route).
-    after_420 = {"pc_trade_review_params"}
+    after_420 = {"pc_trade_review_params", "own_test_build"}
     assert not after_420 & set(re.findall(r"'([^']+)'", m.group(1)))
     assert set(re.findall(r"'([^']+)'", m.group(1))) | after_420 == set(modlog.NAMES_NONE)
 
@@ -602,6 +606,7 @@ CLOSED = {
             ('POST', '/api/v1/admin/alerts'),
             ('POST', '/api/v1/admin/alerts/revoke'),
             ('POST', '/api/v1/admin/card-pool-census'),
+            ('POST', '/api/v1/admin/cheat-tab/own-build'),
             ('POST', '/api/v1/admin/game-file-digests'),
             ('POST', '/api/v1/admin/i18n/sync-keys'),
             ('POST', '/api/v1/admin/mail/broadcast'),
@@ -800,6 +805,7 @@ CLOSED = {
         (
             ('GET', '/api/v1/admin/cheat-tab/findings'),
             ('GET', '/api/v1/admin/cheat-tab/game'),
+            ('GET', '/api/v1/admin/cheat-tab/play'),
             ('GET', '/api/v1/admin/cheat-tab/player'),
             ('GET', '/api/v1/admin/quarantine'),
             ('GET', '/api/v1/admin/quarantine/triage'),
@@ -882,7 +888,9 @@ CLOSED = {
 # Landing 2 on main (22 Dec 2026), computed at the join: own 66 (the client's player report submit, by its line
 # below) and read_upkeep 63 (the Cheats tab's three). The client's line, kept as text:
 # CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 60, 'service': 27}   # the client fold 7 backend pins (5 Dec 2026): measured by closed_failures on the merged tree b804456f, gameplay 93 (main's 91 + LEAVE-FREE-1's two room exits) and own 66 (the client fold's player report submit)
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 63, 'service': 27}
+# The Cheats tab's second slice (22 Dec 2026): read_upkeep 63 -> 64 by the play read (one read-audit row each) and
+# config 25 -> 26 by the tab's one action, the list of our own test builds.
+CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 93, 'own': 66, 'read_upkeep': 64, 'service': 27}
 
 
 def closed_failures(census=None):

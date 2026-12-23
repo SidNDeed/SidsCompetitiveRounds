@@ -4,14 +4,16 @@
 -- ORDER: none. Every api answers the same without them and reads the tables whole again.
 --
 -- WHAT IT DROPS: the first block looks up each of the eight names as the DROP below it would. A name that stands on something
--- other than 495's index (another table, another schema, other columns or condition, or a unique index) stops the file there,
--- by name, and nothing is dropped: it is not 495's, so look at it and rename or drop it by hand. An index with 495's
--- definition that is NOT VALID (a build that was stopped) is dropped with the rest: that is this file's use before a second run
--- of 495. A name that is missing is passed over.
+-- other than 495's index (another table, another schema, other columns or condition, a unique index, or an index that a
+-- constraint holds) stops the file there, by name, and nothing is dropped: it is not 495's, so look at it and rename or drop
+-- it by hand. An index with 495's definition that is NOT VALID (a build that was stopped) is dropped with the rest: that is
+-- this file's use before a second run of 495. A name that is missing is passed over.
 --
 -- FORM: run it statement by statement and stopping at the first error (psql with ON_ERROR_STOP, -f or on stdin; not
 -- --single-transaction). Each index is dropped CONCURRENTLY, outside of a transaction: it waits for the transactions that use
 -- its table and holds up no reader and no writer.
+-- It is run once, by one operator, in the landing's own hour, with no other index work meanwhile: the look at the names and
+-- the drops are separate statements.
 -- Stopped half way: run it again whole. A second run changes nothing.
 
 DO $r495$
@@ -46,6 +48,7 @@ BEGIN
             AND t.relnamespace = c.relnamespace
             AND t.relname = w.t
             AND NOT i.indisunique
+            AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
             AND replace(substr(pg_get_indexdef(i.indexrelid),
                                strpos(pg_get_indexdef(i.indexrelid), ' USING ') + 7),
                         '(status)::text', 'status') = w.d);

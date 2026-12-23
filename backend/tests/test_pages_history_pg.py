@@ -310,7 +310,7 @@ def test_the_page_answers_as_before(monkeypatch):
             str(pair[1]["id"]): ([], ["GONE-PAIR1"]),
         }
         assert rows[0]["cards_picked"][1] == {
-            "card_name": "V-R1-P2", "card_rarity": "Common", "pick_order": 2, "round_number": 1}
+            "card_name": "V-R1-P2", "card_rarity": "Common", "pick_order": 2, "round_number": 1, "rolled": False}
         assert rows[3]["match_id"] == str(void["id"]) and rows[3]["sitting_head"] is False
         assert rows[1]["series_score"] == "2-1" and rows[2]["opponent_name"] == "[Deleted User]"
 

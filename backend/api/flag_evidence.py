@@ -193,13 +193,30 @@ def flag_payload(row) -> dict:
             f"{details.get('cards_picked', 0)} cards. Check event coverage and opponent activity below."
         )
     elif reason == "suspected_macro":
-        peak_kps = details.get("peak_keys_per_second", row["local_macro_peak_kps"])
-        peak_cps = details.get("peak_clicks_per_second", row["local_macro_peak_cps"])
-        peak_eps = details.get("peak_events_per_second", row["local_macro_peak_eps"])
         suspect = details.get("suspect_steam") or details.get("reporter_steam") or "not recorded"
-        windows = details.get("suspect_windows") or row["local_macro_timeline"]
+        # The match's local_macro_* columns hold the input of the account that
+        # reported the match, and this flag may name the other player.
+        reporter = row["reporter_steam_id"]
+        is_reporter = bool(reporter) and str(suspect) == str(reporter)
+
+        def local(column):
+            return row[column] if is_reporter else None
+
+        peak_kps = details.get("peak_keys_per_second", local("local_macro_peak_kps"))
+        peak_cps = details.get("peak_clicks_per_second", local("local_macro_peak_cps"))
+        peak_eps = details.get("peak_events_per_second", local("local_macro_peak_eps"))
+        seconds = details.get("macro_suspect_seconds", local("local_macro_suspect_seconds"))
+        windows = details.get("suspect_windows") or local("local_macro_timeline")
         legacy_note = ""
-        if not windows and details.get("macro_suspect_seconds"):
+        if not windows and details.get("macro_suspect_seconds") and not is_reporter:
+            legacy_note = (
+                " The report holds totals only for this player: each counted one-second "
+                f"window met the {details.get('threshold_events_per_second', 25)} events/s "
+                "threshold, but the windows themselves are not in it. "
+                "Treat that aggregate as suspicious context, not enough by itself "
+                "for a confirmed-cheating verdict."
+            )
+        elif not windows and details.get("macro_suspect_seconds"):
             legacy_note = (
                 " Legacy telemetry proves every counted one-second window met the "
                 f"{details.get('threshold_events_per_second', 25)} events/s threshold, "
@@ -209,7 +226,7 @@ def flag_payload(row) -> dict:
             )
         evidence = (
             f"Suspect {suspect} ({details.get('evidence_source', 'reporter-side sampler')}): "
-            f"{details.get('macro_suspect_seconds', row['local_macro_suspect_seconds'])} suspect second(s), "
+            f"{_value(seconds)} suspect second(s), "
             f"threshold {details.get('threshold_events_per_second', 25)} events/s; "
             f"peaks KPS/CPS/total = {_value(peak_kps)}/{_value(peak_cps)}/{_value(peak_eps)}. "
             "A suspect second is one active-combat bucket with at least that many "

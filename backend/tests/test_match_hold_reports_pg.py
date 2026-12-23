@@ -563,6 +563,52 @@ def test_t5_8_unflagged_rooms_answer_as_today(monkeypatch):
     hold_test.run_env(monkeypatch, body, prefix="rjs2nx4n")
 
 
+# -- a report that names a seat twice ------------------------------------------
+
+def _with_a_seat_twice(mode, s, i, g):
+    """Seat i's report, with the seat before it named in i's place too, and
+    signed over the names it carries."""
+    body = _report(mode, s, i, g)
+    slots = ("t1a", "t1b", "t2a", "t2b") if mode == "team" else ("solo", "duo_a", "duo_b")
+    body[slots[i]] = dict(body[slots[i - 1]])
+    body["hmac_signature"] = _sig("%s:%s:%s:%s:1:%s" % (
+        ":".join(body[k]["steam_id"] for k in slots),
+        "3:1:true" if mode == "team" else "2:1:false",
+        s.steam(i), body["photon_room_id"], s.sid))
+    return body
+
+
+def test_a_report_that_names_a_seat_twice_takes_no_place_in_a_window(monkeypatch):
+    """A window of the game is open with one report in it. Another member
+    sends a report with a seat named twice in place of its own: 400, as in a
+    room without a window, and neither the journal nor the window changes. The
+    same member's whole report is journaled after it."""
+    async def body(env):
+        _mount(env, monkeypatch)
+        for mode, refusal in (("team", "All four players must be distinct"),
+                              ("ovt", "Need three distinct players")):
+            s = await hold_test.seed_series(env.conn, mode)
+            g = (await hold_test.game_start(env, s, 0))["game_id"]
+            r = await post_report(mode, s, 0, g)
+            assert r.status_code == 202 and r.json()["status"] == "journaled", \
+                ("twice: first", mode, r.status_code, r.text[:300])
+            before = await window_state(env, s, g)
+            assert before[0] is not None and set(before[1]) == {s.steam(0)}, ("twice: open", mode, before[1])
+            r = await _call("POST", "/api/v1/%s/matches" % mode, s.steam(2), _with_a_seat_twice(mode, s, 2, g))
+            # red before this change: 202, journaled in seat 2's place
+            assert (r.status_code, r.json().get("detail")) == (400, refusal), \
+                ("twice: refused", mode, r.status_code, r.text[:300])
+            assert await window_state(env, s, g) == before, ("twice: nothing kept", mode)
+            assert await recorded(env, mode, s) == [], ("twice: nothing recorded", mode)
+            r = await post_report(mode, s, 2, g)
+            assert r.status_code == 202 and r.json()["status"] == "journaled", \
+                ("twice: the whole report", mode, r.status_code, r.text[:300])
+            _w, j = await window_state(env, s, g)
+            assert {k: v[1] for k, v in j.items()} == {s.steam(0): "journaled", s.steam(2): "journaled"}, \
+                ("twice: both kept", mode, j)
+    hold_test.run_env(monkeypatch, body, prefix="rjs2twice")
+
+
 # -- T5.9 ----------------------------------------------------------------------
 
 async def _two_filed(env, mode):

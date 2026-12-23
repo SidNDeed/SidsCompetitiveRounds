@@ -217,9 +217,9 @@ CENSUS = {
     ('GET', '/api/v1/internal/chat/mod-actions'): (NOT, 'read_upkeep', ()),  # main.internal_chat_mod_actions
     ('POST', '/api/v1/internal/chat/mod-actions/ack'): (NOT, 'service', ()),  # main.internal_chat_mod_actions_ack
     ('GET', '/api/v1/internal/chat/since'): (NOT, 'read', ()),  # main.internal_chat_since
-    # The mod's Cheats tab (admin_cheat_tab.py), 2026-12-20: six reads behind the admin signature. Its audit
+    # The mod's Cheats tab (admin_cheat_tab.py), 2026-12-20: seven reads behind the admin signature. Its audit
     # rows go to admin_actions through admin_cheat_page's own audit_write (CP_AUDIT_SQL), never through
-    # _modlog_write, so no row names writers. A read that names one game or one player (game, player, and
+    # _modlog_write, so no row names writers. A read that names one game or one player (game, player, play, and
     # findings with a player) writes one read-audit row before it reads (read_upkeep); overview, cheats and
     # players write nothing (read).
     ('GET', '/api/v1/admin/cheat-tab/overview'): (NOT, 'read', ()),  # admin_cheat_tab.cheat_tab_overview
@@ -227,7 +227,10 @@ CENSUS = {
     ('GET', '/api/v1/admin/cheat-tab/players'): (NOT, 'read', ()),  # admin_cheat_tab.cheat_tab_players
     ('GET', '/api/v1/admin/cheat-tab/game'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_game
     ('GET', '/api/v1/admin/cheat-tab/player'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_player
+    ('GET', '/api/v1/admin/cheat-tab/play'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_play
     ('GET', '/api/v1/admin/cheat-tab/findings'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_findings
+    # its one action: the list of our own test builds (own_test_builds, migration 485), one row per change
+    ('POST', '/api/v1/admin/cheat-tab/own-build'): (NOT, 'config', (('admin_cheat_tab', 'cheat_tab_own_build'), )),
     ('GET', '/api/v1/internal/evidence-report/game/{code}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_game
     ('GET', '/api/v1/internal/evidence-report/pair'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_pair
     ('GET', '/api/v1/internal/evidence-report/player/{steam_id}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_player

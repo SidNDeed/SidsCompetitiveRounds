@@ -680,6 +680,8 @@ COMPOSED = {
     # the CTEs base and map, compared only in joins (base.b = map.base) inside the Cheats tab's count
     # statement; no select list returns it, so it never leaves the database.
     ('admin_cheat_page.py', 'sql', 'sitting'): 'an internal cache, limit or room key, never shown',
+    # admin_cheat_page.py head_windows: the overview's one line per window, sent to a signed admin only
+    ('admin_cheat_page.py', 'line', 'checked'): 'an admin, portal or evidence surface, not a player label',
     ('main.py', 'sql', 'Edition'):
         'pc_editions.name, which no route selects; never sent to the client',
     ('main.py', 'sql', 'begins Edition'): 'a Discord message or admin alert, not a client surface',
@@ -741,6 +743,10 @@ COMPOSED = {
     ('main.py', 'detail', 'team series is'):
         'a status answer the client logs and does not show',
     ('main.py', 'forfeit_room', 'dc leadforfeit'):
+        'an internal cache, limit or room key, never shown',
+    # main.py _alert_repeat: {"k": f"alert_create:..."} is the bind value of pg_advisory_xact_lock, which lets one
+    # request of the same alert look at a time; sent to the database only.
+    ('main.py', 'k', 'alert create'):
         'an internal cache, limit or room key, never shown',
     ('main.py', 'k', 'casualdc'):
         'an internal cache, limit or room key, never shown',
