@@ -1065,6 +1065,35 @@ def test_closing_takes_an_open_report_once_and_stores_the_verdict_the_closer_and
     run_env(monkeypatch, body, prefix="plrclose")
 
 
+# -- the games' answer is kept by no cache -------------------------------------------------
+
+def _directives(r):
+    return sorted(x.strip() for x in r.headers.get("cache-control", "").split(","))
+
+
+async def _games_kept_case(env, mod):
+    """The answers of the games route without `private, no-store` (empty = as
+    ruled): an account that never played, one with no game, one with a game."""
+    _use_routes(env, mod)
+    a, b, c = await env.players(3)
+    await seed_game(env.conn, "1v1", (a.pid, b.pid))
+    bad = []
+    for name, steam, games in (("never played", synthetic_steam(), 0), ("no game", c.steam, 0), ("one game", a.steam, 1)):
+        r = await env.games(await env.session(steam))
+        assert r.status_code == 200 and len(r.json()["games"]) == games, (name, r.text)
+        if _directives(r) != ["no-store", "private"]:
+            bad.append("%s: %r" % (name, r.headers.get("cache-control")))
+    return bad
+
+
+def test_no_cache_keeps_the_games_answer_an_empty_one_included(monkeypatch):
+    async def body(env):
+        assert await _games_kept_case(env, routes) == []
+        bad = await _games_kept_case(env, _close_routes("m-kept"))          # the mutant: the header is not set
+        assert len(bad) == 3, bad
+    run_env(monkeypatch, body, prefix="plrkept")
+
+
 # -- JOIN-1, ruling C: the close's moderator-log record ----------------------------------
 
 NO_ROW = "    if closed is None:\n"
@@ -1074,6 +1103,9 @@ LIVE_CHECK = ("    try:\n"
               "    except _PlrHttpError:\n"
               "        closer_live = False\n")
 LOG_WRITE = "    await _plr_modlog_close(db, actor, closed[0], verdict, closed[1], note)\n"
+GRANT_AGAIN = ("    if not await main._is_admin(db, req.admin_steam_id):\n"
+               "        raise _PlrHttpError(403, \"Not an admin\")\n"
+               "    actor = ", "    actor = ")
 CLOSE_MUTANTS = {
     # m-b: a close that changed no row writes (and keeps) a record too
     "m-b": ((NO_ROW, NO_ROW + "        await _plr_modlog_close(db, req.admin_steam_id, rid, verdict, None, None)\n"
@@ -1084,6 +1116,10 @@ CLOSE_MUTANTS = {
     "m-commit-first": ((LOG_WRITE, "    await db.commit()\n" + LOG_WRITE),),
     # ...and its control: a comment before the log write
     "c-comment": ((LOG_WRITE, "    # control edit\n" + LOG_WRITE),),
+    # the grant is not asked again under the locks
+    "m-grant": (GRANT_AGAIN,),
+    # the games' answer without its header
+    "m-kept": (('    response.headers["Cache-Control"] = _PLR_NO_STORE\n', ""),),
 }
 
 
@@ -1457,6 +1493,54 @@ def test_m1_a_close_and_the_closers_deletion_queue_on_one_identity_lock(monkeypa
             "SELECT count(*) FROM admin_actions WHERE admin_steam_id = $1 OR target_steam_id = $1"
             " OR $1 = ANY(affected_steam_ids)", adm.steam) == 0
     run_env(monkeypatch, body, prefix="plrcloser")
+
+
+async def _late_grant_case(env, mod, how, with_player):
+    """A close that has passed its admin check waits for the closer's identity
+    lock, held here on a second connection. Meanwhile `how` happens and is
+    committed; then the lock is released. Returns (the answer's code, the
+    report's status, how many records stand)."""
+    _use_routes(env, mod)
+    adm = await env.admin(with_player=with_player)
+    a, b = await env.players(2)
+    rid = await seed_report(env.conn, a.pid, b.pid)
+    blocker, held = await held_identity(env, adm.steam)
+    try:
+        close = asyncio.ensure_future(env.shut(adm, rid, "dismissed"))
+        waiting = await lock_waiters(env, blocker.get_server_pid(), 1)
+        assert len(waiting) == 1 and not close.done(), "the close did not queue on the closer's identity lock"
+        if how == "the grant is taken back":
+            await env.conn.execute("DELETE FROM admin_users WHERE steam_id = $1", adm.steam)
+        elif how == "the admin is banned":
+            await env.conn.execute(
+                "INSERT INTO player_bans (id, steam_id, reason, banned_by_steam_id, banned_at, expires_at)"
+                " VALUES ($1, $2, 'griefing', $2, now(), now() + interval '1 day')", uuid.uuid4(), adm.steam)
+    finally:
+        await held.rollback()
+        await blocker.close()
+    r = await close
+    return code(r), await env.conn.fetchval("SELECT status FROM player_reports WHERE id = $1", rid), len(
+        await _close_records(env))
+
+
+@pytest.mark.parametrize("with_player", (True, False), ids=("a player", "no players row"))
+@pytest.mark.parametrize("how", ("nothing", "the grant is taken back", "the admin is banned"))
+def test_the_close_asks_the_grant_again_under_the_identity_locks(monkeypatch, how, with_player):
+    """The grant that ends while the close waits refuses it as the first check
+    does, 403 Not an admin: the report stays open and no record is written.
+    When nothing happens the close goes through, also for an admin with no
+    players row. The mutant asks no second time: a banned admin's close goes
+    through, and one whose grant is gone is not refused with this answer."""
+    async def body(env, mod=routes):
+        monkeypatch.setattr(main, "FORMATION_LOCK_TIMEOUT_MS", 30000)
+        got = await _late_grant_case(env, mod, how, with_player)
+        closed, refused = ((200, None), "dismissed", 1), ((403, "Not an admin"), "open", 0)
+        if mod is routes or how == "nothing":
+            assert got == (closed if how == "nothing" else refused), got
+        else:
+            assert got != refused and (got == closed or how != "the admin is banned"), got
+    run_env(monkeypatch, body, prefix="plrgrant")
+    run_env(monkeypatch, lambda env: body(env, _close_routes("m-grant")), prefix="plrgrantm")
 
 
 # -- condition C1 and the migration ----------------------------------------------------

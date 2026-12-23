@@ -129,7 +129,7 @@ def test_16_the_used_arguments_are_in_the_row_past_sixteen_other_names(monkeypat
     # rv V5: every other name at its own key, in the query's order, after the read's own arguments;
     # the bound (CP_ASKED_MAX) counts parameters, own and other
     own = {"game": ["match_id", "full"], "player": ["id", "days"],
-           "findings": ["days", "limit", "before", "flags_only", "cheat", "rule", "player"]}[name]
+           "findings": ["days", "limit", "before", "flags_only", "own_builds", "cheat", "rule", "player"]}[name]
     other = ["x%02d" % i for i in range(16 - len(own))]          # the first ones of the query, in its order
     assert set(used) <= set(own) and set(asked) == set(own) | set(other), sorted(asked)
     assert all(asked[k] == "1" for k in other) and len(asked) == 16
@@ -151,7 +151,7 @@ def test_16_without_other_names_the_row_holds_exactly_what_was_sent_control(monk
     db = fb._admin_db()
     fb._handle("findings", fb._req(ROOT + "findings", query=("days=30&player=" + STEAM2).encode()), db)
     assert json.loads(db.audit_rows[0]["details"])["asked"] == {
-        "days": 30, "limit": 50, "before": None, "flags_only": 0, "cheat": None, "rule": None,
+        "days": 30, "limit": 50, "before": None, "flags_only": 0, "own_builds": 0, "cheat": None, "rule": None,
         "player": STEAM2}
 
 

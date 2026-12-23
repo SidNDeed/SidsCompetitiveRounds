@@ -913,7 +913,7 @@
    "why": "key = the sender's alone: mail_send and _mail_reply_core lock only their caller's identity (_mail_lock_identities over me); rows = each recipient's players row (mail_inbox_rev.recipient_id, FOR KEY SHARE per recipient), so when a recipient is P the key is not P's, and the site is judged at its class without the key, READ: phase B, after P's tombstone the insert of P's revision row waits for the deletion while the sender's transaction holds earlier recipients' revision rows and the case it may have opened, and the deletion afterwards bumps or deletes revision rows and updates the cases that name P, so a circle is possible when a message reaches P during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish"
   },
   "_mail_lock_identities | SELECT id, steam_id, deleted_at FROM players WHERE id = :pid FOR NO KEY  | 0": {
-   "class": "CLEAR",
+   "class": "KEY",
    "entries": [
     "admin_ban",
     "admin_ban_details",
@@ -933,10 +933,18 @@
     "mail_report",
     "mail_send"
    ],
-   "fallback": "CLEAR",
-   "held": [],
-   "keys": [],
-   "phases": []
+   "fallback": "READ",
+   "held": [
+    "queue_leases"
+   ],
+   "judged": "READ",
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
+   "phases": [
+    "A"
+   ],
+   "why": "phase A, no circle: the reader ignores commits. Of the entries invite_send alone runs _left_room_free before this statement (a challenge, which makes a lobby for its caller); that step takes the caller's identity key, deletes the caller's own lease and commits, so neither is held here and the site is what it was before, one that holds nothing the deletion waits for; judged at its class without the key, READ, because the key is gone with that commit and covers nothing"
   },
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 0": {
    "class": "KEY",
@@ -1015,6 +1023,7 @@
    ],
    "judged": "READ",
    "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0",
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
@@ -1057,9 +1066,12 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
+    "queue_leases",
     "team_series"
    ],
-   "keys": [],
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
    "phases": [
     "A"
    ],
@@ -1083,9 +1095,12 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
+    "queue_leases",
     "team_series"
    ],
-   "keys": [],
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
    "phases": [
     "A"
    ],
@@ -1109,9 +1124,12 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
+    "queue_leases",
     "team_series"
    ],
-   "keys": [],
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
    "phases": [
     "A"
    ],
@@ -3097,9 +3115,12 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
+    "queue_leases",
     "team_series"
    ],
-   "keys": [],
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
    "phases": [
     "A"
    ],
@@ -3122,9 +3143,12 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
+    "queue_leases",
     "team_series"
    ],
-   "keys": [],
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
    "phases": [
     "A"
    ],
@@ -3778,6 +3802,7 @@
    "fallback": "READ",
    "held": [
     "ffa_lobbies",
+    "lobby_bets",
     "team_lobbies"
    ],
    "keys": [
@@ -4038,18 +4063,23 @@
    "phases": []
   },
   "queue_join | ORM player.ranked_enabled = | 0": {
-   "class": "UPGRADE",
+   "class": "KEY",
    "entries": [
     "queue_join"
    ],
-   "fallback": "UPGRADE",
+   "fallback": "READ",
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
-   "keys": [],
+   "judged": "READ",
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
    "phases": [
     "A"
-   ]
+   ],
+   "why": "phase A, no circle through the lease: the reader ignores commits. _left_room_free, the route's first step, takes the caller's identity key, deletes the caller's own lease and commits before the route takes any lock, so neither that key nor the lease is held here. What is held is what this site held before that step was there, a FOR KEY SHARE on the caller's own players row, the UPGRADE case, bound (iii); judged at its class without the key, READ, because the key is gone with that commit and covers nothing"
   },
   "queue_poll | RankedSeries(...) | 0": {
    "class": "CLEAR",
@@ -4800,18 +4830,23 @@
    ]
   },
   "team_queue_join | ORM player.ranked_enabled = | 0": {
-   "class": "UPGRADE",
+   "class": "KEY",
    "entries": [
     "team_queue_join"
    ],
-   "fallback": "UPGRADE",
+   "fallback": "READ",
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
-   "keys": [],
+   "judged": "READ",
+   "keys": [
+    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+   ],
    "phases": [
     "A"
-   ]
+   ],
+   "why": "phase A, no circle through the lease: the reader ignores commits. _left_room_free, the route's first step, takes the caller's identity key, deletes the caller's own lease and commits before the route takes any lock, so neither that key nor the lease is held here. What is held is what this site held before that step was there, a FOR KEY SHARE on the caller's own players row, the UPGRADE case, bound (iii); judged at its class without the key, READ, because the key is gone with that commit and covers nothing"
   },
   "team_queue_poll | INSERT INTO team_series (id, t1a_id, t1b_id, t2a_id, t2b_id, status, was | 0": {
    "class": "CLEAR",

@@ -1768,14 +1768,14 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     assert not any(r["func"] == "_lf_sweep_release" for r in census["waits"]), census["waits"]
     assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
     assert [r["func"] for r in census["declines"]].count("_ban_retention_batch") == 2, census["declines"]
-    assert len(census["declines"]) == 52, census["declines"]
+    assert len(census["declines"]) == 54, census["declines"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
     # The refund of a series' bets locks them in one order before its claim
     # (_refund_series_bets, FOR NO KEY UPDATE; reached from tournament_tick
     # through a forfeit): one waiter at one site. The claim after it waited on
     # the same rows before, and a plain UPDATE is not in this census. 32 + 1, 29 + 1.
     assert [r["func"] for r in census["waits"]].count("_refund_series_bets") == 1, census["waits"]
     assert len(census["waits"]) == 33, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 49, census["decline_sites"]
+    assert len(census["decline_sites"]) == 51, census["decline_sites"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
     assert len(census["wait_sites"]) == 30, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 

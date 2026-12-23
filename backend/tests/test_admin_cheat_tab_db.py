@@ -5,7 +5,7 @@ The case, the made-up rules and the made-up data set are the cheat page's own
 builders (admin_cheat_page._cp_now) is held at one instant, so a tab read and
 a direct call of the same read and query answer the same bytes:
 
-  * each of the six reads: the tab's body (admin signature) equals the body of
+  * each of the seven reads: the tab's body (admin signature) equals the body of
     the read called directly (cheat_page_direct.call) for the same query, the
     player named `steam_id` on the tab and `id` in the direct call;
   * the tab's game and player reads write one admin_actions row each, its
@@ -29,7 +29,8 @@ from test_admin_cheat_page_db import S_ADMIN, S_A, _audits, data, live  # noqa: 
 SECRET = "made-up-tab-secret"
 TAB = "/api/v1/admin/cheat-tab/"
 ACTION = {"overview": "cheat_tab_overview", "cheats": "cheat_tab_cheats", "findings": "cheat_tab_findings",
-          "players": "cheat_tab_players", "player": "cheat_tab_player", "game": "cheat_tab_game"}
+          "players": "cheat_tab_players", "player": "cheat_tab_player", "game": "cheat_tab_game",
+          "play": "cheat_tab_play"}
 
 
 def _sig(steam, action, target):
@@ -39,7 +40,7 @@ def _sig(steam, action, target):
 async def _tab(read, steam=S_ADMIN, action=None, **params):
     import httpx
     import main
-    target = params.get("steam_id", "") if read == "player" else params.get("match_id", "") if read == "game" else ""
+    target = params.get("steam_id", "") if read in ("player", "play") else params.get("match_id", "") if read == "game" else ""
     q = dict(params, admin_steam_id=steam, hmac_signature=_sig(steam, action or ACTION[read], target))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
         r = await c.get(TAB + read, params=q, headers={"X-Mod-Version": main.LATEST_MOD_VERSION})
@@ -88,6 +89,7 @@ def _cases(data):
             ("findings", {"days": "30", "cheat": cp.CHEAT_KEYS[0]}, {"days": "30", "cheat": cp.CHEAT_KEYS[0]}),
             ("players", {"days": "30", "limit": "5"}, {"days": "30", "limit": "5"}),
             ("player", {"steam_id": data.sa, "days": "30"}, {"id": data.sa, "days": "30"}),
+            ("play", {"steam_id": data.sa, "days": "30"}, {"id": data.sa, "days": "30"}),
             ("game", {"match_id": data.g1}, {"match_id": data.g1})]
 
 
@@ -101,7 +103,7 @@ def test_each_tab_read_answers_the_direct_reads_body_byte_for_byte(held, data):
         import json
         assert raw == json.dumps(pbody, separators=(",", ":"), ensure_ascii=False).encode(), read
         seen.append(read)
-    assert seen == ["overview", "cheats", "findings", "findings", "players", "player", "game"]
+    assert seen == ["overview", "cheats", "findings", "findings", "players", "player", "play", "game"]
     # the data set is not empty for the reads that name it (a body of empty lists proves less)
     _st, fi, _r = held.run(_tab("findings", days="30", limit="2"))
     assert len(fi["items"]) == 2 and fi["next_before"] is not None

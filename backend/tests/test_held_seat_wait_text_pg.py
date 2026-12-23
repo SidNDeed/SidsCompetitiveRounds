@@ -164,6 +164,11 @@ def test_the_sentence_names_the_in_game_window_from_its_constant(monkeypatch):
         " itself in about 1 min (about 15 if a round had just started when you left).")
     for n in range(1, 16):
         assert t(CROSS, n) == waits(CROSS, n), n
+    # A 1v2 or 2v2 series seat: the minutes alone (test_left_room_free_pg.py
+    # has its cases on PostgreSQL).
+    assert t(CROSS, 3, True) == (
+        "You're in a live match in another mode. If you already left it, this clears by"
+        " itself in about 3 min.")
     monkeypatch.setattr(main, "LEASE_TTL_INGAME", 20 * 60)
     assert t("X", 18) == ("X. If you already left it, this clears by itself in about 18 min"
                           " (about 20 if a round had just started when you left).")
@@ -344,7 +349,7 @@ def test_b5_census_turns_red_on_a_new_site_and_on_a_site_left_old():
     # A changed site left with its old text (MUTANT 4, source half).
     old_site = ('        raise HTTPException(409, await _held_seat_refusal(\n'
                 '            db, player.id, f"You\'re locked into another {cfg[\'label\']} game",'
-                ' " — finish or leave it first"))\n')
+                ' " — finish or leave it first", request=request))\n')
     assert src.count(old_site) == 1
     left = src.replace(old_site, '        raise HTTPException(\n'
                        '            409, f"You\'re locked into another {cfg[\'label\']} game'
@@ -388,8 +393,28 @@ def test_b4_changed_sites_rebuild_the_base_text_byte_for_byte():
 HELPER_SQL = (
     "SELECT mode,"
     "       EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) AS left_s,"
-    "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) AS window_s"
-    "  FROM queue_leases"
+    "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) AS window_s,"
+    "       away_pings,"
+    "       (SELECT p.steam_id FROM players p WHERE p.id = l.player_id) AS steam_id,"
+    "       ((mode = 'team' AND EXISTS (SELECT 1 FROM team_series ts WHERE ts.id = l.group_id))"
+    "        OR (mode = 'ovt' AND EXISTS (SELECT 1 FROM ovt_series os WHERE os.id = l.group_id)))"
+    "       AS in_series,"
+    "       (EXISTS (SELECT 1"
+    "          FROM (SELECT 'team' AS mode, id, hold_v2, hold_room, photon_room_id FROM team_series"
+    "                UNION ALL"
+    "                SELECT 'ovt' AS mode, id, hold_v2, hold_room, photon_room_id FROM ovt_series) _s"
+    "          JOIN match_seat_presence _b ON _b.room_name = _s.hold_room"
+    "         WHERE _s.mode = l.mode AND _s.id = l.group_id"
+    "           AND _s.hold_v2 AND _s.hold_room = _s.photon_room_id"
+    "           AND _b.player_id = l.player_id"
+    "           AND _b.present_at > l.renewed_at)"
+    " AND NOT EXISTS (SELECT 1 FROM match_seat_holds _h"
+    " WHERE _h.player_id = l.player_id AND _h.closed_at IS NULL"
+    "   AND _h.held_until > clock_timestamp())) AS left_but_age,"
+    "       EXISTS (SELECT 1 FROM match_seat_holds _h"
+    " WHERE _h.player_id = l.player_id AND _h.closed_at IS NULL"
+    "   AND _h.held_until > clock_timestamp()) AS held"
+    "  FROM queue_leases l"
     " WHERE player_id = :pid AND expires_at > clock_timestamp()")
 NO_LOCK_NO_WRITE = (
     ("row lock FOR UPDATE", r"\bFOR\s+UPDATE\b"),
@@ -1040,8 +1065,10 @@ def test_b5_the_409_count_turns_red_on_a_new_refusal():
         for f in ("attribute", "constant", "json", "keyword", "positional")]
     planted = dict(base)
     planted["main.py"] = base["main.py"].replace(
-        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:\n",
-        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:\n"
+        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str,\n"
+        "                             *, request=None) -> str:\n",
+        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str,\n"
+        "                             *, request=None) -> str:\n"
         "    if first is None:\n        raise HTTPException(409, \"x\")\n", 1)
     assert planted["main.py"] != base["main.py"]
     assert _409_problems(answers_409(planted)) == [("main.py:_held_seat_refusal", 0, 1)]
@@ -1188,7 +1215,10 @@ def test_b5_409_reader_add1_c_the_status_set_on_a_response():
 # trade refusal (outdated, counterparty_outdated, a gold term, transfer_conflict),
 # none a held seat. The deleted-account gate of Accept and Credit (QSCRUB) adds
 # one answer, _qscrub_action_gate, not a held seat.
+# The Cheats tab's own-build action adds two (not_a_build_check, no_admin_build),
+# neither a held seat.
 STATUS_409 = {
+    'admin_cheat_tab.py:_ct_own_change': 2,
     'admin_evidence.py:_aer_serve': 1,
     'auto_logs.py:run_auto_log_prune': 1,
     'card_evidence.py:store_record': 1,
@@ -1310,7 +1340,11 @@ STATUS_409 = {
     'main.py:submit_ffa_match': 12,
     'main.py:submit_identity_clock_evidence': 1,
     'main.py:submit_macro_evidence': 2,
-    'main.py:submit_match': 2,
+    # 2 before REPORT-ROOM-KIND: + a room issued to other players, + the ban
+    # void's question asked again for a game the server made ranked, + the room
+    # of a 2v2 or 1v2 sitting of both players. None is raised because the
+    # caller's lease or row holds a seat.
+    'main.py:submit_match': 5,
     'main.py:submit_seat_evidence': 1,
     'main.py:team_lobby_start': 2,
     'main.py:team_queue_join': 3,
@@ -1336,6 +1370,7 @@ STATUS_409 = {
 # give them (generated; test_b5_status_positions_come_from_the_pinned_framework).
 FRAMEWORK_STATUS_POS = {
     'fastapi.HTTPException': 0,
+    'fastapi.Response': 1,
     'fastapi.responses.HTMLResponse': 1,
     'fastapi.responses.JSONResponse': 1,
     'fastapi.responses.PlainTextResponse': 1,
@@ -1746,16 +1781,23 @@ def _moved(got, want):
 
 TRIPWIRE_AT = 'b804456f4576c0eef660238e4aae88c55a4e5351 with its backend pins commit (backend/api tree 3c84fce35a68587275830c82a78c4d726a39983d)'
 TRIPWIRE_LEASE = {
-    'main.py': 94,
+    # 98 = the 94 of that commit, the two statements of _left_room_free (a read
+    # and a DELETE of the caller's own row) and two words in queues_escape: the
+    # grant function named in its docstring, and the SELECT behind its log line.
+    # No lease is taken or renewed by any of the four.
+    'main.py': 98,
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
+    'admin_cheat_tab.py': 2,
     'admin_evidence.py': 1,
     'auto_logs.py': 1,
     'card_evidence.py': 1,
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
-    'main.py': 276,
+    # 279 = 276 and three refusals of submit_match that hold no seat, each in
+    # its row of STATUS_409: two for a room of others, one for a banned sitting.
+    'main.py': 279,
     'player_report_rules.py': 2,
     'player_reports.py': 1,
     'seat_evidence.py': 1,
@@ -1928,7 +1970,7 @@ def _helper_compiled():
     return _norm(HELPER_SQL)
 
 
-async def _base_twin(db, player_id, first, tail):
+async def _base_twin(db, player_id, first, tail, *, request=None):
     """The base's text and no read (also MUTANT 3)."""
     return first + tail
 
@@ -2784,7 +2826,7 @@ def test_mutants_each_red_with_control_green(monkeypatch):
             "_lobby_enroll_caller",
             'raise HTTPException(409, await _held_seat_refusal(\n'
             '            db, player.id, f"You\'re locked into another {cfg[\'label\']} game",'
-            ' " — finish or leave it first"))',
+            ' " — finish or leave it first", request=request))',
             'raise HTTPException(\n'
             '            409, f"You\'re locked into another {cfg[\'label\']} game'
             ' — finish or leave it first")')

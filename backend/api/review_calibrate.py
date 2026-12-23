@@ -1861,14 +1861,14 @@ async def read_cohort(db, days: int, at=None, rev=None) -> tuple:
 _STATES = ("evaluated", "waiting", "purged", "failed")
 
 
-def _counts(ambiguous) -> str:
+def _calibrate_counts(ambiguous) -> str:
     return ", ".join("%s %d" % (d, ambiguous[d]) for d in COHORT_DOMAINS)
 
 
 def render_cohort(at, days, members, ambiguous) -> list:
     n = {d: len(members[d]) for d in COHORT_DOMAINS}
     return ["cohort at %s days %d: members %d (%s); ambiguous %d (%s), not members; digest %s"
-            % (at, days, sum(n.values()), _counts(n), sum(ambiguous.values()), _counts(ambiguous),
+            % (at, days, sum(n.values()), _calibrate_counts(n), sum(ambiguous.values()), _calibrate_counts(ambiguous),
                cohort_digest(members)),
             "report end"]
 

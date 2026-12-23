@@ -755,6 +755,7 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '    '),
                  ('dsntext',
                   "Take the pair's current-series row lock at the top of a match report.\n"
+                  '    Returns that series, or None when the pair has none.\n'
                   '\n'
                   '    Lock-only: the authoritative load happens later in the report, and holding\n'
                   '    the row means it cannot change underneath that load. Taking it here, the\n'
@@ -3943,7 +3944,7 @@ FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
 # re-derivation; FROZEN_COUNT is 898 after the stack's block above (890 on the lane alone).
 MDPL_FROZEN = {
     'api/main.py': [
-        # main.py:48706, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
+        # main.py:49091, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
         #  it holds no DSN
         ('dsntext', ('MDPL r1, the hold-time figure; r2 HIGH 1, one armed path. For the\n'
                      "    length of one attempt, every statement the attempt's connection sends\n"
@@ -3984,7 +3985,7 @@ MDPL_FROZEN = {
                      '    most until its deadline (at most _DELETION_BUDGET_S after arrival)\n'
                      "    plus one arming's round trip, then its rollback. Returns the undo,\n"
                      '    which the bound runs when the attempt ends.')),
-        # main.py:48991, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
+        # main.py:49376, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
         #  DSN
         ('dsntext', ("The account deletion's bound (MDPL R6). The whole transaction runs\n"
                      '    again from fresh reads when PostgreSQL ends it as a deadlock victim or\n'
@@ -4001,7 +4002,7 @@ MDPL_FROZEN = {
                      '    round trip. Used up: 503 account_cleanup_contended with nothing written;\n'
                      '    the client\'s line reads "Deletion failed", which is true, and a second\n'
                      "    click starts afresh. FastAPI reads the wrapped function's signature.")),
-        # main.py:48672, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
+        # main.py:49057, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
         #  no DSN
         ('dsntext', ("The deletion's signal for a PostgreSQL error inside an attempt, or\n"
                      '    None when the error is not one of its two timeouts: a 57014\n'
@@ -4009,20 +4010,20 @@ MDPL_FROZEN = {
                      '    deadline has passed, is _DeletionPastDeadline; a 55P03 before it is a\n'
                      '    lock wait that reached _DELETION_WAIT_CAP_S, a held row or key\n'
                      '    (_DeletionRowHeld).')),
-        # main.py:48696, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
+        # main.py:49081, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
         #  listener that arms one attempt's statements on that attempt's own connection
         ('import', 'from sqlalchemy import event'),
-        # main.py:48701, _deletion_unlisten: the same module, to remove that listener
+        # main.py:49086, _deletion_unlisten: the same module, to remove that listener
         ('import', 'from sqlalchemy import event'),
     ],
     'api/main.py#complete': [
-        # main.py:48869, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
+        # main.py:49254, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
         #  attributes, so that only the methods the attempt set are taken back
         ('alias', 'str __dict__'),
-        # main.py:48872, the undo removes a method the attempt set, only while the session still holds that
+        # main.py:49257, the undo removes a method the attempt set, only while the session still holds that
         #  same function
         ('dynamic', 'delattr(db, name)'),
-        # main.py:48866, puts the attempt's armed flush, commit and begin_nested on the session
+        # main.py:49251, puts the attempt's armed flush, commit and begin_nested on the session
         ('dynamic', 'setattr(db, name, fn)'),
     ],
     'tests/closed_walk.py#complete': [
@@ -4191,7 +4192,7 @@ FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
 # FROZEN_COUNT is 911 after this block (908 before it).
 REPORT_OBS_FROZEN = {
     'api/main.py': [
-        # main.py:60833, the docstring of _report_obs_after_answer (def at 60287): prose on when the REPORT-OBS
+        # main.py:61241, the docstring of _report_obs_after_answer (def at 60287): prose on when the REPORT-OBS
         #  line is written; it holds no DSN
         ('dsntext', ('The decorator each report route that takes an observation blob carries,\n'
                      '    directly under its @app.post. The REPORT-OBS line is written after the\n'
@@ -4205,7 +4206,7 @@ REPORT_OBS_FROZEN = {
                      '    registers is this wrapper; _keep_route_body, above @app.post, leaves the\n'
                      '    module name bound to the route function itself. The line is written by\n'
                      '    the total helper inside its own guard, so it never changes the answer.')),
-        # main.py:60866, the docstring of _keep_route_body (def at 60320): prose on which function the module
+        # main.py:61274, the docstring of _keep_route_body (def at 60320): prose on which function the module
         #  name stays bound to; it holds no DSN
         ('dsntext', ('Stands ABOVE @app.post on each route that carries\n'
                      '    _report_obs_after_answer: FastAPI has registered the wrapper, and the\n'
@@ -4216,7 +4217,7 @@ REPORT_OBS_FROZEN = {
                      '    writes no REPORT-OBS line, as before the wrapper.')),
     ],
     'api/main.py#complete': [
-        # main.py:60873, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
+        # main.py:61281, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
         #  functools.wraps sets on the wrapper, read to reach the route function itself
         ('alias', 'str __wrapped__'),
     ],
@@ -4234,7 +4235,7 @@ FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
 # statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
 OBS_NOT_RECORDED_FROZEN = {
     'api/schemas.py#complete': [
-        # schemas.py:2212, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        # schemas.py:2217, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
         #  validated report model; the name comes from the model's own model_fields, never from the request body
         ('dynamic', 'getattr(model, name, None)'),
     ],
@@ -4359,3 +4360,18 @@ CHEAT_TAB_COUNT = 10
 for _k, _v in CHEAT_TAB_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + CHEAT_TAB_COUNT
+
+# The speed batch at its join with small batch 1 (22 Dec 2026): one coarse form of api/main.py. _asm_run compares its
+# route's own name with the word "connect", to read the game of the lag step on that route alone. The census reads
+# every string constant that is spelled as an opener's name; this one is no callee, opens no connection and names no
+# database address, user or role. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 926 after this block.
+ASM_LAG_FROZEN = {
+    'api/main.py': [
+        # _asm_run: lag = req.game if route == "connect" and req.step == "lag" else None
+        ('opener', 'str connect'),
+    ],
+}
+ASM_LAG_COUNT = 1
+for _k, _v in ASM_LAG_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + ASM_LAG_COUNT

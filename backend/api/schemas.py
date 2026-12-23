@@ -1626,16 +1626,21 @@ class HealthResponse(BaseModel):
     storable_text_build: int
     # cheat_tab_build: release-train verification plumbing, not a design
     # mechanism (main._CHEAT_TAB_BUILD; 1 = this build serves the mod's Cheats
-    # tab: six admin-signed reads under /api/v1/admin/cheat-tab/). Build
+    # tab: seven admin-signed reads under /api/v1/admin/cheat-tab/). Build
     # identity only. A code constant, equal on both roles by construction;
     # probed by the release train alone (#306). No default.
     cheat_tab_build: int
     # player_reports_build: release-train verification plumbing, not a design
-    # mechanism (main._PLAYER_REPORTS_BUILD; 1 = this build carries landing 2:
-    # the player reports and the rest of its batch). Build identity only. A
+    # mechanism (main._PLAYER_REPORTS_BUILD; 1 = landing 2: the player reports and
+    # the rest of its batch; 2 = with the report mends). Build identity only. A
     # code constant, equal on both roles by construction; probed by the
     # release train alone (#306). No default.
     player_reports_build: int
+    # small_server_build: release-train verification plumbing, not a design
+    # mechanism (main._SMALL_SERVER_BUILD; 1 = small batch 1,
+    # 2 = with the speed batch). Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    small_server_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of

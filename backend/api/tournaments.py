@@ -619,6 +619,13 @@ async def _recompute_player_penalty(db: AsyncSession, player_id: uuid.UUID) -> f
       raw_penalty = sum(decay(age) for each miss) / sum(decay(age) for each signup)
       decay(d) = max(0, 1 - d/90)
     Upserts the cache row, returns the numeric penalty pct (0..1)."""
+    # The no-show sweep sets `forfeited` on the signup object and calls this at
+    # once. The count below is a text statement, and a session sends its pending
+    # changes by itself before an ORM statement only (SQLAlchemy 2.0), so they
+    # are sent here: without this the stored rate is one miss behind the no-show
+    # it is computed for. No write and no lock is added: the upsert at the end,
+    # an ORM statement, sent the same changes, after the count.
+    await db.flush()
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=90)
     q = text("""
