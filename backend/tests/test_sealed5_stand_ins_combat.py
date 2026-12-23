@@ -118,6 +118,54 @@ def test_a_hit_without_a_predicted_block_has_no_time_since_it(stored, said):
     assert read("b5.contact.pred_since", victim, shooter) == [said]
 
 
+def _played_at(pt, listed, left_out):
+    """The four shots of the shared pair (a magazine of three) fired at the point `pt`; each seat's list of the gun's
+    states holds one for each point of `listed`, and `left_out` more are not in it."""
+    pair = fx.a24_pair()
+    for rec, side in zip(pair, "so"):
+        rec["sh_" + side][0][0][cm.HDR["pt"]] = pt
+        rec["gun_" + side] = [fx.gun(pt=p) for p in listed]
+        rec["omit"]["gun_" + side] = left_out
+    return pair
+
+
+# What a cycle answers by its gun's state, the owner's account first and the other seat's second.
+BY_STATE = {"b2.cycle.mag_plus_regen": [3, 3], "b2.cycle.rexp": [1500, 1500], "b2.cycle.excess": [1, 1],
+            "b2.cycle.why": [fx.A24_WHY_OWN, fx.A24_WHY_COPY], "b2.cycle.gap_first": [200, 200],
+            "b2.cycle.in_rl": [1, 1], "b2.cycle.tail": [0, 0]}
+
+
+@pytest.mark.parametrize("pt,left_out,known", [
+    (4, 2, True), (9, 2, True), (10, 1, False), (99, 1, False), (10, 0, True), (99, 0, True)])
+def test_behind_a_cut_list_of_gun_states_a_cycle_has_no_magazine(pt, left_out, known):
+    """The states of the points 0 to 9 are listed. With others left out they came later, and the last one listed says
+    nothing about a point behind it: four shots are not more than a magazine nobody knows."""
+    pair = _played_at(pt, range(10), left_out)
+    assert {n: read(n, *pair) for n in BY_STATE} == (BY_STATE if known else {n: [None, None] for n in BY_STATE})
+    assert read("b2.cycle.units", *pair) == [4, 4]               # what the shots themselves say stays
+    case = [(d["case"], d["cycles"][0]["not_run"]) for d in cm.pair_view(fx.records(*pair))["directions"] if d["cycles"]]
+    assert case == [("both_agree", None) if known else ("not_run", "no_stat_block")]
+
+
+def test_each_accounts_cycle_asks_its_own_list_of_gun_states():
+    owner, meas = _played_at(10, range(10), 0)
+    meas["omit"]["gun_o"] = 1
+    assert {n: read(n, owner, meas) for n in BY_STATE} == {n: [v[0], None] for n, v in BY_STATE.items()}
+
+
+def test_a_state_behind_a_cut_list_is_not_compared():
+    owner, meas = _played_at(0, range(4), 0)
+    meas["gun_o"] = meas["gun_o"][:2]
+    assert read("b2.stat.meas.mag", owner, meas) == [3] * 4      # whole: the second state is still in force
+    assert read("b2.stat.d_mag", owner, meas) == [0] * 4
+    meas["omit"]["gun_o"] = 2
+    assert read("b2.stat.meas.mag", owner, meas) == [3, 3, None, None]
+    assert read("b2.stat.d_mag", owner, meas) == [0, 0, None, None]
+    assert read("b2.stat.self.mag", owner, meas) == [3] * 4
+    (stat,) = [d["stat"] for d in cm.pair_view(fx.records(owner, meas))["directions"] if d["stat"]]
+    assert [st["not_run"] for st in stat] == [None, None, "no_stat_block", "no_stat_block"]
+
+
 def test_a_reaction_without_an_aim_has_no_error():
     rec = fx.empty_record()
     err = cm.IX["rx_s"]["err"]

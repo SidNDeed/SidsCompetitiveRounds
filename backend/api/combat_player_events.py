@@ -181,7 +181,7 @@ def _aim(rec, own):
 def _cycles(rec):
     out = []
     for group in rec["sh_s"][:CYCLES_MAX]:
-        c = cm.rebuild_cycle(group, "s", rec["gun_s"])
+        c = cm.rebuild_cycle(group, "s", rec["gun_s"], rec["omit"]["gun_s"])
         out.append({"units": c["units"], "vol": c["vol"], "mag": c["mag"], "regen": c["regen"],
                     "reload_ms": c["rl_g"] if c["rl_g"] is not None and c["rl_g"] >= 0 else None,
                     "complete": bool(c["complete"])})

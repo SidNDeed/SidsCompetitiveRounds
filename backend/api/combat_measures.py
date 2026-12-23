@@ -1001,8 +1001,13 @@ def wrap(v: int) -> int:
     return ((v + 2 ** 31) % 2 ** 32) - 2 ** 31
 
 
-def stat_at(gun_list, pt):
-    """The stat block in force at a point: the last entry at or before it."""
+def stat_at(gun_list, pt, left_out):
+    """The stat block in force at a point: the last entry at or before it. The
+    client writes one where a point begins with other stats than the last, and a
+    list with entries left out (`left_out`) holds the first of them: behind its last
+    entry the stats may have changed unlisted, so a point there has no block."""
+    if left_out and gun_list and pt > gun_list[-1][GUN["pt"]]:
+        return None
     best = None
     for e in gun_list:
         if e[GUN["pt"]] <= pt:
@@ -1017,13 +1022,14 @@ def _marker(side, shot) -> bool:
     return (shot[S["rep"]] if side == "s" else shot[S["am"]]) != -1
 
 
-def rebuild_cycle(group, side, gun_list) -> dict:
+def rebuild_cycle(group, side, gun_list, left_out) -> dict:
     """One cycle from its group with the public accounting both seats run:
     the rule count starts at the magazine, each listed regeneration adds its
     units before the shot it precedes, each ammo projectile takes one;
     exhaustion is the projectile that brings the count to zero or below.
     Fields that need a projectile the group no longer lists are None and
-    `not_run` names why."""
+    `not_run` names why; so are those that need the magazine or the reload where
+    the gun's list, with `left_out` entries left out, holds no block for the point."""
     S = SHOT[side]
     hdr, entries, regens = group
     pid, st = hdr[HDR["pid0"]], hdr[HDR["s0"]]
@@ -1046,7 +1052,7 @@ def rebuild_cycle(group, side, gun_list) -> dict:
     # group no longer lists whole gives no total at all.
     events_complete = len(regens) == hdr[HDR["nrg"]]
     complete = len(entries) == n and events_complete
-    block = stat_at(gun_list, hdr[HDR["pt"]])
+    block = stat_at(gun_list, hdr[HDR["pt"]], left_out)
     c = {"s0": hdr[HDR["s0"]], "pid0": hdr[HDR["pid0"]], "pt": hdr[HDR["pt"]], "units": n,
          "listed": len(entries), "complete": complete, "end": hdr[HDR["end"]],
          "src": hdr[HDR["src"]], "amt": hdr[HDR["amt"]], "st_end": hdr[HDR["st_end"]],
@@ -1118,7 +1124,8 @@ def rebuild_cycle(group, side, gun_list) -> dict:
 def rebuild_side(rec: dict, side: str) -> list:
     """Every listed cycle of one gun on one record: side "s" the recording
     seat's own gun, "o" its copy of the other seat's gun."""
-    return [rebuild_cycle(g, side, rec["gun_" + side]) for g in rec["sh_" + side]]
+    gk = "gun_" + side
+    return [rebuild_cycle(g, side, rec[gk], rec["omit"][gk]) for g in rec["sh_" + side]]
 
 
 def rebuild_faults(rec: dict, side: str) -> list:
@@ -1371,12 +1378,13 @@ def direction(owner_rec, meas_rec, compatible) -> dict:
                  | {e[GUN["pt"]] for e in (meas_rec["gun_o"] if meas_rec else [])})
     out["stat"] = []
     for pt in pts:
-        a = stat_at(owner_rec["gun_s"], pt) if owner_rec else None
-        b = stat_at(meas_rec["gun_o"], pt) if meas_rec else None
+        a = stat_at(owner_rec["gun_s"], pt, owner_rec["omit"]["gun_s"]) if owner_rec else None
+        b = stat_at(meas_rec["gun_o"], pt, meas_rec["omit"]["gun_o"]) if meas_rec else None
         out["stat"].append({"pt": pt, "self": _named(a, SPEC["gun_s"][3]) if a else None,
                             "meas": _named(b, SPEC["gun_o"][3]) if b else None,
                             "diff": _stat_diff(a, b),
-                            "not_run": None if a is not None and b is not None else "missing_record"})
+                            "not_run": (None if a is not None and b is not None else
+                                        "no_stat_block" if owner_rec and meas_rec else "missing_record")})
     out["differs_by"] = []
     if case is None:
         if not compatible:
@@ -1454,8 +1462,8 @@ def _stat_time(row, c, owner_rec, meas_rec, compared):
     """The stat blocks in force at the cycle's point on both seats (their
     difference a `stat` difference only on a compared row) and both seats'
     time base at that point."""
-    sb = owner_rec and stat_at(owner_rec["gun_s"], c["pt"])
-    mb = meas_rec and stat_at(meas_rec["gun_o"], c["pt"])
+    sb = owner_rec and stat_at(owner_rec["gun_s"], c["pt"], owner_rec["omit"]["gun_s"])
+    mb = meas_rec and stat_at(meas_rec["gun_o"], c["pt"], meas_rec["omit"]["gun_o"])
     row["stat"] = {"self": _named(sb, SPEC["gun_s"][3]) if sb else None,
                    "meas": _named(mb, SPEC["gun_o"][3]) if mb else None,
                    "diff": _stat_diff(sb or None, mb or None) if compared else None}

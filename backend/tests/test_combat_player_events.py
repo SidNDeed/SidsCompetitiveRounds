@@ -142,6 +142,15 @@ def test_reaction_rows_say_not_reached_as_none():
     assert rows == [{"aim_on": None, "first": 250, "err": 7}]
 
 
+def test_a_cycle_behind_a_cut_list_of_gun_states_has_no_magazine():
+    for pt, left_out, mag in ((0, 1, 3), (1, 0, 3), (1, 1, None)):
+        r = rec_with(gun_s=left_out)
+        r["gun_s"], r["sh_s"] = [cfx.gun(pt=0)], [cfx.cycle_group(0, 1, 4)]
+        r["sh_s"][0][0][cm.HDR["pt"]] = pt
+        (cycle,) = cpe.player_block_aim(records(r), P)["cycles"]
+        assert (cycle["mag"], cycle["units"], cycle["complete"]) == (mag, 4, True)
+
+
 def test_the_volley_histogram_has_sixteen_bins():
     got = cpe.player_block_aim(records(rec_with()), P)["aim"]["volley"]
     assert len(got["hist"]) == cpe.HIST_BINS == 16
