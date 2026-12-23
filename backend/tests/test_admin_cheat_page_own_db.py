@@ -256,6 +256,45 @@ def test_a_marked_build_is_read_from_the_findings_own_game(live, table):
         {(OTHER, False, True), (RELEASED, True, False)}
 
 
+def test_every_finding_of_a_beta_game_is_marked_with_who_ran_it(live, table):
+    """A build on the list, a build registered as a beta, and a game on released builds in whose room another game was
+    played on a build of the list."""
+    s, admin, lo, hi, beta = table, live.ids["admin"], live.ids["lo"], live.ids["hi"], "d" * 64
+    s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) VALUES ('1.1', "
+          "'STANDALONE', 'abc', :s, 'beta')", {"s": beta})
+
+    def game(key, one, sha, other, other_sha):
+        mid, _fid = _game(s, key, one, sha, other, other_sha)
+        s._do("INSERT INTO seat_evidence_games (stable_game_key, pair_lo, pair_hi, match_id, processed_at, "
+              " finalized_at, evaluated_rev) VALUES (:k, LEAST(CAST(:a AS uuid), CAST(:b AS uuid)), "
+              " GREATEST(CAST(:a AS uuid), CAST(:b AS uuid)), :m, :t, :t, :rev)",
+              {"k": key, "a": str(one), "b": str(other), "m": mid, "t": s.now, "rev": REV})
+        return mid
+    ours = game("bt1", admin, OURS, lo, RELEASED)
+    both = game("bt2", lo, beta, hi, OURS)
+    none = game("bt3", lo, RELEASED, hi, RELEASED)
+    _record(s, "bt9", "cfcown_bt3", hi, lo, OURS)
+    s.finding(fc.R_COMBAT, ours, [{"ms": 0}])
+
+    def ran(items):
+        out = {}
+        for it in items:
+            out.setdefault(it["game"]["match_id"], []).append(it["beta"] and it["beta"]["steam_ids"])
+        return out
+    with _rules(live, BUILD):
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
+        body = _get(live, "findings", own_builds="1")
+        assert ran(body["items"]) == {ours: [[S_ADMIN]] * 2, both: [[live.ids["slo"], live.ids["shi"]]], none: [None]}
+        assert body["beta_ready"] is True
+        one = _get(live, "player", id=S_ADMIN)
+        assert ran(one["findings"]) == {ours: [[S_ADMIN]]} and one["beta_ready"] is True
+        game_of = _get(live, "game", match_id=ours)
+        assert ran(game_of["both"]) == {ours: [[S_ADMIN]] * 2} and game_of["beta_ready"] is True
+        _file(live, "rollback_485_own_test_builds.sql")
+        body = _get(live, "findings")
+        assert set(map(str, ran(body["items"]).values())) == {"[None]", "[None, None]"} and body["beta_ready"] is False
+
+
 def test_before_and_after_the_rollback_every_read_answers(live, table):
     s = table
     _mid, fid = _game(s, "own6", live.ids["admin"], OURS, live.ids["lo"], RELEASED)

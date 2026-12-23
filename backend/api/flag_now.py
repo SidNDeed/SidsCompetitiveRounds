@@ -50,9 +50,11 @@ deadline).
 from __future__ import annotations
 
 import datetime as _fn_dt
+import logging as _fn_logging
 
 from sqlalchemy import text as _fn_text
 
+import own_builds as _fn_ob
 import seat_evidence as _fn_se
 from flag_evidence import flag_payload as _fn_flag_payload
 
@@ -224,15 +226,49 @@ async def fn_read(run, flag_ids, rs, today, shown=None) -> dict:
     return out
 
 
+def _fn_run(db):
+    """`run` over a plain session."""
+    async def run(sql, binds):
+        return [dict(r) for r in (await db.execute(_fn_text(sql), binds)).mappings().all()]
+    return run
+
+
+def _fn_beta_line(flag, ran):
+    """The flag with the mark in front of its line; the flag as it is when nobody in `ran` played its game, or it has
+    no line."""
+    doc = _fn_doc(flag["flag_details"])
+    mark = _fn_ob.ob_beta_block([{"steam_id": flag[p + "_steam_id"], "name": flag[p + "_name"], "marked": None}
+                                 for p in ("p1", "p2")], ran)
+    line = doc.get("line")
+    if mark is None or not isinstance(line, str) or not line:
+        return flag
+    said = "%s%s. " % (mark["words"][:1].upper(), mark["words"][1:])
+    return dict(flag, flag_details=dict(doc, line=said + line))
+
+
+async def fn_beta_feed(db, flags) -> list:
+    """The Discord feed's 1v1 flags. The bot prints the `line` of a flag raised by the review rules and cuts its end,
+    so where a player of the game ran a beta version (own_builds.ob_beta) the line begins by saying so. The flags as
+    they came when that could not be read."""
+    asked = [f["match_id"] for f in flags if f["flag_reason"] == "review"]
+    if not asked:
+        return flags
+    try:
+        async with db.begin_nested():
+            ran = await _fn_ob.ob_beta(_fn_run(db), asked) or {}
+        return [_fn_beta_line(f, ran.get(f["match_id"], ())) if f["flag_reason"] == "review" else f for f in flags]
+    except Exception as exc:                  # noqa: BLE001 -- a flag is posted without the mark, never held back
+        _fn_logging.getLogger(__name__).warning("beta marks of the flag feed not read: %s", type(exc).__name__)
+        return flags
+
+
 async def fn_admin_payloads(db, rows, rs) -> list:
     """The admin flag list's answer: every row's own payload with `now`, and
     the same words as the first line of its evidence text, which is what a
     released client prints beside the verdict buttons. The Discord feed does
     not come through here."""
-    async def run(sql, binds):
-        return [dict(r) for r in (await db.execute(_fn_text(sql), binds)).mappings().all()]
     out = [_fn_flag_payload(r) for r in rows]
-    said = await fn_read(run, [p["id"] for p in out], rs, _fn_dt.datetime.now(_fn_dt.timezone.utc).date(),
+    said = await fn_read(_fn_run(db), [p["id"] for p in out], rs, _fn_dt.datetime.now(_fn_dt.timezone.utc).date(),
                          shown={p["id"]: r["flag_details"] for p, r in zip(out, rows)})
     for p in out:
         p["now"] = said.get(p["id"])

@@ -395,6 +395,35 @@ def test_the_read_holds(live, monkeypatch, name):  # noqa: F811
     CHECKS[name](Tab(live, monkeypatch))
 
 
+def test_a_beta_build_is_read_from_the_seat_records_tied_to_a_game(live, monkeypatch):  # noqa: F811
+    """A's is on the list and D's is registered as a beta. B's record is of another kind, and C's of no tied game."""
+    import own_builds as ob
+    w, ours, beta = Tab(live, monkeypatch), "a" * 64, "b" * 64
+    g = w.game("ffa", "ffa_x_r7")
+    for key, seat, kind, sha in (("ffa_x_000007", "A", "seat", ours), ("ffa_x_000007", "D", "seat", beta),
+                                 ("ffa_x_000007", "B", "card", ours), ("ffa_x_000008", "C", "seat", ours)):
+        w.record("ffa", key, seat, ["E"], kind=kind, payload={"s": {"dll": [sha, "ok"]}})
+    w.do("UPDATE team_evidence SET match_table = 'ffa_matches', match_id = CAST(:g AS uuid) "
+         " WHERE evidence_key = 'ffa_x_000007'", g=g)
+
+    async def look():
+        async with w.sm() as db:
+            async def run(sql, binds):
+                return await cp._cp_rows(db, sql, binds)
+            return await ob.ob_beta(run, [], [g])
+    assert w.run(look()) is None                                       # before the table
+    w.do("CREATE TABLE own_test_builds (dll_sha256 VARCHAR(64) PRIMARY KEY)")
+    try:
+        w.do("INSERT INTO own_test_builds VALUES (:s)", s=ours)
+        assert w.run(look()) == {g: {tap.STEAM["A"]}}
+        w.do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
+             "VALUES ('1.1', 'STANDALONE', 'abc', :s, 'beta')", s=beta)
+        assert w.run(look()) == {g: {tap.STEAM["A"], tap.STEAM["D"]}}
+    finally:
+        w.do("DROP TABLE own_test_builds")
+        w.do("DELETE FROM mod_release_digests WHERE source = 'beta'")
+
+
 WORD = ("TM_COUNTS_SQL", "TM_WORD_SQL")
 COUNT = ("TM_COUNTS_SQL",)
 # (name, module, its statements, the text there, the text without the rule, the check)

@@ -682,6 +682,8 @@ COMPOSED = {
     ('admin_cheat_page.py', 'sql', 'sitting'): 'an internal cache, limit or room key, never shown',
     # admin_cheat_page.py head_windows: the overview's one line per window, sent to a signed admin only
     ('admin_cheat_page.py', 'line', 'checked'): 'an admin, portal or evidence surface, not a player label',
+    # own_builds.py ob_beta_block: who ran a beta version, on a finding of the Cheats tab and in the moderators' feed
+    ('own_builds.py', 'words', 'beta version run by'): 'an admin, portal or evidence surface, not a player label',
     # card_evidence.py _CANDIDATES: 'card ' || the game key || both players is the finding's dedup key, compared
     # with the stored one inside the statement; no select list returns it.
     ('card_evidence.py', 'sql', 'card'): 'an internal cache, limit or room key, never shown',

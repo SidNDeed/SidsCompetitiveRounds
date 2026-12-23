@@ -1022,6 +1022,7 @@ def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data
             assert st == 200 and list(body)[-2:] == ["mode_findings", "team_games"], (read, body)
             body.pop("generated_at")
             told(read, body, no_time)
+            body.pop("beta_ready")               # with no time left the mark is not looked for either
             out.append((body.pop("mode_findings"), body))
         return out
 
@@ -1364,10 +1365,11 @@ def test_p_the_statement_time_limit_is_a_module_constant():
     # (_mode_apart) or the page's own limit (admin_cheat_team.tm_game), and nothing of the request
     assert [n for n, s in module_statements().items() if "statement_timeout" in s] == ["MODE_LIMIT_SQL"]
     assert cp.MODE_LIMIT_SQL == "SELECT set_config('statement_timeout', CAST(:ms AS text), true)"
-    # its two senders, word for word, and no other: neither takes the number from the request
+    # its three senders, word for word, and no other: neither takes the number from the request
     import admin_cheat_team
     for module, named, sent in (
-            (cp, 2, 'await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(left)})'),
+            (cp, 3, 'await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(left)})'),
+            (cp, 3, 'await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(CP_STATEMENT_TIMEOUT_MS)})'),
             (admin_cheat_team, 1,
              'await read(_tm_cp.MODE_LIMIT_SQL, {"ms": str(int(_tm_cp.CP_STATEMENT_TIMEOUT_MS))})')):
         with open(module.__file__, encoding="utf-8") as f:

@@ -233,3 +233,46 @@ def test_the_admin_list_holds_the_finding_against_the_evidence_it_shows(monkeypa
     assert said(_ev(LO)) == ("no_answer", none + "\nmade-up text")
     assert said(_ev(LO, rules_rev="rold")) == ("no_answer", none + " This flag is from earlier rules.\nmade-up text")
     assert said(_ev(HI)) == ("found", found + "\nmade-up text")          # control: the same player
+
+
+class _Feed:
+    """A session that says the table is there and answers the look for beta versions with `ran`; None: it fails."""
+
+    def __init__(self, ran):
+        self.ran = ran
+
+    def begin_nested(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    async def execute(self, sql, _binds):
+        rows = [{"t": True}] if str(sql) == fn._fn_ob.OB_TABLE_SQL else self.ran
+        if rows is None:
+            raise RuntimeError("made up")
+        return types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: rows))
+
+
+def test_the_feeds_line_begins_with_the_mark_of_a_beta_game():
+    plain = {"line": "made-up line", "items": [1]}
+    flag = {"match_id": "m1", "flag_reason": "review", "flag_details": plain, "p1_steam_id": "1", "p1_name": "One",
+            "p2_steam_id": "2", "p2_name": "Two"}
+
+    def details(ran, **over):
+        (out,) = asyncio.run(fn.fn_beta_feed(_Feed(ran), [dict(flag, **over)]))
+        return out["flag_details"]
+    two, marked = [{"game": "m1", "steam_id": "2"}], dict(plain, line="Beta version, run by Two. made-up line")
+    assert details(two) == marked and plain["line"] == "made-up line"
+    assert details(two, flag_details=json.dumps(plain)) == marked             # as text, whichever the driver returned
+    # another game, a look that failed, a flag of another detector, a flag with no line: as they came
+    assert details([{"game": "m2", "steam_id": "2"}]) == details(None) == plain
+    assert details(two, flag_reason="made_up_reason") == plain and details(two, flag_details={"items": []}) == {"items": []}
+
+
+def test_the_bots_feed_goes_through_the_mark():
+    with open(os.path.join(HERE, "..", "api", "main.py"), encoding="utf-8") as f:
+        assert f.read().count("await _fnow.fn_beta_feed(db, [flag_payload(r) for r in rows])") == 1

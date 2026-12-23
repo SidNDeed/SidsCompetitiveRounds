@@ -94,7 +94,8 @@ CP_STATEMENT_TIMEOUT_MS = 5000
 # last work ends past it (cp_whole).
 CP_REQUEST_MS = 15000
 # What each piece of a read about 2v2 and FFA may take, all its statements together, and what it leaves before the
-# read's deadline whatever happens to it (_mode_apart). A read has three such pieces at most.
+# read's deadline whatever happens to it (_mode_apart). A read has four such pieces at most, the marks of
+# the beta versions (beta_marks) among them.
 CP_MODE_MS = 2000
 CP_MODE_LEAVE_MS = 1000
 CP_CANCELLED_SQLSTATE = "57014"          # PostgreSQL query_canceled (statement_timeout)
@@ -2536,10 +2537,10 @@ async def own_look(db, rs, rules_by_id, since, now, pid=None):
     """The window's findings about our own test builds, of one player's games
     with `pid`: {"ready", "checks", "partial" (as the answer's `own_builds`
     says them), "rows" (own_builds.ob_scan_sql's rows of state `own`), "ids",
-    "beta" (the rows of state `own` or `listed`: a beta version was played)}.
+    "beta" (the rows of state `own` or `listed`: a beta version was played), "pid"}.
     With no check on unreleased builds loaded, no statement is sent."""
     checks = sorted(rid for rid, r in rules_by_id.items() if is_build_rule(r))
-    look = {"ready": None, "checks": len(checks), "partial": False, "rows": [], "ids": [], "beta": []}
+    look = {"ready": None, "checks": len(checks), "partial": False, "rows": [], "ids": [], "beta": [], "pid": pid}
     if not checks:
         return look
     run = _own_run(db)
@@ -2558,15 +2559,30 @@ async def own_look(db, rs, rules_by_id, since, now, pid=None):
 
 
 OWN_WORDS = {
-    **dict.fromkeys(("beside", "shown", "left_out"), (
-        "1 finding says only that a beta version was played; it is not counted as a finding.",
-        "%d findings say only that a beta version was played; they are not counted as findings.")),
+    # beside totals that hold these findings and open counts that do not
+    "beside": ("1 finding says only that a beta version was played; the open counts leave it out.",
+               "%d findings say only that a beta version was played; the open counts leave them out."),
+    "shown": ("1 finding says only that a beta version was played; this list does not leave it out.",
+              "%d findings say only that a beta version was played; this list does not leave them out."),
+    "left_out": ("1 finding says only that a beta version was played; it is not counted here.",
+                 "%d findings say only that a beta version was played; they are not counted here."),
     "hidden": ("1 finding says only that a beta version was played; it is not in this list.",
                "%d findings say only that a beta version was played; they are not in this list."),
-    "games": ("1 game in this window was played on a beta version.",
-              "%d games in this window were played on beta versions."),
-    "games_cut": ("At least 1 game in this window was played on a beta version.",
-                  "At least %d games in this window were played on beta versions."),
+    "games": ("1 ranked 1v1 game in this window was played on a beta version from our list.",
+              "%d ranked 1v1 games in this window were played on beta versions from our list."),
+    "games_cut": ("At least 1 ranked 1v1 game in this window was played on a beta version from our list.",
+                  "At least %d ranked 1v1 games in this window were played on beta versions from our list."),
+}
+# In place of the two above where the look was for one player's games.
+OWN_PLAYER_WORDS = {
+    "games": ("1 ranked 1v1 game of this player in this window was played on a beta version from our list, by either "
+              "player.",
+              "%d ranked 1v1 games of this player in this window were played on beta versions from our list, by "
+              "either player."),
+    "games_cut": ("At least 1 ranked 1v1 game of this player in this window was played on a beta version from our "
+                  "list, by either player.",
+                  "At least %d ranked 1v1 games of this player in this window were played on beta versions from our "
+                  "list, by either player."),
 }
 
 
@@ -2574,12 +2590,15 @@ def own_block(look, words, n=None, **more):
     """An answer's `own_builds`: own_look's answer, `n` such findings (all of
     them when None) and their one sentence (OWN_WORDS), null for none; then
     the 1v1 games of the look that were played on beta versions, whatever the
-    request's other filters are, and their sentence."""
+    request's other filters are, and their sentence. A build registered as a
+    beta raises no such finding, so its games are not among them: that would
+    take a second look over the whole window. Each finding of such a game is
+    marked all the same (beta_marks)."""
     n = len(look["ids"]) if n is None else n
     games = len({str(r["match_id"]) for r in look["beta"]})
 
     def said(key, count):
-        one, many = OWN_WORDS[key]
+        one, many = (OWN_PLAYER_WORDS if look.get("pid") else {}).get(key) or OWN_WORDS[key]
         return None if count == 0 else one if count == 1 else many % count
     return dict({"ready": look["ready"], "checks": look["checks"], "findings": n, "partial": look["partial"],
                  "words": said(words, n), "beta_games": games,
@@ -4388,7 +4407,8 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
             "unreadable_items": unreadable_items,
             "truncated": (not unreadable) and not _uncut(details),
             "unreadable": unreadable, "game": _finding_game(row), "players": players,
-            "plugin": plugin, "flag": finding_flag(row), "build": (builds or {}).get(fid)}
+            "plugin": plugin, "flag": finding_flag(row), "build": (builds or {}).get(fid),
+            "beta": None}                    # beta_marks fills it
 
 
 # -- mode_findings: ranked 2v2 and ranked FFA -------------------------------------------------
@@ -4572,7 +4592,7 @@ def mode_item(row, seats, names, rule, declared):
                                "name": _cp_name((names.get(p) or {}).get("display_name"))} for p in others],
             "check": check, "sentence": sentence, "numbers": numbers,
             "pair": pair_block(details, seats) if got and one_game else None,
-            "unreadable": not got, "flag": finding_flag(row)}
+            "unreadable": not got, "flag": finding_flag(row), "beta": None}        # beta_marks fills it
 
 
 async def _mode_apart(db, work):
@@ -4596,8 +4616,30 @@ async def _mode_apart(db, work):
         async with db.begin_nested():
             return await work(read)
     except Exception as exc:                  # noqa: BLE001 -- the read's other keys stand without these
-        _cp_log.warning("cheat_page mode findings not read: %s", type(exc).__name__)
+        _cp_log.warning("cheat_page last statements not read: %s", type(exc).__name__)
         return None
+
+
+async def beta_marks(db, items, modes=None):
+    """Puts `beta` (own_builds.ob_beta_block) on every finding whose game a beta version was played in, whatever the
+    finding says: `items`, 1v1 findings, and those of `modes`, mode_findings' answer. Asked last, by _mode_apart, whose
+    short time limit stays on the transaction. The answer is the body's `beta_ready`: False when the look was not
+    made (it failed, or the table is not there yet), and a null `beta` then says nothing of its game. With True it says
+    that no record of that game states a beta build: also so where none states a build at all. A finding about a whole
+    day goes by the one game it hangs on."""
+    ones = [(it, it["game"]["match_id"]) for it in items if it["game"]]
+    teams = [(it, it["game"]["game_id"]) for it in (modes or {}).get("items", ())]
+    if not ones and not teams:
+        return True
+
+    async def work(read):
+        return await _ob.ob_beta(read, [g for _it, g in ones], [g for _it, g in teams])
+    ran = await _mode_apart(db, work)
+    if ran is None:
+        return False  # a null mark is no answer
+    for it, g in ones + teams:
+        it["beta"] = _ob.ob_beta_block(it["players"], ran.get(g, ()))
+    return True
 
 
 def _mode_binds(rs, since, now, **over):
@@ -4735,7 +4777,7 @@ async def build_findings(db, request, now=None, args=None):
                 and r["rule_id"] not in (not_rules or ()) and (not flags_only or r["flag_id"] is not None))
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
             "utc_offset_min": cp_offset(now),
-            "own_builds": own_block(look, "shown" if shown else "hidden", n_own, shown=shown),
+            "own_builds": own_block(look, "shown" if shown else "hidden", n_own, shown=shown), "beta_ready": False,
             "next_before": items[-1]["id"] if more else None, "items": items, **GENERAL_NOTES}
     if before is None:       # the last statements and the last keys; a later page of the 1v1 list does not say them again
         import admin_cheat_team as _tm
@@ -4744,6 +4786,7 @@ async def build_findings(db, request, now=None, args=None):
             db, all_rules, _since(days, now), now, declared, pid=pid, rules=rules, not_rules=not_rules,
             flags_only=bool(flags_only), teams=teams)
         body["team_games"] = _tm.tm_state(teams)
+    body["beta_ready"] = await beta_marks(db, items, body.get("mode_findings"))
     return cp_whole(db, body)
 
 
@@ -4950,7 +4993,7 @@ async def build_game(db, request, actor, now=None, args=None):
                      "rounds": [g["p1_rounds_won"], g["p2_rounds_won"]],
                      "game_valid": g.get("game_valid") is True},
             "columns": columns, "both": both, "judged": judged, "judged_lanes": judged_lanes,
-            "findings_total": findings_total,
+            "findings_total": findings_total, "beta_ready": False,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0, **GENERAL_NOTES}
     if a["full"]:
         # R2 12: a view shows only the game's own listed findings (each stored with this match id). The
@@ -4967,6 +5010,9 @@ async def build_game(db, request, actor, now=None, args=None):
         views = await lane_views(db, str(match_id), rs, g["photon_room_id"], {g["s1"], g["s2"]}, follow, pair,
                                  finding_keys, unreadable_ids=unreadable_ids, ids_by_key=ids_by_key)
         body["views"] = await _cp_off_loop(_loaded_views, views, rev)
+    body["beta_ready"] = await beta_marks(db, items)
+    if items:                                # other statements follow this body: the read's own time limit again
+        await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(CP_STATEMENT_TIMEOUT_MS)})
     return cp_whole(db, body)
 
 
@@ -5710,7 +5756,7 @@ async def build_player(db, request, actor, now=None, args=None):
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "player": {"steam_id": steam, "name": _cp_name(p["display_name"])},
             "utc_offset_min": cp_offset(now),
-            "own_builds": own_block(look, "left_out"), "sitting_checks_cut": len(cut),
+            "own_builds": own_block(look, "left_out"), "beta_ready": False, "sitting_checks_cut": len(cut),
             "games_played": counts.get("games", 0),
             "games_judged": {l: counts.get(l, 0) for l in LANES},
             "games_judged_any": counts.get("any", 0),
@@ -5734,6 +5780,7 @@ async def build_player(db, request, actor, now=None, args=None):
     teams = await _tm.tm_look(db, all_rules)
     body["mode_findings"] = await mode_findings(db, all_rules, since, now, declared, pid=str(p["id"]), teams=teams)
     body["team_games"] = await _tm.tm_games(db, teams, all_rules, since, now, str(p["id"]))
+    body["beta_ready"] = await beta_marks(db, items, body["mode_findings"])
     return cp_whole(db, body)
 
 

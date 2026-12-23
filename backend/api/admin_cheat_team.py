@@ -437,7 +437,8 @@ async def tm_game(db, raw, now):
     """The body of the game read for a 2v2 or FFA game. `raw`: 12 or 32 hex, as the read parsed it; no 1v1 game has
     it. 404, the answer of the 1v1 look alone, unless exactly one game is found: also when the look here fails or runs
     out of time. `mode_findings` is null when the game's findings are not shown, and `team_game` says why. The game and
-    its players are the answer itself: they stand when what the judging says of them could not be read ("unread")."""
+    its players are the answer itself: they stand when what the judging says of them could not be read ("unread").
+    `beta_ready` as in the other reads (admin_cheat_page.beta_marks); false when no finding was read."""
     async def find(read):
         return await read(TM_BY_ID_SQL if len(raw) == 32 else TM_BY_CODE_SQL, {"v": raw})
     rows = await _tm_cp._mode_apart(db, find)
@@ -475,6 +476,7 @@ async def tm_game(db, raw, now):
         whole = findings["total"] <= len(stored)
         return said, row, findings, named, whole
     said, row, findings, named, whole = None, {}, None, set(), True
+    beta_ready = False
     if g["is_ranked"] is not True:
         said, words = "not_ranked", "Not judged: this game is not ranked."
     elif g["valid"] is not True:
@@ -483,6 +485,8 @@ async def tm_game(db, raw, now):
         words = None
     else:
         got = await _tm_cp._mode_apart(db, judging)
+        if got is not None:
+            beta_ready = await _tm_cp.beta_marks(db, (), got[2])
         await own_limit()
         if got is None:
             teams = dict(teams, state="unread")
@@ -501,7 +505,7 @@ async def tm_game(db, raw, now):
                      "mode": _tm_cp.MODE_NAMES[mode][0], "ranked": g["is_ranked"] is True,
                      "series_id": str(g["series_id"]) if g["series_id"] else None,
                      "game_valid": g["valid"] is True},
-            "mode_findings": findings,
+            "mode_findings": findings, "beta_ready": beta_ready,
             "team_game": dict(tm_state(teams), word=said, word_words=words,
                               kinds_listed=list(teams["listed"].get(mode, ())),
                               looked_at=iso(row.get("first_seen_at")),

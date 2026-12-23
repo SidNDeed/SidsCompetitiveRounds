@@ -162,7 +162,7 @@ def test_rt_5_the_release_of_the_last_views_savepoint_is_held_to_the_deadline(mo
             with pytest.raises(HTTPException) as e:
                 fa._run(build)
             assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
-        assert len(released) == 4
+        assert len(released) == len(cp.LANES) + (want == 200)      # the whole read also asks for the beta versions
 
 
 # -- T6: two long names that share their first 64 characters keep both values -------------------------------

@@ -8685,7 +8685,7 @@ async def get_recent_flags(
         rows = await fetch_flag_context_rows(
             db, "fm.discord_posted_at IS NULL", {},
             "fm.created_at ASC, fm.id ASC", limit)
-    return {"flags": [flag_payload(r) for r in rows] + (await mode_flag_payloads(db, limit) if modes == 1 else [])}
+    return {"flags": await _fnow.fn_beta_feed(db, [flag_payload(r) for r in rows]) + (await mode_flag_payloads(db, limit) if modes == 1 else [])}
 
 
 @app.post("/api/v1/internal/recent-flags/ack", tags=["Internal"])

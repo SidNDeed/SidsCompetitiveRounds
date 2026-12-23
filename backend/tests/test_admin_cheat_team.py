@@ -474,6 +474,16 @@ def check_the_read_of_one_game(mp):
     json.dumps(body, allow_nan=False)
 
 
+def check_a_finding_of_a_game_says_who_ran_a_beta_version(mp):
+    """A look that fails leaves the finding, and the answer says that it was not made."""
+    ran = [{"game": GAME, "steam_id": STEAMS[1]}]
+    by_b = {"who": "other", "words": "beta version, run by Made-up B", "steam_ids": [STEAMS[1]]}
+    for rows, want in ((ran, (by_b, True)), ([], (None, True)), (RuntimeError("made up"), (None, False))):
+        body = read_game(mp, [game_row()], dict(FULL, **{cp._ob.OB_TABLE_SQL: [{"t": True}],
+                                                         cp._ob.OB_BETA_TEAM_SQL: rows}))
+        assert [(it["beta"], body["beta_ready"]) for it in body["mode_findings"]["items"]] == [want]
+
+
 def check_a_judging_that_did_not_end_has_no_time(mp):
     def at(judged, word):
         t = read_game(mp, [game_row()], {tm.TM_WORD_SQL: [{"word": word}], tm.TM_ROW_SQL: [

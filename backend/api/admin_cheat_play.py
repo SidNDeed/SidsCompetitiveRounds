@@ -717,14 +717,17 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now, named=None):
     our own test builds was cut (`own_builds_partial`: such findings may then
     be counted here), and
     `sitting_checks_cut`, the sitting checks with more games than are read
-    (`games_judged` may then be too low). Findings left out and none counted
+    (`games_judged` may then be too low). `own_build_findings` counts the
+    findings about our own test builds that are left out here, with their
+    sentence (`own_build_words`); null where `games_judged` is. Findings left out and none counted
     is "missing" (reason `findings_cut`), not "none". `named`, when given, is filled
     with {game id: [findings of any check that name the player, those of them
     posted]} of the same days."""
     n_days = _pl_cp.BOUNDS["DAILY_DAYS"]
     days = [d.isoformat() for d in reversed(_pl_cp._day_list(n_days, now))]
     out = {"state": PL_MISSING, "reason": None, "days": days, "games_judged": None, "findings": None,
-           "partial": False, "findings_cut": False, "own_builds_partial": False, "sitting_checks_cut": 0, "checks": []}
+           "partial": False, "findings_cut": False, "own_builds_partial": False, "sitting_checks_cut": 0, "checks": [],
+           "own_build_findings": None, "own_build_words": None}
     if rs is None:
         return dict(out, reason="rules_" + rules_state)
     rules = {r.id: r for r in rs.rules}
@@ -757,7 +760,8 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now, named=None):
         c["daily"][at[_pl_cp.cp_day(row["ended_at"], now).isoformat()]] += 1
     total, cut_rows = sum(sum(c["daily"]) for c in checks.values()), len(rows) > scan
     out.update(games_judged=judged["all"], partial=cut_rows or look["partial"], findings_cut=cut_rows,
-               own_builds_partial=look["partial"])
+               own_builds_partial=look["partial"], own_build_findings=len(look["ids"]),
+               own_build_words=_pl_cp.own_block(look, "left_out")["words"])
     if cut_rows and not total:
         return dict(out, reason="findings_cut")
     return dict(out, state=PL_OK if total else PL_NONE, findings=total, checks=[checks[k] for k in sorted(checks)])

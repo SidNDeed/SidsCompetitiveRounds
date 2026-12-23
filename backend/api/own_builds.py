@@ -15,6 +15,10 @@ The states of one such finding (ob_state_of):
   unlisted  no build of the game is on the list;
   unknown   no record of the game states a build id.
 
+The other question is about a whole game: which of its players ran a beta version
+(ob_beta)? It is asked for the mark on every finding of that game, and there a
+build registered with the source `beta` counts as well as one on the list.
+
 Nothing here judges anything or changes a finding. The table is written only by
 ob_add() and ob_remove(), for the signed action of the Cheats tab. The tab's answers
 never carry a whole build id: a caller gets the state, its words, whether the action
@@ -56,6 +60,35 @@ SELECT w.fid, e.dll_sha256 sha, e.build_commit,
      OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo))"""
 OB_LISTED_SQL = ("SELECT dll_sha256 sha FROM own_test_builds "
               "WHERE dll_sha256 = ANY(CAST(:shas AS varchar[]))")
+
+
+def _ob_is_beta(sha: str) -> str:
+    """The test of one build id: it is on the list, or registered with the source `beta`."""
+    return ("(EXISTS (SELECT 1 FROM own_test_builds t WHERE t.dll_sha256 = %s)\n"
+            "     OR EXISTS (SELECT 1 FROM mod_release_digests d WHERE d.dll_sha256 = %s AND d.source = 'beta'))"
+            % (sha, sha))
+
+
+# Who ran a beta version in the 1v1 games `:ids`, by the seat records of each game: the stable keys tied to it, its
+# room and its two players. A room can hold several games, so the room alone names none.
+OB_BETA_SQL = """
+SELECT DISTINCT CAST(m.id AS text) game, p.steam_id
+  FROM (SELECT match_id, stable_game_key FROM seat_evidence_games WHERE match_id = ANY(CAST(:ids AS uuid[]))
+        UNION
+        SELECT match_id, stable_game_key FROM identity_clock_games WHERE match_id = ANY(CAST(:ids AS uuid[]))) g
+  JOIN matches m ON m.id = g.match_id
+  JOIN seat_evidence e ON e.stable_game_key = g.stable_game_key AND e.attach_key = m.photon_room_id
+   AND ((e.seat_player_id = m.player1_id AND e.other_player_id = m.player2_id)
+     OR (e.seat_player_id = m.player2_id AND e.other_player_id = m.player1_id))
+  JOIN players p ON p.id = e.seat_player_id
+ WHERE """ + _ob_is_beta("e.dll_sha256")
+# The same of the 2v2 and FFA games `:ids`, by the seat records tied to each.
+OB_BETA_TEAM_SQL = """
+SELECT DISTINCT CAST(e.match_id AS text) game, p.steam_id
+  FROM team_evidence e
+  JOIN players p ON p.id = e.seat_player_id
+ WHERE e.match_id = ANY(CAST(:ids AS uuid[])) AND e.kind = 'seat'
+   AND """ + _ob_is_beta("(e.payload #>> '{s,dll,0}')")
 OB_ADD_SQL = """
 INSERT INTO own_test_builds (dll_sha256, note, added_by_steam_id)
 SELECT x.sha, CAST(:note AS varchar), CAST(:by AS varchar) FROM unnest(CAST(:shas AS varchar[])) AS x(sha)
@@ -153,6 +186,37 @@ def ob_blocks(recs, listed, have_table) -> dict:
                        bool(have_table and any(r.get("sha") in listed for r in rs)),
                        ob_id_words(rs, listed))
             for fid, rs in by.items()}
+
+
+async def ob_beta(run, ids, team_ids=()):
+    """{game id: the Steam ids of the players who ran a beta version in it} of the 1v1 games `ids` and the 2v2 and FFA
+    games `team_ids`; a game in which no record states one has no entry. One statement for each of the two. None
+    before the table."""
+    if not await ob_ready(run):
+        return None
+    out = {}
+    for sql, asked in ((OB_BETA_SQL, ids), (OB_BETA_TEAM_SQL, team_ids)):
+        if asked:
+            for r in await run(sql, {"ids": sorted(set(asked))}):
+                out.setdefault(r["game"], set()).add(r["steam_id"])
+    return out
+
+
+def ob_beta_block(players, ran):
+    """The mark of a finding whose game a beta version was played in, or None when none of its players ran one.
+    `players`: the finding's own, each with steam_id, name and marked; `ran`: the Steam ids of those who ran one.
+    `who` is "player" for a player the finding marks (the first one listed when it marks nobody), "other" for
+    another one, "both" for the two, or for everybody of the game."""
+    about = {p["steam_id"] for p in players if p["marked"]} or {p["steam_id"] for p in players[:1]}
+    who = [p for p in players if p["steam_id"] in ran]
+    if not who:
+        return None
+    sides = {p["steam_id"] in about for p in who}
+    names = [p["name"] or p["steam_id"] for p in who]
+    said = " and ".join([", ".join(names[:-1])] * (len(names) > 1) + names[-1:])
+    return {"who": "both" if len(sides) == 2 or len(who) == len(players) > 1
+            else "player" if True in sides else "other",
+            "words": "beta version, run by " + said, "steam_ids": [p["steam_id"] for p in who]}
 
 
 async def ob_add(run, shas, note, by) -> list:
