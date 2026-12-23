@@ -107,9 +107,13 @@ def test_windows_that_fall_due_meanwhile_keep_no_pass_from_the_front(monkeypatch
         stuck = await _stuck(env, 2)
         for game in range(10, 16):
             assert await _pass(env) == 0
+            # A pass asks the harness's clock, which stands still until a test moves it: a second goes by on it,
+            # and the next window falls due at that moment.
+            env.now = env.now + _dt.timedelta(seconds=1)
             await env.conn.execute(
                 "INSERT INTO ffa_report_windows (lobby_id, game, opened_at, settle_after)"
-                " VALUES ($1::uuid, $2::int, now() - interval '1 hour', clock_timestamp())", stuck.lid, game)
+                " VALUES ($1::uuid, $2::int, $3::timestamptz - interval '1 hour', $3::timestamptz)",
+                stuck.lid, game, env.now)
             await env.conn.execute(
                 "INSERT INTO ffa_report_journal (lobby_id, game, reporter_id, cls, received_at, payload)"
                 " VALUES ($1::uuid, $2::int, $3::uuid, 'u', now(), '{}'::jsonb)", stuck.lid, game, stuck.pids[0])
