@@ -321,7 +321,9 @@ async def _doors(env, rid):
         "admin_steam_id": T.ADMIN, "hmac_signature": T.sig("bug_reports_log", rid)}))
     listed = T.ok(await env.client.get("/api/v1/bug-reports", params={
         "admin_steam_id": T.ADMIN, "hmac_signature": T.sig("bug_reports", "list")})).json()["reports"]
-    feed = T.ok(await env.client.get("/api/v1/bug-reports/recent", params={"unposted": "true"})).json()["reports"]
+    env.mp.setenv("API_SECRET_KEY", T.INTERNAL_KEY)     # the feed requires the bot's key
+    feed = T.ok(await env.client.get("/api/v1/bug-reports/recent", params={"unposted": "true"},
+                                     headers={"X-Internal-Key": T.INTERNAL_KEY})).json()["reports"]
     return {"detail log": detail["log_text"], "detail description": detail["description"],
             "detail repro": detail["repro_steps"], "download": download.text,
             "list": next(r["description"] for r in listed if r["id"] == rid),
