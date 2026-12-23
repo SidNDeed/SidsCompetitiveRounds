@@ -1239,15 +1239,15 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 #   300 s, main.py:427). On the file's and the route's paths. Its read reaches Counted as one statement
 #   (_whole_colours_read); its savepoint and release go through the session's begin_nested, which Counted does
 #   not see (the engine's observer test holds them).
-# - the usual share, admin_overview._usual (admin_overview.py:583), refreshed by dc_share_usual
-#   (admin_overview.py:598, called for every answer at :662): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
+# - the usual share, admin_overview._usual (admin_overview.py:599), refreshed by dc_share_usual
+#   (admin_overview.py:614, called for every answer at :662): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
 #   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
 #   test's own reset, never by the clock.
-# - the kept overview, admin_overview._kept (admin_overview.py:510): 20 s (KEEP_S, admin_overview.py:48). Read by
-#   shared_overview alone (the overview route, main.py:93759 since _activity_online_count, 90654 at a0c73376); the
+# - the kept overview, admin_overview._kept (admin_overview.py:526): 20 s (KEEP_S, admin_overview.py:48). Read by
+#   shared_overview alone (the overview route, main.py:94294 since _activity_online_count, 90654 at a0c73376); the
 #   measure calls build directly, so no measured path reads it.
-# The log's read (main._modlog_answer, main.py:28156), the admin check (main._require_admin, main.py:52615) and
-# build (admin_overview.py:439) keep nothing by time.
+# The log's read (main._modlog_answer, main.py:28528), the admin check (main._require_admin, main.py:53000) and
+# build (admin_overview.py:456) keep nothing by time.
 # THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
 # and one whole call of the same shape, the other player's where the call names one, runs through the same path
 # on the uncounted session, so the counted call a moment later finds every time-kept state of its path fresh, a

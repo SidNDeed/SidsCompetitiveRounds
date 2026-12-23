@@ -2814,7 +2814,12 @@ def test_m53_later_migrations_keep_the_traded_value(env):
                     assert held == now, ("430's check is not the last writer's", table, held)
                     await conn.execute(was)
             for path in later:
-                await conn.execute(path.read_text(encoding="utf-8"))
+                sql = path.read_text(encoding="utf-8")
+                # An index built CONCURRENTLY (489) refuses a transaction, and one execute() of a whole file
+                # is one: such a file goes statement by statement, as psql runs it.
+                alone = re.search(r"^(CREATE|DROP) INDEX CONCURRENTLY\b", sql, re.M)
+                for stmt in split_sql(sql) if alone else [sql]:
+                    await conn.execute(stmt)
         finally:
             await conn.close()
         env.monkeypatch.setattr(main, "_PC_TRADE_SCHEMA_FOUND", False)

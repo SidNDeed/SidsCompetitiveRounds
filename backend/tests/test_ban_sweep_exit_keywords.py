@@ -14,6 +14,8 @@ import inspect
 import os
 import sys
 import textwrap
+import types
+from datetime import datetime, timezone
 
 import pytest
 
@@ -39,7 +41,13 @@ class _Stop(Exception):
 
 class _StopDb:
     """A session whose first use ends the call: the check under test runs
-    before any use of the session in every exit."""
+    before any use of the session in every exit. The one use that may stand
+    before it is the queue escape's read of the database's clock."""
+
+    async def execute(self, statement, *a, **kw):
+        if str(statement) == "SELECT clock_timestamp()":
+            return types.SimpleNamespace(scalar_one=lambda: datetime.now(timezone.utc))
+        raise _Stop("execute")
 
     def __getattr__(self, name):
         raise _Stop(name)

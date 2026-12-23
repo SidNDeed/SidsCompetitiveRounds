@@ -2281,7 +2281,8 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 767 the client's four session report helpers, main's _CHEAT_TAB_BUILD and landing 2's marker
     # main._PLAYER_REPORTS_BUILD, one code binding each, at GET /api/v1/health: 773.
-    assert code_worst <= 773, f"worst code closure {code_worst} of {total}"
+    # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 774.
+    assert code_worst <= 774, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2382,7 +2383,16 @@ def test_the_helper_closure_stays_affordable():
     # none executed by the route, and no code binding of the program is in
     # any closure. The bound moves to 261, ~5% over the measurement, for that
     # reason and no other.
-    assert all_median <= 261, f"median closure {all_median} of {total}"
+    # Small batch 1 and the speed batch at their join (2026-12-22): 262 measured
+    # at POST /api/v1/admin/mail/broadcast, position 233 of 466 (260 at small
+    # batch 1's join, POST /api/v1/team/queue/leave there). No route is new. 415
+    # routes stand, 34 gain one name, 17 gain 3 to 16, all by name: the question
+    # the 1v1 board asks first (_ANY_RANKED_GAME_WITHOUT_SERIES_SQL, 38 routes),
+    # the release of a room its player has left with the session check in it
+    # (_left_room_free, 12 routes) and the assembly's two shortest gaps (4). No
+    # route crossed into a hub. The bound is the measurement itself, with no room
+    # above it: the next name that moves this median is read before it passes.
+    assert all_median <= 262, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
@@ -2941,7 +2951,8 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 1075 the client's five (the four helpers and schemas.functools), main's five (its marker and
     # the four import lines above) and landing 2's marker main._PLAYER_REPORTS_BUILD: 1086.
-    assert all_worst <= 1086, f"worst closure {all_worst} of {total}"
+    # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 1087.
+    assert all_worst <= 1087, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
