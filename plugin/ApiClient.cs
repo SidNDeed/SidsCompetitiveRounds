@@ -9531,6 +9531,9 @@ namespace CompetitiveRounds
 
         public static void CheckOpponentRanked(string steamId, Action<bool> callback)
         {
+            // One answer, one call: a fault in the caller's code is logged as that and
+            // is not taken for an answer that could not be read.
+            callback = OneAnswer.Of(callback, ex => Plugin.Log.LogError("Opponent ranked check: the answer's use failed: " + ex));
             if (string.IsNullOrEmpty(steamId) || steamId.StartsWith("photon_") || steamId == "unknown")
             {
                 callback(false);
@@ -9564,8 +9567,9 @@ namespace CompetitiveRounds
                             Plugin.Log.LogInfo($"Opponent ranked check: registered={data.registered}, ranked={data.ranked}");
                             callback(isRanked);
                         }
-                        catch
+                        catch (Exception ex)
                         {
+                            Plugin.Log.LogWarning("Opponent ranked check: the answer was not read: " + ex.GetType().Name);
                             callback(false);
                         }
                     }

@@ -207,6 +207,8 @@
     <Compile Include="StageRefusalsSelfTest.cs" />
     <Compile Include="../../plugin/RankedRoomRules.cs" />
     <Compile Include="RankedRoomRulesSelfTest.cs" />
+    <Compile Include="../../plugin/OneAnswer.cs" />
+    <Compile Include="OneAnswerSelfTest.cs" />
   </ItemGroup>
 
 </Project>
