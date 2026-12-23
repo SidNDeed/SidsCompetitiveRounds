@@ -224,18 +224,25 @@ def test_a3_a_total_that_does_not_fit_the_list_is_named_as_a_fault(rec, faults):
 REACT = ("b1.react.first", "b1.react.aim_on", "b1.react.err")
 
 
-def _reacted(rec_of):
+def _reacted(rec_of, points=(fx.point(),), onset=0):
+    """One reaction of each player, both begun at `onset`: the recording player's own row and the copy's."""
     rec = fx.empty_record()
-    rec["rx_s"] = [fx.named_row("rx_s", aim_on=120, first=260, err=15)]
-    rec["rx_o"] = [fx.named_row("rx_o", aim_on=130, first=270, err=16)]
+    rec["tb"] = [list(p) for p in points]
+    rec["rx_s"] = [fx.named_row("rx_s", onset=onset, aim_on=120, first=260, err=15)]
+    rec["rx_o"] = [fx.named_row("rx_o", onset=onset, aim_on=130, first=270, err=16)]
     return rec_of(fx.amend(rec))
+
+
+def _reactions(own=True, copy=True):
+    """What the three figures answer, the own row's first: a row not kept has none of them."""
+    rows = {"b1.react.first": (260, 270), "b1.react.aim_on": (120, 130), "b1.react.err": (15, 16)}
+    return {n: [a if own else None, b if copy else None] for n, (a, b) in rows.items()}
 
 
 def test_a3_a_reaction_is_read_at_one_pace_and_not_at_the_frames():
     paced, not_paced = _reacted(fx.third), _reacted(lambda r: r)
-    assert {n: _read(n, paced) for n in REACT} == {
-        "b1.react.first": [260, 270], "b1.react.aim_on": [120, 130], "b1.react.err": [15, 16]}
-    assert {n: _read(n, not_paced) for n in REACT} == {n: [None, None] for n in REACT}
+    assert {n: _read(n, paced) for n in REACT} == _reactions()
+    assert {n: _read(n, not_paced) for n in REACT} == _reactions(own=False, copy=False)
     # the rows stay, and so do the counts of what was sampled
     assert _read("b1.react.account", not_paced) == ["self", "meas"]
     assert [_one("rec.a1_tot." + f, not_paced) for f in ("rx_on_s", "rx_on_o")] == [1, 1]
@@ -247,12 +254,41 @@ def test_a3_a_reaction_is_read_only_where_the_frames_kept_the_pace(p50, kept):
     rec = _reacted(fx.third)
     rec["frame_p50_us"] = p50
     cm.check_record(rec)
-    want = {"b1.react.first": [260, 270], "b1.react.aim_on": [120, 130], "b1.react.err": [15, 16]}
-    assert {n: _read(n, rec) for n in REACT} == (want if kept else {n: [None, None] for n in REACT})
+    assert {n: _read(n, rec) for n in REACT} == _reactions(own=kept, copy=kept)
+
+
+@pytest.mark.parametrize("longest, kept", [(21000, True), (34000, True), (34001, False), (2500000, False), (0, False)])
+def test_a3_a_copys_reaction_needs_the_longest_frame_of_its_point(longest, kept):
+    """The copy's row is of the other player and timed by the recording seat's frames, of which the median says
+    nothing about one long one; a point that counted no frame says nothing at all. The own row stays as it is."""
+    rec = _reacted(fx.third, points=(fx.point(dt_max_us=longest),))
+    assert _one("rec.frame_p50_us", rec) == 16667
+    assert {n: _read(n, rec) for n in REACT} == _reactions(copy=kept)
+    assert _read("b1.react.account", rec) == ["self", "meas"]
+
+
+# A first point of 4 s with one frame of 2 s in it, and a second one, 6 s behind its end, without.
+STALLED = (fx.point(0, real=4000, srv=4000, dt_max_us=2000000),
+           fx.point(1, ps=10000, real=4000, srv=4000, dt_max_us=20000))
+
+
+@pytest.mark.parametrize("onset, kept", [(100, False), (7000, False), (10100, True), (13900, True), (13990, False)])
+def test_a3_a_copys_reaction_asks_the_point_it_began_in(onset, kept):
+    """Not known behind the stall of its own point, between two points, and within the last frame of one."""
+    rec = _reacted(fx.third, points=STALLED, onset=onset)
+    assert {n: _read(n, rec) for n in REACT} == _reactions(copy=kept)
+    assert cm.pair_view(fx.records(rec, None))["react"][0]["copy_paced"] == [kept]
+
+
+def test_a3_each_row_of_a_copy_answers_for_itself():
+    rec = _reacted(fx.third, points=STALLED, onset=100)
+    rec["rx_o"].append(fx.named_row("rx_o", onset=10100, aim_on=140, first=280, err=17))
+    assert _read("b1.react.first", rec) == [260, None, 280]
 
 
 def test_a3_the_view_says_which_reactions_were_taken_at_one_pace():
     paced = cm.pair_view(fx.records(_reacted(fx.third), None))["react"][0]
     not_paced = cm.pair_view(fx.records(_reacted(lambda r: r), None))["react"][0]
     assert paced["even_pace"] is True and "even_pace" not in not_paced
+    assert paced["copy_paced"] == [True] and "copy_paced" not in not_paced
     assert paced["own"] == not_paced["own"] and paced["own"][0]["first"] == 260

@@ -2429,9 +2429,15 @@ def pair_view(records: list) -> dict:
                               "omitted": {k: rec["omit"][k] for k in ("rx_s", "rx_o")},
                               "not_run": None if rx else "not_collected"})
         # `even_pace`: the third amendment's bit, and frames short enough to keep its pace.
+        # The copy's rows are of the other player and timed by this seat's frames, and the
+        # median says nothing about one long frame: each of them asks for itself whether the
+        # longest frame of the point it began in kept the pace too (`copy_paced`, by row).
+        paced = aim_source(rec) and 0 < rec["frame_p50_us"] <= WA3["paced_frame_us"]
+        longest = [_longest_frame(rec, e[IX["rx_o"]["onset"]]) for e in rec["rx_o"]] if paced and rx else []
         _noted(view["react"][-1], incomplete={k: v for k, v in a1_marks(rec).items()
                                               if k.split(".")[0] in RX_LISTS},
-               even_pace=aim_source(rec) and 0 < rec["frame_p50_us"] <= WA3["paced_frame_us"])
+               even_pace=paced,
+               copy_paced=[us is not None and us <= WA3["paced_frame_us"] for us in longest])
         view["interval"].append({"seat": seat, "other": other,
                                  "own": [_named(e, SPEC["ivl_s"][3]) for e in rec["ivl_s"]],
                                  "copy": [_named(e, SPEC["ivl_o"][3]) for e in rec["ivl_o"]]})
@@ -2743,7 +2749,9 @@ def combat_subjects(view: dict) -> dict:
     # lost volley stamp marks the first-volley time. All three are withheld too
     # where the sampler's pace followed the frame rate: each is read from the
     # sample that first saw the other body, and that sample came later the
-    # slower the pace.
+    # slower the pace. In a copy's row they are withheld as well where the point
+    # it began in had a longer frame than the pace allows, or its longest frame
+    # is not known: that frame was the recording seat's, not the player's.
     sight = WA["sight_counter"]
     for r in view["b1"]:
         add("combat.aim", r)
@@ -2775,12 +2783,13 @@ def combat_subjects(view: dict) -> dict:
         inc = x.get("incomplete", {})
         for account, rows, subject, key in (("self", x["own"], x["seat"], RX_LISTS[0]),
                                             ("meas", x["copy"], x["other"], RX_LISTS[1])):
-            withheld = {}
-            if sight in inc.get(key, ()) or not x.get("even_pace"):
-                withheld.update(aim_on=None, first=None, err=None)
-            if key + ".first" in inc:
-                withheld["first"] = None
-            for r in rows:
+            for i, r in enumerate(rows):
+                withheld = {}
+                if (sight in inc.get(key, ()) or not x.get("even_pace")
+                        or (account == "meas" and not x["copy_paced"][i])):
+                    withheld.update(aim_on=None, first=None, err=None)
+                if key + ".first" in inc:
+                    withheld["first"] = None
                 add("combat.react", dict(r, seat=x["seat"], account=account, subject=subject,
                                          **withheld))
     for x in view["interval"]:
