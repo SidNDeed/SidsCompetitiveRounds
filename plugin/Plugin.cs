@@ -5801,6 +5801,7 @@ namespace CompetitiveRounds
         public void OnCreatedRoom() { }
         public void OnCreateRoomFailed(short returnCode, string message)
         {
+            try { HostRoom.CreateFailed(returnCode); } catch { }
             if (Diag2v2.PendingSlot() < 0) return;
             Plugin.Log.LogWarning($"[2v2-DIAG] CreateRoomFailed: code={returnCode} msg={message}");
         }
@@ -5818,6 +5819,7 @@ namespace CompetitiveRounds
                 if (tgnLine != null) Plugin.Log.LogInfo(tgnLine);
             }
             catch { }
+            try { HostRoom.Joined(); } catch { }   // the code of a hosted room is told now that the room stands
             // Item 19 edge E2: the join. The room's facing is derived from the
             // room and its fighters' published properties, on every edge.
             AvatarDefaults.Evaluate("E2-joined");

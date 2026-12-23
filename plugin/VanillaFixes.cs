@@ -5054,8 +5054,8 @@ namespace CompetitiveRounds
 
     /// <summary><para>Quality-of-life (Sid, 2026-08-01, alongside the room-code
     /// FAQ correction): when the player hosts a private room (Online → Host
-    /// Room), copy the 6-character room code to the clipboard the moment
-    /// vanilla displays it, and say so. <c>LoadingScreen.SetRoomCode</c> is
+    /// Room), copy the 6-character room code to the clipboard and say so, once
+    /// its room is entered (HostRoom). <c>LoadingScreen.SetRoomCode</c> is
     /// the exact display moment (HostPrivateRoom's connected callback calls
     /// it right after CreateRoom), so the hook can never fire for a join or
     /// a mod-issued queue room — those paths never call SetRoomCode.</para></summary>
@@ -5067,12 +5067,7 @@ namespace CompetitiveRounds
         {
             try
             {
-                if (string.IsNullOrEmpty(roomCode)) return;
-                GUIUtility.systemCopyBuffer = roomCode;
-                CompetitiveUI.ShowNotification(
-                    $"Room code {roomCode} copied to clipboard - paste it to your friends!",
-                    new Color(0.6f, 1f, 0.6f), 6f);
-                Plugin.Log.LogInfo($"[HOSTROOM] room code {roomCode} copied to clipboard");
+                HostRoom.Shown(roomCode);
             }
             catch (Exception ex) { VanillaFixSupport.LogError("HostRoomCodeClipboard", ex); }
         }
