@@ -9916,9 +9916,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // each tick while in a tournament match.
         private static HashSet<string> _autoEnabledRankedForMatches = new HashSet<string>();
 
-        private static void _EnsureRankedEnabledForTournamentMatch(ApiClient.ActiveTournamentMatch m)
+        internal static void _EnsureRankedEnabledForTournamentMatch(ApiClient.ActiveTournamentMatch m)
         {
-            if (m == null || string.IsNullOrEmpty(m.match_id)) return;
+            if (m == null || string.IsNullOrEmpty(m.match_id) || !Plugin.DataConsentGranted) return;
             if (_autoEnabledRankedForMatches.Contains(m.match_id)) return;
             _autoEnabledRankedForMatches.Add(m.match_id);
             // Already on? Nothing to do, just memo.

@@ -2017,6 +2017,7 @@ namespace CompetitiveRounds
                 var seen = new HashSet<string>();
                 foreach (var m in CachedMyActiveTournamentMatches)
                 {
+                    try { NativeUI._EnsureRankedEnabledForTournamentMatch(m); } catch { }   // with the F5 menu closed too
                     if (string.IsNullOrEmpty(m.tournament_id) || seen.Contains(m.tournament_id)) continue;
                     seen.Add(m.tournament_id);
                     TournamentReady(m.tournament_id, sid);
@@ -9528,6 +9529,7 @@ namespace CompetitiveRounds
         }
 
         // ── Opponent ranked check ─────────────────────────────
+        private static int _banNoLeaveSaidIn = -1;   // the RoomIncarnation of that log line
 
         public static void CheckOpponentRanked(string steamId, Action<bool> callback)
         {
@@ -9554,6 +9556,17 @@ namespace CompetitiveRounds
                             // series spins up around a ban-aborted match.
                             if (data.banned)
                             {
+                                // Not out of a scheduled tournament's room: the leave could
+                                // cost this player the match. The tournament decides.
+                                if (GameStateWatcher.IsTournamentMatch
+                                    && (Photon.Pun.PhotonNetwork.CurrentRoom?.Name ?? "").StartsWith("sct-", StringComparison.Ordinal))
+                                {
+                                    if (_banNoLeaveSaidIn != RoomIncarnation)   // asked again every 5 s, said once a room
+                                        Plugin.Log.LogInfo("[BAN] the opponent is mod-banned; a scheduled tournament match - no leave");
+                                    _banNoLeaveSaidIn = RoomIncarnation;
+                                    callback(false);
+                                    return;
+                                }
                                 Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
                                 CompetitiveUI.ShowNotification(
                                     "Your opponent is banned from the mod - leaving match.",
