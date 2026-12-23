@@ -330,8 +330,8 @@ async def _doors(env, rid):
             "feed": next(r["description"] for r in feed if r["id"] == rid)}
 
 
-def _assert_doors(got):
-    log, description, repro = _want_texts()
+def _assert_doors(got, log=STORED):
+    _, description, repro = _want_texts()
     assert got == {"detail log": log, "detail description": description, "detail repro": repro,
                    "download": log, "list": description, "feed": description}
 
@@ -350,8 +350,9 @@ def test_pg_a_received_log_is_stored_and_served_without_a_ping(monkeypatch, tmp_
 
     bundle, row, served = T.run(body())
     log, description, repro = _want_texts()
+    log = log.strip()       # the route stores a received log without the space at its two ends
     assert (bundle, row["description"], row["repro_steps"]) == (log, description, repro)
-    _assert_doors(served)
+    _assert_doors(served, log)
 
 
 def test_pg_a_row_stored_before_the_rule_is_served_without_a_ping(monkeypatch, tmp_path):
