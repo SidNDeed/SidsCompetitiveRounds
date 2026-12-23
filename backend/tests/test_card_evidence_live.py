@@ -2329,9 +2329,9 @@ def test_a_new_game_posts_its_window_again_when_the_check_fires_at_an_old_games_
 @pytest.mark.parametrize("hands", [True, False], ids=["counted-before", "no-hand-before"])
 def test_a_game_that_was_in_the_window_is_new_to_it_only_with_its_first_hand(live, revs, trigger, hands):  # noqa: F811
     """Four games judged and posted. Behind the change of the rule set the
-    contributions of the fourth, which goes first, are written again: with the time
-    they had, and nothing is posted; or, where none of its hands could be counted
-    before (made so here), as new ones, and the window is posted once."""
+    contributions of the fourth, which goes first, are written again: with a time
+    no later than they had, and nothing is posted; or, where none of its hands could
+    be counted before (made so here), as new ones, and the window is posted once."""
     async def go():
         a, b = _steams()
         feed = await _Feed(live.sm, a, b).begin()
@@ -2347,11 +2347,11 @@ def test_a_game_that_was_in_the_window_is_new_to_it_only_with_its_first_hand(liv
         for game in games[3:] + games[:3]:
             await feed.visit(game, revs.wide[1])
             out.append(feed.windows(await feed.posted(), a, b))
-        return before, out, [await _scalar(live.sm, since, k=g[0]) == at for g, at in zip(games, first)]
-    before, out, same_time = live.run(go())
+        return before, out, [await _scalar(live.sm, since, k=g[0]) <= at for g, at in zip(games, first)]
+    before, out, no_later = live.run(go())
     assert before
     assert out == ([set()] * 4 if hands else [set(), before, set(), set()])
-    assert same_time == [True] * 3 + [hands]
+    assert no_later == [True] * 3 + [hands]
 
 
 @pytest.mark.parametrize("earlier_api", [False, True], ids=["this-api", "judged-by-an-earlier-api"])
@@ -2375,10 +2375,10 @@ def test_a_game_that_is_final_by_its_age_alone_is_not_new_to_its_window(  # noqa
             await feed.visit((key, lo, hi), revs.wide[0])
             final += await _scalar(live.sm, "SELECT count(*) FROM card_games WHERE stable_game_key = :k "
                                             "AND finalized_at IS NOT NULL", k=key)
-            if earlier_api:
-                await _exec(live.sm, "UPDATE card_contrib c SET computed_at = g.finalized_at FROM card_games g "
-                                     "WHERE g.stable_game_key = c.stable_game_key AND c.stable_game_key = :k", k=key)
         at_age = feed.windows(await feed.posted(), a, b)
+        for key, _lo, _hi in old if earlier_api else ():
+            await _exec(live.sm, "UPDATE card_contrib c SET computed_at = g.finalized_at FROM card_games g "
+                                 "WHERE g.stable_game_key = c.stable_game_key AND c.stable_game_key = :k", k=key)
         after = []
         for game in old:
             await feed.visit(game, revs.wide[1])
@@ -2388,3 +2388,68 @@ def test_a_game_that_is_final_by_its_age_alone_is_not_new_to_its_window(  # noqa
     assert before and final == 2                                # control: posted, and final since
     assert at_age == set()
     assert after == [set(), set()]
+
+
+@pytest.mark.parametrize("news", [None, "record", "first-visit", "match-row", "match-end"])
+def test_what_an_earlier_api_judged_again_is_new_to_a_window_only_by_what_came(live, revs, trigger, news):  # noqa: F811
+    """A window of two games, posted. An api before this one then judges every
+    game under another rule set that posts nothing, and dates each contribution
+    with that judging. Under the next rule set here the window is not posted again
+    for that. It is, once, where a third game has something the post cannot hold,
+    each time one thing alone: its second record, its first visit, its match's row,
+    or the end of its match with the lag behind it."""
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+        games = [await feed.game(a, b) for _ in range(2)]
+        for game in games:
+            await feed.visit(game, revs.wide[0])
+        if news is not None:
+            third = await feed.game(a, b, both=news != "record")
+            games.append(third)
+            if news == "record":
+                await feed.visit(third, revs.wide[0])
+            elif news != "first-visit":
+                await feed.seen(third)
+        before = feed.windows(await feed.posted(), a, b)
+        if news == "record":
+            await _store(live.sm, feed.ids, b, a, third[0], k.mirror(feed.dup))
+        elif news in ("match-row", "match-end"):
+            col, when = ("created_at", 0) if news == "match-row" else ("ended_at", ce.se.READY_LAG_S)
+            await _exec(live.sm, "UPDATE matches SET " + col + " = now() - make_interval(secs => CAST(:s AS int)) "
+                                 "WHERE photon_room_id = :r", s=when, r=third[0] + "_r5")
+        for game in games:
+            await feed.visit(game, revs.again)
+            await _exec(live.sm, "UPDATE card_contrib SET computed_at = now() WHERE stable_game_key = :k", k=game[0])
+        silent = await feed.posted()
+        out = []
+        for state in revs.wide[1:]:
+            for game in games:
+                await feed.visit(game, state)
+                out.append(feed.windows(await feed.posted(), a, b))
+        return before, feed.windows(silent, a, b), out
+    before, silent, out = live.run(go())
+    assert before and silent == set()                           # control: posted, and not by the judging between
+    assert out == ([set()] * 4 if news is None else [set(), set(), before] + [set()] * 3)
+
+
+def test_a_game_judged_twice_under_one_rule_set_counts_from_its_first_judging(live, revs, trigger):  # noqa: F811
+    """A game that was there before the window's post and first judged behind it,
+    under the next rule set, whose check does not fire yet. It is judged once more
+    under that set; then another game's visit makes the check fire: posted."""
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+        old = [await feed.game(a, b) for _ in range(2)]
+        for game in old:
+            await feed.visit(game, revs.wide[0])
+        new = await feed.game(a, b)
+        await feed.seen(new)
+        before, out = feed.windows(await feed.posted(), a, b), []
+        for game in (new, new, old[0]):
+            await _exec(live.sm, "UPDATE card_games SET signature = '' WHERE stable_game_key = :k", k=new[0])
+            await feed.visit(game, revs.wide[1])
+            out.append(feed.windows(await feed.posted(), a, b))
+        return before, out
+    before, out = live.run(go())
+    assert before and out == [set(), set(), before]
