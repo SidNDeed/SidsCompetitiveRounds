@@ -1529,6 +1529,16 @@ namespace CompetitiveRounds
         // every click (player stats + history + achievements + team + tab data) →
         // self-DoS of the server + the local HTTP coroutines. Gate to once / 2s.
         private static float _nextManualRefreshAt;
+        /// <summary>The live header with its dot bright or dim. A beat writes this
+        /// one text: a repaint of the page would rebuild the bet rows under the
+        /// pointer.</summary>
+        private static void PaintLiveDot()
+        {
+            if (txtLiveHeader == null) return;
+            string dotColor = liveHeaderPulseFilled ? "#FF6688" : "#552233";
+            UIFactory.SetText(txtLiveHeader, I18n.TrF("<color={0}>*</color> <color=#FF6688>Live Ranked Games</color>", dotColor));
+        }
+
         public static void MaybeRefreshLiveSeries()
         {
             if (currentTab != 1) return;
@@ -1538,7 +1548,7 @@ namespace CompetitiveRounds
             {
                 liveHeaderNextPulseAt = Time.unscaledTime + LIVE_HEADER_PULSE_INTERVAL;
                 liveHeaderPulseFilled = !liveHeaderPulseFilled;
-                dirty = true;
+                if (isOpen && pageBuilt) PaintLiveDot();   // the dot alone: the page is not painted for it
             }
             // Fetch tick (every 5s): do the actual network poll for live series + bets.
             // Halved from 10s because the bet window between series-create and first-2-points
@@ -10002,11 +10012,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // render as the same missing-glyph □, which masks any glyph-swap as stationary.
             // Color change applies to the dot only; the "Live Ranked Games" label stays
             // consistent so the pulse is focal, not distracting.
-            if (txtLiveHeader != null)
-            {
-                string dotColor = liveHeaderPulseFilled ? "#FF6688" : "#552233";
-                UIFactory.SetText(txtLiveHeader, I18n.TrF("<color={0}>*</color> <color=#FF6688>Live Ranked Games</color>", dotColor));
-            }
+            PaintLiveDot();
             var rawList = ApiClient.CachedActiveSeries;
             // Filter out tournament series that haven't actually gone live
             // yet (no points scored, no game wins). Pre-match tournament

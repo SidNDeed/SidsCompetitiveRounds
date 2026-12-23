@@ -5885,7 +5885,7 @@
   },
   "<color={0}>*</color> <color=#FF6688>Live Ranked Games</color>": {
    "surface": "NativeUI",
-   "location": "RefreshLiveSeries",
+   "location": "PaintLiveDot",
    "kind": "TrF"
   },
   "<color={0}>Blue</color>": {
