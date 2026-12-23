@@ -53,8 +53,6 @@ def _aim(rec, **drop):
 def _pair(first=True, second=True):
     """The addendum pair (seat A dies, seat B sees it), each amended, and each with the third amendment as asked."""
     a, b = fx.r_sections_pair()
-    for rec in (a, b):
-        rec["l_hat"] = 20                      # known, so the positions an older record kept reach far enough
     return (_aim(a) if first else fx.amend(a)), (_aim(b) if second else fx.amend(b))
 
 
@@ -276,14 +274,16 @@ def _without_the_new(view):
     return view
 
 
-# What the bit changes in an older measure: a reaction is read only at the sampler's one pace.
+# What the bit changes in an older measure: a reaction is read only at the sampler's one pace,
 PACED = ("b1.react.first", "b1.react.aim_on", "b1.react.err")
+# and the aim of the other seat's volleys only where the samples were counted that its positions did not cover.
+COVERED = tuple("rec.a1sum.%s.%s" % (s, f) for s in ("a1m", "a1n") for f in ("n", "no_sight", "mean", "sd", "size"))
 
 
 def _older_answers(records):
-    """Every older measure's answers over the pair but PACED's, by name and row, as text."""
+    """Every older measure's answers over the pair but PACED's and COVERED's, by name and row, as text."""
     out = {}
-    apart = NEW_NAMES + PACED + TOTALS + ("rec.caps",)
+    apart = NEW_NAMES + PACED + COVERED + TOTALS + ("rec.caps", "rec.a1sum")
     for subject, ctxs in cm.combat_subjects(cm.pair_view(records)).items():
         for name, entry in rm.REGISTRY.items():
             if entry.kind == "measure" and entry.subject == subject and name not in apart:

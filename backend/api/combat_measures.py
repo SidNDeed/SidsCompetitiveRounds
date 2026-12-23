@@ -419,7 +419,8 @@ COMBAT_WIRE_A2 = {
 # `short` names, per set of the other seat's volleys, the total that counts the
 # samples whose span began before the oldest own position kept. `span` is that
 # span (one-way delays, milliseconds more) and `kept_before` the positions, one a
-# frame, a record without the bit was made with.
+# frame, a record without the bit was made with. Neither is reckoned with: they
+# are lengths of a whole game, and the samples of such a record were not counted.
 # `runs`: under the bit the velocity list and its whole-game count hold every run
 # but the ordinary ones (the game's own move step alone), counted in `plain` beside
 # the largest turn of one; `most` is where a client's whole-game count ends.
@@ -1912,24 +1913,19 @@ def section_faults(rec) -> list:
     return faults
 
 
-def _short(tot, p50, lag) -> dict:
-    """Per set of the other seat's volleys, the fields that say the own positions
-    did not reach back over the set's span; a set they reached is absent. `tot`
-    is a record's row of third amendment totals by name: a sample counted short
-    decides. With None (an older record) the span worked out from the latency
-    estimate is set against the median frame time and the positions such
-    a record was made with; with either of the two not known both are short."""
-    if tot is not None:
-        return {s: [f] for s, f in WA3["short"] if tot[f]}
-    kept = WA3["kept_before"] * p50
-    return {s: ["frame_p50_us", "l_hat"] for s, delays, more in WA3["span"]
-            if not p50 or lag < 0 or kept < (delays * lag + more) * PER_MILLE}
+def _short(tot) -> dict:
+    """Per set of the other seat's volleys, the total that keeps the set from being
+    read; a set whose span the own positions covered is absent. `tot` is a record's
+    row of third amendment totals by name: a sample counted short decides. With
+    None (an older record) no sample was counted short or not, and nothing else in
+    it says so of any one of them: its frame time and its latency estimate are
+    medians of the game. Both sets are then left out, by the total not held."""
+    return {s: [f] for s, f in WA3["short"] if tot is None or tot[f]}
 
 
 def positions_short(rec) -> dict:
     """_short of a stored record."""
-    return _short(_named(rec[A3_TOTAL_KEY], WA3["totals"]) if aim_source(rec) else None,
-                  rec["frame_p50_us"], rec["l_hat"])
+    return _short(_named(rec[A3_TOTAL_KEY], WA3["totals"]) if aim_source(rec) else None)
 
 
 # Every retained list an absence is decided from, with the never-trimmed
@@ -3451,8 +3447,8 @@ def m_rec_listed(ctx, p):
 @cmeasure("rec.a1sum", "combat.record", consts=True)
 def m_rec_a1sum(ctx, p):
     """The four sets' summaries; None (NOT-RUN) with another version or the
-    summaries marked incomplete, and a set marked incomplete, or whose span
-    the positions kept did not cover, answers None in its place."""
+    summaries marked incomplete, and a set marked incomplete, or whose span the
+    positions kept are not known to have covered, answers None in its place."""
     inc = ctx.row.get("incomplete", {})
     if not _row_consts_ok(ctx, "seat") or "a1sum" in inc:
         return None
@@ -3462,7 +3458,7 @@ def m_rec_a1sum(ctx, p):
 
 def _row_short(ctx) -> dict:
     """_short of a record subject's row."""
-    return _short(ctx.row.get(A3_TOTAL_KEY), ctx.row["frame_p50_us"], ctx.row["l_hat"])
+    return _short(ctx.row.get(A3_TOTAL_KEY))
 
 
 def _contact_volleys(ctx, *, in_window):
@@ -3611,8 +3607,8 @@ def _aim_part(kind, part, *, sampled):
     """`rec.a1sum.<kind>.<part>`: one figure of one aim set's summary. `kind`: the
     recording seat's own shots (`a1s`) and presses (`a1p`), or the other seat's
     volleys as measured here (`a1m`, `a1n`). None with another version, with the
-    set or the summaries marked incomplete, with a span the positions kept did
-    not cover, and for a mean, a spread or a size of no sample. The mean is signed:
+    set or the summaries marked incomplete, with a span the positions kept are not
+    known to have covered, and for a mean, a spread or a size of no sample. The mean is signed:
     errors to both sides cancel in it. `size` is the root mean square, which they do
     not cancel in."""
     @cmeasure("rec.a1sum.%s.%s" % (kind, part), "combat.record", consts=True, field=["a1sum", kind, part])
@@ -3682,8 +3678,8 @@ def contributions(records: list) -> list:
     with the contributing record's measurement version. Sums of different
     versions are never added together. A set an amended record marks
     incomplete joins no sum: it is left out of `sums` and named, with its
-    counters, in `withheld`. So is a set whose span the positions kept did not
-    cover, in any record, with the fields that say so. A record of the third
+    counters, in `withheld`. So is a set whose span the positions kept are not known
+    to have covered, with the total that counts it (_short). A record of the third
     amendment adds its own histograms under their own names, never into the older
     ones, each summed or withheld as the set it stands beside."""
     out = []

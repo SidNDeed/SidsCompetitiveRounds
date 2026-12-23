@@ -35,8 +35,7 @@ def test_each_figure_of_an_aim_set_is_a_measure_of_its_own():
 
 
 def test_a_set_without_a_sample_has_a_count_and_nothing_else():
-    rec = _aimed()
-    rec["l_hat"] = 20                                            # known: the positions kept reached far enough
+    rec = fx.third(fx.amend(_aimed()))                           # it counts the samples the positions did not cover
     got = {p: read("rec.a1sum.a1m." + p, rec) for p in ("n", "mean", "sd", "size")}
     assert got == {"n": [0], "mean": [None], "sd": [None], "size": [None]}
 

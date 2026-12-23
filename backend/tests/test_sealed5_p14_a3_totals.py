@@ -104,25 +104,17 @@ def test_a3_a_record_that_counted_no_short_sample_is_read_whatever_its_delay(l_h
     assert _known(_new(l_hat, p50)) == ["a1s", "a1p", "a1m", "a1n"]
 
 
-# An older record kept 64 positions, one a frame: 64 x 16.667 ms = 1066.688 ms.
-@pytest.mark.parametrize("l_hat, p50, known", [
-    (20, 16667, ["a1m", "a1n"]),
-    (322, 16667, ["a1m", "a1n"]),       # 3 x 322 + 100 = 1066 ms
-    (323, 16667, ["a1m"]),              # 3 x 323 + 100 = 1069 ms
-    (533, 16667, ["a1m"]),              # 2 x 533 = 1066 ms
-    (534, 16667, []),                   # 2 x 534 = 1068 ms
-    (32, 1000, ["a1m"]),                # 64 ms kept, 2 x 32 = 64 ms wanted: just enough
-    (33, 1000, []),
-    (0, 1000, ["a1m"]),                 # no delay, and 100 ms wanted of the closest approach
-    (0, 1563, ["a1m", "a1n"]),          # 100.032 ms kept
-    (-1, 16667, []),                    # the delay is not known
-    (20, 0, []),                        # no frame was counted
-])
-def test_a3_an_older_record_is_read_where_its_positions_reached(l_hat, p50, known):
-    rec = _old(l_hat, p50)
-    assert _known(rec) == ["a1s", "a1p"] + known
-    assert _known(fx.amend(rec)) == ["a1s", "a1p"] + known
-    assert _one("rec.a3_tot.a1m_short", rec) is None and _one("rec.a3_tot.a1n_short", rec) is None
+# Medians of the game that leave the positions kept far to spare, and medians that are not known.
+@pytest.mark.parametrize("l_hat, p50", [(0, 16667), (20, 16667), (322, 16667), (20, 50000), (-1, 16667), (20, 0)])
+def test_a3_an_older_record_has_no_figure_of_the_other_seats_volleys(l_hat, p50):
+    """It counted no short sample, and neither its median frame nor its median delay is that of one sample."""
+    for rec in (_old(l_hat, p50), fx.amend(_old(l_hat, p50))):
+        assert _known(rec) == ["a1s", "a1p"]
+        assert {_one("rec.a1sum.%s.%s" % (s, f), rec) for s in ("a1m", "a1n") for f in A1_FIGURES} == {None}
+        whole = _one("rec.a1sum", rec)
+        assert [s for s in sorted(whole) if whole[s] is None] == ["a1m", "a1n"]
+        assert _one("rec.a3_tot.a1m_short", rec) is None and _one("rec.a3_tot.a1n_short", rec) is None
+    assert _known(_new(l_hat, p50)) == ["a1s", "a1p", "a1m", "a1n"]             # control: the count is there
 
 
 def _sums(rec):
@@ -137,11 +129,13 @@ def test_a3_a_short_set_joins_no_sum_and_is_named_with_the_reason():
     assert got["self"]["withheld"] == {} and set(got["self"]["sums"]) == {"a1s", "a1p", "a2s", "a2p"}
 
 
-def test_a3_an_older_short_set_joins_no_sum_either():
-    got = _sums(_old(323))
-    assert got["meas"]["withheld"] == {"a1n": ["frame_p50_us", "l_hat"]}
-    assert got["meas"]["sums"]["a1m"][0] == 5 and "a1n" not in got["meas"]["sums"]
-    assert _sums(_old(322))["meas"]["withheld"] == {}                # control
+def test_a3_an_older_record_joins_no_sum_of_the_other_seats_volleys():
+    for rec in (_old(), fx.amend(_old())):
+        got = _sums(rec)
+        assert got["meas"]["withheld"] == {"a1m": ["a1m_short"], "a1n": ["a1n_short"]}
+        assert not {"a1m", "a1n"} & set(got["meas"]["sums"])
+        assert got["self"]["withheld"] == {} and set(got["self"]["sums"]) == {"a1s", "a1p"}
+    assert _sums(_new())["meas"]["withheld"] == {}                   # control: the count is there
 
 
 def test_a3_a_lost_sample_and_a_short_one_are_both_named():

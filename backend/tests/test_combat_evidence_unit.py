@@ -3012,8 +3012,10 @@ def test_a1_the_never_scanned_mask_joins_no_steering_class_and_marks_are_counted
     marks = cm.a1_marks(rec)
     assert marks == {k: ["res_incomparable"] for k in ("p3an0", "p3an1", "p3dp0", "p3dp1", "p3top")}
     (meas,) = [c for c in cm.contributions(fx.records(rec, None)) if c["source"] == "meas"]
-    assert set(meas["sums"]) == {"a1m", "a1n"} and set(meas["withheld"]) == {
-        "p3dp0", "p3an0", "p3dp1", "p3an1"}
+    # and it counted no sample of the two aim sets as short, so they join none either
+    assert meas["sums"] == {} and meas["withheld"] == dict(
+        {k: ["res_incomparable"] for k in ("p3dp0", "p3an0", "p3dp1", "p3an1")},
+        a1m=["a1m_short"], a1n=["a1n_short"])
     (b3,) = cm.pair_view(fx.records(rec, None))["b3"]
     assert b3["incomplete"] == marks
     mask = cm.IX["p3top"]["mask"]
