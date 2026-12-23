@@ -47,8 +47,10 @@ of the four lane views of a full game read, between their statements
 A read of one game, of one player, or of the findings filtered to one player
 writes one admin_actions row (page_audit).
 
-A finding of the check on unreleased builds about our own test build
-(own_builds.py) is counted beside the open findings, never as one of them.
+A finding of the check on unreleased builds that says only that a beta
+version (a test build of ours, own_builds.py) was played is a mark of its
+game: it is counted beside the open findings, never as one of them. Every
+other finding of that game stands as on any build.
 """
 
 from __future__ import annotations
@@ -2459,7 +2461,7 @@ def _items_of(rows, rules_by_id, rs, orders, declared, builds):
     return [finding_item(r, rules_by_id, rs, orders=orders, declared=declared, builds=builds) for r in rows]
 
 
-# -- Our own test builds (page rule 8; own_builds.py) --------------------------------
+# -- Beta versions: our own test builds (page rule 8; own_builds.py) -----------------
 #
 # A check on unreleased builds is known by what its test reads: whether the
 # stated build is a registered one, alone or beside the build's own fields and
@@ -2533,10 +2535,11 @@ async def build_blocks(db, rows, rules_by_id, have_table=None):
 async def own_look(db, rs, rules_by_id, since, now, pid=None):
     """The window's findings about our own test builds, of one player's games
     with `pid`: {"ready", "checks", "partial" (as the answer's `own_builds`
-    says them), "rows" (own_builds.ob_scan_sql's rows of state `own`), "ids"}.
+    says them), "rows" (own_builds.ob_scan_sql's rows of state `own`), "ids",
+    "beta" (the rows of state `own` or `listed`: a beta version was played)}.
     With no check on unreleased builds loaded, no statement is sent."""
     checks = sorted(rid for rid, r in rules_by_id.items() if is_build_rule(r))
-    look = {"ready": None, "checks": len(checks), "partial": False, "rows": [], "ids": []}
+    look = {"ready": None, "checks": len(checks), "partial": False, "rows": [], "ids": [], "beta": []}
     if not checks:
         return look
     run = _own_run(db)
@@ -2548,30 +2551,39 @@ async def own_look(db, rs, rules_by_id, since, now, pid=None):
                                                  "pid": pid, "lim": lim + 1})
     look["partial"], rows = len(rows) > lim, rows[:lim]
     blocks = await build_blocks(db, rows, rules_by_id, True)
-    look["rows"] = [r for r in rows if blocks[int(r["id"])]["state"] == _ob.OB_OWN]
+    look["beta"] = [r for r in rows if blocks[int(r["id"])]["state"] in (_ob.OB_OWN, _ob.OB_LISTED)]
+    look["rows"] = [r for r in look["beta"] if blocks[int(r["id"])]["state"] == _ob.OB_OWN]
     look["ids"] = [int(r["id"]) for r in look["rows"]]
     return look
 
 
 OWN_WORDS = {
-    "beside": ("1 finding is from our own test builds; the open counts leave it out.",
-               "%d findings are from our own test builds; the open counts leave them out."),
-    "hidden": ("1 finding from our own test builds is not in this list.",
-               "%d findings from our own test builds are not in this list."),
-    "shown": ("1 finding from our own test builds is part of this list.",
-              "%d findings from our own test builds are part of this list."),
-    "left_out": ("1 finding from our own test builds is not counted here.",
-                 "%d findings from our own test builds are not counted here."),
+    **dict.fromkeys(("beside", "shown", "left_out"), (
+        "1 finding says only that a beta version was played; it is not counted as a finding.",
+        "%d findings say only that a beta version was played; they are not counted as findings.")),
+    "hidden": ("1 finding says only that a beta version was played; it is not in this list.",
+               "%d findings say only that a beta version was played; they are not in this list."),
+    "games": ("1 game in this window was played on a beta version.",
+              "%d games in this window were played on beta versions."),
+    "games_cut": ("At least 1 game in this window was played on a beta version.",
+                  "At least %d games in this window were played on beta versions."),
 }
 
 
 def own_block(look, words, n=None, **more):
     """An answer's `own_builds`: own_look's answer, `n` such findings (all of
-    them when None) and their one sentence (OWN_WORDS), null for none."""
+    them when None) and their one sentence (OWN_WORDS), null for none; then
+    the 1v1 games of the look that were played on beta versions, whatever the
+    request's other filters are, and their sentence."""
     n = len(look["ids"]) if n is None else n
-    one, many = OWN_WORDS[words]
+    games = len({str(r["match_id"]) for r in look["beta"]})
+
+    def said(key, count):
+        one, many = OWN_WORDS[key]
+        return None if count == 0 else one if count == 1 else many % count
     return dict({"ready": look["ready"], "checks": look["checks"], "findings": n, "partial": look["partial"],
-                 "words": None if n == 0 else one if n == 1 else many % n}, **more)
+                 "words": said(words, n), "beta_games": games,
+                 "beta_games_words": said("games_cut" if look["partial"] else "games", games)}, **more)
 
 
 # -- /overview -------------------------------------------------------------------
@@ -2746,7 +2758,8 @@ def _n_of(n, one):
 def head_windows(day_rows, utc=True):
     """The overview's `head`: per window of BOUNDS["DAYS"] the sums over the
     answer's own `days` rows (newest first), and one line that says them, the
-    findings from our own test builds apart. `utc`: the days are UTC days."""
+    findings that say only that a beta version was played apart. `utc`: the
+    days are UTC days."""
     out = {}
     for n in BOUNDS["DAYS"]:
         mine = day_rows[:n]
@@ -2757,7 +2770,9 @@ def head_windows(day_rows, utc=True):
                        "open_findings": found - own,
                        "line": "%s: %s checked, %s%s." % (
                            ("Today (UTC)" if utc else "Today") if n == 1 else "Last %d days" % n, _n_of(games, "game"),
-                           _n_of(found, "finding"), ", %d of them from our own test builds" % own if own else "")}
+                           _n_of(found - own, "finding"),
+                           "; %d more %s only that a beta version was played" % (own, "says" if own == 1 else "say")
+                           if own else "")}
     return out
 
 
@@ -3242,7 +3257,8 @@ async def build_cheats(db, days, now=None):
             look = await own_look(db, rs, rules_by_id, since, now)
         else:
             mine = [r for r in daily_look["rows"] if r["ended_at"] >= since]
-            look = dict(daily_look, rows=mine, ids=[int(r["id"]) for r in mine])
+            look = dict(daily_look, rows=mine, ids=[int(r["id"]) for r in mine],
+                        beta=[r for r in daily_look["beta"] if r["ended_at"] >= since])
     judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, dict(sit, since=since, now=now, rev=rev))}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}

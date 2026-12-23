@@ -97,6 +97,7 @@ def test_our_build_is_left_out_everywhere_on_every_account_and_another_build_is_
         assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == []            # already there
         body = _get(live, "findings")
         assert {i["id"] for i in body["items"]} == ids - {own, elsewhere} and body["own_builds"]["findings"] == 2
+        assert body["own_builds"]["beta_games"] == 3                # those two, and the one beside another build
         states = {i["id"]: (i["build"] or {}).get("state") for i in _get(live, "findings", own_builds="1")["items"]}
         assert states == {own: "own", elsewhere: "own", unlisted: "unlisted", beside: "listed", other_check: None}
         d = _docs(_get(live, "cheats"))[R_BUILD]
@@ -134,6 +135,7 @@ def test_a_marked_build_of_twenty_days_ago_is_out_of_the_days_of_a_seven_day_rea
         assert (after[at], own[at], sum(after), sum(own)) == (1, 1, 1, 2)
         assert [a + b for a, b in zip(after, own)] == daily
         assert body["own_builds"]["findings"] == 1                  # the window's one, not the older one
+        assert body["own_builds"]["beta_games"] == 1
         _file(live, "rollback_485_own_test_builds.sql")
         body, daily, own = days()
         assert (sum(daily), sum(own), body["own_builds"]["ready"]) == (3, 0, False)

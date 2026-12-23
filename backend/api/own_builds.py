@@ -1,4 +1,4 @@
-"""Our own test builds of the mod (migration 485, table own_test_builds).
+"""Beta versions: our own test builds of the mod (migration 485, table own_test_builds).
 
 The cheat page asks this module one question about a finding of the check on
 unreleased builds: is it about a build of ours? The build's id is the SHA-256
@@ -31,7 +31,7 @@ deadline).
 from __future__ import annotations
 
 OB_OWN, OB_LISTED, OB_UNLISTED, OB_UNKNOWN = "own", "listed", "unlisted", "unknown"
-OB_STATE_WORDS = {OB_OWN: "our own test build", OB_LISTED: "one of our unreleased test builds"}
+OB_STATE_WORDS = {OB_OWN: "beta version", OB_LISTED: "a beta version, beside a build that is not known"}
 OB_NOTE_MAX = 120
 OB_SHA_SHOWN, OB_COMMIT_SHOWN = 8, 9          # the digits an answer shows of a build id and of its commit
 
@@ -118,7 +118,7 @@ def ob_state_of(recs, listed) -> str:
 
 
 def ob_markable(recs) -> list:
-    """The build ids "this is our own test build" puts on the list: of the
+    """The build ids "this is a beta version" puts on the list: of the
     game's records, those of an account on the admin roster whose build has an
     id and is not a registered one."""
     return sorted({r["sha"] for r in recs
