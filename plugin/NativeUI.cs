@@ -9891,13 +9891,19 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // each tick while in a tournament match.
         private static HashSet<string> _autoEnabledRankedForMatches = new HashSet<string>();
 
-        internal static void _EnsureRankedEnabledForTournamentMatch(ApiClient.ActiveTournamentMatch m)
+        private static void _EnsureRankedEnabledForTournamentMatch(ApiClient.ActiveTournamentMatch m)
         {
             if (m == null || string.IsNullOrEmpty(m.match_id) || !Plugin.DataConsentGranted) return;
             if (_autoEnabledRankedForMatches.Contains(m.match_id)) return;
+            // Already on? Just memo, before the room is asked: turned off later by hand, it stays off.
+            if (Plugin.RankedEnabled != null && Plugin.RankedEnabled.Value) { _autoEnabledRankedForMatches.Add(m.match_id); return; }
+            // In a room with anybody but this match's opponent: nothing, and no memo, so the next
+            // refresh asks again. Who sits there is read now, not from the last id that was noted.
+            bool inRoom = GameStateWatcher.IsInRoom || Photon.Pun.PhotonNetwork.InRoom;
+            var others = RoomActors.OtherActiveFighters();
+            if (inRoom && (others.Length != 1 || string.IsNullOrEmpty(m.opponent_steam_id)
+                           || RoomActors.SteamIdOf(others[0]) != m.opponent_steam_id)) return;
             _autoEnabledRankedForMatches.Add(m.match_id);
-            // Already on? Nothing to do, just memo.
-            if (Plugin.RankedEnabled != null && Plugin.RankedEnabled.Value) return;
             // Flip config + notify server so opponentIsRanked resolves true on
             // the other side too. Identical to the Ranked ON button.
             Plugin.RankedEnabled.Value = true;

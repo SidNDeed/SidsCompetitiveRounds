@@ -2017,7 +2017,6 @@ namespace CompetitiveRounds
                 var seen = new HashSet<string>();
                 foreach (var m in CachedMyActiveTournamentMatches)
                 {
-                    try { NativeUI._EnsureRankedEnabledForTournamentMatch(m); } catch { }   // with the F5 menu closed too
                     if (string.IsNullOrEmpty(m.tournament_id) || seen.Contains(m.tournament_id)) continue;
                     seen.Add(m.tournament_id);
                     TournamentReady(m.tournament_id, sid);
