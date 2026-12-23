@@ -763,6 +763,25 @@ def test_a_pass_filled_by_new_games_alone_is_said_once(capsys, seen, size, said)
         if said else "")
 
 
+@pytest.mark.parametrize("cands, size, left", [
+    ([("x", 0), ("y", 2)], 2, ["b"]),               # the queue is past the time of a, and a did not wait in it
+    ([("x", 0), ("y", 1)], 2, ["a", "b"]),          # it is at that time: another game of the same time may follow
+    ([("a", 1), ("y", 2)], 2, ["a", "b"]),          # a waits and has its turn
+    ([("x", None), ("y", 2)], 2, ["b"]),
+    ([("x", None), ("y", None)], 2, ["a", "b"]),    # filled by new games: nobody was passed over
+    ([("b", 3)], 2, ["b"]),                         # room left: every game that waits is here
+    ([], 2, [])], ids=["passed", "same-time", "in-the-pass", "one-new", "all-new", "room-left", "nothing-waits"])
+def test_a_failed_visit_is_forgotten_when_its_game_waits_no_more(monkeypatch, cands, size, left):
+    """Two failed games, a at one o'clock and b at three; the times of a pass's candidates beside them."""
+    def at(hour):
+        return None if hour is None else datetime(2026, 1, 5, hour, tzinfo=timezone.utc)
+    monkeypatch.setattr(se, "_FAILED_GAMES", {"made up": {"a|lo|hi": at(1), "b|lo|hi": at(3)},
+                                              "another": {"a|lo|hi": at(1)}})
+    se.say_new_alone("made up", [(k, "lo", "hi", "rx", at(hour)) for k, hour in cands], size)
+    assert se.failed_games("made up")["fk"] == [k + "|lo|hi" for k in left]
+    assert se.failed_games("another")["fk"] == ["a|lo|hi"]          # another lane's queue says nothing of it
+
+
 def test_the_quotes_of_a_judged_read_are_no_edit():
     src = _read(API, "seat_evidence.py")
     single, double = _quoted(src, "'"), _quoted(src, '"')
@@ -790,7 +809,8 @@ def test_a_frozen_name_with_no_judgement_is_refused():
     ("r-old", "m|17:0:1", "m|17:0:1,7:0:1", False),             # whole ids
     ("r-old", None, "m|7:0:1", None),                           # the last visit failed
     ("r-old", "", "m|7:0:1", None),
-    ("r-new", "m|7:0:1", "m|7:0:1,8:0:1", None),                # this rule set's own judging
+    ("r-new", "m|7:0:1", "m|7:1:1", None),                      # this rule set's own judging
+    ("r-new", "m|7:0:1", "m|7:0:1,8:0:1", False),               # and a record came: new under any rule set
 ])
 def test_what_a_visit_knows_of_a_games_records(was_rev, was, now, want):
     """The four lanes' signatures: the match first, a record as its id and its
@@ -798,18 +818,10 @@ def test_what_a_visit_knows_of_a_games_records(was_rev, was, now, want):
     assert se.same_records(was_rev, "r-new", was, now) is want
 
 
-@pytest.mark.parametrize("same,scope,wrote,ended,want", [
-    (True, "sitting", "r-new", 2, True),                        # the caller's word goes before all else
-    (False, "game", "r-old", 0, False),
-    (None, "game", "r-new", 0, False),                          # this rule set's own flag: new evidence
-    (None, "sitting", "r-new", 0, False),
-    (None, "game", "r-old", 2, True),                           # one game: the flag alone decides
-    (None, "sitting", "r-old", 0, True),                        # a day whose last game the post held
-    (None, "sitting", "r-old", 1, True),
-    (None, "sitting", "r-old", 2, False),                       # a day that went on after the post
-])
-def test_which_rewritten_flag_stays_posted(same, scope, wrote, ended, want):
-    """Posted at hour one."""
-    hour = [datetime(2026, 1, 1, h, tzinfo=timezone.utc) for h in range(3)]
-    was = {"rules_rev": wrote, "discord_posted_at": hour[1]}
-    assert se.keeps_its_post(same, scope, hour[ended], was, "r-new") is want
+@pytest.mark.parametrize("same,wrote,want", [
+    (True, "r-new", True),                                      # the caller's word goes before all else
+    (False, "r-old", False),
+    (None, "r-new", False),                                     # this rule set's own flag: new evidence
+    (None, "r-old", True)])
+def test_which_rewritten_flag_stays_posted(same, wrote, want):
+    assert se.keeps_its_post(same, {"rules_rev": wrote}, "r-new") is want

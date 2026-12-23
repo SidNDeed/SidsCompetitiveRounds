@@ -73,12 +73,13 @@ def _armed_doc(post_since):
     return doc
 
 
-def _posting_doc(post_since):
+def _posting_doc(post_since, *filters, rule=tk.ID_STEP):
     doc = tk.rate_doc()
     for r in doc["rules"]:
-        if r["id"] == tk.ID_STEP:
+        if r["id"] == rule:
             r["post"] = True
             r["post_since"] = post_since
+            r["sitting"]["args"]["filters"] += filters
     return doc
 
 
@@ -86,7 +87,9 @@ def _posting_doc(post_since):
 def revs(tmp_path_factory):
     """Synthetic revisions in one store: everything in shadow; the same rules
     with the two-seat gap rule armed from one day ago; the rules with a second
-    sitting rule (rate_doc); and those with the step rule armed, twice."""
+    sitting rule (rate_doc); those with the step rule armed, twice, and twice
+    more over the games of completed series alone; and those with the rate rule
+    armed."""
     tmp = tmp_path_factory.mktemp("review")
     store, shadow = tk.build_revision(tmp, name="shadow")
     since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -99,8 +102,12 @@ def revs(tmp_path_factory):
     since = (datetime.now(timezone.utc) - timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
     _store, posting = tk.build_revision(tmp, _posting_doc(since), name="posting")
     _store, posting_next = tk.build_revision(tmp, _posting_doc(since), name="posting-next")
+    in_series = [state(tk.build_revision(tmp, _posting_doc(since, "pop.completed_series"), name="in-series-%d" % n)[1])
+                 for n in range(2)]
+    _store, rate_posting = tk.build_revision(tmp, _posting_doc(since, rule=tk.ID_RATE), name="rate-posting")
     return types.SimpleNamespace(store=store, shadow=state(shadow), armed=state(armed), rate=state(rate),
-                                 posting=state(posting), posting_next=state(posting_next))
+                                 posting=state(posting), posting_next=state(posting_next), in_series=in_series,
+                                 rate_posting=state(rate_posting))
 
 
 @pytest.fixture
@@ -155,6 +162,13 @@ async def _post(sm, body, token, route=None):
 async def _scalar(sm, sql, **p):
     async with sm() as db:
         return (await db.execute(text(sql), p)).scalar()
+
+
+async def _exec_scalar(sm, sql, **p):
+    async with sm() as db:
+        got = (await db.execute(text(sql), p)).scalar_one()
+        await db.commit()
+    return got
 
 
 async def _rows(sm, sql, **p):
@@ -1289,13 +1303,42 @@ def test_a_posted_finding_and_its_flag_stay_when_the_rule_no_longer_fires(live, 
     assert [dict(r) for r in flag_after] == [dict(r) for r in flag]
 
 
-@pytest.mark.parametrize("n,later", [(0, False), (1, True)], ids=["same-games", "played-on"])
-def test_a_new_rule_set_posts_a_posted_day_again_only_for_a_later_game(live, revs, trigger, n, later):  # noqa: F811
+@pytest.mark.parametrize("n,ran,ended,wrote_row,completed,due", [
+    (0, None, None, None, None, False),
+    (1, None, 60, 60, None, True),
+    (2, None, -20, 10, None, True),
+    (3, None, -1, -1, None, True),
+    (4, -40, -20, -20, None, True),
+    (5, None, -20, -20, None, False),
+    (6, None, -20, -20, 10, True),
+    (7, None, -20, -20, -10, False)],
+    ids=["same-games", "played-on", "row-came-later", "lag-was-over-later", "between-the-last-run-and-the-post",
+         "in-the-post-already", "series-completed-later", "series-completed-before"])
+def test_a_new_rule_set_posts_a_posted_day_again_only_for_a_game_the_post_did_not_hold(
+        live, revs, trigger, n, ran, ended, wrote_row, completed, due):  # noqa: F811
     """A pair's day, flagged and posted. The first pass of another rule set
-    rewrites the flag, and it stays posted; with a game of the day that ended
-    after the post it is due again. The post is dated behind the day's last game,
-    and two later games, the first of them a step, an hour behind that."""
+    rewrites the flag, and it stays posted; with a game of the day that no run
+    before the post could count it is due again. The post is dated an hour behind
+    the day's last game. Two games more, the first of them a step: when they
+    ended, when their rows were written and when their series was completed, in
+    minutes from the post; `ran`: when the last run before the post was. The last
+    two cases are of a rule that counts the games of completed series alone."""
     a, b = "10000000000065%d1" % n, "10000000000065%d2" % n
+    first_set, next_set = revs.in_series if completed is not None else (revs.posting, revs.posting_next)
+
+    async def series(sm, ids, done, minutes, room):
+        """A completed series around the pair's games whose rooms begin with `room`."""
+        async with sm() as db:
+            sid = (await lh._insert(db, "ranked_series", {
+                "player1_id": ids[a], "player2_id": ids[b], "status": "completed",
+                "created_at": datetime.now(timezone.utc)}))["id"]
+            await db.execute(text("UPDATE ranked_series SET completed_at = CAST(:t AS timestamptz) + "
+                                  "make_interval(mins => CAST(:m AS int)) WHERE id = :i"),
+                             {"t": done, "m": minutes, "i": sid})
+            await db.execute(text("UPDATE matches SET series_id = :s WHERE player1_id = :a AND player2_id = :b "
+                                  "AND starts_with(photon_room_id, :r)"),
+                             {"s": sid, "a": ids[a], "b": ids[b], "r": room})
+            await db.commit()
 
     async def flag(sm, fid):
         (f,) = await _rows(sm, "SELECT flag_details ->> 'rules_rev' AS wrote, discord_posted_at AS at "
@@ -1306,30 +1349,97 @@ def test_a_new_rule_set_posts_a_posted_day_again_only_for_a_later_game(live, rev
         sm = live.sm
         ids = await _players(sm, a, b)
         await _step_sitting(sm, ids, a, b, 2, "pd%d" % n)
-        await se.sitting_pass(sm, revs.posting)
+        day = await _scalar(sm, "SELECT max(ended_at) FROM matches WHERE player1_id = :a AND player2_id = :b",
+                            a=ids[a], b=ids[b])
+        await series(sm, ids, day, 5, "ranked_sevcupd")
+        await se.sitting_pass(sm, first_set)
         (f,) = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
         async with sm() as db:
             posted = (await db.execute(text(
-                "UPDATE flagged_matches SET discord_posted_at = (SELECT max(ended_at) + make_interval(mins => 1) "
-                "  FROM matches WHERE player1_id = :a AND player2_id = :b) WHERE id = :i RETURNING discord_posted_at"),
-                {"a": ids[a], "b": ids[b], "i": f["flag_id"]})).scalar_one()
+                "UPDATE flagged_matches SET discord_posted_at = CAST(:t AS timestamptz) + make_interval(hours => 1) "
+                "WHERE id = :i RETURNING discord_posted_at"), {"t": day, "i": f["flag_id"]})).scalar_one()
+            if ran is not None:
+                await db.execute(text(
+                    "UPDATE seat_evidence_findings SET computed_at = CAST(:t AS timestamptz) + "
+                    "make_interval(mins => CAST(:m AS int)) WHERE id = :i"), {"t": posted, "m": ran, "i": f["id"]})
             await db.commit()
-        if later:
+        if ended is not None:
             for g in range(2):
                 mid = await _match(sm, ids, a, b, "ranked_sevpd_00000%d_r8" % g, duration_seconds=40,
                                    p1_obs_batches=400)
                 async with sm() as db:
                     await db.execute(text(
-                        "UPDATE matches SET ended_at = t.stamp, created_at = t.stamp FROM (SELECT "
-                        "  CAST(:t AS timestamptz) + make_interval(hours => 1, mins => CAST(:g AS int)) AS stamp) t "
-                        "WHERE id = :i"), {"t": posted, "g": g, "i": mid})
+                        "UPDATE matches SET ended_at = t.at + make_interval(mins => CAST(:e AS int)), "
+                        "  created_at = t.at + make_interval(mins => CAST(:c AS int)) "
+                        "FROM (SELECT CAST(:t AS timestamptz) + make_interval(secs => CAST(:g AS int)) AS at) t "
+                        "WHERE id = :i"), {"t": posted, "e": ended, "c": wrote_row, "g": g, "i": mid})
                     await db.commit()
-        s = await se.sitting_pass(sm, revs.posting_next)
-        assert s["rule_errors"] == 0, s
-        return posted, await flag(sm, f["flag_id"])
-    posted, (wrote, at) = live.run(go())
-    assert wrote == revs.posting_next.ruleset.rev               # control: rewritten by the other rule set
-    assert at == (None if later else posted)
+            if completed is not None:
+                await series(sm, ids, posted, completed, "ranked_sevpd")
+        out = []
+        for state in (next_set, first_set):
+            s = await se.sitting_pass(sm, state)
+            assert s["rule_errors"] == 0, s
+            out.append(await flag(sm, f["flag_id"]))
+            async with sm() as db:
+                await db.execute(text("UPDATE flagged_matches SET discord_posted_at = now() "
+                                      "WHERE id = :i AND discord_posted_at IS NULL"), {"i": f["flag_id"]})
+                await db.commit()
+        return posted, out
+    posted, ((wrote, at), (wrote_next, at_next)) = live.run(go())
+    assert (wrote, wrote_next) == (next_set.ruleset.rev, first_set.ruleset.rev)   # control: rewritten by the other one
+    assert at == (None if due else posted)
+    # once: a further rule set finds the same games in the second post
+    assert at_next is not None and (due or at_next == posted)
+
+
+def test_one_rule_set_posts_a_posted_day_again_for_a_game_of_that_day_alone(live, revs, trigger):  # noqa: F811
+    """A's day against B is flagged with the ladder's value beside it, and posted. Every pass is of ONE rule set.
+    Games of A against C on another day move the ladder: the flag is written again and stays posted. A game of the
+    day itself: due, and still due when the flag is written once more before the bot posts it. After that post the
+    same games move the ladder again: written, and posted still."""
+    a, b, c, d, e = ("10000000000066%d1" % i for i in range(5))
+
+    async def go():
+        sm, out = live.sm, []
+        ids = await _players(sm, a, b, c, d, e)
+
+        async def judged():
+            s = await se.sitting_pass(sm, revs.rate_posting)
+            assert s["rule_errors"] == 0, s
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_RATE)
+            (g,) = await _rows(sm, "SELECT flag_details AS det, discord_posted_at AS at FROM flagged_matches "
+                                   "WHERE id = :i", i=f["flag_id"])
+            (item,) = se._jsonv(g["det"])["items"]
+            out.append((item["n"], item["ladder"], g["at"]))
+            return f["flag_id"]
+
+        async def post(flag_id):
+            return await _exec_scalar(sm, "UPDATE flagged_matches SET discord_posted_at = now() "
+                                          "WHERE id = :i RETURNING discord_posted_at", i=flag_id)
+        await _shot_sitting(sm, ids, a, b, 2, "oa", 3, HIGH, LOW)
+        await _shot_sitting(sm, ids, d, e, 1, "ob", 12, (100, 50), (100, 40))     # the ladder's low part
+        first = await post(await judged())
+        await _shot_sitting(sm, ids, a, c, 1, "oc", 5, HIGH, (100, 95))
+        await judged()
+        mid = await _match(sm, ids, a, b, "ranked_sevoa_000009_r8", p1_bullets_fired=100, p1_bullets_hit=100,
+                           p2_bullets_fired=100, p2_bullets_hit=0)
+        await _exec_scalar(sm, "UPDATE matches SET created_at = now(), ended_at = (SELECT max(ended_at) + "
+                               "make_interval(mins => 1) FROM matches WHERE player1_id = :a AND player2_id = :b "
+                               "AND id <> :i) WHERE id = :i RETURNING 1", a=ids[a], b=ids[b], i=mid)
+        await judged()
+        await _invalidate(sm, ids, a, c)
+        second = await post(await judged())
+        await _invalidate(sm, ids, a, c, on=False)
+        await judged()
+        for x, y in ((a, b), (a, c), (d, e)):               # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return out, first, second
+    out, first, second = live.run(go())
+    games, ladder, posted = zip(*out)
+    assert games == (3, 3, 4, 4, 4)
+    assert all(x != y for x, y in zip(ladder[:1] + ladder[2:], ladder[1:2] + ladder[3:]))   # control: the number moved
+    assert posted == (None, first, None, None, second)
 
 
 def test_other_domains_scopes_and_rules_are_not_removed(live, revs):

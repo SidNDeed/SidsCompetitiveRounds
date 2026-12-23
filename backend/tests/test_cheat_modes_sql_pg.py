@@ -33,6 +33,7 @@ sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
 import cheat_modes_kit as mk  # noqa: E402
+import flag_now as fn  # noqa: E402
 import main  # noqa: E402
 import mode_evidence as me  # noqa: E402
 import review_rules as rr  # noqa: E402
@@ -501,6 +502,38 @@ def test_the_flag_a_mode_would_open_holds_the_marked_player_alone(world, make_st
                                                       x_internal_key=SECRET, db=db)
     assert world.live.run(ack())["status"] == "acknowledged"
     assert len(world.live.run(feed(modes=1))) == 1
+
+
+@both
+def test_a_held_table_of_the_modes_leaves_the_1v1_flags_in_the_feed(world, make_state, monkeypatch, mode):
+    """Another session holds a table that is read for the 2v2 and FFA flags alone. The poll answers in its time with
+    the 1v1 flags it has read; the flag of the mode is still unposted and comes with the next poll."""
+    monkeypatch.setattr(me, "MODE_POSTS", mk.MODES)
+    monkeypatch.setattr(fn, "FN_FEED_MS", 300)
+    monkeypatch.setenv("API_SECRET_KEY", SECRET)
+    own_records(world, mode)
+    bad_day(world, mode)
+    assert world.run_pass(make_state(mk.block_rule(mode, post=True)))["fired"] == 1
+    (f,) = world.rows("SELECT id FROM flagged_matches")
+    one = {"id": "made-up 1v1 flag", "flag_reason": "made_up_reason"}
+
+    async def read(*_asked):
+        return [one]
+    monkeypatch.setattr(main, "fetch_flag_context_rows", read)
+    monkeypatch.setattr(main, "flag_payload", lambda r: r)
+
+    async def poll(held):
+        async with world.sm() as holder, world.sm() as db:
+            if held:
+                await holder.execute(text("LOCK TABLE ffa_lobbies IN ACCESS EXCLUSIVE MODE"))
+            try:
+                got = await asyncio.wait_for(main.get_recent_flags(
+                    since_id=None, limit=50, modes=1, x_internal_key=SECRET, db=db), 10)       # the bot's own wait
+            finally:
+                await holder.rollback()
+            return [p["id"] for p in got["flags"]]
+    assert world.live.run(poll(True)) == [one["id"]]
+    assert world.live.run(poll(False)) == [one["id"], str(f["id"])]
 
 
 VOID = {("2v2", "game"): "team_matches", ("2v2", "series"): "team_series",

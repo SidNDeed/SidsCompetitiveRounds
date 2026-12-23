@@ -2284,8 +2284,10 @@ def test_a_new_game_in_a_posted_window_posts_it_again_under_a_new_rule_set(  # n
     assert at_old == []
 
 
-@pytest.mark.parametrize("came,both", [("after", True), ("before", False), ("seen", True)],
-                         ids=["record-after-the-post", "record-before-it", "record-before-it-and-seen"])
+@pytest.mark.parametrize("came,both", [("after", True), ("before", False), ("seen", True), ("seen", False),
+                                       ("aged", False)],
+                         ids=["record-after-the-post", "record-before-it", "record-before-it-and-seen",
+                              "one-record-before-it-and-seen", "one-record-final-by-age-at-its-first-judging"])
 def test_a_new_game_posts_its_window_again_when_the_check_fires_at_an_old_games_visit(  # noqa: F811
         live, revs, trigger, came, both):
     """Three games in a posted window of today, whose check one game alone does
@@ -2294,7 +2296,8 @@ def test_a_new_game_posts_its_window_again_when_the_check_fires_at_an_old_games_
     game, it does. The flag is posted there, once, and not at a third rule set.
     The fourth game's record came after the post; or before it, not yet seen by
     the pass (one record a game: such a game is not whole); or before it and seen
-    by a pass that had no rule set."""
+    by a pass that had no rule set, with both records or with one; or so long ago
+    that its first judging is also the one that makes it final."""
     async def go():
         a, b = _steams()
         feed = await _Feed(live.sm, a, b).begin()
@@ -2302,8 +2305,11 @@ def test_a_new_game_posts_its_window_again_when_the_check_fires_at_an_old_games_
         for game in old:
             await feed.visit(game, revs.wide[0])
         new = None if came == "after" else await feed.game(a, b, both=both)
-        if came == "seen":
+        if came in ("seen", "aged"):
             await feed.seen(new)
+        if came == "aged":
+            await _exec(live.sm, "UPDATE card_games SET first_seen_at = first_seen_at - make_interval(days => 15) "
+                                 "WHERE stable_game_key = :k", k=new[0])
         before = feed.windows(await feed.posted(), a, b)
         new = new or await feed.game(a, b, both=both)
         out = []
@@ -2320,10 +2326,41 @@ def test_a_new_game_posts_its_window_again_when_the_check_fires_at_an_old_games_
     assert revisions == {8}
 
 
-def test_a_game_that_is_final_by_its_age_alone_is_not_new_to_its_window(live, revs, trigger):  # noqa: F811
+@pytest.mark.parametrize("hands", [True, False], ids=["counted-before", "no-hand-before"])
+def test_a_game_that_was_in_the_window_is_new_to_it_only_with_its_first_hand(live, revs, trigger, hands):  # noqa: F811
+    """Four games judged and posted. Behind the change of the rule set the
+    contributions of the fourth, which goes first, are written again: with the time
+    they had, and nothing is posted; or, where none of its hands could be counted
+    before (made so here), as new ones, and the window is posted once."""
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+        games = [await feed.game(a, b) for _ in range(4)]
+        for game in games:
+            await feed.visit(game, revs.wide[0])
+        before = feed.windows(await feed.posted(), a, b)
+        if not hands:
+            await _exec(live.sm, "UPDATE card_contrib SET hands = 0 WHERE stable_game_key = :k", k=games[3][0])
+        since = "SELECT max(computed_at) FROM card_contrib WHERE stable_game_key = :k"
+        first = [await _scalar(live.sm, since, k=g[0]) for g in games]
+        out = []
+        for game in games[3:] + games[:3]:
+            await feed.visit(game, revs.wide[1])
+            out.append(feed.windows(await feed.posted(), a, b))
+        return before, out, [await _scalar(live.sm, since, k=g[0]) == at for g, at in zip(games, first)]
+    before, out, same_time = live.run(go())
+    assert before
+    assert out == ([set()] * 4 if hands else [set(), before, set(), set()])
+    assert same_time == [True] * 3 + [hands]
+
+
+@pytest.mark.parametrize("earlier_api", [False, True], ids=["this-api", "judged-by-an-earlier-api"])
+def test_a_game_that_is_final_by_its_age_alone_is_not_new_to_its_window(  # noqa: F811
+        live, revs, trigger, earlier_api):
     """Two games of one record each, judged and posted. They become final when
     no second record came for so long: nothing in their window is new, and a new
-    rule set does not post it again."""
+    rule set does not post it again. An api before this one gave their
+    contributions the time of that judging; with that time it is the same."""
     async def go():
         a, b = _steams()
         feed = await _Feed(live.sm, a, b).begin()
@@ -2338,6 +2375,9 @@ def test_a_game_that_is_final_by_its_age_alone_is_not_new_to_its_window(live, re
             await feed.visit((key, lo, hi), revs.wide[0])
             final += await _scalar(live.sm, "SELECT count(*) FROM card_games WHERE stable_game_key = :k "
                                             "AND finalized_at IS NOT NULL", k=key)
+            if earlier_api:
+                await _exec(live.sm, "UPDATE card_contrib c SET computed_at = g.finalized_at FROM card_games g "
+                                     "WHERE g.stable_game_key = c.stable_game_key AND c.stable_game_key = :k", k=key)
         at_age = feed.windows(await feed.posted(), a, b)
         after = []
         for game in old:

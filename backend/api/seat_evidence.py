@@ -64,7 +64,6 @@ LIST_RETENTION_DAYS = 120
 COMPAT_RETENTION_DAYS = 365
 FINDING_RETENTION_DAYS = 365
 GAMES_PER_PASS = 500           # a scheduling bound: everything left is taken by a later pass
-FAILED_KEPT_DAYS = 7           # the time of a failed visit is remembered this long (failed_games)
 SITTING_PASS_EVERY_S = 0       # the sitting rules run at most this often in a process; 0: in every worker pass
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
 JUDGING_LOCK_MS = 5000         # a judging waits this long for a row or a table that another session holds
@@ -878,16 +877,17 @@ def same_records(was_rev, rev, was_signature, signature):
     """What a visit to a game knows of its evidence, for post_finding: True,
     another rule set judged this game and no record has come since, so this
     judging reads the same records again; False, the game is judged for the
-    first time, or holds a record that the last judging did not have; None, not
-    known (the last visit failed) or judged under this rule set already, and
-    post_finding decides by the flag alone. `was_rev` and `was_signature`: what
-    the game's row holds of its last judging."""
+    first time, or holds a record that the last judging did not have, whichever
+    rule set that was under; None, not known (the last visit failed), or the same
+    records under this rule set again, and post_finding decides by the flag
+    alone. `was_rev` and `was_signature`: what the game's row holds of its last
+    judging. The word is about that judging and not about the flag's last post."""
     if was_rev is None:
         return False
     had = set(_RECORD_IDS.findall(was_signature or ""))
-    if was_rev == rev or not had:
-        return None
-    return had.issuperset(_RECORD_IDS.findall(signature))
+    if had and not had.issuperset(_RECORD_IDS.findall(signature)):
+        return False
+    return None if was_rev == rev or not had else True
 
 
 async def posted_at(db, finding_id: int):
@@ -899,18 +899,13 @@ async def posted_at(db, finding_id: int):
         "(SELECT flag_id FROM seat_evidence_findings WHERE id = :i) FOR NO KEY UPDATE"), {"i": finding_id})).scalar()
 
 
-def keeps_its_post(same, scope, ended_at, was, rev):
+def keeps_its_post(same, was, rev):
     """Whether a posted flag whose details were rewritten stays posted. The
-    caller's word (`same`) decides where there is one. Without one: not under the
-    rule set that wrote the details before (new evidence), and under another one
-    only while the match of a finding over several games ended before the post. That
-    match is the last game the check counted; a step check names the last game it
-    saw a step at."""
-    if same is not None:
-        return same
-    if was["rules_rev"] == rev:
-        return False
-    return scope != "sitting" or ended_at <= was["discord_posted_at"]
+    caller's word (`same`) decides where there is one: a game's judging knows its
+    records (same_records), a run over days its games (_sitting_same). Without
+    one: not under the rule set that wrote the details before (new evidence), and
+    under another one it does."""
+    return was["rules_rev"] != rev if same is None else same
 
 
 async def post_finding(db, finding_id: int, rs, same=None) -> str:
@@ -920,10 +915,11 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
     finding's row lock, so two passes cannot both insert. Returns what it did.
 
     `same`: whether the judging read records that were judged before
-    (same_records), from a caller that knows. A flag that was posted is not
-    posted again for them, and is for a record that is new, whichever rule set
-    wrote its details last. A caller that does not know leaves it out: then
-    the flag and the finding's match decide (keeps_its_post)."""
+    (same_records), or counted games that were counted before (_sitting_same),
+    from a caller that knows. A flag that was posted is not posted again for
+    them, and is for one that is new, whichever rule set wrote its details last.
+    A caller that does not know leaves it out: then the flag decides
+    (keeps_its_post)."""
     f = (await db.execute(text(
         "SELECT id, scope, rule_id, match_id, dedup_key, details, flag_id FROM seat_evidence_findings "
         "WHERE id = :i FOR UPDATE"), {"i": finding_id})).mappings().first()
@@ -950,7 +946,8 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
         # (trg_flag_discord_evidence_revision), whoever writes it: new
         # evidence is posted again. A judging of the same records under another
         # rule set rewrites them without that: the flag gets back the time it had,
-        # by a statement the trigger does not fire on. A card window is rewritten
+        # by a statement the trigger does not fire on. A day's numbers also move with
+        # the games of others, under one rule set too. A card window is rewritten
         # once for each of its games, so whose details they were does not say it
         # there: the caller does (`same`). One that was never posted
         # had none, and is posted. The row is locked before that time is read,
@@ -964,7 +961,7 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
             "  AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
             {"d": det, "fid": f["flag_id"]})).rowcount
         if (written and was["discord_posted_at"] is not None
-                and keeps_its_post(same, f["scope"], m["ended_at"], was, rs.rev)):
+                and keeps_its_post(same, was, rs.rev)):
             await db.execute(text(
                 "UPDATE flagged_matches SET discord_posted_at = CAST(:at AS timestamptz) WHERE id = :fid"),
                 {"at": was["discord_posted_at"], "fid": f["flag_id"]})
@@ -994,15 +991,19 @@ async def _registry(db) -> set:
 # query orders by the later of the two (failed_games), so there is one queue and
 # every visit, ended or failed, sends its game to the end of it. Nothing is
 # stored and no reader sees it.
-# There is no cap by count: a key pushed out would stand first again and could
-# keep the others out. What bounds the memory is that a game has one entry at
-# most, and that an entry goes when a visit ends or when it is FAILED_KEPT_DAYS
-# old. That age is safe: a game that still waits for work has been visited again
-# long before (failed_games says when), so an entry of that age is of a game that
-# waits no more: its records are purged, or the loaded rules do not ask for it.
-# Should it wait again, or was the worker off that long, it stands early once,
-# as after a restart. Twenty-five thousand entries take
-# about seven megabytes here and are about four in the query's binds.
+# An entry goes in two cases and in no other: a visit of its game ended
+# (visit_ended), or the game waits for work no more, which the candidates of a
+# pass show (_passed_over). There is no cap by count and no age: an entry that
+# went while its game waits would put that game first again, and it could keep
+# the others out, however long the queue takes to come round.
+# What bounds the memory: a game has one entry at most, and the entry of a game
+# that waits no more goes once the queue has come past its time. So the list
+# holds games that wait and those that stopped waiting since the queue last came
+# past them. A pass filled by new games alone (say_new_alone) does not move the
+# queue on, and takes nothing out. A game that waits again after its entry went
+# stands where the time on its row puts it, as after a restart. Twenty-five
+# thousand entries take about seven megabytes here and are about four in the
+# query's binds.
 _FAILED_GAMES = {}
 
 
@@ -1024,21 +1025,41 @@ def failed_games(lane) -> dict:
     The times here are this process's and processed_at is the database's, two
     readings of one host's clock. Were they some seconds apart, a game's place
     would move by the games visited in those seconds, and nothing else: the times
-    are compared for the order and for the age, and decide no result."""
+    are compared for the order alone, and decide no result."""
     kept = _FAILED_GAMES.setdefault(lane, {})
-    oldest = datetime.now(timezone.utc) - timedelta(days=FAILED_KEPT_DAYS)
-    for key in [k for k, at in kept.items() if at < oldest]:
-        del kept[key]
     return {"fk": list(kept), "ft": list(kept.values())}
 
 
+def _passed_over(lane, cands, limit) -> None:
+    """Forget the failed visits of the lane's games that wait for work no more.
+
+    `cands` are the lane's candidates in the queue's order, at most `limit`: the
+    parts of the key first, the time of the last visit last. Fewer than `limit`
+    are all the games that wait. As many are all that wait and were last visited
+    before the last one was: an entry with an earlier time whose game is not
+    among them is of a game that does not wait. Where the last one is a new game
+    they say nothing of the games visited before, and nothing goes. The times
+    compared are the ones the query put in order, so no clock has a part in it."""
+    kept = _FAILED_GAMES.setdefault(lane, {})
+    waiting = {"|".join(str(part) for part in row[:3]) for row in cands}
+    everyone = len(cands) < limit
+    front = cands[-1][-1] if cands else None
+    for key in [k for k, at in kept.items()
+                if k not in waiting and (everyone or (front is not None and at < front))]:
+        del kept[key]
+
+
 def say_new_alone(lane, cands, limit) -> None:
-    """One log line when a lane's pass is filled by new games alone: as many
+    """Called with a pass's candidates before the first visit, which also say
+    whose failed visit can be forgotten (_passed_over).
+
+    One log line when a lane's pass is filled by new games alone: as many
     candidates as it takes, and none of them visited before (the last column of
     a candidate query is the time of the last visit, null when there was none,
     and after a restart for a game whose only visits failed).
     No game visited before has a turn in such a pass, so while they come one
     after the other the count of passes that failed_games gives has no end."""
+    _passed_over(lane, cands, limit)
     if cands and len(cands) >= limit and all(row[-1] is None for row in cands):
         print(f"[REVIEW-QUEUE] {lane}: this pass is filled by {len(cands)} new games alone, "
               "none visited before has a turn", flush=True)
@@ -1355,6 +1376,54 @@ async def _sitting_answered(db, rs, rule, days, failed) -> list:
             if len(sides) == SEATS or (named is not None and named <= sides)]
 
 
+# Of one rule's findings under the keys a run produced: those with a flag,
+# whichever rule set wrote it, each with the time up to which that flag can hold
+# a game. That is the run that last produced the finding (computed_at, the start
+# of its transaction) or the flag's post, whichever is earlier.
+_SITTING_FLAGGED = text(
+    "SELECT f.dedup_key, LEAST(f.computed_at, g.discord_posted_at) FROM seat_evidence_findings f "
+    "  JOIN flagged_matches g ON g.id = f.flag_id "
+    "WHERE f.scope = 'sitting' AND f.rule_id = :rid AND f.dedup_key = ANY(CAST(:keys AS varchar[]))")
+# Of those days, the ones with a game that no run could count before that time: a
+# game counts from the moment its row is there, the ready lag behind its end is
+# over and, where the rule counts the games of completed series alone (:series),
+# its series is completed.
+_SITTING_LATER = text(
+    "SELECT w.k FROM unnest(CAST(:keys AS text[]), CAST(:los AS uuid[]), CAST(:his AS uuid[]), "
+    "                       CAST(:days AS date[]), CAST(:held AS timestamptz[])) AS w(k, lo, hi, d, held) "
+    "WHERE EXISTS (SELECT 1 FROM matches m LEFT JOIN ranked_series s ON s.id = m.series_id "
+    "  WHERE ((m.player1_id = w.lo AND m.player2_id = w.hi) OR (m.player1_id = w.hi AND m.player2_id = w.lo)) "
+    "    AND (m.ended_at AT TIME ZONE 'UTC')::date = w.d "
+    "    AND m.is_ranked IS TRUE AND m.invalidated_at IS NULL "
+    "    AND m.ended_at <= now() - make_interval(secs => CAST(:lag AS int)) "
+    "    AND (NOT CAST(:series AS boolean) OR (s.status = 'completed' AND s.invalidated_at IS NULL)) "
+    "    AND GREATEST(m.created_at, m.ended_at + make_interval(secs => CAST(:lag AS int)), "
+    "                 CASE WHEN CAST(:series AS boolean) THEN s.completed_at END) > w.held)")
+
+
+async def _sitting_same(db, rule, keys) -> dict:
+    """What a run knows of the flagged days it produced, for post_finding: {key:
+    whether by its times that flag can hold every game of the pair's day that
+    this rule's population holds now}. The numbers of a day also move with games
+    of other days and other pairs, under one rule set as under two: those are
+    written into the flag, and only a game of the day itself posts it again. A
+    day that is not in the answer has no flag. Read before the findings are
+    written, which moves the times it compares."""
+    held = {key: at for key, at in (await db.execute(
+        _SITTING_FLAGGED, {"rid": rule.id, "keys": keys})).all()} if keys else {}
+    if not held:
+        return {}
+    _entry, args, refs = rule.sitting
+    # a population filter that joins a table reads the game's series (review_measures)
+    series = any(refs[name].data[0] for name in args["filters"])
+    parts = [key.split("|") for key in held]
+    later = {r[0] for r in (await db.execute(_SITTING_LATER, {
+        "keys": list(held), "los": [lo for lo, _hi, _day in parts], "his": [hi for _lo, hi, _day in parts],
+        "days": [datetime.fromisoformat(day).date() for _lo, _hi, day in parts], "held": list(held.values()),
+        "lag": READY_LAG_S, "series": series})).all()}
+    return {key: key not in later for key in held}
+
+
 async def sitting_pass(session_factory, state=None) -> dict:
     """Every sitting rule of the revision over every sitting inside the rule's
     own window, so that the stored findings equal the rule's answer on the
@@ -1411,11 +1480,12 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 await judging_limits(db)
                 failed = []
                 details = await _sitting_details(db, rs, rule, days_back, found, failed)
+                same = await _sitting_same(db, rule, produced)
                 marks = await unfound_ready(db)
                 answered = await _sitting_answered(db, rs, rule, days, failed) if marks else []
                 for dedup, mid, det in details:
                     fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid, det)
-                    await post_finding(db, fid, rs)      # a day has no signature: the flag and the match decide
+                    await post_finding(db, fid, rs, same.get(dedup))
                 removed = (await db.execute(_SITTING_NOT_PRODUCED, days)).rowcount
                 if marks:
                     await db.execute(_FOUND_AGAIN, {"s": "sitting", "pk": produced,

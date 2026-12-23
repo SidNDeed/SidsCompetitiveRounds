@@ -424,27 +424,38 @@ async def _write_contrib(db, key, lo, hi, view, rs, match) -> list:
     after. Returns every touched key (dealer, day, source, coverage, profile,
     revision), the retired ones as well as the new ones, so each window
     either side of the change is evaluated (and its findings cleaned)
-    again."""
+    again.
+
+    `computed_at` is the time from which the contribution counts: one that is
+    written again, of the same record for the same dealer, source, coverage and
+    profile, keeps its time, whichever rule set writes it. One that had no hand
+    before and has one now is new, as is one that was not there."""
     rev = rs.rev
     day = match["ended_at"].astimezone(timezone.utc).date()
     old = (await db.execute(text(
         "DELETE FROM card_contrib WHERE " + _WHERE_GAME + " "
-        "RETURNING subject_player_id, utc_day, source, coverage, deal_profile, rules_rev"),
+        "RETURNING subject_player_id, utc_day, source, coverage, deal_profile, rules_rev, "
+        "          recorder_player_id, hands, computed_at"),
         {"k": key, "lo": lo, "hi": hi})).all()
     touched = {(str(r[0]), r[1], r[2], r[3], r[4], r[5]) for r in old}
+    since = {(str(r[6]), str(r[0]), r[2], r[3], r[4]): (r[7], r[8]) for r in old}
+    fresh = (await db.execute(text("SELECT clock_timestamp()"))).scalar()     # one time for all that is new here
     for c in cm.contributions(view):
+        was = since.get((c["recorder"], c["subject"], c["source"], c["coverage"], c["profile"]))
         vals = {"k": key, "lo": lo, "hi": hi, "r": c["recorder"], "s": c["subject"],
                 "src": c["source"], "cov": c["coverage"], "p": c["profile"], "rev": rev, "d": day,
                 "m": match["id"], "hands": c["hands"], "slots": c["slots"],
-                "notrun_hands": c["notrun_hands"]}
+                "notrun_hands": c["notrun_hands"],
+                "at": was[1] if was is not None and (was[0] or not c["hands"]) else fresh}
         for part in ("obs", "exp", "var"):
             for i, name in enumerate(cm.RARITIES):
                 vals[part + "_" + name] = c[part][i]
         await db.execute(text(
             "INSERT INTO card_contrib (stable_game_key, pair_lo, pair_hi, recorder_player_id, "
-            "  subject_player_id, source, coverage, deal_profile, rules_rev, utc_day, match_id, "
+            "  subject_player_id, source, coverage, deal_profile, rules_rev, utc_day, match_id, computed_at, "
             + ", ".join(_DAILY_COLS) + ") "
             "VALUES (:k, :lo, :hi, CAST(:r AS uuid), CAST(:s AS uuid), :src, :cov, :p, :rev, :d, :m, "
+            "  CAST(:at AS timestamptz), "
             + ", ".join(":" + c_ for c_ in _DAILY_COLS) + ")"), vals)
         touched.add((c["subject"], day, c["source"], c["coverage"], c["profile"], rev))
     await _recompute_daily(db, touched)
@@ -549,27 +560,32 @@ async def upsert_card_finding(db, scope, dedup_key, rule_id, rules_rev, match_id
     return int(row[0])
 
 
-# A game of one window that the flag's last post cannot have held: the pass saw
-# it first after the post, or it was whole (match and both records judged,
-# finalized_at, which later visits keep) only after it. Both times and the
-# post's are the database's. A game that is final by its age alone got nothing new.
+# A contribution to one window that counts only from after the flag's last post
+# on (_write_contrib keeps its time when it is written again), whichever way its
+# game became final. Both times are the database's.
+# The second condition is for contributions that an api before this one wrote,
+# which gave them a new time at every judging, the time of its transaction: where
+# that is the very time at which the game became final by its age, the game was
+# judged before, but for one whose match or second record came at that very visit.
+# A time written here is the clock's, later than that one.
 _JUDGED_SINCE = text(
     "SELECT EXISTS (SELECT 1 FROM card_contrib c JOIN card_games g "
     "    ON g.stable_game_key = c.stable_game_key AND g.pair_lo = c.pair_lo AND g.pair_hi = c.pair_hi "
     " WHERE c.subject_player_id = CAST(:s AS uuid) AND c.source = :src AND c.coverage = :cov "
     "   AND c.deal_profile = :p AND c.rules_rev = :rev "
     "   AND c.utc_day > CAST(:d AS date) - CAST(:w AS int) AND c.utc_day <= CAST(:d AS date) "
-    "   AND (g.first_seen_at > CAST(:at AS timestamptz) "
-    "        OR (g.finalized_at > CAST(:at AS timestamptz) "
-    "            AND g.finalized_at < g.first_seen_at + make_interval(days => CAST(:age AS int)))))")
+    "   AND c.computed_at > CAST(:at AS timestamptz) "
+    "   AND NOT (c.computed_at IS NOT DISTINCT FROM g.finalized_at "
+    "            AND g.finalized_at >= g.first_seen_at + make_interval(days => CAST(:age AS int))))")
 
 
 async def _window_same(db, fid, window, rs, same):
     """`same` for one window's finding. The word is about the game visited, and
     behind a change of the rule set a window grows game by game: the visit that
     brings a new game in need not be the one at which the check fires. So the
-    window itself is asked (_JUDGED_SINCE) whether it holds a game that the
-    flag's last post did not; that is new evidence, whichever game is visited."""
+    window itself is asked (_JUDGED_SINCE) whether it holds a contribution that
+    counts only from after the flag's last post on; that is new evidence,
+    whichever game is visited."""
     if same is False:
         return same
     at = await se.posted_at(db, fid)

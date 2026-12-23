@@ -577,7 +577,7 @@ def _made_up_visits(monkeypatch, lane):
     return round_of, failing
 
 
-def test_the_time_of_a_failed_visit_is_kept_until_a_visit_ends_or_it_is_too_old(fresh):
+def test_the_time_of_a_failed_visit_is_kept_until_a_visit_ends_whatever_its_age(fresh):
     def kept(lane):
         binds = se.failed_games(lane)
         assert set(binds) == {"fk", "ft"} and len(binds["fk"]) == len(binds["ft"])
@@ -589,13 +589,34 @@ def test_the_time_of_a_failed_visit_is_kept_until_a_visit_ends_or_it_is_too_old(
     se.visit_failed("made up", "a", 1, 2), se.visit_failed("another", "a", 1, 2)
     assert len(kept("made up")) == 3001 and list(kept("another")) == ["a|1|2"]
     times = se._FAILED_GAMES["made up"]
-    times["0"] = times["1"] = now - se.FAILED_KEPT_DAYS * day + timedelta(minutes=5)
-    times["2"] = now - se.FAILED_KEPT_DAYS * day - timedelta(minutes=5)
+    times["0"] = times["1"] = now - 400 * day               # as old as a slow queue makes it: it stands
     se.visit_failed("made up", 1)                           # it fails again: the time is the new visit's
     se.visit_ended("made up", 3), se.visit_ended("made up", "of no failed game")
     got = kept("made up")
-    assert len(got) == 2999 and not {"2", "3"} & set(got) and got["0"] == times["0"] < now
+    assert len(got) == 3000 and "3" not in got and got["0"] == now - 400 * day
     assert got["1"] >= now
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_a_failed_game_does_not_come_before_its_turn_when_the_queue_takes_long(live, pair, fresh, lane,  # noqa: F811
+                                                                               monkeypatch):
+    """The queue took more than a week to come round: a game whose visit ended nine days ago and one whose visit
+    failed a day after it. The next pass takes the first of the two, the one behind it the other."""
+    round_of, failing = _made_up_visits(monkeypatch, lane)
+
+    async def go():
+        sm = live.sm
+        good, bad = await _first_games(sm, lane, pair.lo, pair.hi, 35)
+        failing.add(bad)
+        await round_of(sm, 100000)                          # every game of the lane has been visited now
+        await _exec(sm, "UPDATE %s SET processed_at = now() - make_interval(days => 9) "
+                        "WHERE stable_game_key = :k" % GAMES[lane], k=good)
+        kept = se._FAILED_GAMES[lane]
+        assert list(kept) == ["%s|%s|%s" % (bad, pair.lo, pair.hi)]
+        kept[list(kept)[0]] = datetime.now(timezone.utc) - timedelta(days=8)
+        return good, bad, await round_of(sm, 1), await round_of(sm, 1)
+    good, bad, first, second = live.run(go())
+    assert (first, second) == ([good], [bad])
 
 
 @pytest.mark.parametrize("lane", LANES)
@@ -741,6 +762,52 @@ def test_a_card_game_whose_failure_cannot_be_recorded_does_not_keep_the_others_o
     assert got != "waits" and got[0].get("fault_unrecorded") == 1 and "fault_unrecorded" not in got[1], got
     assert under == [first, second] and remembered
     assert first in later and se.failed_games("card")["fk"] == []
+
+
+@pytest.mark.parametrize("look", ["feed", "list"])
+@pytest.mark.parametrize("held", [True, False], ids=["held", "free"])
+def test_a_look_beside_the_flags_ends_in_its_own_time_and_leaves_no_limit_behind(live, monkeypatch, look,  # noqa: F811
+                                                                                 held):
+    """Another session holds a table the look reads. The flags come as they were read, and in both cases the
+    transaction has the limits it had before."""
+    monkeypatch.setattr(fn, "FN_FEED_MS" if look == "feed" else "FN_LIST_MS", 300)     # each has a limit of its own
+    flag = {"id": "made-up flag", "match_id": "made-up game", "flag_reason": "review",
+            "flag_details": {"line": "made-up line"}, "p1_steam_id": "1", "p1_name": "One", "p2_steam_id": "2",
+            "p2_name": "Two"}
+    said = {"state": "gone", "words": "made-up words"}
+
+    async def read(run, answer):
+        await run("SELECT count(*) n FROM seat_evidence", {})
+        return answer
+
+    async def beta(run, _ids, _team_ids=()):
+        return await read(run, {"made-up game": {"2"}})
+
+    async def now(run, _ids, _rs, _today, shown=None):
+        return await read(run, {"made-up flag": said})
+    monkeypatch.setattr(fn._fn_ob, "ob_beta", beta)
+    monkeypatch.setattr(fn, "fn_read", now)
+    monkeypatch.setattr(fn, "_fn_flag_payload", lambda r: {"id": r["id"], "evidence_summary": "made-up text"})
+    limits = text("SELECT current_setting('lock_timeout') lt, current_setting('statement_timeout') st")
+
+    async def go():
+        async with live.sm() as holder, live.sm() as db:
+            before = tuple((await db.execute(limits)).one())
+            if held:
+                await holder.execute(text("LOCK TABLE seat_evidence IN ACCESS EXCLUSIVE MODE"))
+            try:
+                out = await asyncio.wait_for(
+                    fn.fn_beta_feed(db, [flag]) if look == "feed" else fn.fn_admin_payloads(db, [flag], None), 20)
+            finally:
+                await holder.rollback()
+            return out, before == tuple((await db.execute(limits)).one())
+    (out,), as_before = live.run(go())
+    if look == "feed":
+        assert out == (flag if held else dict(flag, beta_words="Beta version, run by Two"))
+    else:
+        assert (out["now"], out["evidence_summary"]) == (
+            (None, "made-up text") if held else (said, "made-up words\nmade-up text"))
+    assert as_before
 
 
 PURGE = {"seat": (se, "setting", se.purge_pass),

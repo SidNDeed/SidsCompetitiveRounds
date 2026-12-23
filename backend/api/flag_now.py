@@ -56,7 +56,7 @@ from sqlalchemy import text as _fn_text
 
 import own_builds as _fn_ob
 import seat_evidence as _fn_se
-from flag_evidence import flag_payload as _fn_flag_payload
+from flag_evidence import flag_payload as _fn_flag_payload, mode_flag_payloads as _fn_mode_payloads
 
 FN_GONE, FN_NOT_FOUND, FN_FOUND, FN_TOO_OLD, FN_NO_ANSWER = (
     "gone", "not_found", "found", "too_old", "no_answer")
@@ -67,6 +67,14 @@ FN_WORDS = {
     FN_TOO_OLD: "Too old to judge again with the current rules.",
     FN_NO_ANSWER: "No answer of the current rules is recorded here.",
 }
+# One statement of a look that only adds to flags already read runs this long, a
+# wait for a held table in it. The bot's feed makes three of them, two for the marks
+# and one for the 2v2 and FFA flags, four and a half seconds together, and the bot
+# waits ten for the whole answer; the admin list makes one, and the client waits
+# twenty.
+FN_FEED_MS = 1500
+FN_LIST_MS = 5000
+_FN_LIMIT_SQL = "SELECT set_config('statement_timeout', CAST(:ms AS text), true)"
 # Said after the last two, and only when the flag's evidence is of another rule set.
 FN_EARLIER = "This flag is from earlier rules."
 
@@ -233,43 +241,68 @@ def _fn_run(db):
     return run
 
 
-def _fn_beta_line(flag, ran):
-    """The flag with the mark in front of its line; the flag as it is when nobody in `ran` played its game, or it has
-    no line."""
-    doc = _fn_doc(flag["flag_details"])
+async def _fn_look(db, what, ms, read):
+    """What `read` answers, None when it failed or a statement of it ran for `ms` milliseconds. For a look that only
+    adds to flags the caller has: they go out without it. The limit is the database's own, for each statement; a
+    connection that breaks ends by the connection's own limits. `read` is called with `run` over the session and
+    writes nothing; `what` names the look in the log.
+
+    The savepoint is rolled back when the look is done, answered or not: that puts back the limit that stood before.
+    Released, it would leave this one to every later statement of the transaction."""
+    try:
+        async with db.begin_nested() as look:
+            await db.execute(_fn_text(_FN_LIMIT_SQL), {"ms": str(ms)})
+            out = await read(_fn_run(db))
+            await look.rollback()
+        return out
+    except Exception as exc:                  # noqa: BLE001 -- the flags go out without what the look adds
+        _fn_logging.getLogger(__name__).warning("%s not read: %s", what, type(exc).__name__)
+        return None
+
+
+def _fn_beta_flag(flag, ran):
+    """The flag with the mark in a field of its own, `beta_words`, beside its evidence, which stays as it is; the
+    flag as it came when nobody in `ran` played its game."""
     mark = _fn_ob.ob_beta_block([{"steam_id": flag[p + "_steam_id"], "name": flag[p + "_name"], "marked": None}
                                  for p in ("p1", "p2")], ran)
-    line = doc.get("line")
-    if mark is None or not isinstance(line, str) or not line:
+    if mark is None:
         return flag
-    said = "%s%s. " % (mark["words"][:1].upper(), mark["words"][1:])
-    return dict(flag, flag_details=dict(doc, line=said + line))
+    return dict(flag, beta_words=mark["words"][:1].upper() + mark["words"][1:])
 
 
 async def fn_beta_feed(db, flags) -> list:
-    """The Discord feed's 1v1 flags. The bot prints the `line` of a flag raised by the review rules and cuts its end,
-    so where a player of the game ran a beta version (own_builds.ob_beta) the line begins by saying so. The flags as
-    they came when that could not be read."""
+    """The Discord feed's 1v1 flags, a flag raised by the review rules with `beta_words` where a player of its game
+    ran a beta version (own_builds.ob_beta). The bot prints that apart from the flag's evidence; a bot that does not
+    know the field prints the evidence alone. The flags as they came when the look was not answered (_fn_look)."""
     asked = [f["match_id"] for f in flags if f["flag_reason"] == "review"]
     if not asked:
         return flags
-    try:
-        async with db.begin_nested():
-            ran = await _fn_ob.ob_beta(_fn_run(db), asked) or {}
-        return [_fn_beta_line(f, ran.get(f["match_id"], ())) if f["flag_reason"] == "review" else f for f in flags]
-    except Exception as exc:                  # noqa: BLE001 -- a flag is posted without the mark, never held back
-        _fn_logging.getLogger(__name__).warning("beta marks of the flag feed not read: %s", type(exc).__name__)
-        return flags
+
+    async def marked(run):
+        ran = await _fn_ob.ob_beta(run, asked) or {}
+        return [_fn_beta_flag(f, ran.get(f["match_id"], ())) if f["flag_reason"] == "review" else f for f in flags]
+    return await _fn_look(db, "beta marks of the flag feed", FN_FEED_MS, marked) or flags
+
+
+async def fn_mode_flags(db, limit) -> list:
+    """The feed's 2v2 and FFA flags that are not posted yet (flag_evidence.mode_flag_payloads), in the time of one look;
+    none when they were not read in it, and the 1v1 flags go out by themselves. The bot acknowledges the flags it was
+    given, so these stay unposted and come with the next poll."""
+    return await _fn_look(db, "2v2 and FFA flags of the feed", FN_FEED_MS,
+                          lambda _run: _fn_mode_payloads(db, limit)) or []
 
 
 async def fn_admin_payloads(db, rows, rs) -> list:
     """The admin flag list's answer: every row's own payload with `now`, and
     the same words as the first line of its evidence text, which is what a
     released client prints beside the verdict buttons. The Discord feed does
-    not come through here."""
+    not come through here. Without an answer of that look (_fn_look) the list is
+    the same with `now` null and the evidence text as it is stored."""
     out = [_fn_flag_payload(r) for r in rows]
-    said = await fn_read(_fn_run(db), [p["id"] for p in out], rs, _fn_dt.datetime.now(_fn_dt.timezone.utc).date(),
-                         shown={p["id"]: r["flag_details"] for p, r in zip(out, rows)})
+    shown = {p["id"]: r["flag_details"] for p, r in zip(out, rows)}
+    today = _fn_dt.datetime.now(_fn_dt.timezone.utc).date()
+    said = await _fn_look(db, "what the rules say now of the listed flags", FN_LIST_MS,
+                          lambda run: fn_read(run, [p["id"] for p in out], rs, today, shown=shown)) or {}
     for p in out:
         p["now"] = said.get(p["id"])
         if p["now"] is not None:

@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
 import flag_now as fn  # noqa: E402
+import test_cheat_modes_flags as bot_feed  # noqa: E402  (the bot's own loop, run on a made-up feed)
 
 TODAY = date(2026, 1, 20)
 FLAG = "00000000-0000-0000-0000-0000000000f1"
@@ -216,12 +217,28 @@ def test_the_sentence_about_earlier_rule_sets(n, flagged, loaded, words):
     assert cp.history_words(n, flagged, loaded) == words
 
 
+class _Savepoint:
+    """The part of a session that a look beside the flags opens and rolls back."""
+
+    def begin_nested(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    async def rollback(self):
+        pass
+
+
 def test_the_admin_list_holds_the_finding_against_the_evidence_it_shows(monkeypatch):
     """The list has read an open flag that names one player. Before its second read the finding is produced again for
     the other player and the flag is written with it: that answer is not said beside the evidence the list shows."""
     monkeypatch.setattr(fn, "_fn_flag_payload", lambda r: {"id": str(r["id"]), "evidence_summary": "made-up text"})
 
-    class Db:
+    class Db(_Savepoint):
         async def execute(self, _sql, _binds):
             rows = [_row(rules_rev="rnew", details=_ev(HI), flag_details=_ev(HI))]
             return types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: rows))
@@ -235,20 +252,29 @@ def test_the_admin_list_holds_the_finding_against_the_evidence_it_shows(monkeypa
     assert said(_ev(HI)) == ("found", found + "\nmade-up text")          # control: the same player
 
 
-class _Feed:
+def test_the_list_has_a_longer_limit_than_the_bots_feed():
+    """The bot gives up its whole poll after ten seconds and the feed sends two statements; the client waits twenty
+    for the list, which sends one. A slow answer is then lost to the feed and not to the list."""
+    async def limits(look):
+        asked = []
+
+        class Db(_Savepoint):
+            async def execute(self, sql, binds):
+                if str(sql) == fn._FN_LIMIT_SQL:
+                    asked.append(binds["ms"])
+                return types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: []))
+        await look(Db())
+        return asked
+    flag = {"id": FLAG, "match_id": "m1", "flag_reason": "review", "flag_details": {}}
+    assert asyncio.run(limits(lambda db: fn.fn_beta_feed(db, [flag]))) == ["1500"]
+    assert asyncio.run(limits(lambda db: fn.fn_admin_payloads(db, [], RS))) == ["5000"]
+
+
+class _Feed(_Savepoint):
     """A session that says the table is there and answers the look for beta versions with `ran`; None: it fails."""
 
     def __init__(self, ran):
         self.ran = ran
-
-    def begin_nested(self):
-        return self
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_exc):
-        return False
 
     async def execute(self, sql, _binds):
         rows = [{"t": True}] if str(sql) == fn._fn_ob.OB_TABLE_SQL else self.ran
@@ -257,22 +283,55 @@ class _Feed:
         return types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: rows))
 
 
-def test_the_feeds_line_begins_with_the_mark_of_a_beta_game():
+def test_the_feed_gives_the_mark_of_a_beta_game_beside_the_evidence():
     plain = {"line": "made-up line", "items": [1]}
     flag = {"match_id": "m1", "flag_reason": "review", "flag_details": plain, "p1_steam_id": "1", "p1_name": "One",
             "p2_steam_id": "2", "p2_name": "Two"}
 
-    def details(ran, **over):
-        (out,) = asyncio.run(fn.fn_beta_feed(_Feed(ran), [dict(flag, **over)]))
-        return out["flag_details"]
-    two, marked = [{"game": "m1", "steam_id": "2"}], dict(plain, line="Beta version, run by Two. made-up line")
-    assert details(two) == marked and plain["line"] == "made-up line"
-    assert details(two, flag_details=json.dumps(plain)) == marked             # as text, whichever the driver returned
-    # another game, a look that failed, a flag of another detector, a flag with no line: as they came
-    assert details([{"game": "m2", "steam_id": "2"}]) == details(None) == plain
-    assert details(two, flag_reason="made_up_reason") == plain and details(two, flag_details={"items": []}) == {"items": []}
+    def added(ran, **over):
+        came = dict(flag, **over)
+        (out,) = asyncio.run(fn.fn_beta_feed(_Feed(ran), [dict(came)]))
+        assert {k: out[k] for k in came} == came                              # the evidence is as it was
+        return {k: v for k, v in out.items() if k not in came}
+    two, marked = [{"game": "m1", "steam_id": "2"}], {"beta_words": "Beta version, run by Two"}
+    assert added(two) == marked
+    # evidence as text, whichever the driver returned, or with no line
+    assert added(two, flag_details=json.dumps(plain)) == added(two, flag_details={"items": []}) == marked
+    # another game, a look that failed, a flag of another detector: as they came
+    assert added([{"game": "m2", "steam_id": "2"}]) == added(None) == added(two, flag_reason="made_up_reason") == {}
+
+
+OLD_BOT = ('if f.get("beta_words"):', "if False:")
+
+
+LONGEST = "*" * 64                                  # players.display_name holds as many
+
+
+@pytest.mark.parametrize("words,old_bot,build", [
+    ("Beta version, run by *Two*", False, "Beta version, run by \\*Two\\*"),
+    ("Beta version, run by %s and %s" % (LONGEST, LONGEST), False,
+     "Beta version, run by %s and %s" % ("\\*" * 64, "\\*" * 64)),
+    (None, False, None), ("Beta version, run by *Two*", True, None)],
+    ids=["both-new", "two-longest-names", "old-api", "old-bot"])
+def test_the_bot_prints_the_mark_apart_and_the_evidence_whole(words, old_bot, build):
+    """Either of the two may be deployed first. The evidence is as long as its field takes."""
+    line = "made-up line " + "x" * 660 + " the end"
+    assert len(line) <= 700
+    flag = {"id": FLAG, "match_id": "m1", "flag_reason": "review", "flag_details": {"line": line},
+            "auto_invalidated": False, "p1_name": "One", "p2_name": "Two", "discord_evidence_revision": 3}
+    source = bot_feed.bt.TEXT
+    if old_bot:
+        assert source.count(OLD_BOT[0]) == 1
+        source = source.replace(*OLD_BOT)
+    sent, acked, _asked = bot_feed._poll(source, [flag if words is None else dict(flag, beta_words=words)])
+    (e,) = sent
+    assert acked == [(FLAG, 3)] and e.field("Detector evidence").replace("\\", "") == line
+    assert [v for n, v in e.fields if n == "Build"] == ([] if build is None else [build])
 
 
 def test_the_bots_feed_goes_through_the_mark():
     with open(os.path.join(HERE, "..", "api", "main.py"), encoding="utf-8") as f:
-        assert f.read().count("await _fnow.fn_beta_feed(db, [flag_payload(r) for r in rows])") == 1
+        api = f.read()
+    assert api.count("await _fnow.fn_beta_feed(db, [flag_payload(r) for r in rows])") == 1
+    assert api.count("await _fnow.fn_mode_flags(db, limit) if modes == 1 else []") == 1
+    assert "mode_flag_payloads" not in api                            # nor read past the limit

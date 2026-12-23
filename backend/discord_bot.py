@@ -13638,6 +13638,11 @@ async def poll_anticheat_flags():
                 f"Suspect(s): {_flag_embed_text(f.get('suspect_steam_text') or 'not attributable', 200)}"
             )
             embed.add_field(name="Steam IDs / suspect", value=ids, inline=False)
+            # The api's own words, in a field of their own so that they take no
+            # room from the evidence; an api from before the field sends none.
+            if f.get("beta_words"):
+                # two names of 64 characters, each of them escaped, with the words around them: 282
+                embed.add_field(name="Build", value=_flag_embed_text(f.get("beta_words"), 300), inline=False)
             evidence = (_review_flag_line(f.get("flag_details"))
                         if f.get("flag_reason") == "review" else f.get("evidence_summary"))
             embed.add_field(name="Detector evidence", value=_flag_embed_text(evidence, 700), inline=False)
