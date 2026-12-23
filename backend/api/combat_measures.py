@@ -424,9 +424,9 @@ COMBAT_WIRE_A2 = {
 # `runs`: under the bit the velocity list and its whole-game count hold every run
 # but the ordinary ones (the game's own move step alone), counted in `plain` beside
 # the largest turn of one; `most` is where a client's whole-game count ends.
-# The bit also says that the reaction sampler had one pace to keep. It takes one
-# sample a frame at most, so it kept it where the median frame was no longer than
-# `paced_frame_us`. The measurement version stays. Pinned by its literal's sha256.
+# The bit also says that the reaction sampler had one pace to keep. A frame longer than `paced_frame_us`
+# broke it: the median frame is asked of a record, and of each copied row the longest of its own point
+# as well. The measurement version stays. Pinned by its literal's sha256.
 COMBAT_WIRE_A3 = {
     "caps": {"aim_source": 128},
     "caps_hi": 255,
