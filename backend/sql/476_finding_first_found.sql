@@ -22,8 +22,8 @@
 -- such a row may be earlier and is not stored anywhere. Every domain of the
 -- table is filled alike.
 --
--- ORDER: this file first, then the api that reads the column. The older api
--- runs on the new table: its inserts take the default.
+-- DEPLOY ORDER: THIS FILE FIRST, then the api that reads the column. The older
+-- api runs on the new table: its inserts take the default.
 --
 -- RE-RUNS. The ADD and the fill stand under one guard on the catalog, so a
 -- second run issues neither, writes no row and takes no lock on the table: a

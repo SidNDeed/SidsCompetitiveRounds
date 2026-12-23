@@ -37,6 +37,10 @@
 -- RE-RUNS. Every step on team_evidence stands behind a look at the catalog, so
 -- a second run issues none of them and takes no lock on it.
 --
+-- UNCONDITIONAL WORK, NAMED: outside those guards every run issues
+-- CREATE TABLE IF NOT EXISTS for this file's own two tables, which does
+-- nothing once they stand.
+--
 -- LOCKS. team_evidence ACCESS EXCLUSIVE from the first run's ALTER to COMMIT: a
 -- record sent meanwhile waits. The column has no default (no rewrite), and the
 -- indexes are built over a table that no released client writes yet.

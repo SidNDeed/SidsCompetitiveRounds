@@ -41,6 +41,13 @@
 -- only when pg_constraint does not hold it yet; a second run changes nothing
 -- and takes no lock on players.
 --
+-- UNCONDITIONAL WORK, NAMED: outside the guards on the two keys every run
+-- issues CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS and
+-- INSERT INTO, for this file's own two tables and the switch's row, and none
+-- of them writes anything once these stand. CREATE INDEX takes SHARE on its
+-- table before it looks for the name, so a record sent during a second run
+-- waits for its COMMIT.
+--
 -- FORM (lesson 1072): BEGIN, the four SET LOCAL lines, ONE DO block, COMMIT.
 --
 -- LOCKS. Inside the DO block every statement that touches only this file's
