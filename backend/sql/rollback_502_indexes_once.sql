@@ -8,7 +8,7 @@
 -- written on while it builds. A build waits for the transactions that were open when it began, 10 seconds at most for any one
 -- of them, so do not run this file while a dump is being taken.
 -- The one transaction at the end reads the catalog and changes nothing. It asks for EACH of the three that it stands on the
--- right table with the right columns and condition, and that it is valid.
+-- right table with the right columns and condition, that it is valid, and that no constraint holds it.
 -- STOPPED HALF WAY: a build that was stopped leaves an index that is not valid, and IF NOT EXISTS passes over it, as it passes
 -- over an index of that name with another definition. The last step refuses both and names them. NOT VALID: run 502, which
 -- drops it with the others, then this file again. DEFINED OTHERWISE: that index is not this file's and 502 refuses it too; look
@@ -50,9 +50,11 @@ BEGIN
            JOIN pg_class t ON t.oid = i.indrelid
           WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
             AND c.relname = w.n
+            AND c.relkind = 'i' AND NOT c.relispartition
             AND t.relname = w.t
             AND NOT i.indisunique
             AND i.indisvalid
+            AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
             AND replace(substr(pg_get_indexdef(i.indexrelid),
                                strpos(pg_get_indexdef(i.indexrelid), ' USING ') + 7),
                         '(status)::text', 'status') = w.d);

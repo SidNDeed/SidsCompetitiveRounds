@@ -109,9 +109,9 @@ async def _values(conn):
 
 async def _apply(rows, times=1):
     """`rows` stored, the file applied `times` times; returns ({name: value},
-    [{name: xmin} after each run], notices)."""
+    [{name: xmin} before the first run and after each run], notices)."""
     async with _stored(rows) as (conn, _schema, notices):
-        versions = []
+        versions = [await _versions(conn)]
         for _ in range(times):
             await conn.execute(_file())
             versions.append(await _versions(conn))
@@ -151,7 +151,10 @@ def test_the_error_forms_a_new_row_and_null_are_not_written():
     rows = {"error 1": ERROR_1, "error 2": ERROR_2, "done": new_form(RAW), "null": None, "old": old_form(RAW)}
     got, versions, notices = MR._run(_apply(rows, times=2))
     assert got == dict(rows, old=new_form(RAW))
-    assert versions[0] == versions[1], "the second run wrote a row"
+    others = [{name: v for name, v in seen.items() if name != "old"} for seen in versions]
+    assert others[0] == others[1], "the first run wrote a row that is not of the old form"
+    assert versions[0]["old"] != versions[1]["old"], "control: the first run writes the old row"
+    assert versions[1] == versions[2], "the second run wrote a row"
     want = "501: 2 rows in the new form, 2 in the error form, 0 of another shape left as they were"
     assert notices == [want, want], notices
 
@@ -196,6 +199,15 @@ def test_a_held_row_the_file_does_not_write_is_no_hindrance():
 
 
 def test_a_new_row_that_holds_a_removed_key_fails_the_file():
-    planted = dict(new_form(RAW), sum_b=263)
-    with pytest.raises(MR.asyncpg.exceptions.RaiseError, match="1 rows of the new form hold a removed key"):
-        MR._run(_apply({"planted": planted, "old": old_form(RAW)}))
+    rows = {"planted": dict(new_form(RAW), sum_b=263), "old": old_form(RAW)}
+
+    async def body():
+        async with _stored(rows) as (conn, _schema, notices):
+            stood = await _versions(conn)
+            with pytest.raises(MR.asyncpg.exceptions.RaiseError, match="1 rows of the new form hold a removed key"):
+                await conn.execute(_file())
+            await conn.execute("ROLLBACK")
+            assert await _values(conn) == rows and await _versions(conn) == stood, "the failed run wrote a row"
+            assert notices == []
+
+    MR._run(body())

@@ -300,6 +300,9 @@ def test_the_admin_list_serves_a_report_filed_before_the_rule_without_a_ping():
     assert player_report_rules.list_row(row, at)["details"] == "it lagged:\n" + line("3 regions")
     assert player_report_rules.list_row(dict(row, details=None), at)["details"] is None
     assert player_report_rules.list_row(dict(row, details="lag"), at)["details"] == "lag"
+    # and the note a moderator closed it with
+    for note, served in (("seen in the log: " + line(), "seen in the log: " + line("3 regions")), ("no fault", "no fault"), ("", "")):
+        assert player_report_rules.list_row(dict(row, close_note=note), at)["close_note"] == served
 
 
 def _sent_texts():

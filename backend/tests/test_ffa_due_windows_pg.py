@@ -97,6 +97,27 @@ def test_a_pass_that_ends_early_goes_on_behind_its_last_window_and_then_in_front
     J.run_env(monkeypatch, body)
 
 
+def test_windows_that_fall_due_meanwhile_keep_no_pass_from_the_front(monkeypatch):
+    """One more falls due after every pass of one look: the third pass finds the end, the fourth begins in front."""
+    monkeypatch.setattr(main, "_rdm_due_behind", None)
+    monkeypatch.setattr(main, "RDM_DUE_PASS_S", 0.0)
+    seen = _looks(monkeypatch)
+
+    async def body(env):
+        stuck = await _stuck(env, 2)
+        for game in range(10, 16):
+            assert await _pass(env) == 0
+            await env.conn.execute(
+                "INSERT INTO ffa_report_windows (lobby_id, game, opened_at, settle_after)"
+                " VALUES ($1::uuid, $2::int, now() - interval '1 hour', clock_timestamp())", stuck.lid, game)
+            await env.conn.execute(
+                "INSERT INTO ffa_report_journal (lobby_id, game, reporter_id, cls, received_at, payload)"
+                " VALUES ($1::uuid, $2::int, $3::uuid, 'u', now(), '{}'::jsonb)", stuck.lid, game, stuck.pids[0])
+        assert seen == [(stuck.lid, g) for g in (2, 3, 2, 3, 10)], seen
+        await _untouched(env, stuck, 8)
+    J.run_env(monkeypatch, body)
+
+
 def test_a_look_at_the_list_that_fails_loses_no_place(monkeypatch):
     """The second look at the list fails, after fifty windows: the next pass goes on behind the fiftieth."""
     monkeypatch.setattr(main, "_rdm_due_behind", None)

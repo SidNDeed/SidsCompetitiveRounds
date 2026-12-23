@@ -155,10 +155,37 @@ def test_the_file_refuses_an_index_that_a_constraint_holds():
         before = await _indexes(c)
         # red before this change: DependentObjectsStillExistError at the last DROP
         await _refused(c.conn, FILE, "not the index this file drops: %s" % name)
+        await _refused(c.conn, BACK, "defined otherwise: %s" % name)
         assert await _indexes(c) == before
         await c.conn.execute("ALTER TABLE ffa_card_offers DROP CONSTRAINT %s" % name)
         await _apply(c.conn, BACK)
         assert set(LIVE) <= set(await _indexes(c))
+    _case(body)
+
+
+@pytest.mark.parametrize("ddl", [
+    "DROP TABLE ffa_card_offers CASCADE;"
+    " CREATE TABLE ffa_card_offers (id bigint, card_name varchar(64) NOT NULL) PARTITION BY LIST (card_name);"
+    " CREATE INDEX ix_ffa_card_offers_card ON ffa_card_offers (card_name)",
+    "CREATE TABLE offers_parent (LIKE ffa_card_offers) PARTITION BY LIST (card_name);"
+    " ALTER TABLE offers_parent ATTACH PARTITION ffa_card_offers DEFAULT;"
+    " CREATE INDEX offers_parent_card ON offers_parent (card_name)",
+], ids=["partitioned", "attached"])
+def test_both_files_refuse_the_index_of_a_partitioned_table_and_one_attached_to_it(ddl):
+    """PostgreSQL drops neither CONCURRENTLY by itself, so without the look the
+    file would stop there with the other two gone. The way back stops too: at
+    its build on the partitioned table, at its last step for the attached one."""
+    name = "ix_ffa_card_offers_card"
+
+    async def body(c, _sm):
+        await c.conn.execute(ddl)
+        before = await _indexes(c)
+        assert set(LIVE) <= set(before)
+        await _refused(c.conn, FILE, "not the index this file drops: %s" % name)
+        assert await _indexes(c) == before
+        with pytest.raises(asyncpg.PostgresError):
+            await _apply(c.conn, BACK)
+        assert await _indexes(c) == before
     _case(body)
 
 

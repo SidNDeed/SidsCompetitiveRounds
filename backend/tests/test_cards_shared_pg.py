@@ -92,7 +92,14 @@ async def ask_pickers(db, limit=3):
 
 
 @pytest.mark.parametrize("is_ranked", RANKED)
-def test_the_kept_list_gives_every_cut_the_old_statement_gave_and_asks_once(live, is_ranked):
+def test_the_kept_list_gives_every_cut_the_old_statement_gave_and_asks_once(live, monkeypatch, is_ranked):
+    runs, real = [], main._card_stats_rows
+
+    async def counted(*args):
+        runs.append(args[-1])
+        return await real(*args)
+    monkeypatch.setattr(main, "_card_stats_rows", counted)
+
     async def body(sm):
         async with sm() as db:
             for sort_by in ("times_picked", "win_rate", "card_name", "nonsense"):
@@ -104,6 +111,7 @@ def test_the_kept_list_gives_every_cut_the_old_statement_gave_and_asks_once(live
                         # no session of the request is used: there is none
                         assert await ask_cards(None, **q) == want, q
         assert sorted(main._shared_kept) == ["card rarity", f"cards ranked={is_ranked}"]
+        assert runs == [is_ranked], "the list was worked out again"
     live(body)
 
 

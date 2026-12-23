@@ -298,7 +298,24 @@ class _Boards:
 def test_one_pass_gives_each_title_to_its_three_and_takes_it_from_the_fourth(cold, monkeypatch):
     async def body(env):
         b = await _Boards.make(env)
+        # 1v1: the second to the fourth stand on it, the first holds and wears its title and does not
+        for n, p in enumerate(b.ps[:4]):
+            await env.conn.execute(
+                "INSERT INTO glicko_ratings (player_id, rating, rating_deviation, volatility, games_in_period,"
+                " last_calculated, updated_at) VALUES ($1, $2, 60, 0.06, 0, NOW(), NOW())"
+                " ON CONFLICT (player_id) DO UPDATE SET rating = EXCLUDED.rating", p.id, 1500.0 + 100 * n)
+        for n in (0, 2):
+            await env.conn.execute(
+                "INSERT INTO ranked_series (id, player1_id, player2_id, status, winner_id, p1_series_wins,"
+                " p2_series_wins, live_p1_points, live_p2_points, is_tournament, is_private, created_at, completed_at)"
+                " VALUES (gen_random_uuid(), $1, $2, 'completed', $1, 2, 0, 0, 0, false, false, NOW(), NOW())",
+                b.ps[n].id, b.ps[n + 1].id)
+        await env.conn.execute(
+            "INSERT INTO player_items (player_id, item_id, purchase_price) VALUES ($1, $2, 0)", b.ps[0].id, b.item[SKUS[0]])
+        await env.conn.execute("UPDATE players SET active_title_id = $2 WHERE id = $1", b.ps[0].id, b.item[SKUS[0]])
         await main._podium_janitor_step()
+        assert await b.held(SKUS[0]) == b.ids(1, 2, 3)
+        assert await env.conn.fetchval("SELECT active_title_id FROM players WHERE id = $1", b.ps[0].id) is None
         assert await b.held(SKUS[1]) == b.ids(0, 1, 2)
         assert await b.held(SKUS[2]) == b.ids(4, 3, 2)
         assert await env.conn.fetchval("SELECT active_title_id FROM players WHERE id = $1", b.ps[3].id) is None
@@ -417,6 +434,58 @@ def test_a_held_row_ends_the_board_that_waits_for_it_and_no_other(cold, monkeypa
         assert await b.held(SKUS[1]) == b.ids(0, 1, 2)
     inv_pg.case(monkeypatch, body, prefix="pod")
     assert f"[PODIUM] {SKUS[1]} holder sync failed" in capsys.readouterr().out
+
+
+def test_of_players_equal_at_the_third_place_the_one_the_board_shows_third_holds_the_title(cold, monkeypatch):
+    """Twelve players of one rating stand behind the first two. The 1v1 board
+    orders them by their id, and the title goes to the one it shows third."""
+    async def body(env):
+        b = await _Boards.make(env)
+        first, second, *equal = b.ps + await env.players(9)
+        await env.conn.execute("UPDATE players SET last_seen = NOW() WHERE id = ANY($1::uuid[])", [p.id for p in equal])
+        for p, rating in ((first, 2000.0), (second, 1900.0), *((p, 1800.0) for p in equal)):
+            await env.conn.execute(
+                "INSERT INTO glicko_ratings (player_id, rating, rating_deviation, volatility, games_in_period,"
+                " last_calculated, updated_at) VALUES ($1, $2, 60, 0.06, 0, NOW(), NOW())"
+                " ON CONFLICT (player_id) DO UPDATE SET rating = EXCLUDED.rating", p.id, rating)
+        for p in (second, *equal):
+            await env.conn.execute(
+                "INSERT INTO ranked_series (id, player1_id, player2_id, status, winner_id, p1_series_wins,"
+                " p2_series_wins, live_p1_points, live_p2_points, is_tournament, is_private, created_at, completed_at)"
+                " VALUES (gen_random_uuid(), $1, $2, 'completed', $1, 2, 0, 0, 0, false, false, NOW(), NOW())",
+                first.id, p.id)
+        third = min(equal, key=lambda p: p.id)
+        async with env.sm() as db:
+            shown = await main.get_leaderboard(limit=3, offset=0, min_matches=1, include_inactive=False, db=db)
+        assert [e.steam_id for e in shown.entries] == [first.sid, second.sid, third.sid]
+        await main._podium_janitor_step()
+        assert main._podium_cache["ids"] == [str(p.id) for p in (first, second, third)]
+        assert await b.held(SKUS[0]) == sorted(str(p.id) for p in (first, second, third))
+    inv_pg.case(monkeypatch, body, prefix="pod")
+
+
+@pytest.mark.parametrize("mode, table, count", [(1, "glicko_ratings_2v2", "completed_series"), (2, "glicko_ratings_ffa", "games_played")], ids=["2v2", "ffa"])
+def test_a_tie_at_the_third_place_of_a_ladder_board_goes_by_the_id_on_the_board_and_for_its_title(cold, monkeypatch, mode, table, count):
+    """Two who only ever play as a pair have the same 2v2 rating. Twelve of one
+    rating stand behind the first two: board and title name the same third."""
+    async def body(env):
+        b = await _Boards.make(env)
+        first, second, *equal = b.ps + await env.players(9)
+        await env.conn.execute("UPDATE players SET last_seen = NOW() WHERE id = ANY($1::uuid[])", [p.id for p in equal])
+        for p, rating in ((first, 2900.0), (second, 2800.0), *((p, 2700.0) for p in equal)):
+            await env.conn.execute(
+                f"INSERT INTO {table} (player_id, rating, {count}) VALUES ($1, $2, 5)"
+                " ON CONFLICT (player_id) DO UPDATE SET rating = EXCLUDED.rating", p.id, rating)
+        order = [first, second, *sorted(equal, key=lambda p: p.id)]
+        async with env.sm() as db:
+            if mode == 1:
+                shown = await main.team_leaderboard(limit=200, min_series=1, sort_by="rating", include_inactive=False, db=db)
+            else:
+                shown = await main.ffa_leaderboard(limit=200, min_games=1, sort_by="rating", include_inactive=False, db=db)
+        assert [e.steam_id for e in shown.entries] == [p.sid for p in order]
+        await main._podium_janitor_step()
+        assert await b.held(SKUS[mode]) == sorted(str(p.id) for p in order[:3])
+    inv_pg.case(monkeypatch, body, prefix="pod")
 
 
 @pytest.mark.parametrize("board", [

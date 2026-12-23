@@ -563,7 +563,7 @@ _PODIUM_QUERY = f"""
     WHERE COALESCE(c.total, 0) >= 1
       AND p.deleted_at IS NULL
       AND p.last_seen > NOW() - make_interval(days => CAST(:active_days AS integer))
-    ORDER BY gr.rating DESC
+    ORDER BY gr.rating DESC, p.id
     LIMIT 3
 """
 
@@ -818,7 +818,7 @@ _PODIUM_2V2_QUERY = """
      WHERE COALESCE(g2.completed_series, 0) >= 1
        AND p.deleted_at IS NULL
        AND p.last_seen > NOW() - make_interval(days => CAST(:active_days AS integer))
-     ORDER BY g2.rating DESC
+     ORDER BY g2.rating DESC, p.id
      LIMIT 3
 """
 
@@ -829,7 +829,7 @@ _PODIUM_FFA_QUERY = """
      WHERE COALESCE(g.games_played, 0) >= 1
        AND p.deleted_at IS NULL
        AND p.last_seen > NOW() - make_interval(days => CAST(:active_days AS integer))
-     ORDER BY g.rating DESC
+     ORDER BY g.rating DESC, p.id
      LIMIT 3
 """
 
@@ -983,8 +983,8 @@ async def _podium_janitor_step() -> None:
     a 1v1 series award writes from its own look without the lock, for it must neither wait nor
     skip, and what it writes from an older look stands until the next pass. Nothing here waits
     without an end: the lock is a try, a read ends after 10 s, a write waits 2 s for a row. Each
-    board has a try of its own: a failure is printed and costs neither the other boards nor the
-    janitor's other steps."""
+    board has a try of its own: a failure is printed and costs neither the other boards (a lost
+    connection does, until the next pass) nor the janitor's other steps."""
     from database import async_session
     async with async_session() as db:
         got = (await db.execute(text("SELECT pg_try_advisory_xact_lock(hashtext('podium_sync'))"))).scalar_one()
@@ -16287,7 +16287,7 @@ async def _records_rows(db, board: str) -> tuple:
             ),
             best AS (
                 SELECT DISTINCT ON (q.pid) q.*
-                  FROM qual q ORDER BY q.pid, q.metric DESC, q.ended_at ASC
+                  FROM qual q ORDER BY q.pid, q.metric DESC, q.ended_at ASC, q.match_id
             )
             SELECT b.metric AS val, b.match_id, b.pid, b.opp, b.cards, NULL AS cards2
               FROM best b
@@ -16323,7 +16323,7 @@ async def _records_rows(db, board: str) -> tuple:
             ),
             best AS (
                 SELECT DISTINCT ON (q.pid) q.*
-                  FROM qual q ORDER BY q.pid, q.dps10 DESC, q.ended_at ASC
+                  FROM qual q ORDER BY q.pid, q.dps10 DESC, q.ended_at ASC, q.match_id
             )
             SELECT ROUND(b.dps10)::int AS val, b.match_id, b.pid, b.opp, b.cards, NULL AS cards2
               FROM best b
@@ -16356,7 +16356,7 @@ async def _records_rows(db, board: str) -> tuple:
             ),
             best AS (
                 SELECT DISTINCT ON (q.pid) q.*
-                  FROM qual q ORDER BY q.pid, q.pct DESC, q.n DESC, q.ended_at ASC
+                  FROM qual q ORDER BY q.pid, q.pct DESC, q.n DESC, q.ended_at ASC, q.match_id
             )
             SELECT ROUND(b.pct)::int AS val, b.match_id, b.pid, b.opp, b.cards, NULL AS cards2
               FROM best b
@@ -55095,7 +55095,7 @@ async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depen
     except Exception as ex:
         print(f"[ALERTS] channel-post queue failed (alert stands): {ex}")
     await db.commit()
-    _alerts_rev, _alerts_cache = max(_alerts_rev + 1, int(time.time())), None   # at least the second: a restart repeats no number a client may hold. A load that fails leaves no old list behind
+    _alerts_rev, _alerts_cache = max(_alerts_rev + 1, int(time.time())), None   # at least the second: after a restart that took longer than the number was ahead of the clock, no number a client holds comes again. A load that fails leaves no old list behind
     await _alerts_load(db)
     return {"status": "ok", "alert_id": int(row), "rev": _alerts_rev}
 
@@ -71697,10 +71697,10 @@ _RDM_DUE_WINDOWS_SQL = (
     "   AND (CAST(:at AS timestamptz) IS NULL OR (w.settle_after, w.lobby_id, w.game)"
     "        > (CAST(:at AS timestamptz), CAST(:at_lid AS uuid), CAST(:at_game AS smallint)))"
     " ORDER BY w.settle_after, w.lobby_id, w.game LIMIT 50")
-# The janitor's pass over the due windows ends after the window that reaches
-# this; the next pass begins behind it (_rdm_due_behind: the place, in the order
-# above, of the last window looked at; None: in front). One process's own
-# memory: a new start begins in front.
+# The janitor's pass over the due windows ends after the window that reaches this; the next pass begins behind
+# it (_rdm_due_behind: the place, in the order above, of the last window looked at; None: in front) and takes
+# only what was due when the first pass began in front (the last part of the place), so what falls due later
+# never keeps it from the front. One process's own memory: a new start begins in front.
 RDM_DUE_PASS_S = 30.0
 _rdm_due_behind = None
 
@@ -71711,15 +71711,15 @@ async def _ffa_settle_due_windows(db, lobby_id=None) -> int:
 
     A window that does not settle stays where it is, due as before, so both go on behind the
     last one they looked at, fifty at a time, until none is left. The janitor's pass may end
-    before that (RDM_DUE_PASS_S, or an error) and keeps its place; a pass that finds none behind it leaves
-    the next one to begin in front."""
+    before that (RDM_DUE_PASS_S, or an error) and keeps its place and the time it asked with; a pass that
+    finds none behind it leaves the next one to begin in front, with the time of that moment."""
     global _rdm_due_behind
     began = time.monotonic()
     now, _m = await _asm_clock(db)
     behind = _rdm_due_behind if lobby_id is None else None
-    done = 0
+    now, done = (behind[3] if behind else now), 0
     while True:
-        at, at_lid, at_game = behind or (None, None, None)
+        at, at_lid, at_game = behind[:3] if behind else (None, None, None)
         due = (await db.execute(text(_RDM_DUE_WINDOWS_SQL),
                                 {"now": now, "lid": lobby_id,
                                  "at": at, "at_lid": at_lid, "at_game": at_game})).mappings().all()
@@ -71727,7 +71727,7 @@ async def _ffa_settle_due_windows(db, lobby_id=None) -> int:
         for w in due:
             if await _ffa_settle_window(db, w["lobby_id"], int(w["game"])):
                 done += 1
-            behind = (w["settle_after"], w["lobby_id"], int(w["game"]))
+            behind = (w["settle_after"], w["lobby_id"], int(w["game"]), now)
             if lobby_id is None:
                 _rdm_due_behind = behind
                 if time.monotonic() - began >= RDM_DUE_PASS_S:
@@ -75630,7 +75630,7 @@ async def ffa_leaderboard(limit: int = 200, min_games: int = 1, sort_by: str = "
           LEFT JOIN glicko_ratings gr ON gr.player_id = p.id
          WHERE g.games_played >= :ming AND p.deleted_at IS NULL
            AND ((p.last_seen > NOW() - make_interval(days => CAST(:active_days AS integer))) OR CAST(:include_inactive AS boolean))
-         ORDER BY {order_sql}
+         ORDER BY {order_sql}, p.id
          LIMIT :lim
     """), {"ming": max(1, min_games), "lim": max(1, min(limit, 500)),
            "active_days": LEADERBOARD_ACTIVE_DAYS, "include_inactive": include_inactive})).mappings().all()
@@ -79567,7 +79567,7 @@ async def team_leaderboard(
         WHERE g2.completed_series >= :min_series
           AND p.deleted_at IS NULL
           AND ((p.last_seen > NOW() - make_interval(days => CAST(:active_days AS integer))) OR CAST(:include_inactive AS boolean))
-        ORDER BY {order_clause}
+        ORDER BY {order_clause}, p.id
         LIMIT :limit
     """)
     rows = (await db.execute(q, {"min_series": min_series, "limit": limit,
@@ -95221,7 +95221,7 @@ def _bigint_pairs(ids: list, claims: list) -> dict:
 # request's text, so the maps stay small.
 SHARED_FRESH_S = 600.0    # younger than this: given, and nothing else happens
 SHARED_KEEP_S = 86400.0   # as old as this: not given any more, the caller waits (a call may name less)
-SHARED_RETRY_S = 60.0     # from a failed work to the next one behind a kept answer
+SHARED_RETRY_S = 60.0     # from a failed work to the next one while an answer is kept, also one too old to give
 _shared_kept: dict = {}     # key -> (when its work began, value)
 _shared_failed: dict = {}   # key -> when its last work failed
 _shared_tasks: dict = {}    # key -> its work under way; lifespan ends what is left
@@ -95234,22 +95234,22 @@ def _shared_clock() -> float:
 
 
 async def _shared_answer(key: str, work, keep_s: float = SHARED_KEEP_S):
-    """The value of `await work(session)` for `key`. Every caller gets the
-    same object and changes nothing in it. `work` never asks here itself: it
-    runs with the one turn taken.
-
-    Kept and younger than `keep_s`: given at once; from SHARED_FRESH_S on
-    one renewal runs behind it. Otherwise the caller waits for the work, with
-    all who ask for the same key meanwhile, and an error of the work reaches
-    them all. The shield: a caller who goes away does not end the work."""
-    now = _shared_clock()
+    """The value of `await work(session)` for `key`. Every caller gets the same object and changes
+    nothing in it. `work` never asks here itself: it runs with the one turn taken.
+    Kept and younger than `keep_s`: given at once; from SHARED_FRESH_S on one renewal runs behind it.
+    Otherwise the caller waits for the work, with all who ask for the same key meanwhile, and an error
+    of the work reaches them all. When the kept answer is too old and its work failed less than
+    SHARED_RETRY_S ago, no work starts: 503 with the seconds left (the game's client gives up after 20 s,
+    so it would not see the end of a wait). The shield: a caller who goes away does not end the work."""
+    now, failed = _shared_clock(), _shared_failed.get(key)
     kept, task = _shared_kept.get(key), _shared_tasks.get(key)
+    left = 0.0 if failed is None else SHARED_RETRY_S - (now - failed)
     if kept is not None and now - kept[0] < keep_s:
-        failed = _shared_failed.get(key)
-        if (now - kept[0] >= SHARED_FRESH_S and task is None
-                and (failed is None or now - failed >= SHARED_RETRY_S)):
+        if now - kept[0] >= SHARED_FRESH_S and task is None and left <= 0:
             _shared_start(key, work)
         return kept[1]
+    if kept is not None and task is None and left > 0:
+        raise HTTPException(status_code=503, detail={"error": "answer_not_ready", "retry_after": math.ceil(left)}, headers={"Retry-After": str(math.ceil(left))})
     return await asyncio.shield(task or _shared_start(key, work))
 
 
@@ -95355,7 +95355,7 @@ async def _ranked_in_order(db: AsyncSession, player, enabled: bool, order, order
     A request whose client gave up on it can still be carried out later, after a
     newer one. `order` is "<run>:<number>": `run` names one start of the client
     (8 to 32 characters of 0-9a-f), `number` goes up with each request of that
-    run. A number below the newest one taken from the same run changes nothing,
+    run. A number below the newest one judged from the same run changes nothing,
     and the answer carries the stored setting. Numbers of two runs are not
     compared: there the later arrival holds, as it does for a request without an
     order, or with one whose `order_sig` (over

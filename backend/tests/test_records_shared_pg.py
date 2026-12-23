@@ -341,11 +341,45 @@ def records(case):          # noqa: F811
 def test_a_board_is_what_the_old_statement_gave_at_every_limit(live, board):  # noqa: F811
     async def body(sm):
         async with sm() as db:
-            for limit in (1, 10, 25):
+            for limit in range(1, 26):
                 want = await old_board(db, board, limit)
                 assert len(want["values"]) >= min(limit, 10), (limit, len(want["values"]))
                 assert fields(await ask(db, board, limit)) == want, limit
             assert list(main._shared_kept) == [f"records {board}"]
+    live(body)
+
+
+@pytest.mark.parametrize("board", [*SEAT, "avg_dps", "rarest_hand"])
+def test_of_one_player_s_equal_best_games_of_one_moment_the_smallest_id_stands(live, board):  # noqa: F811
+    """The holder's best game stands six times, equal in all but its id and room, the copies written in no
+    order of their ids: the board shows the smallest id, once. The order asked for is written out here."""
+    twins = [uuid.UUID(int=n) for n in (4005, 4009, 4001, 4007, 4003)]
+
+    async def body(sm):
+        async with sm() as db:
+            before = await ask(db, board, 25)
+            try:
+                for twin in twins:
+                    who = {"m": before.match_ids[0], "t": str(twin)}
+                    await db.execute(text(
+                        "INSERT INTO matches SELECT (jsonb_populate_record(m, jsonb_build_object("
+                        "'id', CAST(:t AS text), 'photon_room_id', CAST(:t AS text)))).*"
+                        " FROM matches m WHERE m.id = CAST(:m AS uuid)"), who)
+                    await db.execute(text(
+                        "INSERT INTO match_cards SELECT (jsonb_populate_record(c, jsonb_build_object("
+                        "'id', gen_random_uuid(), 'match_id', CAST(:t AS text)))).*"
+                        " FROM match_cards c WHERE c.match_id = CAST(:m AS uuid)"), who)
+                await db.commit()
+                main._shared_kept.clear()
+                got = await ask(db, board, 25)
+                assert got.match_ids == [str(uuid.UUID(int=4001)), *before.match_ids[1:]]
+                assert got.steam_ids == before.steam_ids and got.values == before.values
+            finally:
+                await db.rollback()
+                for table, key in (("match_cards", "match_id"), ("matches", "id")):
+                    await db.execute(text(f"DELETE FROM {table} WHERE {key} = ANY(CAST(:ids AS uuid[]))"),
+                                     {"ids": [str(t) for t in twins]})
+                await db.commit()
     live(body)
 
 

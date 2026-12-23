@@ -12,9 +12,9 @@
 -- Rollback: rollback_502_indexes_once.sql, at any time.
 --
 -- WHAT IT ASKS FIRST: the transaction below reads the catalog and changes nothing. When one of the three names stands on
--- something other than the index described here (another table or schema, other columns or condition, a unique index, or an
--- index that a constraint holds), it stops the file, by name, and nothing is dropped. A name that is missing is passed over,
--- and an index that is NOT VALID (a stopped build) is dropped with the rest.
+-- something other than the index described here (another table or schema, other columns or condition, a unique index, the
+-- index of a partitioned table or one attached to it, or an index that a constraint holds), it stops the file, by name, and
+-- nothing is dropped. A missing name is passed over; an index that is NOT VALID (a stopped build) is dropped with the rest.
 --
 -- FORM: run it statement by statement and stopping at the first error (psql with ON_ERROR_STOP, -f or on stdin; not
 -- --single-transaction). Each index is dropped CONCURRENTLY, in a statement of its own outside of a transaction: it waits for
@@ -53,6 +53,7 @@ BEGIN
             AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
             AND t.relnamespace = c.relnamespace
             AND t.relname = w.t
+            AND c.relkind = 'i' AND NOT c.relispartition
             AND NOT i.indisunique
             AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)
             AND replace(substr(pg_get_indexdef(i.indexrelid),

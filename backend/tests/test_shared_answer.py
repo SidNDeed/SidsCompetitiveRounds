@@ -191,6 +191,39 @@ def test_a_renewal_that_fails_leaves_the_answer_and_is_tried_again_after_a_minut
     _drive(world, body)
 
 
+def test_an_answer_too_old_is_worked_out_once_a_minute_while_that_fails(world):
+    """The renewal fails one second before the answer is too old: no caller of the next minute starts another."""
+    async def refused(left):
+        with pytest.raises(main.HTTPException) as no:
+            await _at_once(world.ask())
+        await _settle()
+        assert (no.value.status_code, no.value.detail, no.value.headers) == (
+            503, {"error": "answer_not_ready", "retry_after": left}, {"Retry-After": str(left)}), no.value
+
+    async def body():
+        assert await world.ask() == "k 1"
+        world.now += 24 * 60 * MINUTE - 1
+        world.fail = True
+        assert await _at_once(world.ask()) == "k 1"
+        await _settle()
+        world.now += 1
+        await refused(59)
+        world.now += 58
+        await refused(1)
+        assert world.runs == ["k", "k"], "a caller started the work again within the minute"
+        world.now += 1
+        with pytest.raises(ValueError):
+            await world.ask()
+        await _settle()
+        await refused(60)
+        assert world.runs == ["k", "k", "k"]
+        world.now += MINUTE
+        world.fail = False
+        assert await world.ask() == "k 4"
+        assert main._shared_failed == {}
+    _drive(world, body)
+
+
 def test_with_nothing_kept_a_failure_reaches_all_who_wait_and_the_next_one_tries_at_once(world):
     async def body():
         world.fail = True
