@@ -300,7 +300,13 @@ def test_r11_res_sweep_production_settings_statements():
     # (_card_rarity, _card_stats_rows, _records_rows, _card_pickers_rows,
     # _card_leaders_rows) each send one SELECT and hold no commit and no
     # rollback, so the transaction, and both settings with it, ends at the
-    # session's close, whether the work returns or raises. lock_timeout and
+    # session's close, whether the work returns or raises. The session is
+    # _shared_run's own, handed to the work alone and closed when its block
+    # ends, and _shared_answer's five call sites (:15928, :16569, :16752,
+    # :16799, :95304) get the work's value back, never the session: no caller
+    # goes on in this transaction, and its READ ONLY refuses a write by a work
+    # (an INSERT, UPDATE or DELETE on a table that is not temporary).
+    # lock_timeout and
     # statement_timeout are literal names with pg_settings rows, already
     # measured, so `names` does not move; none of the four holds
     # synchronous_commit or a bind, so the two lists below do not move. The
