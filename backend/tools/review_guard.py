@@ -215,6 +215,7 @@ SELECTOR_PROVENANCE = frozenset({
     ("card_measures", "CARD_SUBJECTS"),
     ("card_measures", "WINDOW"),
     ("card_measures", "WINDOW_SUBJECT"),
+    ("identity_clock_measures", "CAD_WINDOW"),
     ("combat_evidence", "SWITCHES"),
     ("review_measures", "COMBAT_SUBJECTS"),
     # whose record a combat measure stands in: two lists of combat subjects
@@ -320,6 +321,8 @@ PINNED = {
     ("identity_clock_measures", "ICM_GAME"): {"move_step_ms": 20, "hold_frames": 10},
     ("identity_clock_measures", "ICM_SEND"): {"flight_ms": 60000},
     ("identity_clock_measures", "ICM_CAD"): {"least_ms": 2500},
+    # the fewest buckets a window of the update rhythm may have: the loader refuses a rule set below it
+    ("identity_clock_measures", "CAD_WINDOW_LEAST"): 2,
     ("card_evidence", "CARD_LIMITS"): {"games_per_pass": 500, "expiry_days": 14,
                                        "list_retention_days": 120, "derived_retention_days": 400,
                                        "unregistered_days": 30, "admin_rows": 50},

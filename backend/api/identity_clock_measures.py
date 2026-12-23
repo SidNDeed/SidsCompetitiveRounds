@@ -629,8 +629,17 @@ def icm_tdg_sat(ctx, p):
     return icm_named("tdg", ctx.r["rec"]["tdg"])["sat"]
 
 
+# How many buckets each side of an update-rhythm step has (icm_cad_step). One
+# bucket beside a lost update has a rate of its own in an ordinary game, and a
+# window of that bucket alone would make a step of it; in a window of two or
+# more, one such bucket does not move both middle rates. review_rules refuses a
+# rule set with a smaller window when it is loaded.
+CAD_WINDOW = "params.ic_cad"
+CAD_WINDOW_KEY = "window"
+CAD_WINDOW_LEAST = 2
+
 rm._param_family("params.ic_tdg", ("cut_bin",))
-rm._param_family("params.ic_cad", ("window",))
+rm._param_family(CAD_WINDOW, (CAD_WINDOW_KEY,))
 rm._param_family("params.ic_fit", ("min_points", "min_span_ms"))
 rm._param_family("params.ic_point", ("rung",))
 

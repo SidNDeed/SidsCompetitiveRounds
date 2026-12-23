@@ -523,6 +523,31 @@ def test_q5_an_identity_rule_with_a_foreign_subject_refuses(tmp_path):
         _identity_revision(tmp_path, doc=doc)
 
 
+@pytest.mark.parametrize("window, loads", [
+    (2, True), (3, True), (2.5, True),                       # control: the measure takes 2.5 as two buckets
+    (1, False), (1.9, False), (0, False), (-3, False)])
+def test_q5_a_window_of_the_update_rhythm_below_two_buckets_refuses(tmp_path, window, loads):
+    """No rule of this set reads the step: the window is refused for itself, when a set is built and when a
+    stored one is loaded."""
+    doc = identity_doc()
+    doc["measure_params"]["params.ic_cad"] = {"window": window}
+    if loads:
+        assert _identity_revision(tmp_path, doc=doc).params["params.ic_cad"] == {"window": window}
+        return
+    with pytest.raises(rr.Refused, match="update rhythm window below two buckets") as e:
+        _identity_revision(tmp_path, doc=doc)
+    assert e.value.cls == "malformed"
+    store, rev = tk.build_revision(tmp_path, identity_doc(), tk.quiet_cases() + identity_cases(), name="stored")
+    path = os.path.join(store, "rules-" + rev, "rules.json")
+    with open(path, encoding="utf-8") as f:
+        stored = json.load(f)
+    stored["measure_params"]["params.ic_cad"] = {"window": window}
+    with open(path, "wb") as f:
+        f.write(rr._canon(stored))
+    with pytest.raises(rr.Refused, match="update rhythm window below two buckets"):
+        rr.load_dir(tk.reseal(os.path.dirname(path))[0])
+
+
 def test_q5_a_revision_without_identity_rules_binds_no_identity_core(tmp_path):
     store, rev = tk.build_revision(tmp_path)
     rs = rr.load_dir(os.path.join(store, "rules-" + rev))

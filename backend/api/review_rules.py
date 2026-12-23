@@ -697,6 +697,9 @@ def compile_rules(doc, bind, data) -> Ruleset:
             days = values[cm.WINDOW_KEY]
             if isinstance(days, bool) or not isinstance(days, int) or not 0 < days <= cm.WINDOW_DAYS_MAX:
                 raise Refused("malformed", "card window")
+        # in a window of one bucket, one bucket beside a lost update would make a step
+        if family == icm.CAD_WINDOW and values[icm.CAD_WINDOW_KEY] < icm.CAD_WINDOW_LEAST:
+            raise Refused("malformed", "update rhythm window below two buckets")
         rs.params[family] = dict(values)
     rules = doc["rules"]
     if not isinstance(rules, list) or len(rules) > _BOUNDS["rules_max"]:
