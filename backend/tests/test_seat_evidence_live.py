@@ -89,7 +89,7 @@ def revs(tmp_path_factory):
     with the two-seat gap rule armed from one day ago; the rules with a second
     sitting rule (rate_doc); those with the step rule armed, twice, and twice
     more over the games of completed series alone; and those with the rate rule
-    armed."""
+    armed, twice."""
     tmp = tmp_path_factory.mktemp("review")
     store, shadow = tk.build_revision(tmp, name="shadow")
     since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -105,9 +105,10 @@ def revs(tmp_path_factory):
     in_series = [state(tk.build_revision(tmp, _posting_doc(since, "pop.completed_series"), name="in-series-%d" % n)[1])
                  for n in range(2)]
     _store, rate_posting = tk.build_revision(tmp, _posting_doc(since, rule=tk.ID_RATE), name="rate-posting")
+    _store, rate_next = tk.build_revision(tmp, _posting_doc(since, rule=tk.ID_RATE), name="rate-posting-next")
     return types.SimpleNamespace(store=store, shadow=state(shadow), armed=state(armed), rate=state(rate),
                                  posting=state(posting), posting_next=state(posting_next), in_series=in_series,
-                                 rate_posting=state(rate_posting))
+                                 rate_posting=state(rate_posting), rate_next=state(rate_next))
 
 
 @pytest.fixture
@@ -1440,6 +1441,56 @@ def test_one_rule_set_posts_a_posted_day_again_for_a_game_of_that_day_alone(live
     assert games == (3, 3, 4, 4, 4)
     assert all(x != y for x, y in zip(ladder[:1] + ladder[2:], ladder[1:2] + ladder[3:]))   # control: the number moved
     assert posted == (None, first, None, None, second)
+
+
+@pytest.mark.parametrize("n,due", [(0, True), (1, False), (2, False)],
+                         ids=["one-rule-set", "another-rule-set", "stored-names-not-readable"])
+def test_a_posted_day_that_names_one_player_more_is_posted_again_under_one_rule_set(
+        live, revs, trigger, n, due):  # noqa: F811
+    """A's day against B is flagged for A and posted. Then the same games name B too: under one rule set the flag is
+    due, and after that post silent, though the ladder moves its numbers once more. Under another rule set, and where
+    the stored finding does not say whom it names, the flag is written and stays posted, in the later pass as well."""
+    a, b, d, e = ("10000000000067%d%d" % (n, i) for i in range(4))
+    later = revs.rate_next if n == 1 else revs.rate_posting
+
+    async def go():
+        sm, out = live.sm, []
+        ids = await _players(sm, a, b, d, e)
+
+        async def judged(state):
+            s = await se.sitting_pass(sm, state)
+            assert s["rule_errors"] == 0, s
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_RATE)
+            (g,) = await _rows(sm, "SELECT flag_details AS det, discord_posted_at AS at FROM flagged_matches "
+                                   "WHERE id = :i", i=f["flag_id"])
+            items = se._jsonv(g["det"])["items"]
+            out.append((se.whom_named(f["details"]), len(items), items[0]["ladder"], g["at"], f["rules_rev"]))
+            return f
+
+        async def post(flag_id):
+            return await _exec_scalar(sm, "UPDATE flagged_matches SET discord_posted_at = now() "
+                                          "WHERE id = :i RETURNING discord_posted_at", i=flag_id)
+        await _shot_sitting(sm, ids, a, b, 2, "ma%d" % n, 3, HIGH, LOW)
+        await _shot_sitting(sm, ids, d, e, 1, "mb%d" % n, 12, (100, 50), (100, 40))     # the ladder's low part
+        f = await judged(revs.rate_posting)
+        posts = [await post(f["flag_id"])]
+        if n == 2:
+            await _exec_scalar(sm, "UPDATE seat_evidence_findings SET details = jsonb_set(details, "
+                                   "'{items,0,subject_is_lo}', 'null') WHERE id = :i RETURNING 1", i=f["id"])
+        await _shots(sm, ids, a, b, HIGH, HIGH)
+        await judged(later)
+        posts.append(await post(f["flag_id"]) if due else posts[0])
+        await _shot_sitting(sm, ids, d, e, 1, "mc%d" % n, 12, (100, 50), (100, 40))     # the ladder moves
+        await judged(later)
+        for x, y in ((a, b), (d, e)):                       # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return out, posts, str(ids[a]) < str(ids[b])
+    out, posts, side = live.run(go())
+    named, items, ladder, at, wrote = zip(*out)
+    assert named == ({side}, {True, False}, {True, False}) and items == (1, 2, 2)
+    assert ladder[0] != ladder[1] != ladder[2]              # control: the numbers moved in every pass
+    assert wrote == (revs.rate_posting.ruleset.rev, later.ruleset.rev, later.ruleset.rev)
+    assert at == (None, None if due else posts[0], posts[1])
 
 
 def test_other_domains_scopes_and_rules_are_not_removed(live, revs):

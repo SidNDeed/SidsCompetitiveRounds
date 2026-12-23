@@ -902,7 +902,8 @@ async def posted_at(db, finding_id: int):
 def keeps_its_post(same, was, rev):
     """Whether a posted flag whose details were rewritten stays posted. The
     caller's word (`same`) decides where there is one: a game's judging knows its
-    records (same_records), a run over days its games (_sitting_same). Without
+    records (same_records), a run over days its games and, under one rule set,
+    whom it named (_sitting_same). Without
     one: not under the rule set that wrote the details before (new evidence), and
     under another one it does."""
     return was["rules_rev"] != rev if same is None else same
@@ -918,6 +919,8 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
     (same_records), or counted games that were counted before (_sitting_same),
     from a caller that knows. A flag that was posted is not posted again for
     them, and is for one that is new, whichever rule set wrote its details last.
+    A run over days also says no where it names a player whom the last run, under
+    the same rule set, did not name.
     A caller that does not know leaves it out: then the flag decides
     (keeps_its_post)."""
     f = (await db.execute(text(
@@ -1379,10 +1382,11 @@ async def _sitting_answered(db, rs, rule, days, failed) -> list:
 # Of one rule's findings under the keys a run produced: those with a flag,
 # whichever rule set wrote it, each with the time up to which that flag can hold
 # a game. That is the run that last produced the finding (computed_at, the start
-# of its transaction) or the flag's post, whichever is earlier.
+# of its transaction) or the flag's post, whichever is earlier. With it the
+# finding's details as that run stored them, and the rule set it ran under.
 _SITTING_FLAGGED = text(
-    "SELECT f.dedup_key, LEAST(f.computed_at, g.discord_posted_at) FROM seat_evidence_findings f "
-    "  JOIN flagged_matches g ON g.id = f.flag_id "
+    "SELECT f.dedup_key, LEAST(f.computed_at, g.discord_posted_at), f.details, f.rules_rev "
+    "FROM seat_evidence_findings f JOIN flagged_matches g ON g.id = f.flag_id "
     "WHERE f.scope = 'sitting' AND f.rule_id = :rid AND f.dedup_key = ANY(CAST(:keys AS varchar[]))")
 # Of those days, the ones with a game that no run could count before that time: a
 # game counts from the moment its row is there, the ready lag behind its end is
@@ -1401,18 +1405,33 @@ _SITTING_LATER = text(
     "                 CASE WHEN CAST(:series AS boolean) THEN s.completed_at END) > w.held)")
 
 
-async def _sitting_same(db, rule, keys) -> dict:
+def _names_more(stored, details) -> bool:
+    """Whether a finding's new details name a player whom the stored ones did
+    not name. No, where either of them does not say whom it names (whom_named)."""
+    was, now = whom_named(stored), whom_named(details)
+    return was is not None and now is not None and not now <= was
+
+
+async def _sitting_same(db, rs, rule, details) -> dict:
     """What a run knows of the flagged days it produced, for post_finding: {key:
-    whether by its times that flag can hold every game of the pair's day that
-    this rule's population holds now}. The numbers of a day also move with games
-    of other days and other pairs, under one rule set as under two: those are
-    written into the flag, and only a game of the day itself posts it again. A
-    day that is not in the answer has no flag. Read before the findings are
-    written, which moves the times it compares."""
-    held = {key: at for key, at in (await db.execute(
-        _SITTING_FLAGGED, {"rid": rule.id, "keys": keys})).all()} if keys else {}
-    if not held:
+    whether the flag has nothing new to post}. New is a game of the pair's day
+    that this rule's population holds now and that the flag, by its times, cannot
+    hold; and, where the last run was of this rule set too, a player whom the
+    finding of that run did not name (_names_more). `details`: the run's
+    findings (_sitting_details). The numbers of a day also move with games of
+    other days and other pairs, under one rule set as under two: those are
+    written into the flag and post nothing by themselves. The names are held
+    against the last run, not against the last post: a player who is found, not
+    found and found again is new each time. Another rule set can name a player
+    for the same games, so there the names are not asked. A day that is not in
+    the answer has no flag. Read before the findings are written, which moves
+    the times and the details it compares."""
+    named = {key: det for key, _mid, det in details}
+    rows = (await db.execute(_SITTING_FLAGGED, {"rid": rule.id, "keys": list(named)})).all() if named else []
+    if not rows:
         return {}
+    held = {key: at for key, at, _stored, _wrote in rows}
+    more = {key for key, _at, stored, wrote in rows if wrote == rs.rev and _names_more(stored, named[key])}
     _entry, args, refs = rule.sitting
     # a population filter that joins a table reads the game's series (review_measures)
     series = any(refs[name].data[0] for name in args["filters"])
@@ -1421,7 +1440,7 @@ async def _sitting_same(db, rule, keys) -> dict:
         "keys": list(held), "los": [lo for lo, _hi, _day in parts], "his": [hi for _lo, hi, _day in parts],
         "days": [datetime.fromisoformat(day).date() for _lo, _hi, day in parts], "held": list(held.values()),
         "lag": READY_LAG_S, "series": series})).all()}
-    return {key: key not in later for key in held}
+    return {key: key not in later and key not in more for key in held}
 
 
 async def sitting_pass(session_factory, state=None) -> dict:
@@ -1480,7 +1499,7 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 await judging_limits(db)
                 failed = []
                 details = await _sitting_details(db, rs, rule, days_back, found, failed)
-                same = await _sitting_same(db, rule, produced)
+                same = await _sitting_same(db, rs, rule, details)
                 marks = await unfound_ready(db)
                 answered = await _sitting_answered(db, rs, rule, days, failed) if marks else []
                 for dedup, mid, det in details:

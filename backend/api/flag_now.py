@@ -287,7 +287,8 @@ async def fn_beta_feed(db, flags) -> list:
 async def fn_mode_flags(db, limit) -> list:
     """The feed's 2v2 and FFA flags that are not posted yet (flag_evidence.mode_flag_payloads), in the time of one look;
     none when they were not read in it, and the 1v1 flags go out by themselves. The bot acknowledges the flags it was
-    given, so these stay unposted and come with the next poll."""
+    given, so these stay unposted, and the first poll that reads them in its time gives them. While every poll runs
+    out of its time none of them comes, and only the log says so."""
     return await _fn_look(db, "2v2 and FFA flags of the feed", FN_FEED_MS,
                           lambda _run: _fn_mode_payloads(db, limit)) or []
 
