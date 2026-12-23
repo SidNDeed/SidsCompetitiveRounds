@@ -19635,7 +19635,7 @@ async def _lease_release(db: AsyncSession, player_id) -> None:
 
 
 async def _lease_release_by_steam(db: AsyncSession, steam_id: str,
-                                  expected_group: str | None = None) -> None:
+                                  expected_group: str | None = None, mode: str | None = None) -> None:
     """Revoke by steam_id for the leave endpoints, in its OWN COMMITTED
     transaction, before the caller takes any other lock.
 
@@ -19656,15 +19656,15 @@ async def _lease_release_by_steam(db: AsyncSession, steam_id: str,
     while waiting for anything else.
 
     `expected_group` fences a delayed retry: a leave aimed at lobby A must not
-    revoke the lease of lobby B the player has since joined (the membership
-    mutation below already has this fence; the release needs the same one)."""
+    revoke the lease of lobby B the player has since joined. `mode` does the same
+    for a leave that names no group: a place taken in another mode is kept."""
     try:
         await db.execute(text("""
             DELETE FROM queue_leases
              WHERE player_id IN (SELECT id FROM players WHERE steam_id = :sid)
-               AND (CAST(:gid AS uuid) IS NULL
-                    OR group_id = CAST(:gid AS uuid))
-        """), {"sid": steam_id, "gid": expected_group})
+               AND (CAST(:gid AS uuid) IS NULL OR group_id = CAST(:gid AS uuid))
+               AND (CAST(:mode AS varchar) IS NULL OR mode = CAST(:mode AS varchar))
+        """), {"sid": steam_id, "gid": expected_group, "mode": mode})
         await db.commit()
     except Exception as ex:
         try:
@@ -55400,15 +55400,15 @@ async def team_queue_leave(request: Request, steam_id: str = Query(...),
     # Codex r2 f3: a delayed/retried leave must never tear down a NEWER
     # enrollment. When the caller names the incarnation it is leaving, the
     # lease release is fenced to it and the row must still carry it below —
-    # otherwise the leave is stale and no-ops. Legacy callers (no param) keep
-    # the old unfenced behaviour.
+    # otherwise the leave is stale and no-ops. One that names none
+    # frees its own mode's lease alone: a place taken in another mode is kept.
     _exp_sid = None
     if expected_series_id:
         try:
             _exp_sid = str(uuid.UUID(str(expected_series_id)))
         except (ValueError, AttributeError, TypeError):
             raise HTTPException(422, "expected_series_id is not a valid id")
-    await _lease_release_by_steam(db, steam_id, _exp_sid)
+    await _lease_release_by_steam(db, steam_id, _exp_sid, "team")
     result = await db.execute(select(Player).where(Player.steam_id == steam_id))
     player = result.scalar_one_or_none()
     if player:
@@ -60109,15 +60109,15 @@ async def ovt_queue_leave(request: Request, steam_id: str = Query(...),
     # An exit (BAN-R4 / BAN-R17): open to a banned account; it removes only
     # the caller's own state.
     await _check_steam_session(request, steam_id, db, banned_ok=True)
-    # Codex r2 f3: incarnation fence — see team_queue_leave. Legacy callers
-    # (no param) keep the unfenced behaviour.
+    # Codex r2 f3: incarnation fence — see team_queue_leave. One that names
+    # no series frees the 1v2 lease alone.
     _exp_sid = None
     if expected_series_id:
         try:
             _exp_sid = str(uuid.UUID(str(expected_series_id)))
         except (ValueError, AttributeError, TypeError):
             raise HTTPException(422, "expected_series_id is not a valid id")
-    await _lease_release_by_steam(db, steam_id, _exp_sid); await _lf_ovt_room_exit(db, steam_id, cause, _exp_sid)
+    await _lease_release_by_steam(db, steam_id, _exp_sid, "ovt"); await _lf_ovt_room_exit(db, steam_id, cause, _exp_sid)
     me = await _lock_queue_group_for_player(db, "ovt_queue", steam_id)
     if me is None:
         await db.commit()
