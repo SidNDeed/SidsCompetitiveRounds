@@ -56,12 +56,13 @@ namespace CompetitiveRounds
             return true;
         }
 
-        /// <summary>The room was refused: true when a code waited.</summary>
-        internal bool Drop()
+        /// <summary>The room was refused: true when a code waited and the player is not
+        /// `leaving`. Either way the wait is over.</summary>
+        internal bool Drop(bool leaving)
         {
-            bool had = Code != null;
+            bool tell = Code != null && !leaving;
             Code = null;
-            return had;
+            return tell;
         }
     }
 }

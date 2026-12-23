@@ -52,15 +52,20 @@ namespace CompetitiveRounds
             if (Wait.Code != null && nch != null) nch.StartCoroutine(Watch(nch, Wait.Code));
         }
 
+        /// <summary>Back to the menu, or on the way to a match or to watch one: the code ends
+        /// without a word, and the connection is not touched.</summary>
+        private static bool Leaving(NetworkConnectionHandler nch)
+        {
+            return nch == null || nch.m_restarting || !string.IsNullOrEmpty(Plugin.PendingRankedRoom)
+                   || SpectatorSession.IsLocalSpectator;
+        }
+
         /// <summary>Ends with its handler, so with every reload of the menu.</summary>
         private static IEnumerator Watch(NetworkConnectionHandler nch, string code)
         {
             while (Wait.Code == code)
             {
-                // Back to the menu, or on the way to a match or to watch one: the code ends without a word.
-                bool leaving = nch.m_restarting || !string.IsNullOrEmpty(Plugin.PendingRankedRoom)
-                               || SpectatorSession.IsLocalSpectator;
-                if (Wait.Over(Time.realtimeSinceStartup, leaving)) Failed("not entered in time");
+                if (Wait.Over(Time.realtimeSinceStartup, Leaving(nch))) Failed("not entered in time");
                 yield return null;
             }
         }
@@ -75,7 +80,7 @@ namespace CompetitiveRounds
         /// anything is sent, calls nothing: that code ends with the time in Watch.</summary>
         internal static void CreateFailed(short returnCode)
         {
-            if (Wait.Drop()) Failed("refused, code " + returnCode);
+            if (Wait.Drop(Leaving(NetworkConnectionHandler.instance))) Failed("refused, code " + returnCode);
         }
 
         private static void Announce(string roomCode)

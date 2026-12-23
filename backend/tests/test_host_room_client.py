@@ -29,6 +29,8 @@ SETTLE = "internal static void Settle(NetworkConnectionHandler nch, string who)"
 PATCH = "internal static class ConnectFlagBeforeWaitPatch"
 HOST = "internal static class HostRoom"
 WATCH = "private static IEnumerator Watch(NetworkConnectionHandler nch, string code)"
+LEAVING = "private static bool Leaving(NetworkConnectionHandler nch)"
+CREATE_FAILED = "internal static void CreateFailed(short returnCode)"
 FAILED = "private static void Failed(string why)"
 CODE = "internal static class HostRoomCodeClipboardPatch"
 
@@ -171,14 +173,17 @@ def _claim_code(src):
     assert joined.count("try { HostRoom.Joined(); } catch { }") == 1, "nobody says that the room stands"
     refused = _flat(_body(src[PL], "public void OnCreateRoomFailed(short returnCode, string message)", within=CALLBACKS))
     _order(refused, "a refused room is only heard in a 2v2", "HostRoom.CreateFailed(returnCode);", "return;")
-    assert "if (Wait.Drop()) Failed(" in host, "a refusal without a waiting code is told"
+    refusal = _flat(_body(src[HR], CREATE_FAILED))
+    assert "if (Wait.Drop(" in refusal, "a refusal without a waiting code is told"
+    assert "if (Wait.Drop(Leaving(NetworkConnectionHandler.instance))) Failed(" in refusal, "a refusal does not ask who is leaving"
+    assert host.count(" Failed(") == 3, "a failure is told from another place"
     watch = _flat(_body(src[HR], WATCH))
-    leaving = watch[watch.index("bool leaving = "):]
-    leaving = leaving[:leaving.index(";")]
-    assert "nch.m_restarting" in leaving, "a player who went back is told of a failure"
+    leaving = _flat(_body(src[HR], LEAVING))
+    assert leaving.count("return ") == 1 and "return nch == null || " in leaving, "who is leaving is not one question"
+    assert "|| nch.m_restarting ||" in leaving, "a player who went back is told of a failure"
     assert "!string.IsNullOrEmpty(Plugin.PendingRankedRoom)" in leaving, "the way to a match is broken off"
     assert "SpectatorSession.IsLocalSpectator" in leaving, "the way to a game to watch is broken off"
-    assert "if (Wait.Over(Time.realtimeSinceStartup, leaving)) Failed(" in watch, "the wait does not ask who is leaving"
+    assert "if (Wait.Over(Time.realtimeSinceStartup, Leaving(nch))) Failed(" in watch, "the wait does not ask who is leaving"
     _order(_flat(_body(src[HR], FAILED)), "the player is left in the waiting picture",
            "CompetitiveUI.ShowNotification(", "NetworkConnectionHandler.instance.NetworkRestart();")
 
@@ -194,13 +199,15 @@ def test_a_code_is_told_only_when_its_room_stands_and_a_missing_room_ends_in_the
         ("the refusal not heard", _in(PL, "public void OnCreateRoomFailed(short returnCode, string message)",
                                       "try { HostRoom.CreateFailed(returnCode); } catch { }", "", within=CALLBACKS),
          "a refused room is only heard in a 2v2 [HostRoom.CreateFailed"),
-        ("a player who went back is told of a failure", _in(HR, WATCH, "nch.m_restarting || ", ""),
+        ("the refusal does not ask", _in(HR, CREATE_FAILED, "Leaving(NetworkConnectionHandler.instance)", "false"),
+         "a refusal does not ask who is leaving"),
+        ("a player who went back is told of a failure", _in(HR, LEAVING, "nch.m_restarting || ", ""),
          "a player who went back is told of a failure"),
-        ("a match that comes meanwhile", _in(HR, WATCH, " || !string.IsNullOrEmpty(Plugin.PendingRankedRoom)", ""),
+        ("a match that comes meanwhile", _in(HR, LEAVING, " || !string.IsNullOrEmpty(Plugin.PendingRankedRoom)", ""),
          "the way to a match is broken off"),
-        ("a game to watch that comes meanwhile", _in(HR, WATCH, "\n                               || SpectatorSession.IsLocalSpectator", ""),
+        ("a game to watch that comes meanwhile", _in(HR, LEAVING, "\n                   || SpectatorSession.IsLocalSpectator", ""),
          "the way to a game to watch is broken off"),
-        ("the rule not told who is leaving", _in(HR, WATCH, "Time.realtimeSinceStartup, leaving", "Time.realtimeSinceStartup, false"),
+        ("the rule not told who is leaving", _in(HR, WATCH, "Time.realtimeSinceStartup, Leaving(nch)", "Time.realtimeSinceStartup, false"),
          "the wait does not ask who is leaving"),
         ("left in the waiting picture", _in(HR, FAILED, "            NetworkConnectionHandler.instance.NetworkRestart();\n", ""),
          "the player is left in the waiting picture [NetworkConnectionHandler"),
@@ -220,6 +227,8 @@ def test_a_code_is_told_only_when_its_room_stands_and_a_missing_room_ends_in_the
     "code: another room tells nothing got=False, waits False",
     "code: no room, over at 20 s and once got=at 20s, 1 time",
     "code: a player on the way to a match ends it without a word got=False, waits False, False",
+    "code: refused, then nothing is left to be over got=True,False,False",
+    "code: refused on the way to a match ends it without a word got=False,False,False",
 ])
 def test_the_rules_in_every_case(harness_run, line):  # noqa: F811
     assert "[hostroom] PASS " + line + "\n" in harness_run.stdout.replace("\r\n", "\n"), line
@@ -231,5 +240,5 @@ def test_the_hostroom_suite_ran_every_case_and_none_failed(harness_run):  # noqa
     run, fail, verdict = suites["hostroom"]
     assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
     printed = len(re.findall(r"^\[hostroom\] (PASS|FAIL) ", harness_run.stdout, re.M))
-    # 22 when the suite was added: 4 flags, 9 ways to host, 9 codes; raise it when cases are added
-    assert printed == run and run >= 22, (printed, run)
+    # 4 flags, 9 ways to host, 10 codes; raise it when cases are added
+    assert printed == run and run >= 23, (printed, run)

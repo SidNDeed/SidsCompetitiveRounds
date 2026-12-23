@@ -76,7 +76,8 @@ namespace CompetitiveRounds
             Eq(res, "code: no code, nothing told", Told(null, null, false), "False, waits False");
             Eq(res, "code: a room entered twice is told once", Twice(), "True,False");
             Eq(res, "code: no room, over at 20 s and once", Overs(), "at 20s, 1 time");
-            Eq(res, "code: refused, then nothing is left to be over", Refused(), "True,False,False");
+            Eq(res, "code: refused, then nothing is left to be over", Refused(false), "True,False,False");
+            Eq(res, "code: refused on the way to a match ends it without a word", Refused(true), "False,False,False");
             Eq(res, "code: a new code starts its own time", Again(), "False,True");
             Eq(res, "code: a player on the way to a match ends it without a word", Left(), "False, waits False, False");
             return res;
@@ -107,11 +108,11 @@ namespace CompetitiveRounds
             return "at " + at + "s, " + n + " time";
         }
 
-        private static string Refused()
+        private static string Refused(bool leaving)
         {
             var w = new HostCodeWait();
             w.Shown("-ABCDE", 100f);
-            return w.Drop() + "," + w.Drop() + "," + w.Over(500f, false);
+            return w.Drop(leaving) + "," + w.Drop(false) + "," + w.Over(500f, false);
         }
 
         /// <summary>A match is found 15 s after the code; the time of the code runs out later.</summary>
