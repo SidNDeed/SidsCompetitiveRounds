@@ -369,11 +369,16 @@ def test_the_admin_list_names_mask_by_steam_id_and_all_when_unread():
 
 # -- the walk's surroundings --------------------------------------------------------------------------
 
-def test_health_carries_the_three_words_and_their_starting_values():
+def test_health_carries_the_three_words_and_their_starting_values(monkeypatch):
+    """The starting values are read from main's source: any janitor pass that
+    ran earlier in this process has written its own word into the dict."""
     for f, t in (("held_report_rewrite_owed", int), ("held_report_rewrite_oldest_s", int),
                  ("held_report_rewrite_unable", str)):
         assert schemas.HealthResponse.model_fields[f].annotation is t, f
-    assert main._QSCRUB_HEALTH == {"owed": -1, "oldest_s": -1, "unable": "not run"}
+    (start,) = [ast.literal_eval(n.value) for n in _main_tree().body if isinstance(n, ast.Assign)
+                and [ast.unparse(t) for t in n.targets] == ["_QSCRUB_HEALTH"]]
+    assert start == {"owed": -1, "oldest_s": -1, "unable": "not run"}
+    monkeypatch.setattr(main, "_QSCRUB_HEALTH", start)
     assert main._qscrub_health() == (-1, -1, "not run")
 
 
