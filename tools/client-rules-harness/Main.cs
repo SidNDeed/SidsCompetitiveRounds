@@ -241,8 +241,6 @@ namespace CompetitiveRounds.Harness
             if (!RunSuite("rankedroom", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = RankedRoomRulesCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
             if (!RunSuite("oneanswer", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = OneAnswerCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
             if (!RunSuite("steamid", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = SteamIdRulesCases.SelfTest(); return new Suite(r.Run, r.Fail, r.Report.ToString()); })) return 2;
-            // A fault in a pick phase does not stop the coroutine that waits for it.
-            if (!RunSuite("guardedsteps", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = GuardedStepsCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
             if (!RunSuite("dates", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = DateRulesCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
             // The game's own ways into a room after offline mode: when its flag "connected"
             // is true, and what becomes of the code of a hosted room.

@@ -2349,7 +2349,7 @@ namespace CompetitiveRounds
             if (roundOver && gm.pickPhase)
             {
                 try { PlayerManager.instance.SetPlayersVisible(false); } catch { }
-                yield return GuardedPickPhase(gm, winnerTeam);
+                yield return FfaPickPhase(gm, winnerTeam);
                 try { PlayerManager.instance.SetPlayersVisible(true); } catch { }
             }
 
@@ -2660,7 +2660,7 @@ namespace CompetitiveRounds
                 // same-frame double-apply class entirely (§4d).
                 int openingDraws = Mathf.Clamp(InitialPicks, 1, 6);
                 for (int od = 0; od < openingDraws; od++)
-                    yield return GuardedPickPhase(gm, -1);
+                    yield return FfaPickPhase(gm, -1);
             }
             // Same leave-race fencing as FfaTransition (Codex review find 5):
             // a picker leaving as the opening draw resolves would otherwise
@@ -2703,36 +2703,6 @@ namespace CompetitiveRounds
         //   4. Every client applies EXACTLY the result manifest, in manifest
         //      order, via the silent-apply path. Late picks are ignored by
         //      construction — they're not in the manifest.
-
-        // The local pick screen of the running phase, null when this seat picks nothing.
-        private static Coroutine pickUi;
-
-        /// <summary>The pick phase as its two callers wait for it: a fault anywhere in
-        /// it is one error line and the phase's own end, and the caller's next lines,
-        /// which bring the map, the players and the fight, run.</summary>
-        private static IEnumerator GuardedPickPhase(GM_ArmsRace gm, int roundWinnerTeam)
-        {
-            return GuardedSteps.Run(FfaPickPhase(gm, roundWinnerTeam),
-                o => o is YieldInstruction || o is CustomYieldInstruction,
-                ex =>
-                {
-                    EndPickPhase(gm);
-                    Plugin.Log.LogError($"[FFA] pick cycle {cycleNumber}: the pick phase failed and was ended, the game goes on: {ex}");
-                });
-        }
-
-        /// <summary>The end of a pick phase, by whichever way it ends: the clock off,
-        /// the local screen stopped and taken away.</summary>
-        private static void EndPickPhase(GM_ArmsRace gm)
-        {
-            pickPhaseActive = false;
-            pickDeadlineRealtime = 0f;
-            pickDeadlineShared = false;
-
-            if (pickUi != null) { try { gm.StopCoroutine(pickUi); } catch { } }
-            pickUi = null;
-            CleanupLocalPickUI();
-        }
 
         private static IEnumerator FfaPickPhase(GM_ArmsRace gm, int roundWinnerTeam)
         {
@@ -3065,9 +3035,9 @@ namespace CompetitiveRounds
             // Local player picks? (N12(d): never without an identity.)
             var localPlayer = LocalPlayer();
             bool iPick = FfaNumberingRules.KeyedReadsAllowed(gate, game) && manifest != null && localPlayer != null && manifest.Contains(localPlayer.PlayerID);
-            pickUi = null;
+            Coroutine localUi = null;
             if (iPick)
-                pickUi = gm.StartCoroutine(FfaLocalPickUI(gm, localPlayer, game, cycle, phaseNonce));
+                localUi = gm.StartCoroutine(FfaLocalPickUI(gm, localPlayer, game, cycle, phaseNonce));
 
             // Master: collect picks and close the window adaptively — at
             // least PickBase, extended by PickGrace whenever a pick arrives
@@ -3476,7 +3446,12 @@ namespace CompetitiveRounds
                 }
                 yield return null;
             }
-            EndPickPhase(gm);
+            pickPhaseActive = false;
+            pickDeadlineRealtime = 0f;
+            pickDeadlineShared = false;
+
+            if (localUi != null) { try { gm.StopCoroutine(localUi); } catch { } }
+            CleanupLocalPickUI();
 
             // The result is ground truth: a manifest picker missing from it
             // missed the window (their UI just got torn down above). With the
