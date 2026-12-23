@@ -49,6 +49,8 @@ namespace CompetitiveRounds
         {
             var nch = NetworkConnectionHandler.instance;
             if (nch == null) return;
+            // The held seat did not come back: now it has left a 1v2 room.
+            try { OvtExitRule.NoteOtherLeft(Photon.Pun.PhotonNetwork.CurrentRoom?.Name, ApiClient.ActiveOvt1v2SeriesId); } catch { }
             var p = cut.Leaver as Photon.Realtime.Player;
             try { TeamHold_VanillaLeaveStub.OnPlayerLeftRoom(nch, p); }
             catch (Exception ex)
