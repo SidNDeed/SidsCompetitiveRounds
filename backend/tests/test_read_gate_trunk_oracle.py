@@ -1,5 +1,7 @@
 """Verified reads, bar BV-A: with the stage off, every request the released
-v1.40.3 client sends answers byte for byte as TRUNK answers it.
+clients v1.40.3, v1.41.0 and v1.41.1 send answers byte for byte as TRUNK
+answers it. The live server's version floor is 1.41.0, so the last two are the
+clients that people play with; v1.40.3's list is kept beside them.
 
 The oracle is trunk itself: the lane's merge base with `main` (override with
 READ_GATE_ORACLE_BASE) is exported with `git archive` and its app is served
@@ -33,6 +35,8 @@ import io
 import json
 import math
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -42,6 +46,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import read_gate_1403_requests as Q
+import read_gate_1411_requests as R
 import read_gate_pg_harness as PG
 import read_gate_testkit as K
 
@@ -53,6 +58,7 @@ ME2 = "76561190000004372"          # synthetic
 UUID = "00000000-0000-4000-8000-000000000001"
 SESSION = "vr-oracle-session-token-0001"
 CALLS_AT_TAG = 255                  # the tag never changes
+SITES_1410, REQUESTS_1410 = 306, 648     # read_gate_1411_requests, v1.41.0's source: neither does this one
 # The opponent's last_seen and presence_seen_at, seeded at this fixed instant,
 # so h2h's last_seen_s = floor(database now - ANCHOR).
 ANCHOR = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -141,6 +147,15 @@ INTENDED = [
      "shows it; no client code at either tag matches the old text."),
 ]
 
+# The rows of the clients from v1.41.0 on, beside INTENDED's: an answer that
+# depends on the version which asks.
+INTENDED_1410 = [
+    ("GET", "/api/v1/mod-version", "/leave_seen_ago", NO_KEY, True,
+     "A server that reads seen_ago_s in a late leave report says so to a client that asks as "
+     "1.41.0 or later; an older one gets the answer without the word. The lane's test: test_two_"
+     "short_1v1.py::test_the_version_answer_says_that_the_age_of_a_leave_is_read."),
+]
+
 # Headers a landing sets ON PURPOSE on an answer that is trunk's in every other
 # byte: (method, the URL's exact path with the query left out, the header's name
 # as the replay records it, trunk's value or None where trunk sends none, the
@@ -197,6 +212,68 @@ def test_exhaustiveness_controls():
     assert any("zzNowhere" in u[2] for u in residue["unresolved_sites"]), residue["unresolved_sites"]
 
 
+@pytest.fixture(scope="module")
+def harvest():
+    return R.Harvest(R.sources(WORKTREE))
+
+
+def test_1411_request_list_is_exhaustive(harvest):
+    assert harvest.residue == {"unresolved": [], "orphans": [], "glued": [], "path_values": [],
+                               "constructors": 16, "unused_rows": []}, harvest.residue
+    asked = R.request_list(harvest, "1.41.1", ME, ME2, UUID, SESSION)
+    assert (len(harvest.calls), len(asked)) == (SITES_1410, REQUESTS_1410), (len(harvest.calls), len(asked))
+    for req in asked:
+        assert re.fullmatch(r"/api/v1/[^\s{}?]+(\?[^\s{}?]*)?", req["url"]), req
+        assert "//" not in req["url"], req
+        assert req["headers"].get("X-Mod-Version", "1.41.1") == "1.41.1", req
+    paths = {req["url"].split("?")[0] for req in asked}
+    assert {row[1] for row in INTENDED + INTENDED_1410 + INTENDED_HEADERS} <= paths
+    # Every path that v1.40.3 asked is still asked.
+    before = {req["url"].split("?")[0] for req in Q.request_list(WORKTREE, ME, ME2, UUID, SESSION)}
+    assert before - paths == set(), before - paths
+
+
+def _asked(harvest, version):
+    """The list without its places in the source and without the version it names."""
+    return [dict(req, site=None, headers={k: v for k, v in req["headers"].items() if k != "X-Mod-Version"})
+            for req in R.request_list(harvest, version, ME, ME2, UUID, SESSION)]
+
+
+def test_1411_list_against_its_own_source(harvest):
+    """v1.41.0's source with SINCE_1410 gives v1.41.1's own list. A clone
+    without the released commit has nothing to compare, as release_commits
+    says of the tags."""
+    held = subprocess.run(["git", "-C", WORKTREE, "cat-file", "-e", R.RELEASED_1411 + "^{commit}"],
+                          capture_output=True).returncode == 0
+    if held:
+        own = R.Harvest(R.sources(WORKTREE, R.RELEASED_1411))
+        assert _asked(own, "1.41.0") == _asked(harvest, "1.41.1")
+    assert _asked(harvest, "1.41.0") != _asked(harvest, "1.41.1")
+    for path, (old, new) in R.SINCE_1410.items():
+        path = path.replace("{UUID}", UUID)
+        for version, words in (("1.41.0", old), ("1.41.1", new)):
+            hits = [r["url"] for r in _asked(harvest, version) if r["url"].split("?")[0] == path]
+            assert hits and all(words in url for url in hits), (version, hits)
+
+
+def test_1411_exhaustiveness_controls():
+    """What each closure is for, on a source of its own."""
+    def residue(body):
+        return R.Harvest({"ApiClient": "class ApiClient {\n" + body + "\n}"}).residue
+    ask = 'private static void Zz(string who, string q) { Run(GetRequest(%s, cb)); }'
+    clean = residue(ask % '$"{baseUrl}/api/v1/zz/{Escape(who)}?q={q}"')
+    assert not (clean["unresolved"] or clean["orphans"] or clean["glued"]), clean
+    assert residue(ask % "zzNowhere")["unresolved"]
+    assert residue('const string ZZ = "/api/v1/zz-orphan";')["orphans"]
+    assert residue(ask % '$"{baseUrl}/api/v1/zz{q}"')["glued"]
+    assert residue(ask % '$"{baseUrl}/api/v1/zz/{word}"')["path_values"]
+    # A local's own text is used, not a value by its name.
+    local = ('private static void Zz(string sid) { string q = sid != null ? $"?steam_id={Escape(sid)}" : "";'
+             ' Run(GetRequest($"{baseUrl}/api/v1/zz{q}", cb)); }')
+    h = R.Harvest({"ApiClient": "class ApiClient {\n" + local + "\n}"})
+    assert [c["urls"] for c in h.calls] == [["/api/v1/zz?steam_id={ME}"]] and not h.residue["glued"], h.calls
+
+
 # -- the oracle --------------------------------------------------------------
 
 def _base_sha() -> str:
@@ -212,6 +289,11 @@ def _export(sha: str, dest: str) -> str:
                           capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
         tar.extractall(dest)
+    # git does not hold the card fonts; both sides have what this tree has, or
+    # their 503 answers name two different things that are missing.
+    fonts = os.path.join("backend", "api", "assets", "fonts")
+    if os.path.isdir(os.path.join(WORKTREE, fonts)):
+        shutil.copytree(os.path.join(WORKTREE, fonts), os.path.join(dest, fonts), dirs_exist_ok=True)
     return dest
 
 
@@ -610,6 +692,46 @@ def compare(requests, base, lane, ctl):
     return problems, counts
 
 
+# Requests that both sides answer 404 because the thing they name does not
+# exist here: (method, the path as a pattern, which clients ask it, reason).
+# Any other pair of 404 answers is a problem: it says that the list asked for a
+# path that no route has, and compared nothing. The router's own answer
+# ({"detail": "Not Found"}) is never accepted.
+OLD, NEW = ("1.40.3",), ("1.41.0", "1.41.1")
+NOT_FOUND = [
+    ("POST", r"/api/v1/team/series/[^/]+/report-dc", OLD + NEW, "no 2v2 series of that id"),
+    ("POST", r"/api/v1/team/series/[^/]+/spawn-confirm", OLD + NEW, "no 2v2 series of that id"),
+    ("GET", r"/api/v1/team/series/[^/]+/state", OLD + NEW, "no 2v2 series of that id"),
+    ("GET", r"/api/v1/team/series/[^/]+/status", NEW, "no 2v2 series of that id"),
+    ("GET", r"/api/v1/achievements/[^/]+/earners", OLD + NEW, "no achievement of that key"),
+    ("GET", r"/api/v1/pc-face/[^/]+/[^/]+/[^/]+/[^/]+\.png", NEW, "no card of that id"),
+    ("GET", r"/api/v1/pc-face/motion/[^/]+/[^/]+/[^/]+/[^/]+\.png", NEW, "no card of that id"),
+    ("GET", r"/api/v1/match/hold/[^/]+/state", NEW, "no hold of that id"),
+    ("GET", r"/api/v1/match/hold/by-room", NEW, "no hold of that room and game"),
+]
+# For a thing that exists the live server answers each of them 200: the replay
+# holds their refusal equal and says nothing about that answer. The same goes
+# for the requests that both sides answer 503 by this setup: no key for the
+# signatures is set (HMAC not configured), and no card colours are loaded, so
+# /pc/face/preview and /pc-face/motion?ids= are asked here and not covered.
+
+
+def not_found(requests, base, lane, client):
+    problems, used = [], set()
+    rows = [row for row in NOT_FOUND if client in row[2]]
+    for req, b, l in zip(requests, base, lane):
+        if not b["status"] == l["status"] == 404:
+            continue
+        path = req["url"].split("?")[0]
+        row = next((r for r in rows if r[0] == req["method"] and re.fullmatch(r[1], path)), None)
+        if row is None or _decode(l) == {"detail": "Not Found"}:
+            problems.append((req["site"], req["method"], req["url"], req["session"],
+                             "404 on both sides", str(_decode(l))[:120]))
+        else:
+            used.add(row)
+    return problems + [("NOT_FOUND row names no 404 answer of " + client, *row[:2]) for row in rows if row not in used]
+
+
 @pytest.fixture(scope="module")
 def three_lanes():
     PG.require_live_pg()
@@ -629,10 +751,21 @@ def three_lanes():
 
 
 def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
+    _replay(three_lanes, tmp_path, capsys, "1.40.3", CALLS_AT_TAG,
+            Q.request_list(WORKTREE, ME, ME2, UUID, SESSION))
+
+
+@pytest.mark.parametrize("version", R.VERSIONS)
+def test_1411_replay_matches_trunk_oracle(three_lanes, harvest, tmp_path, capsys, monkeypatch, version):
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", INTENDED + INTENDED_1410)
+    _replay(three_lanes, tmp_path, capsys, version, SITES_1410,
+            R.request_list(harvest, version, ME, ME2, UUID, SESSION))
+
+
+def _replay(three_lanes, tmp_path, capsys, client, calls, requests):
     (base_lane, lane_lane, ctl_lane), built_from = three_lanes
     sha = _base_sha()
     trunk = _export(sha, str(tmp_path / "trunk"))
-    requests = Q.request_list(WORKTREE, ME, ME2, UUID, SESSION)
     req_path = tmp_path / "requests.json"
     req_path.write_text(json.dumps(requests), encoding="utf-8")
     freeze = int(time.time())          # one instant for all three sides
@@ -646,12 +779,13 @@ def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
     # Every INTENDED row is USED or SETTLED over the requests it names (see INTENDED).
     problems += intended_closing(requests, base["results"], lane["results"])
     problems += intended_headers_closing(requests, base["results"], lane["results"])
+    problems += not_found(requests, base["results"], lane["results"], client)
     statuses = {}
     for r in base["results"]:
         statuses[r["status"]] = statuses.get(r["status"], 0) + 1
     with capsys.disabled():
-        print(f"\n[bv-a oracle] base {sha[:8]} requests {len(requests)} "
-              f"(calls {CALLS_AT_TAG}) frozen at {freeze} deterministic {counts['deterministic']} "
+        print(f"\n[bv-a oracle] client {client} base {sha[:8]} requests {len(requests)} "
+              f"(calls {calls}) frozen at {freeze} deterministic {counts['deterministic']} "
               f"varying {counts['varying']} validated {counts['validated']} intended {counts['intended']} "
               f"trunk statuses {sorted(statuses.items())} problems {len(problems)}")
         for q, b, c in zip(requests, base["results"], ctl["results"]):
@@ -910,9 +1044,28 @@ def test_intended_closing_control(monkeypatch):
     elsewhere = [dict(q, url="/api/v1/mod-version") for q in req]
     gone = intended_closing(elsewhere, [trunk, trunk], [lane, lane])
     assert gone == [("INTENDED row names no request of the list", "GET", url, path)], gone
-    calls = {n.func.id for n in ast.walk(ast.parse(inspect.getsource(test_1403_replay_matches_trunk_oracle)))
-             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    assert {"intended_closing", "intended_headers_closing"} <= calls, calls
+    def called(function):
+        return {n.func.id for n in ast.walk(ast.parse(inspect.getsource(function)))
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert {"intended_closing", "intended_headers_closing", "not_found"} <= called(_replay), called(_replay)
+    assert "_replay" in called(test_1403_replay_matches_trunk_oracle)
+    assert "_replay" in called(test_1411_replay_matches_trunk_oracle)
+
+
+def test_not_found_control(monkeypatch):
+    """Two 404 answers are a problem unless a row of the client names them; the
+    router's own answer is one with a row too; a row that no answer uses is
+    named; a 404 on one side alone is compare()'s."""
+    row = ("GET", r"/api/v1/zz/[^/]+", NEW, "a control")
+    monkeypatch.setattr(sys.modules[__name__], "NOT_FOUND", [row])
+    req = [{"site": "s", "method": "GET", "url": "/api/v1/zz/1?q=1", "session": False}]
+    gone, router, there = (_r(_encode({"detail": v}), status=s)
+                           for v, s in (("no such zz", 404), ("Not Found", 404), ("x", 200)))
+    assert not_found(req, [gone], [gone], "1.41.1") == []
+    assert [p[4] for p in not_found(req, [gone], [gone], "1.40.3")] == ["404 on both sides"]
+    assert [p[4] for p in not_found(req, [router], [router], "1.41.1")[:1]] == ["404 on both sides"]
+    assert not_found(req, [there], [there], "1.41.1") == [("NOT_FOUND row names no 404 answer of 1.41.1", *row[:2])]
+    assert not_found(req, [there], [gone], "1.40.3") == []
 
 
 def test_intended_headers_control(monkeypatch):
