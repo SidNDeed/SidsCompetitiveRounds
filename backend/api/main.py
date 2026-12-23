@@ -21934,11 +21934,11 @@ async def queue_leave(request: Request, steam_id: str = Query(...), db: AsyncSes
     # An exit (BAN-R4 / BAN-R17): open to a banned account; it removes only
     # the caller's own state.
     await _check_steam_session(request, steam_id, db, banned_ok=True)
-    # Revoke the commitment FIRST and unconditionally (migration 174). The
-    # lease would lapse on its own, but an explicit leave should let the
-    # player queue elsewhere immediately, and it must work even when the row
-    # is already gone.
-    await _lease_release_by_steam(db, steam_id)
+    # Revoke the 1v1 commitment FIRST (migration 174). It would lapse on its
+    # own, but an explicit leave should let the player queue elsewhere at once,
+    # also when the row is already gone. The 1v1 one alone: the client sends this
+    # leave too when it has landed in another mode's room, whose place it keeps.
+    await _lease_release_by_steam(db, steam_id, mode="ranked")
     result = await db.execute(select(Player).where(Player.steam_id == steam_id))
     player = result.scalar_one_or_none()
     if player:
@@ -67389,8 +67389,8 @@ async def ffa_queue_leave(request: Request, steam_id: str = Query(...),
     # and the fresh_cancel log read the tag as sent.
     _pcause = _persistable_exit_cause(cause)
     # Fenced on the lobby the client actually means, so a delayed retry for a
-    # finished lobby cannot revoke the lease of one joined since.
-    await _lease_release_by_steam(db, steam_id, expected_lobby_id)
+    # finished lobby cannot revoke the lease of one joined since; without one, FFA's alone.
+    await _lease_release_by_steam(db, steam_id, expected_lobby_id, "ffa")
     # (Removed, July 30 audit item 3: this endpoint used to run a 2h "stale
     # sweep" over UNRELATED active lobbies on every leave request. It was a
     # blind closer — old activity, no live-game evidence, no veto — and the
