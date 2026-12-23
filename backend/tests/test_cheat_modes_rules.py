@@ -296,7 +296,7 @@ def test_what_one_pass_sends(tmp_path, monkeypatch):
         return 1
     answers = (("set_config('statement_timeout'", None), ("WITH gm AS", judged), ("INSERT INTO", put),
                ("FOR UPDATE", lambda p: {"rule_id": stored[-1], "mode": rr.mode_word(rs.rule(stored[-1]))}),
-               ("DELETE FROM", gone), ("SELECT", "1"))
+               ("DELETE FROM", gone), ("FROM pg_attribute", False), ("SELECT", "1"))
     log = []
 
     def run():
@@ -305,7 +305,8 @@ def test_what_one_pass_sends(tmp_path, monkeypatch):
         return asyncio.run(me.mode_pass(lambda: PassSession(log, answers), rr.State(rev, rs)))
     limit = "set_config('statement_timeout'"
     one = [limit, "WITH gm AS"]
-    kept = one + [limit, "SELECT"] + [limit, "INSERT INTO", limit, "FOR UPDATE"] * 2 + [limit, "DELETE FROM", "commit"]
+    kept = one + [limit, "FROM pg_attribute"] + [limit, "INSERT INTO", limit, "FOR UPDATE"] * 2 + [
+        limit, "DELETE FROM", "commit"]
     order = [one if r.effect == "note" else kept for r in rs.mode_rules]
     assert sorted(map(len, order)) == [2, 15, 15]
     assert run() == {"evaluated": 3, "fired": 4, "notes": 2, "removed": 2, "rule_errors": 0, "cut": 0, "not_run": 0,
