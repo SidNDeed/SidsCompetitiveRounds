@@ -241,6 +241,8 @@ namespace CompetitiveRounds.Harness
             if (!RunSuite("rankedroom", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = RankedRoomRulesCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
             if (!RunSuite("oneanswer", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = OneAnswerCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
             if (!RunSuite("steamid", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = SteamIdRulesCases.SelfTest(); return new Suite(r.Run, r.Fail, r.Report.ToString()); })) return 2;
+            // A fault in a pick phase does not stop the coroutine that waits for it.
+            if (!RunSuite("guardedsteps", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = GuardedStepsCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
 
             string verdict = suites > 0 && totalRun > 0 && totalFail == 0 ? "PASS" : "FAIL";
             Console.WriteLine("client-rules-harness suites=" + suites
