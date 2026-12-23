@@ -2418,7 +2418,7 @@ namespace CompetitiveRounds
             infoNavBtns.Clear();infoNavTexts.Clear();infoNavKeys.Clear();   // Info tab nav pool (#147/#149/#150)
             infoNavCatHdrs.Clear();infoNavCatOfBtn.Clear();infoNoMatchGO=null;infoSearchField=null;   // Info search pool (Aug 23 r2)
             shopRows.Clear();shopRowPool.Clear();shopArtistBtns.Clear();shopArtistBtnTexts.Clear();shopArtistBtnNames.Clear();
-            shopMusicTrackRows.Clear();musicAlbumHdrs.Clear();musicTrackRows.Clear();   // Music tab + shop expansion pools (#147/#149/#150)
+            musicAlbumHdrs.Clear();musicTrackRows.Clear();   // Music tab pools (#147/#149/#150)
             teamLBRows.Clear();teamHistRows.Clear();
             tSignupRowPool.Clear();tSignupRowTexts.Clear();tBracketRowPool.Clear();tBracketRowTexts.Clear();_tBracketRowPurposes.Clear();
             tTournBetRowPool.Clear();
@@ -6965,13 +6965,11 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                     // as a flat preview_color swatch (the "green square"). Skip it.
                     if((c.kind??"")=="face"&&CustomCosmetics.GetShopSprite(c.sku)==null)
                     {if(row.artImg!=null)TrackAnimatedThumb(row.artImg,null,0f);row.root.SetActive(false);continue;}
-                    // Music albums render only when this build's compiled catalog
-                    // knows the sku (design [F3] client half — the server already
-                    // version-gates; this is the skew defense, same shape as the
-                    // face-sprite skip above).
-                    bool isMusic=(c.kind??"")=="music_album";
-                    var musicAlb=isMusic?MusicCatalog.Get(c.sku):null;
-                    if(isMusic&&musicAlb==null)
+                    // Music albums were withdrawn after community feedback; every
+                    // purchase refunded in full. A music row never renders here,
+                    // whatever the server lists (same shape as the face-sprite
+                    // skip above).
+                    if((c.kind??"")=="music_album")
                     {if(row.artImg!=null)TrackAnimatedThumb(row.artImg,null,0f);row.root.SetActive(false);continue;}
                     string col=!string.IsNullOrEmpty(c.previewColor)&&c.previewColor.StartsWith("#")?c.previewColor:"#FFFFFF";
                     // kind/rarity are finite server sets — routed through the
@@ -6990,12 +6988,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                     // the runtime Tr lookup (design-Q4 reversal, Aug 15
                     // item 1); a catalogue miss falls back to the raw English.
                     string nameDisp=I18n.Tr(c.name);
-                    // Music rows: genre + catalog artist credit REPLACE the
-                    // "(kind, rarity)" form — attribution renders from the
-                    // compiled catalog, never the server row (design [F1]).
-                    string line2=isMusic
-                        ?$"<color=#8FA3B8>{HomeSan(musicAlb.Genre??"")}</color>  "+I18n.TrF("<color=#888>by {0}</color>",HomeSan(musicAlb.ArtistName??""))+addedTag
-                        :$"<color=#8FA3B8>({HomeSan(kind)}, {HomeSan(TrRarity(c.rarity))})</color>{artistLine}{addedTag}";
+                    string line2=$"<color=#8FA3B8>({HomeSan(kind)}, {HomeSan(TrRarity(c.rarity))})</color>{artistLine}{addedTag}";
                     UIFactory.SetTextRaw(row.txt,
                         $"<color={col}>{HomeSan(nameDisp)}</color>  {priceTag}\n"+line2);
                     if(row.artImg!=null)
@@ -7003,13 +6996,6 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                         var pSprite=UIFactory.tImage.GetProperty("sprite",BindingFlags.Public|BindingFlags.Instance);
                         var pColor=UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance);
                         var sp=CustomCosmetics.GetShopSprite(c.sku);
-                        if(sp==null&&isMusic)
-                        {
-                            // Cover art lives in the previews tier; a Home music
-                            // row is one of its download triggers (design §3).
-                            sp=GetMusicCoverSprite(c.sku);
-                            try{MusicAssets.EnsureTier(MusicTier.Previews,"home-row");}catch{}
-                        }
                         if(sp!=null)
                         {
                             // Real cosmetic art (face PNGs) — white tint, register
@@ -8184,13 +8170,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 }
                 else
                 {
-                    // The former Music-tab entry work (SwitchTab's tab-16 branch,
-                    // contract 7 / 1-2): a previews-tier trigger (design §3;
-                    // idempotent once ready / in flight / gave up) and a shop
-                    // fetch that refreshes entitlements (ApplyShopSnapshot rides it).
-                    try { MusicAssets.EnsureTier(MusicTier.Previews, "music-popup"); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC-UI] EnsureTier: {ex.Message}"); }
-                    var _muid = MatchTracker.LocalSteamId;
-                    if (!string.IsNullOrEmpty(_muid) && _muid != "unknown") ApiClient.FetchShopItems(_muid);
+                    // The music albums were withdrawn after community feedback;
+                    // every purchase refunded in full. Opening the Music popup
+                    // starts no asset download and no shop fetch: the page
+                    // holds the game's own soundtrack only.
                     try { RefreshMusicTab(); } catch (Exception ex) { Plugin.Log.LogWarning($"[UTIL-POPUP] music refresh: {ex.Message}"); }
                 }
                 MarkPopupChildrenInteractive(utilPopupGO);
@@ -9019,7 +9002,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public string sku, name;
             public int price, stock;
             public bool catalogReady;
-            public bool isMusic;   // N16: music rows re-label the Name modal (storefront-only boundary)
         }
         private class ArtistBlockRow
         {
@@ -9634,6 +9616,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         {
             if (!ApiClient.IsArtist) { UIFactory.SetText(txtArtistStatus, "This account isn't registered as an artist."); return; }
             var items = ApiClient.CachedArtistItems;
+            // The music albums were withdrawn after community feedback; every
+            // purchase refunded in full. Their rows are not listed here, so
+            // nothing on this tab can rename, reprice or gift one.
+            if (items != null) items = items.FindAll(x => x != null && x.kind != "music_album");
             var blocks = ApiClient.CachedArtistBlocks;
             UIFactory.SetTextRaw(txtArtistStatus, items == null || items.Count == 0
                 ? I18n.Tr("<color=#888>No items assigned to you yet - art gets wired to your account when it ships in a mod update.</color>")
@@ -9647,13 +9633,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     var row = GetOrCreateArtistRow(i++);
                     row.sku = it.sku; row.name = it.name; row.price = it.price;
                     row.stock = it.stock_limit; row.catalogReady = it.catalog_ready;
-                    // Batch-2 C (M2): music stock is SERVER-REJECTED (albums
-                    // sell unlimited) — hide the lever so the UI never invites
-                    // a 4xx; the server keeps the real gate. Name/Price/About/
-                    // Gift stay (the shipped music mutations).
-                    bool isMusicRow = it.kind == "music_album";
-                    row.isMusic = isMusicRow;   // N16: the Name modal labels music renames storefront-only
-                    if (row.stockBtn != null) row.stockBtn.SetActive(it.catalog_ready && !isMusicRow);
+                    if (row.stockBtn != null) row.stockBtn.SetActive(it.catalog_ready);
                     if (row.giftBtn != null) row.giftBtn.SetActive(it.catalog_ready);
                     // Item 9: cosmetic art thumbnail (face items have runtime sprites;
                     // other kinds simply hide the slot).
@@ -9672,12 +9652,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     // Item 7: Tr the status literals at assignment; the row
                     // template composes from translated parts, written Raw
                     // (it.name is artist/user data and stays raw).
-                    // M2: the music branch comes FIRST — a music row's stock
-                    // column must never render the cosmetic "NOT OPENED - set
-                    // stock" prompt (that lever is server-rejected for music).
-                    string stockStr = isMusicRow
-                        ? I18n.Tr("Albums have unlimited stock")
-                        : !it.catalog_ready
+                    string stockStr = !it.catalog_ready
                             ? I18n.Tr("<color=#FFD94D>APPROVED - awaiting mod update</color>")
                             : it.stock_limit < 0
                                 ? I18n.Tr("<color=#FF6666>NOT OPENED - set stock to start selling!</color>")
@@ -9812,18 +9787,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // July 12: artists control the NAME + DESCRIPTION of their art too.
                 UIFactory.CreateButton("nm", row.root.transform, "Name", 13f, C_WHITE, C_BTN, () =>
                 {
-                    // N16/M8: a music rename is STOREFRONT-ONLY — the server
-                    // rewrites the shop_items row while every client's Music
-                    // tab and now-playing keep the COMPILED album name
-                    // (MusicCatalog is immutable per build). The modal says
-                    // that boundary out loud instead of implying the whole
-                    // album renames.
-                    string nmTitle = r.isMusic
-                        ? I18n.TrF("Shop listing name - {0}", r.name ?? "")
-                        : $"Rename - {r.name}";
-                    string nmHint = r.isMusic
-                        ? I18n.Tr("Shop listing name only - the Music tab and now-playing keep the compiled album name (max 64 chars)")
-                        : "New display name (max 64 chars)";
+                    string nmTitle = $"Rename - {r.name}";
+                    string nmHint = "New display name (max 64 chars)";
                     CompetitiveUI.OpenArtistInput(nmTitle, nmHint,
                         r.name ?? "", v =>
                         {
@@ -11035,7 +11000,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // -- Shop Tab -------------------------------------------
         private static object txtShopBalance, txtShopStatus;
         private static GameObject shopRowsContainer, shopTitlesHeader, shopTrailsHeader, shopColorsHeader, shopNametagsHeader, shopPColorsHeader, shopDancesHeader;
-        private static GameObject shopCursorHeader, shopEffectsHeader, shopFacesHeader, shopOtherHeader, shopMusicHeader;
+        private static GameObject shopCursorHeader, shopEffectsHeader, shopFacesHeader, shopOtherHeader;
         // Bug batch item 9: artist filter for the CHARACTER COSMETICS section.
         // null = show all; otherwise the artist display name ("House" = unattributed).
         private static string shopArtistFilter = null;
@@ -11057,9 +11022,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object[] shopTabTexts;
         private static object txtShopCategoryDesc;
         // Index order MUST match the filter switch in RefreshShop:
-        // 0 All, 1 Cosmetics, 2 Name Styles, 3 Maps, 4 Titles, 5 Trails, 6 Body Color, 7 Cursor, 8 Effects, 9 Other, 10 Dances, 11 Music.
+        // 0 All, 1 Cosmetics, 2 Name Styles, 3 Maps, 4 Titles, 5 Trails, 6 Body Color, 7 Cursor, 8 Effects, 9 Other, 10 Dances.
+        // The music albums were withdrawn after community feedback; every
+        // purchase refunded in full. Their category was the LAST index (11),
+        // so taking it out moved no other index.
         // i18n: property for the same access-time-translation reason as TAB_NAMES.
-        private static string[] SHOP_TAB_NAMES => new[] { I18n.Tr("All"), I18n.Tr("Cosmetics"), I18n.Tr("Name Styles"), I18n.Tr("Maps"), I18n.Tr("Titles"), I18n.Tr("Trails"), I18n.Tr("Body/Team Color"), I18n.Tr("Cursor"), I18n.Tr("Effects"), I18n.Tr("Other"), I18n.Tr("Dances"), I18n.Tr("Music") };
+        private static string[] SHOP_TAB_NAMES => new[] { I18n.Tr("All"), I18n.Tr("Cosmetics"), I18n.Tr("Name Styles"), I18n.Tr("Maps"), I18n.Tr("Titles"), I18n.Tr("Trails"), I18n.Tr("Body/Team Color"), I18n.Tr("Cursor"), I18n.Tr("Effects"), I18n.Tr("Other"), I18n.Tr("Dances") };
         // i18n (impl-r2 I16 residual): raw English table — BOTH render sites pass
         // entries through I18n.Tr(variable), which call-site harvesting cannot see
         // (#295a), so tools/i18n_extract.py harvests this initializer directly
@@ -11077,7 +11045,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             "In-combat particle aura around your character. Only visible to modded players.",
             "Utility unlocks (e.g. hide your gold total on the leaderboard).",
             "Emote dances for the hold-{0} wheel. Your character busts the move for everyone running the mod - but your own controls lock until the dance ends, so dance wisely.",
-            "Full music albums that replace ROUNDS' combat soundtrack for you. Click an album row for 30-second track previews; after buying, pick tracks and control playback in the Music tab.",
         };
         private static List<GameObject> shopRowPool = new List<GameObject>();
         // Per-row glow-preview state. NametagGlowRenderer.ApplyGlowToLabel caches the unmodified
@@ -11100,12 +11067,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public string sku;
             public string previewColor;
             public int previewPrice;
-            // M6: the price this row PAINTED, written in the same fill as the
-            // price cell for EVERY kind — the Buy click attests this exact
-            // value (music rows), never the live cache's, so a refresh that
-            // swaps the cache under a painted row can't change what the buyer
-            // is agreeing to. -1 = no fill has run yet.
-            public int purchasePrice = -1;
             public string kind;
             public string displayName;   // Aug 7 item 10: for the body-preview modal title
             // Item 1 previews: cosmetic art thumbnail (faces), 3-color scheme
@@ -11117,21 +11078,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public GameObject artistBtn;
         }
         private static List<ShopRow> shopRows = new List<ShopRow>();
-
-        // Music click-to-expand child rows (design §6). Pooled once per page;
-        // albumSku/trackIdx are the per-fill entity binding (#265) that the
-        // Preview callback reads — a refresh can reorder the cache under a
-        // painted row, the binding cannot drift from the visible text.
-        private class MusicShopTrackRow
-        {
-            public GameObject root;
-            public object txtTitle, txtLen;
-            public GameObject previewBtn; public object previewBtnTxt;
-            public string albumSku; public int trackIdx;
-        }
-        private static readonly List<MusicShopTrackRow> shopMusicTrackRows = new List<MusicShopTrackRow>();
-        private static GameObject shopMusicStash, shopMusicTracksPanel;
-        private static object shopMusicTracksHint;
 
         // Sept 10 (Player Cards): the Collection tab. NativeUI owns the panel
         // and the Shop-group sub-tab anchor; PlayerCardsUI builds the body.
@@ -11226,8 +11172,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 "<color=#A0D4FF>=  TRAILS  =</color>");
             shopDancesHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHDn",
                 "<color=#FFC8F0>=  DANCES  =</color>");
-            shopMusicHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHMu",
-                "<color=#8FB8FF>=  MUSIC  =</color>");
             shopColorsHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHC",
                 "<color=#B0FFB0>=  MAP COLORS  =</color>");
             shopNametagsHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHN",
@@ -11270,76 +11214,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // live in this container too; RefreshShop places them in the
             // Titles section.
             TitleLaddersUI.BuildShopEntries(shopRowsContainer.transform);
-
-            // ── Music click-to-expand track panel (design §6) ──────────────
-            // ONE shared panel parked in a stash OUTSIDE the scroll content;
-            // RefreshShopMusicExpansion re-parents it into shopRowsContainer
-            // directly below the selected music row (the achievements-earners
-            // pattern adapted to the flat row pool — see that method's note).
-            // Fixed prefH inside scroll content (#63), sized per fill.
-            shopMusicStash = new GameObject("SHMusStash");
-            shopMusicStash.transform.SetParent(panel.transform, false);
-            shopMusicStash.AddComponent<RectTransform>();
-            UIFactory.AddLE(shopMusicStash, prefH: 0, minH: 0, flexH: 0);
-            shopMusicTracksPanel = UIFactory.CreatePanel("SHMusT", shopMusicStash.transform, new Color(0.10f, 0.12f, 0.17f, 0.95f));
-            UIFactory.AddVLG(shopMusicTracksPanel, spacing: 2, padL: 14, padR: 10, padT: 5, padB: 5);
-            UIFactory.AddLE(shopMusicTracksPanel, prefH: 96, minH: 34, flexH: 0);
-            shopMusicTracksHint = UIFactory.CreateText("SHMusTH", shopMusicTracksPanel.transform,
-                "", 13f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 20));
-            // r11 finding 6: the pool is sized from the CATALOG (the longest album),
-            // never a literal — 12 rows hid Clavar la Bala's tracks 13/14.
-            int shopTrackRows = 12;
-            try
-            {
-                var albums = MusicCatalog.Albums;
-                if (albums != null)
-                    foreach (var alb in albums)
-                        if (alb != null && alb.Tracks != null && alb.Tracks.Length > shopTrackRows) shopTrackRows = alb.Tracks.Length;
-            }
-            catch { }
-            for (int i = 0; i < shopTrackRows; i++)
-            {
-                var tr = new MusicShopTrackRow();
-                tr.root = new GameObject($"shMusTr{i}");
-                tr.root.transform.SetParent(shopMusicTracksPanel.transform, false);
-                tr.root.AddComponent<RectTransform>();
-                UIFactory.AddHLG(tr.root, spacing: 8, forceExpandH: true);
-                UIFactory.AddLE(tr.root, prefH: 26, minH: 26, flexH: 0);
-                tr.txtTitle = UIFactory.CreateText($"shMusTrT{i}", tr.root.transform, "", 14f, C_WHITE,
-                    UIFactory.AlignMidLeft, sizeDelta: new Vector2(480, 20));
-                UIFactory.FitOneLine(tr.txtTitle);
-                tr.txtLen = UIFactory.CreateText($"shMusTrL{i}", tr.root.transform, "", 13f, C_DIM,
-                    UIFactory.AlignMidRight, sizeDelta: new Vector2(56, 20));
-                var trCap = tr;   // #265: callback reads the row's CURRENT binding, never a cache index
-                tr.previewBtn = UIFactory.CreateButton($"shMusTrP{i}", tr.root.transform,
-                    "Preview", 13f, C_WHITE, new Color(0.25f, 0.4f, 0.55f, 0.9f),
-                    () =>
-                    {
-                        // ClickGuard already claimed by CreateButton (#158) — never re-claim here.
-                        try
-                        {
-                            if (string.IsNullOrEmpty(trCap.albumSku)) return;
-                            if (!MusicAssets.TierReady(MusicTier.Previews))
-                            {
-                                // Not downloaded yet: the click IS the trigger (design §3).
-                                MusicAssets.EnsureTier(MusicTier.Previews, "shop-preview");
-                                dirty = true;
-                                return;
-                            }
-                            // Streamed music (Sept 7 design v2 §2.3): the click queues the
-                            // request; the engine's tick opens the file. Nothing decodes here.
-                            MusicEngine.TogglePreview(trCap.albumSku, trCap.trackIdx);
-                            dirty = true;   // repaint Preview <-> Stop
-                        }
-                        catch (Exception ex) { Plugin.Log.LogWarning($"[SHOP-MUSIC] preview: {ex.Message}"); }
-                    },
-                    sizeDelta: new Vector2(90, 24));
-                UIFactory.AddLE(tr.previewBtn, prefW: 90, prefH: 24, flexW: 0, flexH: 0);
-                tr.previewBtnTxt = UIFactory.GetButtonText(tr.previewBtn);
-                tr.root.SetActive(false);
-                shopMusicTrackRows.Add(tr);
-            }
-            shopMusicTracksPanel.SetActive(false);
 
             return panel;
         }
@@ -11497,12 +11371,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     : I18n.TrF("<color=#FF8888>Purchase failed: {0}</color>", TrShopRefusal(resp) ?? resp));
                             dirty = true;
                         };
-                        if (r.kind == "music_album")
-                            // M6: attest the PAINTED row's price (purchasePrice is
-                            // written in the same fill that paints the price cell).
-                            ApiClient.PurchaseItem(id, r.sku, pcb, expectedPrice: r.purchasePrice);
-                        else
-                            ApiClient.PurchaseItem(id, r.sku, pcb);   // non-music: no attestation (old contract)
+                        ApiClient.PurchaseItem(id, r.sku, pcb);
                         Plugin.Log.LogInfo("[SHOP] onClick EXIT normally");
                     }
                     catch (Exception ex)
@@ -11810,7 +11679,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var effects = new List<ApiClient.ShopItemData>();
             var faces = new List<ApiClient.ShopItemData>();
             var dances = new List<ApiClient.ShopItemData>();
-            var musicAlbums = new List<ApiClient.ShopItemData>();
             var others = new List<ApiClient.ShopItemData>();
             if (rawItems != null)
             {
@@ -11828,26 +11696,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     // game's own character editor, so no Set Active button.
                     else if (it.kind == "face") faces.Add(it);
                     else if (it.kind == "dance") dances.Add(it);   // Aug 31: emote dances (server version-gates the rows to capable clients)
-                    // Music albums (Sept 2): render ONLY skus this build's compiled
-                    // MusicCatalog knows — an unknown music sku is dropped at
-                    // partition, never bucketed (design [F3]; the catch-all below
-                    // is bug #55's exact trap).
-                    else if (it.kind == "music_album") { if (MusicCatalog.Get(it.sku) != null) musicAlbums.Add(it); }
+                    // Music albums were withdrawn after community feedback; every
+                    // purchase refunded in full. A music row is DROPPED here, never
+                    // bucketed: the catch-all below is bug #55's exact trap, and
+                    // a server that still lists one must not put it under Titles.
+                    else if (it.kind == "music_album") { }
                     else if (it.kind == "utility") others.Add(it);
                     else titles.Add(it);
                 }
                 titles.Sort((a, b) => a.price.CompareTo(b.price));
                 trails.Sort((a, b) => a.price.CompareTo(b.price));
                 dances.Sort((a, b) => a.price.CompareTo(b.price));
-                // Music: newest release first. released_iso is yyyy-mm-dd, so
-                // ordinal string compare IS date order; undated rows sort last.
-                musicAlbums.Sort((a, b) =>
-                {
-                    bool na = string.IsNullOrEmpty(a.released_iso), nb = string.IsNullOrEmpty(b.released_iso);
-                    if (na != nb) return na ? 1 : -1;
-                    if (!na) { int c = string.CompareOrdinal(b.released_iso, a.released_iso); if (c != 0) return c; }
-                    return string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
-                });
                 // Colors sort (July 12 item 3): the VANILLA skins (Sky, Poison,
                 // Gold, ... — presets that just reproduce a vanilla art) group
                 // together at the top, custom-designed palettes after. Price then
@@ -11908,7 +11767,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (shopCategoryFilter != 8) effects.Clear();
                 if (shopCategoryFilter != 9) others.Clear();
                 if (shopCategoryFilter != 10) dances.Clear();   // Sept 1: Dances got a real tab
-                if (shopCategoryFilter != 11) musicAlbums.Clear();
             }
 
             sorted.AddRange(faces);
@@ -12073,18 +11931,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
             }
 
-            if (musicAlbums.Count > 0 && shopMusicHeader != null)
-            {
-                shopMusicHeader.SetActive(true);
-                shopMusicHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopMusicHeader != null) shopMusicHeader.SetActive(false);
-            for (int i = 0; i < musicAlbums.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], musicAlbums[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
             if (pcolors.Count > 0 && shopPColorsHeader != null)
             {
                 shopPColorsHeader.SetActive(true);
@@ -12137,15 +11983,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // not sorted.Count — the artist filter can shrink the face section,
             // and stale rows between the two counts would keep old content.
             int totalWanted = facesShown.Count + nametags.Count + colors.Count + titles.Count
-                + trails.Count + dances.Count + musicAlbums.Count + pcolors.Count + cursors.Count + effects.Count + others.Count;
+                + trails.Count + dances.Count + pcolors.Count + cursors.Count + effects.Count + others.Count;
             if (totalWanted > shopRows.Count)
                 Plugin.Log.LogWarning($"[SHOP] row pool exhausted: {totalWanted} items for {shopRows.Count} rows - trailing categories truncated (raise the pool)");
             for (int i = rowIdx; i < shopRows.Count; i++)
                 shopRows[i].root.SetActive(false);
-            // LAST, deliberately: the loops above assign sibling indices while
-            // the shared track panel may still sit inside the container, so it
-            // can only be positioned after every row holds its final index.
-            RefreshShopMusicExpansion();
         }
 
         // Bug batch item 9: pooled filter buttons. names[0] is "" (All); the rest
@@ -12249,7 +12091,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 case "player_color":  return I18n.Tr("player color");
                 case "cursor_color":  return I18n.Tr("cursor color");
                 case "player_effect": return I18n.Tr("player effect");
-                case "music_album":   return I18n.Tr("music album");
                 case "utility":       return I18n.Tr("utility");
                 default:              return I18n.Tr((kind ?? "").Replace('_', ' '));
             }
@@ -12276,12 +12117,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // inviting the work). A catalogue miss falls back to the raw
             // English, so untranslated items render exactly as before. The
             // artist HANDLE stays raw — it is identity, not prose.
-            // Sept 2: music credit lives on the DESC line (mirroring the Music
-            // tab's meta line) — zeroing it here keeps the name-line byline
-            // from doubling it once the server attributes music rows (round 3
-            // item 1 precedent: twice per row was noise). Zeroed BEFORE
-            // FitTwoParts so the shared budget excludes it too.
-            string artistRaw = it.kind == "music_album" ? "" : (it.artist_name ?? "");
+            string artistRaw = it.artist_name ?? "";
             string nameRaw = I18n.Tr(it.name);
             string rarityDisp = TrRarity(it.rarity);
             /* Aug-3 review find F5 (audit of the FitOneLine sweep). r.txtName now
@@ -12345,32 +12181,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 }
                 TrackAnimatedThumb(r.artImg, null, 0f);   // pooled row: clear any face-frame registration
             }
-            // Music albums (Sept 2): the cover PNG rides the previews tier, so
-            // until it downloads the album's preview_color fills the slot as a
-            // swatch (a null-sprite Image renders as its color, the Home
-            // pattern). A shop music row is itself a previews-tier trigger.
-            else if (it.kind == "music_album" && r.artImg != null)
-            {
-                var spMus = GetMusicCoverSprite(it.sku);
-                var pSpriteM = UIFactory.tImage.GetProperty("sprite", BindingFlags.Public | BindingFlags.Instance);
-                var pColorM = UIFactory.tImage.GetProperty("color", BindingFlags.Public | BindingFlags.Instance);
-                try
-                {
-                    if (spMus != null) { pSpriteM?.SetValue(r.artImg, spMus); pColorM?.SetValue(r.artImg, Color.white); }
-                    else
-                    {
-                        Color swM;
-                        string rawM = !string.IsNullOrEmpty(it.preview_color) && it.preview_color.StartsWith("#") ? it.preview_color : "#FFFFFF";
-                        if (!ColorUtility.TryParseHtmlString(rawM, out swM)) swM = new Color(0.4f, 0.42f, 0.5f);
-                        swM.a = 1f;
-                        pSpriteM?.SetValue(r.artImg, null); pColorM?.SetValue(r.artImg, swM);
-                    }
-                    showArt = true;
-                }
-                catch { }
-                TrackAnimatedThumb(r.artImg, null, 0f);
-                try { MusicAssets.EnsureTier(MusicTier.Previews, "shop-row"); } catch { }
-            }
             else if (r.artImg != null) TrackAnimatedThumb(r.artImg, null, 0f);
             if (r.artImgGO != null && r.artImgGO.activeSelf != showArt) r.artImgGO.SetActive(showArt);
             // Cosmetic art x2 (Sid, July 13 item 2): face rows get an 80x80 art
@@ -12378,7 +12188,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // base because rows are pooled and reused across kinds. The bigArt
             // split is load-bearing (July 21 item 9): body-color glyphs set
             // showArt but must NOT double every row's height.
-            bool bigArt = showArt && (it.kind == "face" || it.kind == "music_album");   // Sept 2: album covers get the face-size treatment (swatch fallback included — the big slot IS the row's identity)
+            bool bigArt = showArt && it.kind == "face";
             // Aug 7 item 10: face art 80->112 / row 88->120 ("make the preview
             // pictures bigger"). Rows live inside SHSV's flexH:1 ScrollView, so
             // taller rows only cost scroll length (#63/#199 do not bite here).
@@ -12476,35 +12286,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 string glowSku = sub == "glow" ? it.sku : "";
                 NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, glowSku, shopPreviewOriginalMats, shopPreviewGlowMatCache);
             }
-            else if (it.kind == "music_album")
-            {
-                // Track count / total length / genre from the COMPILED catalog
-                // (the partition already dropped unknown skus, so the server-
-                // description fallback is belt-and-suspenders only).
-                var albDesc = MusicCatalog.Get(it.sku);
-                string mdesc = albDesc != null
-                    ? I18n.TrF("{0} tracks - {1} - {2}",
-                        albDesc.Tracks != null ? albDesc.Tracks.Length : 0,
-                        FmtTrackLen(MusicAlbumTotalSeconds(albDesc)),
-                        albDesc.Genre ?? "")
-                    : I18n.Tr(it.description ?? "");
-                // Sept 2 feedback ("shop lacks artist credit"): the SERVER's
-                // attribution wins when present (music rows become attributed
-                // this batch); the compiled catalog is the fallback for
-                // un-attributed rows. The handle is identity — raw, never Tr'd.
-                // "<color=#888>by {0}</color>" is the existing Home-row key.
-                string musArtist = !string.IsNullOrEmpty(it.artist_name)
-                    ? it.artist_name
-                    : (albDesc != null ? albDesc.ArtistName ?? "" : "");
-                if (!string.IsNullOrEmpty(musArtist))
-                    mdesc += "  " + I18n.TrF("<color=#888>by {0}</color>", HomeSan(musArtist));
-                mdesc += "  " + I18n.Tr("<color=#888>(click the row to preview tracks)</color>");
-                UIFactory.SetTextRaw(r.txtDesc, mdesc);
-                // Recycled row: restore any glow/typeface preview, same order
-                // rule as the generic branch (font first, glow second).
-                NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);
-                NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, "", shopPreviewOriginalMats, shopPreviewGlowMatCache);
-            }
             else
             {
                 // Aug 15 item 1: descriptions go through Tr for ALL items —
@@ -12548,7 +12329,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, "", shopPreviewOriginalMats, shopPreviewGlowMatCache);
             }
             UIFactory.SetText(r.txtPrice, $"{it.price}g");
-            r.purchasePrice = it.price;   // M6: bound to the PAINTED price, same statement group as the cell above
 
             bool ownsThis = it.owned;
             bool canAfford = balance >= it.price;
@@ -12659,11 +12439,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // The UI is a pure VIEW: every control calls the MusicEngine contract
         // and never touches AudioSources (design §4/§5). Rows are pooled and
         // entity-bound per fill (#265).
-        private static object txtMusicMode, txtMusicNow, txtMusicDlStatus;
-        private static GameObject musicStatusRow, musicRetryBtn;
+        // The custom music albums were withdrawn after community feedback;
+        // every purchase refunded in full. The page keeps the game's own
+        // soundtrack and the transport; it builds no album list, no ratings,
+        // no download status and no Retry.
+        private static object txtMusicMode, txtMusicNow;
         private static GameObject musicPlayBtn, musicLoopBtn, musicShuffleBtn;
-        private static GameObject musicStatusLineGo;     // the engine's status line (Downloading n% / Failed / Not installed) in the slot the Prepare button held until Sept 7 design v2 §7 Item 2
-        private static object musicStatusLineTxt;
         private static object musicSeekElapsed, musicSeekTotal;
         private static UIFactory.SliderHandle musicSeekSlider, musicVolSlider;
         private static float musicSeekPollAt;
@@ -12684,11 +12465,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public GameObject selBtn; public object selBtnTxt;
             public object txtTitle, txtLen;
             public GameObject playBtn;
-            // Batch-2 stars (design v4 §2): own-rating star buttons + the
-            // public aggregate text, living in the musRateSlot container.
-            // Custom albums only — vanilla/menu rows keep them hidden (M18).
-            public GameObject[] starBtns = new GameObject[5];
-            public object txtAgg;
             public string albumSku; public int trackIdx; public bool menuOnly;
         }
         private static readonly List<MusicAlbumHdrRow> musicAlbumHdrs = new List<MusicAlbumHdrRow>();
@@ -12710,46 +12486,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static string FmtTrackLen(float seconds)
         { int t = Mathf.Max(0, Mathf.RoundToInt(seconds)); return $"{t / 60}:{t % 60:D2}"; }
-
-        private static float MusicAlbumTotalSeconds(MusicAlbumDef alb)
-        {
-            float t = 0f;
-            if (alb != null && alb.Tracks != null)
-                foreach (var tr in alb.Tracks) if (tr != null) t += tr.DurationSeconds;
-            return t;
-        }
-
-        /* Album covers ride the previews tier on disk; loaded once per sku and
-         * cached. A MISS is deliberately NOT cached — PathFor answers null until
-         * the tier installs, and the next refresh after the download lands must
-         * pick the art up. */
-        private static readonly Dictionary<string, Sprite> _musicCoverSprites = new Dictionary<string, Sprite>();
-        private static Sprite GetMusicCoverSprite(string albumSku)
-        {
-            if (string.IsNullOrEmpty(albumSku)) return null;
-            Sprite cached;
-            if (_musicCoverSprites.TryGetValue(albumSku, out cached)) return cached;
-            Sprite made = null;
-            try
-            {
-                var alb = MusicCatalog.Get(albumSku);
-                string path = alb != null && !string.IsNullOrEmpty(alb.CoverPngFile) ? MusicAssets.PathFor(alb.CoverPngFile) : null;
-                if (path != null && System.IO.File.Exists(path))
-                {
-                    var bytes = System.IO.File.ReadAllBytes(path);
-                    var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                    if (tex.LoadImage(bytes))
-                    {
-                        tex.hideFlags = HideFlags.HideAndDontSave;
-                        made = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
-                        made.hideFlags = HideFlags.HideAndDontSave;
-                    }
-                }
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC-UI] cover load failed ({albumSku}): {ex.Message}"); }
-            if (made != null) _musicCoverSprites[albumSku] = made;
-            return made;
-        }
 
         /* v3 G14: the menu theme is enumerated SEPARATELY by the engine and has
          * no index in the combat-track space, so its accessor is OPTIONAL
@@ -12811,22 +12547,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // unchanged inside the content: fixed prefH children only.
             var sv = UIFactory.CreateScrollView("MusSV", panel.transform, spacing: 4);
             UIFactory.AddLE(sv.scrollGO, flexH: 1);
-            // Download status + manual Retry (design §3: one auto retry per
-            // tier per session, then this control). Lives INSIDE the scroll
-            // content above the albums; RefreshMusicTab pins it at sibling 0.
-            musicStatusRow = new GameObject("MusStatus");
-            musicStatusRow.transform.SetParent(sv.content.transform, false);
-            musicStatusRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(musicStatusRow, spacing: 8, forceExpandH: true);
-            UIFactory.AddLE(musicStatusRow, prefH: 26, minH: 26, flexH: 0);
-            txtMusicDlStatus = UIFactory.CreateText("MusDlSt", musicStatusRow.transform, "", 13f, C_LABEL,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(760, 22));
-            UIFactory.FitOneLine(txtMusicDlStatus);
-            musicRetryBtn = UIFactory.CreateButton("MusRetry", musicStatusRow.transform, "Retry", 13f, C_WHITE,
-                new Color(0.6f, 0.4f, 0.1f, 0.9f), () => MusicUiCall("retry", MusicAssets.RetryFailedTier), sizeDelta: new Vector2(80, 24));
-            UIFactory.AddLE(musicRetryBtn, prefW: 80, prefH: 24, flexW: 0, flexH: 0);
-            musicRetryBtn.SetActive(false);
-            musicStatusRow.SetActive(false);
             // Pools parent directly into the scroll content (shop pattern);
             // every child carries a fixed prefH, never flexH (#63).
             for (int i = 0; i < 8; i++) musicAlbumHdrs.Add(CreateMusicAlbumHdr(sv.content.transform, i));
@@ -12881,14 +12601,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var musVanBtn = UIFactory.CreateButton("MusVan", rowC.transform, "Use vanilla music", 13f, C_WHITE,
                 new Color(0.3f, 0.3f, 0.5f, 0.9f), () => MusicUiCall("use-vanilla", MusicEngine.UseVanilla), sizeDelta: new Vector2(170, 26));
             UIFactory.AddLE(musVanBtn, prefW: 170, prefH: 26, flexW: 0, flexH: 0);
-            // Sept 7 design v2 §7 Item 2: the Prepare button is gone (music is
-            // streamed; no click opens anything). Its slot carries the engine's
-            // status line instead — loading progress, files not installed, or
-            // failed tracks — hidden while it has nothing to say (RefreshMusicTab).
-            // CreateText sizes its own LayoutElement.
-            musicStatusLineTxt = UIFactory.CreateText("MusStatus", rowC.transform, "", 13f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(230, 26));
-            musicStatusLineGo = (musicStatusLineTxt as Component)?.gameObject;
-            if (musicStatusLineGo != null) musicStatusLineGo.SetActive(false);
             var csp1 = new GameObject("S"); csp1.transform.SetParent(rowC.transform, false); csp1.AddComponent<RectTransform>(); UIFactory.AddLE(csp1, flexW: 1);
             // Centered cluster: shuffle | stop | prev | play-pause | next | loop.
             // Shuffle/loop tint (green = on) painted in RefreshMusicTab.
@@ -13011,48 +12723,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // overflow stays bounded in practice — track titles are compiled-
             // catalog authored, far shorter than the stretched box.
             UIFactory.SetFlexW(((Component)t.txtTitle).gameObject, 1f);
-            // RATINGS (batch-2 §2, fills the musRateSlot placeholder): five
-            // star icon-buttons showing the caller's OWN rating + the public
-            // aggregate text. CUSTOM albums only — vanilla and menu-only rows
-            // keep every child hidden (M18: runtime-discovered vanilla indices
-            // are not durable rating identities; their slot stays EMPTY so the
-            // length/Play columns don't shift between sections). Sprites are
-            // embedded PNGs (Gravity lacks the star glyph — #30/#47); on/off
-            // sprite + tint painted per fill in FillMusicTrackRow.
+            // The slot the custom albums' rating stars used. The albums were
+            // withdrawn, so it holds nothing; it stays as the same fixed-width
+            // empty column the game's own soundtrack rows always had, so their
+            // length and Play columns do not move.
             var rateSlot = new GameObject("musRateSlot");
             rateSlot.transform.SetParent(t.root.transform, false);
             rateSlot.AddComponent<RectTransform>();
             UIFactory.AddHLG(rateSlot, spacing: 4, forceExpandH: false);
             UIFactory.SetHLGChildAlignMiddle(rateSlot);
             UIFactory.AddLE(rateSlot, prefW: 150, minW: 150, prefH: 22, flexW: 0, flexH: 0);
-            for (int si = 0; si < 5; si++)
-            {
-                int starN = si + 1;   // 1..5, captured per button
-                // Click star N = rate N; clicking your CURRENT rating clears
-                // (Rate(...,0)). Reads the row's live binding (#265); the
-                // repaint comes from the store's optimistic apply + dirty.
-                // CreateIconButton's AddClick already claims ClickGuard (#158)
-                // — never re-claim here.
-                t.starBtns[si] = UIFactory.CreateIconButton(rateSlot.transform, $"musSt{idx}_{starN}", "mus_ic_star_off.png", 16f,
-                    () =>
-                    {
-                        try
-                        {
-                            if (string.IsNullOrEmpty(t.albumSku) || t.menuOnly || t.albumSku == MusicCatalog.VANILLA_SKU) return;
-                            int own = 0;
-                            try { own = MusicRatings.GetOwn(t.albumSku, t.trackIdx); } catch { }
-                            MusicRatings.Rate(t.albumSku, t.trackIdx, starN == own ? 0 : starN);
-                        }
-                        catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC-UI] rate: {ex.Message}"); }
-                        dirty = true;
-                    });
-            }
-            // Collective aggregate beside the stars: "4.2 (12)", dash before
-            // any effective rating exists, "" on non-ratable rows.
-            t.txtAgg = UIFactory.CreateText($"musTrA{idx}", rateSlot.transform, "", 10f, C_DIM,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(46, 18));
-            UIFactory.FitOneLine(t.txtAgg);
-            t.txtLen = UIFactory.CreateText($"musTrL{idx}", t.root.transform, "", 12f, C_DIM,
+            t.txtLen =UIFactory.CreateText($"musTrL{idx}", t.root.transform, "", 12f, C_DIM,
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(56, 18));
             t.playBtn = UIFactory.CreateButton($"musTrP{idx}", t.root.transform, "Play", 13f, C_WHITE,
                 new Color(0.25f, 0.4f, 0.55f, 0.9f),
@@ -13092,40 +12773,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             UIFactory.SetTextRaw(t.txtTitle, HomeSan(title ?? "") + tag);
             UIFactory.SetColor(t.txtTitle, (sel || menuOnly) ? C_WHITE : C_LABEL);
             UIFactory.SetTextRaw(t.txtLen, lenSeconds > 0f ? FmtTrackLen(lenSeconds) : "");
-            // Stars (batch-2 §2): custom albums only — vanilla + menu rows
-            // leave the whole slot empty (M18). Pooled rows: both states are
-            // asserted every fill. Filled = star_on tinted gold, empty =
-            // star_off tinted grey; the aggregate is the DELAYED public value
-            // (dash until any rating is effective).
-            bool ratable = !menuOnly && albumSku != MusicCatalog.VANILLA_SKU;
-            int own = 0;
-            if (ratable) { try { own = MusicRatings.GetOwn(albumSku, trackIdx); } catch { } }
-            for (int si = 0; si < t.starBtns.Length; si++)
-            {
-                var sb = t.starBtns[si];
-                if (sb == null) continue;
-                if (sb.activeSelf != ratable) sb.SetActive(ratable);
-                if (!ratable) continue;
-                bool fill = own >= si + 1;
-                UIFactory.SetImageSprite(sb, GetEmbeddedSprite(fill ? "mus_ic_star_on.png" : "mus_ic_star_off.png"));
-                UIFactory.SetImageColor(sb, fill ? C_GOLD : MUS_ICON_OFF);
-            }
-            if (t.txtAgg != null)
-            {
-                string agg = "";
-                if (ratable)
-                {
-                    agg = "-";
-                    try
-                    {
-                        float aAvg; int aCnt;
-                        if (MusicRatings.TryGetTrack(albumSku, trackIdx, out aAvg, out aCnt))
-                            agg = $"{aAvg.ToString("0.0", _INV)} ({aCnt})";   // #47: invariant — no locale comma
-                    }
-                    catch { }
-                }
-                UIFactory.SetTextRaw(t.txtAgg, agg);
-            }
             t.root.SetActive(true);
         }
 
@@ -13194,7 +12841,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // v1.41.0 item 23c: the album note. AUTHORED text like the by-line
         // itself (MusicCatalog.cs header, #368): rendered raw and never
         // translated, so its words read the same in every locale.
-        // Shown beside the album by-line and in the now-playing readout only.
+        // Shown in the now-playing readout only: the album list and its
+        // by-line left with the withdrawn custom albums, and the readout names
+        // a custom album only while one plays, which only the stream's seat does.
         // Round 2 (L2): ONE style for both places, an ABSOLUTE size, and
         // that size is 14 pt. Captured on the broadcast seat's 1080p window
         // (bold-wrapped by SetTextRaw, heavy material): at 12 pt the hyphen
@@ -13242,16 +12891,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             try { loop = MusicEngine.LoopEnabled; shuf = MusicEngine.ShuffleEnabled; } catch { }
             if (musicLoopBtn != null) UIFactory.SetImageColor(musicLoopBtn, loop ? MUS_ICON_ON : MUS_ICON_OFF);
             if (musicShuffleBtn != null) UIFactory.SetImageColor(musicShuffleBtn, shuf ? MUS_ICON_ON : MUS_ICON_OFF);
-            // Sept 7 design v2 §7 Item 2: the engine's status line (loading
-            // progress / files not installed / failed tracks) in the slot the
-            // Prepare button used to occupy; hidden when it has nothing to say.
-            if (musicStatusLineGo != null)
-            {
-                string st = null;
-                try { st = MusicEngine.MusicStatusLine(); } catch { }
-                musicStatusLineGo.SetActive(!string.IsNullOrEmpty(st));
-                if (!string.IsNullOrEmpty(st) && musicStatusLineTxt != null) UIFactory.SetTextRaw(musicStatusLineTxt, st);
-            }
             // Volume: the persisted config value IS the state (the contract's
             // SetVolumePercent writes it); silent so the repaint can't re-seek
             // the engine's volume path.
@@ -13262,17 +12901,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // to the previously-sent number would be swallowed by the guard.
             musicVolLastSent = vol;
             UpdateMusicSeekRow();
-            string status = null; bool retry = false;
-            try { status = MusicAssets.TierStatusLine(); retry = MusicAssets.RetryAvailable; } catch { }
-            if (musicStatusRow != null) musicStatusRow.SetActive(!string.IsNullOrEmpty(status) || retry);
-            if (txtMusicDlStatus != null) UIFactory.SetTextRaw(txtMusicDlStatus, status ?? "");
-            if (musicRetryBtn != null) musicRetryBtn.SetActive(retry);
 
-            // Album sections — vanilla FIRST (design §5), then owned customs.
-            // Sibling 0 is pinned to the status row: it shares the scroll
-            // content with the pools, and the loops below renumber everything else.
-            if (musicStatusRow != null) musicStatusRow.transform.SetSiblingIndex(0);
-            int sibling = 1, rowI = 0, hdrI = 0;
+            // The one album section: the game's own soundtrack (design §5).
+            int sibling = 0, rowI = 0, hdrI = 0;
             int vCount = 0; try { vCount = MusicEngine.VanillaTrackCount; } catch { }
             if (vCount > 0 && hdrI < musicAlbumHdrs.Count)
             {
@@ -13302,67 +12933,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     FillMusicTrackRow(musicTrackRows[rowI], MusicCatalog.VANILLA_SKU, -1, mtTitle, mtLen, menuOnly: true);
                     musicTrackRows[rowI].root.transform.SetSiblingIndex(sibling++);
                     rowI++;
-                }
-            }
-            foreach (var alb in MusicCatalog.Albums)
-            {
-                if (alb == null) continue;
-                bool owns = false; try { owns = MusicEntitlements.Owns(alb.Sku); } catch { }
-                if (!owns) continue;
-                if (hdrI >= musicAlbumHdrs.Count)
-                { Plugin.Log.LogWarning("[MUSIC-UI] album header pool exhausted (raise the pool)"); break; }
-                var h = musicAlbumHdrs[hdrI++];
-                h.albumSku = alb.Sku;   // #265 binding for the master switch
-                PaintMusicAlbumToggle(h);
-                var spCover = GetMusicCoverSprite(alb.Sku);
-                if (h.artImg != null)
-                {
-                    var pSp = UIFactory.tImage.GetProperty("sprite", BindingFlags.Public | BindingFlags.Instance);
-                    var pCol = UIFactory.tImage.GetProperty("color", BindingFlags.Public | BindingFlags.Instance);
-                    try
-                    {
-                        if (spCover != null) { pSp?.SetValue(h.artImg, spCover); pCol?.SetValue(h.artImg, Color.white); }
-                        else { pSp?.SetValue(h.artImg, null); pCol?.SetValue(h.artImg, new Color(0.35f, 0.30f, 0.28f, 1f)); }
-                    }
-                    catch { }
-                    if (h.artGO != null && !h.artGO.activeSelf) h.artGO.SetActive(true);
-                }
-                SetMusicAlbumHdrHeight(h, hasArt: true);
-                int n = alb.Tracks != null ? alb.Tracks.Length : 0;
-                // Album/artist/genre metadata renders RAW — never through Tr.
-                // The compiled-catalog rule (MusicCatalog header, #368) is the
-                // authority: authored identity is not translatable prose, and
-                // I18n.Tr(variable) is unharvestable anyway (#295a).
-                UIFactory.SetTextRaw(h.txtName, $"<color=#FFD94D>{HomeSan(alb.AlbumName ?? "")}</color>");
-                // Batch-2 §2: album aggregate beside the artist/genre line —
-                // the delayed public value from TryGetAlbum; nothing rendered
-                // until any rating is effective. Custom albums only by
-                // construction (this loop never sees vanilla).
-                // N12/M20: BOTH counts, labeled — one listener rating all 12
-                // tracks must not read like 12 listeners, so the bare "(12)"
-                // is out and the rating/listener split is explicit.
-                string albAgg = "";
-                try
-                {
-                    float alAvg; int alCnt, alRaters;
-                    if (MusicRatings.TryGetAlbum(alb.Sku, out alAvg, out alCnt, out alRaters))
-                        albAgg = "  -  <color=#FFD94D>"
-                            + I18n.TrF("{0} ({1} ratings, {2} listeners)",
-                                alAvg.ToString("0.0", _INV), alCnt, alRaters)   // #47: invariant avg
-                            + "</color>";
-                }
-                catch { }
-                UIFactory.SetTextRaw(h.txtMeta,
-                    I18n.TrF("by {0}", HomeSan(alb.ArtistName ?? "")) + MusicAlbumNote(alb) + $"  -  {HomeSan(alb.Genre ?? "")}  -  "
-                    + I18n.TrF("{0} tracks", n) + $"  -  {FmtTrackLen(MusicAlbumTotalSeconds(alb))}" + albAgg);
-                h.root.SetActive(true);
-                h.root.transform.SetSiblingIndex(sibling++);
-                if (n > musicTrackRows.Count - rowI)
-                    Plugin.Log.LogWarning($"[MUSIC-UI] track row pool exhausted: {n} tracks, {musicTrackRows.Count - rowI} rows left (raise the pool)");
-                for (int i = 0; i < n && rowI < musicTrackRows.Count; i++, rowI++)
-                {
-                    FillMusicTrackRow(musicTrackRows[rowI], alb.Sku, i, alb.Tracks[i] != null ? alb.Tracks[i].Title : "", alb.Tracks[i] != null ? alb.Tracks[i].DurationSeconds : 0f, menuOnly: false);
-                    musicTrackRows[rowI].root.transform.SetSiblingIndex(sibling++);
                 }
             }
             for (int i = rowI; i < musicTrackRows.Count; i++)
@@ -13395,19 +12965,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             if (musicSeekTotal != null) UIFactory.SetTextRaw(musicSeekTotal, FmtTrackLen(du));
         }
 
-        /* Throttled ticker (#62 pattern): the engine's mode / now-playing /
-         * download status change without anything flipping `dirty`, so a cheap
-         * 2s signature poll is the flip source. Also armed while a music row
-         * is selected on the SHOP tab, so a naturally-ending 30s preview
-         * repaints its Stop label back to Preview. */
+        /* Throttled ticker (#62 pattern): the engine's mode / now-playing
+         * change without anything flipping `dirty`, so a cheap 2s signature
+         * poll is the flip source while the Music popup is open. */
         private static void MaybeRefreshMusicTab()
         {
-            bool shopPreviewLive = currentTab == 4 && !string.IsNullOrEmpty(shopSelectedSku) && MusicCatalog.Get(shopSelectedSku) != null;
-            if (utilKind != UtilKind.Music && !shopPreviewLive) return;   // Sept 7 item 1: the Music popup, not a tab
-            // Batch-2 §2: ratings refresh while the Music popup is open — the
-            // store owns the throttle (60s) and flips NativeUI.MarkDirty when
-            // a fetch lands, so no sig component is needed here.
-            if (utilKind == UtilKind.Music) { try { MusicRatings.FetchIfStale(); } catch { } }
+            if (utilKind != UtilKind.Music) return;   // Sept 7 item 1: the Music popup, not a tab
             // Seek-line micro-ticker: the position moves continuously, but a
             // full tab repaint for it would be #162-class waste — update just
             // the slider + time labels at 4 Hz, with no dirty flip.
@@ -13421,78 +12984,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             string sig;
             try
             {
-                sig = $"{MusicEngine.Mode}|{MusicEngine.IsPlayingNow}|{MusicEngine.NowPlayingLine()}|{MusicAssets.TierStatusLine()}|{MusicAssets.RetryAvailable}|{(Plugin.MusicVolume != null ? Plugin.MusicVolume.Value : 100)}|{MusicEngine.LoopEnabled}|{MusicEngine.ShuffleEnabled}|{MusicEngine.ClipStateGeneration}";   // r5 LOW 9 / Sept 7 v2: the status line (Downloading n% / Failed / Not installed) follows clip state
+                sig = $"{MusicEngine.Mode}|{MusicEngine.IsPlayingNow}|{MusicEngine.NowPlayingLine()}|{(Plugin.MusicVolume != null ? Plugin.MusicVolume.Value : 100)}|{MusicEngine.LoopEnabled}|{MusicEngine.ShuffleEnabled}";
             }
             catch { return; }
             if (sig != musicTabSig) { musicTabSig = sig; dirty = true; }
-        }
-
-        /* Click-to-expand track list on shop music rows (design §6). ONE shared
-         * panel, parked in a stash OUTSIDE the scroll content and re-parented
-         * below the selected music row — the achievements-earners pattern
-         * adapted to the flat pooled row list: with no per-row wrapper the
-         * panel is inserted as a container SIBLING via SetSiblingIndex.
-         * MUST run as RefreshShop's LAST step: the render loops assign sibling
-         * indices while the panel may still sit inside the container, so
-         * positioning before they finish would drift the insertion point (the
-         * row-pool corruption class). Expansion is keyed off shopSelectedSku —
-         * one selection state, so a click on any non-music row collapses it. */
-        private static void RefreshShopMusicExpansion()
-        {
-            if (shopMusicTracksPanel == null || shopMusicStash == null) return;
-            ShopRow selRow = null;
-            var alb = !string.IsNullOrEmpty(shopSelectedSku) ? MusicCatalog.Get(shopSelectedSku) : null;
-            if (alb != null)
-                foreach (var r2 in shopRows)
-                    if (r2 != null && r2.kind == "music_album" && r2.sku == shopSelectedSku
-                        && r2.root != null && r2.root.activeSelf) { selRow = r2; break; }
-            bool show = alb != null && selRow != null;
-            // Always detach to the stash FIRST: while the panel sits inside the
-            // container, SetSiblingIndex counts it too, so an insertion behind
-            // a row the panel currently PRECEDES lands one slot too far. From
-            // the stash, the row's index is exact.
-            if (shopMusicTracksPanel.transform.parent != shopMusicStash.transform)
-                shopMusicTracksPanel.transform.SetParent(shopMusicStash.transform, false);
-            if (show)
-            {
-                shopMusicTracksPanel.transform.SetParent(shopRowsContainer.transform, false);
-                shopMusicTracksPanel.transform.SetSiblingIndex(selRow.root.transform.GetSiblingIndex() + 1);
-            }
-            shopMusicTracksPanel.SetActive(show);
-            if (!show) return;
-            // Expansion is a previews-tier trigger (design §3); idempotent.
-            try { MusicAssets.EnsureTier(MusicTier.Previews, "shop-expand"); } catch { }
-            bool ready = false; try { ready = MusicAssets.TierReady(MusicTier.Previews); } catch { }
-            if (shopMusicTracksHint != null)
-            {
-                if (ready) UIFactory.SetText(shopMusicTracksHint, "30-second previews - they stop on their own");
-                else { string st = null; try { st = MusicAssets.TierStatusLine(); } catch { } UIFactory.SetTextRaw(shopMusicTracksHint, st ?? ""); }
-            }
-            int n = alb.Tracks != null ? alb.Tracks.Length : 0;
-            for (int i = 0; i < shopMusicTrackRows.Count; i++)
-            {
-                var tr = shopMusicTrackRows[i];
-                if (tr == null || tr.root == null) continue;
-                if (i >= n) { if (tr.root.activeSelf) tr.root.SetActive(false); continue; }
-                tr.albumSku = alb.Sku; tr.trackIdx = i;   // #265 binding
-                UIFactory.SetTextRaw(tr.txtTitle, HomeSan(alb.Tracks[i] != null ? alb.Tracks[i].Title ?? "" : ""));
-                UIFactory.SetTextRaw(tr.txtLen, alb.Tracks[i] != null ? FmtTrackLen(alb.Tracks[i].DurationSeconds) : "");
-                bool previewing = false; try { previewing = MusicEngine.IsPreviewing(alb.Sku, i); } catch { }
-                if (tr.previewBtnTxt != null)
-                {
-                    if (!ready) UIFactory.SetText(tr.previewBtnTxt, "Downloading...");
-                    else UIFactory.SetText(tr.previewBtnTxt, previewing ? "Stop" : "Preview");
-                }
-                UIFactory.SetImageColor(tr.previewBtn, previewing
-                    ? new Color(0.5f, 0.3f, 0.25f, 0.9f)    // active preview = warm red (trail-row convention)
-                    : new Color(0.25f, 0.4f, 0.55f, 0.9f));
-                tr.root.SetActive(true);
-            }
-            if (n > shopMusicTrackRows.Count)
-                Plugin.Log.LogWarning($"[SHOP] music track-row pool exhausted: {n} tracks for {shopMusicTrackRows.Count} rows (raise the pool)");
-            // Sized per content (#63: fixed prefH inside scroll content):
-            // pad 5+5 + hint 20 + per-row 26 + 2 spacing each.
-            UIFactory.SetPrefH(shopMusicTracksPanel, 34f + n * 28f);
         }
 
         // -- Settings Tab ----------------------------------------

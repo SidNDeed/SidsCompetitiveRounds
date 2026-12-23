@@ -518,8 +518,8 @@ namespace CompetitiveRounds
                 }
             };
             // The purchase statement is the ordinary Shop row's, byte for byte
-            // (NativeUI.CreateShopRow's non-music branch): one wire contract.
-            ApiClient.PurchaseItem(id, r.sku, pcb);   // non-music: no attestation (old contract)
+            // (NativeUI.CreateShopRow's buy button): one wire contract.
+            ApiClient.PurchaseItem(id, r.sku, pcb);
         }
 
         /// <summary>Set Active on an owned rung in the dropdown. The equip path

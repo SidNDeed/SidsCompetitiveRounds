@@ -8,8 +8,8 @@ feeds that math and nothing else: both sources take the slider through the
 ceiling, no third path writes a gain, a fresh install takes the measured
 default and a stored 100 moves to it once behind its own flag, the menu exit
 is what arms the long fade, every armed fade starts from a silent source, and
-the album note is authored text rendered at exactly the two places it was
-asked for.
+the album note is authored text rendered only in the now-playing readout (its
+by-line site left with the withdrawn custom album list).
 """
 import io
 import os
@@ -327,15 +327,19 @@ def test_the_note_is_authored_text_beside_the_byline_and_in_the_readout():
     assert re.sub(r"<[^>]+>", "", style.group(1) + m.group(1)).strip() == "(" + NOTE + ")", m.group(1)
     helper = code_of(raw, "private static string MusicAlbumNote(MusicAlbumDef alb)")
     assert "alb.MachineGenerated" in helper and "MUSIC_ALBUM_NOTE" in helper
+    # The custom albums were withdrawn after community feedback (every purchase
+    # refunded in full): the Music tab builds no album list, so the by-line and
+    # its note are gone. The now-playing readout keeps the dormant helper; it
+    # names a custom album only while one plays, which only the stream's seat does.
     byline = [ln for ln in ui.splitlines() if 'I18n.TrF("by {0}", HomeSan(alb.ArtistName' in ln]
-    assert len(byline) == 1 and "MusicAlbumNote(alb)" in byline[0], byline
+    assert byline == [], byline
     readout = code_of(raw, "private static string NowPlayingAlbumNote()")
     assert "MusicEngine.NowPlayingAlbumSku()" in readout and "MusicAlbumNote(" in readout
     refresh = code_of(raw, "private static void RefreshMusicTab()")
     assert refresh.count("NowPlayingAlbumNote()") == 1 and "np + NowPlayingAlbumNote()" in refresh
-    # Exactly those render sites: the helper's definition and its two callers,
+    # Exactly those render sites: the helper's definition and its one caller,
     # the readout helper's definition and its one caller.
-    assert ui.count("MusicAlbumNote(") == 3, ui.count("MusicAlbumNote(")
+    assert ui.count("MusicAlbumNote(") == 2, ui.count("MusicAlbumNote(")
     assert ui.count("NowPlayingAlbumNote()") == 2, ui.count("NowPlayingAlbumNote()")
     assert ui.count("MUSIC_ALBUM_NOTE") == 2, ui.count("MUSIC_ALBUM_NOTE")
 
@@ -357,9 +361,9 @@ def test_the_readout_and_the_byline_share_one_absolute_note_style():
     assert ui.count("<size=85%><color=#888>(") == 0
     note = re.search(r'private const string MUSIC_ALBUM_NOTE\s*=\s*([^;]+);', ui).group(1)
     assert "<size" not in note.replace("MUSIC_NOTE_STYLE", ""), note
-    # Both render sites reach the note only through MusicAlbumNote (one helper,
-    # one constant): the readout's helper returns MusicAlbumNote(...), the
-    # by-line calls it directly.
+    # The render site reaches the note only through MusicAlbumNote (one helper,
+    # one constant): the readout's helper returns MusicAlbumNote(...). The
+    # by-line left with the withdrawn album list.
     readout = code_of(_plugin("NativeUI.cs"), "private static string NowPlayingAlbumNote()")
     assert "MusicAlbumNote(MusicCatalog.Get(sku))" in readout and "<size" not in readout
     refresh = code_of(_plugin("NativeUI.cs"), "private static void RefreshMusicTab()")

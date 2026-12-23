@@ -4010,8 +4010,8 @@ namespace CompetitiveRounds
             if (!string.IsNullOrEmpty(steamId)) url += $"?steam_id={Escape(steamId)}";
             int gen = ++_shopSnapshotGen;
             int epoch = _shopCacheEpoch;
-            // Anonymous fetch => "" — ApplyShopSnapshot drops it (an
-            // unauthenticated response must never touch entitlements).
+            // Anonymous fetch => "" — the identity check at landing treats it
+            // as current only while the local identity is still unresolved.
             string entitlementSid = string.IsNullOrEmpty(steamId) ? "" : steamId;
             Plugin.Instance.StartCoroutine(GetRequest(url, (success, response) =>
             {
@@ -4045,19 +4045,11 @@ namespace CompetitiveRounds
                 {
                     Plugin.Log.LogInfo($"[SHOP] stale shop snapshot dropped (gen {gen}, epoch {epoch}/{_shopCacheEpoch})");
                 }
-                // Entitlements ride the same snapshot but keep their OWN
-                // identity + generation-floor gates, so they get the parsed
-                // list whether or not the raw cache committed. Consent gate:
-                // a revoke that lands while this response is in flight must
-                // outrank it (G11) — GetRequest only checks consent at
-                // dispatch, so the landing side re-checks here. Guarded so a
-                // music-side throw can never break shop rendering.
-                try
-                {
-                    if (Plugin.DataConsentGranted)
-                        MusicEntitlements.ApplyShopSnapshot(entitlementSid, gen, items);
-                }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] entitlement snapshot apply failed: {ex.Message}"); }
+                // The music albums were withdrawn after community feedback;
+                // every purchase refunded in full. The snapshot no longer
+                // feeds MusicEntitlements: a player's client holds no album as
+                // owned, whatever a server lists, so none can be selected,
+                // played or fetched.
                 NativeUI.MarkDirty();
             }));
         }

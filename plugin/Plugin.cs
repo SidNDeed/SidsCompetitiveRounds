@@ -3902,7 +3902,7 @@ namespace CompetitiveRounds
             // Music: assets FIRST (tier-tree resolution + stale-revision/orphan
             // sweep must finish before the engine creates any AudioSource —
             // MusicAssets contract), then the engine's static init/host spawn.
-            try { MusicAssets.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] assets init failed: {ex.Message}"); }
+            InitStreamAlbumAssets();
             try { MusicEngine.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] engine init failed: {ex.Message}"); }
             // Bug 333 step 2: colour-emoji atlas (levers, cache dir, starting state; no decode or download here).
             try { EmojiSprites.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[EMOJI] init failed: {ex.Message}"); }
@@ -3948,6 +3948,18 @@ namespace CompetitiveRounds
             Plugin.Log.LogInfo("[PERSIST] All systems active! Press F5 for overlay.");
         }
 
+        // The custom music albums were withdrawn after community feedback;
+        // every purchase refunded in full. Only the broadcast seat still plays
+        // one, while its own setting is on. The setting is on by default and
+        // stands in every player's file, so the account is asked too: on a
+        // player's client the asset code stays dormant, its music root stays
+        // unresolved, and EnsureTier refuses before any download can start.
+        private static void InitStreamAlbumAssets()
+        {
+            try { if (Plugin.BroadcastCustomMusic.Value && BroadcastMode.IsBroadcastIdentity) MusicAssets.Initialize(); }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] assets init failed: {ex.Message}"); }
+        }
+
         // Polls until LocalSteamId resolves (Steamworks isn't always ready by
         // the time DoInitialize runs on first launch), then fires the same
         // one-shot init the inline guard used to do — ToggleRanked,
@@ -3982,7 +3994,9 @@ namespace CompetitiveRounds
                     // resolves — kick the engine once here so the broadcast
                     // seat's bootstrap (full-tier fetch + custom autoplay)
                     // fires without waiting for a tab open. A no-op mode
-                    // recompute on every other seat.
+                    // recompute on every other seat. The album files come
+                    // first, for a start where Steam answered late.
+                    InitStreamAlbumAssets();
                     try { MusicEngine.Reconcile("broadcast-identity"); } catch { }
                     yield break;
                 }
