@@ -55095,7 +55095,7 @@ async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depen
     except Exception as ex:
         print(f"[ALERTS] channel-post queue failed (alert stands): {ex}")
     await db.commit()
-    _alerts_rev, _alerts_cache = _alerts_rev + 1, None   # a load that fails leaves no old list behind
+    _alerts_rev, _alerts_cache = max(_alerts_rev + 1, int(time.time())), None   # at least the second: a restart repeats no number a client may hold. A load that fails leaves no old list behind
     await _alerts_load(db)
     return {"status": "ok", "alert_id": int(row), "rev": _alerts_rev}
 
@@ -55120,7 +55120,7 @@ async def admin_alert_revoke(req: _AdminAlertRevokeReq, db: AsyncSession = Depen
     await _modlog_write(db, actor=req.admin_steam_id, action="alert_revoke",
                             details={"alert_id": int(req.alert_id)})
     await db.commit()
-    _alerts_rev, _alerts_cache = _alerts_rev + 1, None   # as in admin_alert_create
+    _alerts_rev, _alerts_cache = max(_alerts_rev + 1, int(time.time())), None   # as in admin_alert_create
     await _alerts_load(db)
     return {"status": "ok", "rev": _alerts_rev}
 

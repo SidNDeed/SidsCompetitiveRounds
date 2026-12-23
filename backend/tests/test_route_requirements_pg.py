@@ -496,11 +496,52 @@ def test_an_older_load_does_not_hide_a_newer_change(case, alerts, monkeypatch, w
         started = main._alerts_rev
         async with sm() as db:
             got = await main.alerts_active(_After(db, "ORDER BY created_at DESC", change, times))
-        assert main._alerts_rev == started + times
+        assert main._alerts_rev >= started + times      # one a change, or the clock's second when that is more
         assert main._alerts_cache is not None      # red before this change with three
         now, shown = await _shown(sm)
         assert set(shown) & known == wanted and now == main._alerts_rev, (shown, wanted)
         assert (got["rev"], [a["id"] for a in got["alerts"]]) == (now, shown), got
+    L._with_sm(case, body)
+
+
+@pytest.mark.parametrize("what", ["create", "revoke"])
+def test_a_change_behind_a_restart_takes_no_number_of_before(case, alerts, what):
+    """A client holds the number of the list it read. The server starts again,
+    and an alert is made or revoked before anybody reads the list. The number
+    of that change is none that the client can hold, so it reads the list again."""
+    async def body(sm):
+        admin = await _new_admin(sm)
+        aid = (await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["alert_id"]
+        async with sm() as db:      # the other tests' alerts end, and an hour passes
+            await db.execute(text(
+                "UPDATE admin_alerts SET created_at = created_at - INTERVAL '1 hour',"
+                " revoked_at = COALESCE(revoked_at, CASE WHEN id <> :i THEN NOW() END) - INTERVAL '1 hour'"), {"i": aid})
+            await db.commit()
+        main._alerts_cache, main._alerts_rev = None, 0
+        held, shown = await _shown(sm)
+        assert aid in shown and held > 1, (held, shown)
+        main._alerts_cache, main._alerts_rev = None, 0      # the restart
+        if what == "create":
+            rev = (await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["rev"]
+        else:
+            req = main._AdminAlertRevokeReq(admin_steam_id=admin, alert_id=aid,
+                                            hmac_signature=L._admin_sig(admin, "alert_revoke", str(aid)))
+            async with sm() as db:
+                rev = (await main.admin_alert_revoke(req, db=db))["rev"]
+        assert rev > held, (rev, held)              # red before this change: 1
+        now, shown = await _shown(sm)
+        assert now == rev and (aid in shown) is (what == "create"), (now, rev, shown)
+    L._with_sm(case, body)
+
+
+def test_two_alerts_of_one_second_have_two_numbers(case, alerts):
+    """The number stands ahead of the clock, as after two changes in one
+    second: each change still moves it by one."""
+    async def body(sm):
+        admin = await _new_admin(sm)
+        ahead = main._alerts_rev = int(time.time()) + 100
+        revs = [(await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["rev"] for _ in range(2)]
+        assert revs == [ahead + 1, ahead + 2], (ahead, revs)
     L._with_sm(case, body)
 
 
