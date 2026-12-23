@@ -425,6 +425,17 @@ def test_a_sitting_checks_newest_games_are_kept_and_the_cut_is_said(live, monkey
         assert _covered_ids(live, s) == [new]
 
 
+def test_the_newest_of_three_games_is_the_one_kept(live, monkeypatch):
+    """One game more than the statement reads (the cap and one): only then does the statement's own order show."""
+    s = Seed(live)
+    for hours in (2, 1):
+        s.match(ended=s.ended - timedelta(hours=hours))
+    new = s.match()
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_GAMES", 1)
+    with _rules(live, _rule(R_SITS, cp_active.sit_spec())):
+        assert _covered_ids(live, s) == [new]
+
+
 def _covered_ids(live, s):
     async def go():
         async with live.sm() as db:
