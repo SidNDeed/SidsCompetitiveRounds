@@ -169,10 +169,19 @@ def test_1403_request_list_is_exhaustive():
     assert residue["constructors"] == {"UnityWebRequest.Get(": 7, "UnityWebRequest.Delete(": 1,
                                        "newUnityWebRequest(": 3}, residue["constructors"]
     assert len(calls) == CALLS_AT_TAG, len(calls)
+    sent = set()
     for c in calls:
         assert c["method"] in ("GET", "POST", "PUT", "DELETE"), c
         for url in Q.concrete_urls(c["expr"], ME, ME2, UUID):
             assert url.startswith("/api/v1/") and "{" not in url and " " not in url, (c, url)
+            sent.add(url)
+    # The calls that glue a whole query to the path keep their path.
+    for path, query in Q.WHOLE_QUERY.items():
+        assert path + query.replace("{ME}", ME) in sent, path
+    # A declared difference names a path that the client really asks for; the
+    # replay says the same, behind its three runs.
+    paths = {url.split("?")[0] for url in sent}
+    assert {row[1] for row in INTENDED + INTENDED_HEADERS} <= paths
 
 
 def test_exhaustiveness_controls():
