@@ -549,13 +549,50 @@ async def upsert_card_finding(db, scope, dedup_key, rule_id, rules_rev, match_id
     return int(row[0])
 
 
-async def _post_findings(db, findings, dedup_of, side_of, kept, rs, match_id) -> tuple:
+# A game of one window that the flag's last post cannot have held: the pass saw
+# it first after the post, or it was whole (match and both records judged,
+# finalized_at, which later visits keep) only after it. Both times and the
+# post's are the database's. A game that is final by its age alone got nothing new.
+_JUDGED_SINCE = text(
+    "SELECT EXISTS (SELECT 1 FROM card_contrib c JOIN card_games g "
+    "    ON g.stable_game_key = c.stable_game_key AND g.pair_lo = c.pair_lo AND g.pair_hi = c.pair_hi "
+    " WHERE c.subject_player_id = CAST(:s AS uuid) AND c.source = :src AND c.coverage = :cov "
+    "   AND c.deal_profile = :p AND c.rules_rev = :rev "
+    "   AND c.utc_day > CAST(:d AS date) - CAST(:w AS int) AND c.utc_day <= CAST(:d AS date) "
+    "   AND (g.first_seen_at > CAST(:at AS timestamptz) "
+    "        OR (g.finalized_at > CAST(:at AS timestamptz) "
+    "            AND g.finalized_at < g.first_seen_at + make_interval(days => CAST(:age AS int)))))")
+
+
+async def _window_same(db, fid, window, rs, same):
+    """`same` for one window's finding. The word is about the game visited, and
+    behind a change of the rule set a window grows game by game: the visit that
+    brings a new game in need not be the one at which the check fires. So the
+    window itself is asked (_JUDGED_SINCE) whether it holds a game that the
+    flag's last post did not; that is new evidence, whichever game is visited."""
+    if same is False:
+        return same
+    at = await se.posted_at(db, fid)
+    if at is None:
+        return same
+    s, d, src, cov, p = window
+    win = rs.params.get(cm.WINDOW)
+    newer = (await db.execute(_JUDGED_SINCE, {
+        "s": s, "src": src, "cov": cov, "p": p, "rev": rs.rev, "d": d, "at": at,
+        "w": int(win[cm.WINDOW_KEY]), "age": CARD_LIMITS["expiry_days"]})).scalar()
+    if newer:
+        return False
+    return same
+
+
+async def _post_findings(db, findings, dedup_of, side_of, kept, rs, match_id, same_of) -> tuple:
     """Upsert one finding per (dedup key, rule) the evaluation produced and
     post those the revision arms. Beside its items a finding holds
     `subject_is_lo`, one entry per item: whom the check speaks about there
     (`side_of`, from the rule and the row's key). A game's finding keeps what
-    `kept` (from the rule and the new details) says it must. Returns (count,
-    produced (scope, key, rule id))."""
+    `kept` (from the rule and the new details) says it must. `same_of`: from the
+    finding's id and key, what post_finding is told of its records. Returns
+    (count, produced (scope, key, rule id))."""
     grouped = {}
     for rule, items in findings:
         for k, item in items:
@@ -566,7 +603,7 @@ async def _post_findings(db, findings, dedup_of, side_of, kept, rs, match_id) ->
         if scope == "game":
             det = kept(rule, det)
         fid = await upsert_card_finding(db, scope, key, rule.id, rs.rev, match_id, det)
-        await se.post_finding(db, fid, rs)
+        await se.post_finding(db, fid, rs, await same_of(fid, key))
     return len(grouped), {(d[0], d[1], rule.id) for (d, rule) in grouped}
 
 
@@ -601,7 +638,7 @@ async def _retire_findings(db, rev, produced, own=(), stale_games=(), stale_pref
     return len(drop)
 
 
-async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
+async def _evaluate(db, rs, view, touched, key, lo, hi, match_id, same) -> tuple:
     """The card rules over the game (when its view was derived: `view` not
     None) and over every window its changed daily rows lie in; each finding
     upserted and posted when the revision arms it; then every unposted card
@@ -611,13 +648,20 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     is retired, of the game or of a window. A game without a view is no such
     case: its lists are purged, no rule was asked about it and only a window
     rule can have raised, so what another revision wrote of the game goes all
-    the same and the windows' findings stay. Returns (fired, rule errors)."""
+    the same and the windows' findings stay. Under a new rule set a window grows
+    game by game to what it was: `same` says that the game was judged before, so
+    its posted flags are not posted again for that, a window's only while no game
+    in it is new to the flag (_window_same). Returns (fired, rule errors)."""
     wins, owned = await _windows(db, touched, rs)
     windows = [cm.window_row(agg) for _k, agg in wins]
     subjects = cm.card_subjects(view if view is not None else {}, windows)
     tally = {}
     findings, notes, _fired, errors = await asyncio.to_thread(rs.evaluate_card, subjects, None, tally)
     game_dedup = ("game", game_key(key, lo, hi))
+    window_of = {window_key(s, src, cov, p, d): (s, d, src, cov, p) for (s, d, src, cov, p), _agg in wins}
+
+    async def same_of(fid, k):
+        return await _window_same(db, fid, window_of[k], rs, same) if k in window_of else same
 
     def dedup_of(k):
         if k[0] == cm.WINDOW_SUBJECT:
@@ -632,7 +676,7 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     rows_of = se.row_reader(rs, lambda: subjects)
     fired, produced = await _post_findings(
         db, findings, dedup_of, lambda rule, k: rr.row_side(rule, row_of[k]),
-        lambda rule, det: se.with_unanswered_rows(stored, rule, det, rows_of, rs.rev), rs, match_id)
+        lambda rule, det: se.with_unanswered_rows(stored, rule, det, rows_of, rs.rev), rs, match_id, same_of)
     own = ([game_dedup] if view is not None else []) + [("sitting", w) for w in sorted(owned)]
     prefixes = {window_key(s, src, cov, p, "") for s, _d, src, cov, p, _r in touched}
     if not errors:
@@ -718,13 +762,14 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
     fired = errors = 0
     evaluated = None
     fault = None
+    same = se.same_records(g["evaluated_rev"], rev, g["signature"], sig)
     if match is not None and named:
         if purged:                # lists purged: nothing left to derive
             if g["evaluated_rev"] != rev:
                 # what another revision derived from the lists is not this
                 # revision's: retired, the windows it was in evaluated again
                 touched = await _drop_other_revisions(db, key, lo, hi, rev)
-                fired, errors = await _evaluate(db, rs, None, touched, key, lo, hi, match["id"])
+                fired, errors = await _evaluate(db, rs, None, touched, key, lo, hi, match["id"], same)
         else:
             report = await _report(db, match["id"])
             try:
@@ -736,7 +781,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
             if view is not None:
                 await _write_outside(db, key, lo, hi, view, rev)
                 touched = await _write_contrib(db, key, lo, hi, view, rs, match)
-                fired, errors = await _evaluate(db, rs, view, touched, key, lo, hi, match["id"])
+                fired, errors = await _evaluate(db, rs, view, touched, key, lo, hi, match["id"], same)
                 evaluated = rev
     # a game is stamped with the revision that judged it, and only then: a visit
     # to a game whose lists are purged judges nothing and leaves the stamp as it

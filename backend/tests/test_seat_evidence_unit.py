@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import textwrap
+from datetime import datetime, timezone
 
 import pytest
 
@@ -775,3 +776,40 @@ def test_the_quotes_of_a_judged_read_are_no_edit():
 def test_a_frozen_name_with_no_judgement_is_refused():
     rows = list(_frozen_rows()) + [("alias", "str __globals__")]
     assert _alias_read_faults(_read(API, "seat_evidence.py"), rows) == ["no judgement for the row 'str __globals__'"]
+
+
+@pytest.mark.parametrize("was_rev,was,now,want", [
+    (None, None, "m|7:0:1", False),                             # judged for the first time
+    (None, "m|7:0", "m|7:0", False),                            # seen without a rule set, not judged
+    ("r-old", "m|7:0:1", "m|7:0:1", True),
+    ("r-old", "m|7:0:1", "m|7:0:1,8:0:1", False),               # a record came
+    ("r-old", "m|7:0:1,8:0:1", "m|7:1:1,8:0:1", True),          # a conflict mark is no new record
+    ("r-old", "m|7:0:1|4,5|2", "m|7:0:1|4,5,6|3", True),        # nor is another lane's, or a later game of the process
+    ("r-old", "m|off|7:0:1|aa", "m|off|7:0:1|bb", True),        # nor a registered census
+    ("r-old", "m|off|7:0:1|aa", "m|off|7:0:1,8:0:1|aa", False),
+    ("r-old", "m|17:0:1", "m|17:0:1,7:0:1", False),             # whole ids
+    ("r-old", None, "m|7:0:1", None),                           # the last visit failed
+    ("r-old", "", "m|7:0:1", None),
+    ("r-new", "m|7:0:1", "m|7:0:1,8:0:1", None),                # this rule set's own judging
+])
+def test_what_a_visit_knows_of_a_games_records(was_rev, was, now, want):
+    """The four lanes' signatures: the match first, a record as its id and its
+    marks, the lane's other parts around them."""
+    assert se.same_records(was_rev, "r-new", was, now) is want
+
+
+@pytest.mark.parametrize("same,scope,wrote,ended,want", [
+    (True, "sitting", "r-new", 2, True),                        # the caller's word goes before all else
+    (False, "game", "r-old", 0, False),
+    (None, "game", "r-new", 0, False),                          # this rule set's own flag: new evidence
+    (None, "sitting", "r-new", 0, False),
+    (None, "game", "r-old", 2, True),                           # one game: the flag alone decides
+    (None, "sitting", "r-old", 0, True),                        # a day whose last game the post held
+    (None, "sitting", "r-old", 1, True),
+    (None, "sitting", "r-old", 2, False),                       # a day that went on after the post
+])
+def test_which_rewritten_flag_stays_posted(same, scope, wrote, ended, want):
+    """Posted at hour one."""
+    hour = [datetime(2026, 1, 1, h, tzinfo=timezone.utc) for h in range(3)]
+    was = {"rules_rev": wrote, "discord_posted_at": hour[1]}
+    assert se.keeps_its_post(same, scope, hour[ended], was, "r-new") is want

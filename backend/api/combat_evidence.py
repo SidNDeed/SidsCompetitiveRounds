@@ -336,12 +336,16 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
         # other) are kept with the record count and readiness this pass saw,
         # so a record that arrives later selects the game again; nothing is
         # derived (no measure, fault, contribution, daily row or finding).
+        # The readiness of a game that a revision has judged stays that
+        # judging's: it says which records were judged, and a record that came
+        # while no revision was loaded is new to the next one.
         exact = [r for r in rows if match is not None and r["attach_key"] == attach]
         seats = {r["seat_player_id"] for r in exact}
         exact_paired = len(exact) == cm.SEATS and all(r["other_player_id"] in seats for r in exact)
         await db.execute(text(
             "UPDATE combat_games SET match_id = :m, attach_key = :a, coverage = :cov, "
-            "  records_n = CAST(:n AS int), readiness_sig = :sig, processed_at = now() "
+            "  records_n = CAST(:n AS int), processed_at = now(), "
+            "  readiness_sig = CASE WHEN evaluated_rev IS NULL THEN CAST(:sig AS text) ELSE readiness_sig END "
             "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
             {"m": match["id"] if match else None, "a": attach,
              "cov": "paired" if exact_paired else "one", "n": len(rows),
@@ -394,13 +398,14 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
         else:
             dedup = dedup_key(key, lo, hi)
             stored = await _sev.stored_findings(db, dedup)
+            same = _sev.same_records(g["evaluated_rev"], rev, g["readiness_sig"], sig)
             rows_of = _sev.row_reader(rs, lambda: cm.combat_subjects(cm.pair_view(records)))
             produced = set()
             for rule, det in findings:
                 det = _sev.with_unanswered_rows(stored, rule, det, rows_of, rev)
                 fid = await _upsert_combat_finding(db, "game", dedup, rule.id, rev, match["id"], det)
                 produced.add(rule.id)
-                await _sev.post_finding(db, fid, rs)
+                await _sev.post_finding(db, fid, rs, same)
             fired = len(findings)
             # A rule that raised gave no answer: then no finding of the game
             # is removed (seat_evidence.evaluate_one).

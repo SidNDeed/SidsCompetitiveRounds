@@ -2,7 +2,9 @@
 a real PostgreSQL 16 with migration 148's own trigger: details rewritten for a
 new rule set keep the time the flag was posted, new evidence under the same
 rule set is posted again, a flag never posted stays due, and an
-acknowledgement that commits meanwhile is kept. The revision rises each time.
+acknowledgement that commits meanwhile is kept; a record that came between two
+rule sets is new evidence too. The revision rises each time. The card lane's
+windows are in test_card_evidence_live.py.
 
 The case, the made-up rules and the helpers are test_flag_unfound_live.py's."""
 
@@ -13,9 +15,11 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
 
+import combat_evidence as cbe
+import identity_clock_evidence as ice
 import seat_evidence as se
 from test_flag_unfound_live import (  # noqa: F401  (live, pair, trigger: the fixtures)
-    REVS, RULES, _dedup, _exec, _finding, _game, _judge, _rows, _RS, live, pair, trigger)
+    LANES, REVS, RULES, _dedup, _exec, _finding, _game, _judge, _record, _rows, _RS, live, pair, trigger)
 
 RID = RULES["seat"][0].id
 POSTED = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=3)
@@ -132,3 +136,47 @@ def test_an_acknowledgement_of_the_older_revision_is_refused_and_changes_nothing
                 await main.acknowledge_recent_flag(flag_id=fid, evidence_revision=1, x_internal_key="made-up", db=db)
         return e.value.status_code, await _state(sm, fid)
     assert live.run(go()) == (409, (REVS[1], [{"n": 1}], 2, None))
+
+
+async def _visit_without_a_rule_set(sm, lane, key, lo, hi):
+    """What a lane's pass does with a waiting game while no rule set is loaded."""
+    async with sm() as db:
+        if lane == "seat":
+            out = await se.evaluate_one(db, key, lo, hi, await se._registry(db), None)
+        elif lane == "identity":
+            out = await ice.ice_evaluate_one(db, key, lo, hi, await ice.ice_registries(db), None)
+        else:
+            out = await cbe.evaluate_game(db, key, lo, hi, None)
+        await db.commit()
+    assert out[0] == "attached" and out[3] is False, (lane, out)
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_a_record_that_came_between_two_rule_sets_is_posted_again_and_once(live, pair, trigger, lane):  # noqa: F811
+    """A flag raised from one record and posted. The other seat's record comes
+    and is seen while no rule set is loaded; the next rule set judges the game
+    from both and the flag is due again. The rule set after that reads the same
+    two records: the flag keeps its time."""
+    lo, hi, rid = pair.lo, pair.hi, RULES[lane][0].id
+
+    async def go():
+        sm, out = live.sm, []
+
+        async def judged(rev):
+            rs = _RS(rev)
+            rs.fire = [(rid, 1)]
+            await _judge(sm, lane, key, lo, hi, rs)
+            fid = (await _finding(sm, _dedup(lane, key, lo, hi), rid))["flag_id"]
+            rules_rev, _items, revision, at = await _state(sm, fid)
+            out.append((rules_rev, revision, at))
+            return fid, revision
+        key, _mid, room = await _game(sm, lane, lo, hi, both=False)
+        fid, revision = await judged(REVS[0])
+        assert await _exec(sm, ACK, i=fid, r=revision, at=POSTED) == 1
+        await _record(sm, lane, key, room, hi, lo, first=False)
+        await _visit_without_a_rule_set(sm, lane, key, lo, hi)
+        fid, revision = await judged(REVS[1])
+        assert await _exec(sm, ACK, i=fid, r=revision, at=POSTED) == 1
+        await judged(REVS[2])
+        return out
+    assert live.run(go()) == [(REVS[0], 1, None), (REVS[1], 2, None), (REVS[2], 3, POSTED)]

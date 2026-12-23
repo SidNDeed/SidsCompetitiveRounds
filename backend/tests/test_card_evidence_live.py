@@ -14,6 +14,7 @@ stable keys and accounts. Every rule value is synthetic (card_revision_kit).
 Live cases FAIL rather than skip unless CARD_EVIDENCE_TEST_PG_OPTOUT=1."""
 
 import asyncio
+import collections
 import copy
 import json
 import os
@@ -37,6 +38,7 @@ import card_revision_kit as k  # noqa: E402
 import main  # noqa: E402
 import rule_answer as ra  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
+from test_flag_unfound_live import trigger  # noqa: E402,F401  (migration 148's trigger, on this file's `live`)
 
 
 @pytest.fixture(scope="module")
@@ -62,6 +64,16 @@ def revs(tmp_path_factory):
     since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     _s, armed = k.build_card_revision(tmp, k.card_doc(post=True, post_since=since), name="armed")
     _s, again = k.build_card_revision(tmp, name="again")
+    # the armed rules twice, for games of more than one day: what stands before a
+    # change of the rule set, and what follows it
+    long_since = (datetime.now(timezone.utc) - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _s, first_armed = k.build_card_revision(tmp, k.card_doc(post=True, post_since=long_since), name="first-armed")
+    _s, next_armed = k.build_card_revision(tmp, k.card_doc(post=True, post_since=long_since), name="next-armed")
+    # and three times armed with a window check that one game alone does not reach
+    several = k.card_doc(post=True, post_since=long_since)
+    (wide,) = [r for r in several["rules"] if r["id"] == k.ID_WIN]
+    wide["when"] = k.cmp(k.M("b4.rar.games"), "gt", k.V(1.37))
+    wides = [k.build_card_revision(tmp, several, name="wide-%d" % n)[1] for n in range(3)]
     # fix pass 1: a flag rule on the conflict marker (M7) and on the report
     # surplus (M8); the dup rule's synthetic value moved past any count, and
     # the dup rule dropped (M5: their quiet cases fire nothing)
@@ -79,6 +91,8 @@ def revs(tmp_path_factory):
     shapes = k.build_shapes(tmp)
     return types.SimpleNamespace(shadow=k.load(store, shadow), armed=k.load(store, armed),
                                  again=k.load(store, again), conflict=k.load(store, conflict),
+                                 first_armed=k.load(store, first_armed), next_armed=k.load(store, next_armed),
+                                 wide=[k.load(store, rev) for rev in wides],
                                  picks=k.load(store, picks), moved=k.load(store, moved),
                                  dropped=k.load(store, dropped), nowindow=k.load(store, nowindow),
                                  noprofile=k.load(store, noprofile), shapes=shapes)
@@ -2151,3 +2165,186 @@ def test_low3_fix4_the_unchanged_arm_clears_every_fault_field(live, revs, monkey
     assert g["derive_fault"] is None and g["fault_attempts"] == 0 and g["fault_inputs"] is None
     assert g["op_attempts"] == 0 and g["seen_inputs"] == g0["seen_inputs"]
     assert g["processed_at"] > g0["processed_at"]
+
+
+# -- what a change of the rule set does to the Discord posts of the flags ---------------------
+
+class _Feed:
+    """Games of made-up players, visited one at a time as the pass visits them,
+    and a stand-in for the bot: `posted` takes every flag of these players that
+    has no posting time, gives it one, and says which flags those were."""
+
+    def __init__(self, sm, *steams):
+        self.sm, self.steams, self.n = sm, steams, 0
+
+    async def begin(self):
+        self.ids = await _players(self.sm, *self.steams)
+        census = _pair()[2]
+        self.dup = k.on_census(k.dup_record(), census)
+        await _register(self.sm, k.census_dump(census.cards))
+        return self
+
+    async def game(self, one, two, days_ago=0, both=True):
+        self.n += 1
+        key = "ranked_cardfd%s_%06d" % (self.steams[0][-6:], self.n)
+        await _store(self.sm, self.ids, one, two, key, self.dup)
+        if both:
+            await _store(self.sm, self.ids, two, one, key, k.mirror(self.dup))
+        await _match(self.sm, self.ids, one, two, key + "_r5", minutes_ago=10 + days_ago * 1440, sc="off")
+        return await _pair_of(self.sm, key)
+
+    async def visit(self, game, state):
+        async with self.sm() as db:
+            st = await ce.evaluate_card_game(db, *game, state.ruleset)
+            await db.commit()
+        assert st[2] == 0 and st[3] is True, st                 # control: judged, and no rule raised
+
+    async def seen(self, game):
+        """The visit of a pass without a rule set: attached to its match, not judged."""
+        async with self.sm() as db:
+            st = await ce.evaluate_card_game(db, *game, None)
+            await db.commit()
+        assert st[0] == "attached" and st[3] is False, st
+
+    async def flags(self):
+        """(rule, finding key) -> the flag: its id, posting time and revision."""
+        rows = await _rows(self.sm, "SELECT f.rule_id, f.dedup_key, g.id, g.discord_posted_at AS at, "
+                                    "       g.discord_evidence_revision AS rev FROM seat_evidence_findings f "
+                                    "  JOIN flagged_matches g ON g.id = f.flag_id JOIN matches m ON m.id = f.match_id "
+                                    " WHERE f.domain = 'card' AND m.player1_id = ANY(CAST(:p AS uuid[]))",
+                           p=[str(i) for i in self.ids.values()])
+        return {(r["rule_id"], r["dedup_key"]): r for r in rows}
+
+    async def posted(self):
+        due = {name: r["id"] for name, r in (await self.flags()).items() if r["at"] is None}
+        for fid in due.values():
+            await _exec(self.sm, "UPDATE flagged_matches SET discord_posted_at = now() WHERE id = :i", i=fid)
+        return sorted(due)
+
+    def windows(self, names, *dealers):
+        """The window flags among `names`, of these dealers."""
+        return {n for n in names if n[0] == k.ID_WIN
+                and any(n[1].startswith(_dealer_prefix(self.ids[d])) for d in dealers)}
+
+
+def test_a_window_flag_is_posted_once_across_a_change_of_the_rule_set(live, revs, trigger):  # noqa: F811
+    """Three windows and one change of the rule set, the bot at the feed after
+    every visit. Wholly before it: two games, flagged and posted; judged again,
+    one after the other, both rewrite the flag and it is not posted again.
+    Spanning it: the same two games and a third of today, first judged behind the
+    change: posted for that game and not for the two that follow. Wholly behind
+    it: other players' first game, posted like any new flag."""
+    async def go():
+        (a, b), (c, d) = _steams(), _steams()
+        feed = await _Feed(live.sm, a, b, c, d).begin()
+        old = [await feed.game(a, b, days_ago=3), await feed.game(a, b, days_ago=3)]
+        for game in old:
+            await feed.visit(game, revs.first_armed)
+        before = await feed.posted()
+        new = [await feed.game(a, b), await feed.game(c, d)]
+        after = collections.Counter()
+        for game in new + old:                                  # a game never judged goes first, as in the pass
+            await feed.visit(game, revs.next_armed)
+            after.update(await feed.posted())
+        flags = await feed.flags()
+        return (feed.windows(before, a, b), feed.windows(after, a, b), feed.windows(after, c, d), after,
+                {n: r["rev"] for n, r in flags.items()})
+    before, spanning, behind, after, revisions = live.run(go())
+    assert before and spanning and behind                       # control: each of the three raised flags
+    assert not before & spanning                                # the one that lies before it: not posted again
+    assert {after[n] for n in spanning} == {1}
+    assert {after[n] for n in behind} == {1}
+    # control: a flag of the first kind was written by both games before the change
+    # and by both behind it, one of the second by its three games
+    assert {revisions[n] for n in before} == {4}
+    assert {revisions[n] for n in spanning} == {3}
+
+
+@pytest.mark.parametrize("new_first", [True, False], ids=["new-game-first", "old-game-first"])
+def test_a_new_game_in_a_posted_window_posts_it_again_under_a_new_rule_set(  # noqa: F811
+        live, revs, trigger, new_first):
+    """A window of today with one game, flagged and posted. A second game of
+    the day is first judged behind the change of the rule set: the window's flag
+    is posted again at that visit, and the first game's own visit posts nothing."""
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+        old = await feed.game(a, b)
+        await feed.visit(old, revs.first_armed)
+        before = feed.windows(await feed.posted(), a, b)
+        new = await feed.game(a, b)
+        seen = {}
+        for name, game in (("new", new), ("old", old)) if new_first else (("old", old), ("new", new)):
+            await feed.visit(game, revs.next_armed)
+            seen[name] = await feed.posted()
+        return before, feed.windows(seen["new"], a, b), seen["old"]
+    before, at_new, at_old = live.run(go())
+    assert before
+    assert at_new == before
+    assert at_old == []
+
+
+@pytest.mark.parametrize("came,both", [("after", True), ("before", False), ("seen", True)],
+                         ids=["record-after-the-post", "record-before-it", "record-before-it-and-seen"])
+def test_a_new_game_posts_its_window_again_when_the_check_fires_at_an_old_games_visit(  # noqa: F811
+        live, revs, trigger, came, both):
+    """Three games in a posted window of today, whose check one game alone does
+    not reach, and a fourth that is first judged behind the change of the rule
+    set. It goes first, the check does not fire; at the next visit, of an old
+    game, it does. The flag is posted there, once, and not at a third rule set.
+    The fourth game's record came after the post; or before it, not yet seen by
+    the pass (one record a game: such a game is not whole); or before it and seen
+    by a pass that had no rule set."""
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+        old = [await feed.game(a, b, both=both) for _ in range(3)]
+        for game in old:
+            await feed.visit(game, revs.wide[0])
+        new = None if came == "after" else await feed.game(a, b, both=both)
+        if came == "seen":
+            await feed.seen(new)
+        before = feed.windows(await feed.posted(), a, b)
+        new = new or await feed.game(a, b, both=both)
+        out = []
+        for state in revs.wide[1:]:
+            for game in [new] + old:
+                await feed.visit(game, state)
+                out.append(feed.windows(await feed.posted(), a, b))
+        return before, out, {r["rev"] for n, r in (await feed.flags()).items() if n in before}
+    before, out, revisions = live.run(go())
+    assert before
+    assert out == [set(), before, set(), set()] + [set()] * 4
+    # control: posted by the second game of the first rule set, rewritten by its
+    # third, and by three of the four visits under each of the two that follow
+    assert revisions == {8}
+
+
+def test_a_game_that_is_final_by_its_age_alone_is_not_new_to_its_window(live, revs, trigger):  # noqa: F811
+    """Two games of one record each, judged and posted. They become final when
+    no second record came for so long: nothing in their window is new, and a new
+    rule set does not post it again."""
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+        old = [await feed.game(a, b, both=False) for _ in range(2)]
+        for game in old:
+            await feed.visit(game, revs.wide[0])
+        before = feed.windows(await feed.posted(), a, b)
+        final = 0
+        for key, lo, hi in old:
+            await _exec(live.sm, "UPDATE card_games SET first_seen_at = first_seen_at - make_interval(days => 15) "
+                                 "WHERE stable_game_key = :k", k=key)
+            await feed.visit((key, lo, hi), revs.wide[0])
+            final += await _scalar(live.sm, "SELECT count(*) FROM card_games WHERE stable_game_key = :k "
+                                            "AND finalized_at IS NOT NULL", k=key)
+        at_age = feed.windows(await feed.posted(), a, b)
+        after = []
+        for game in old:
+            await feed.visit(game, revs.wide[1])
+            after.append(feed.windows(await feed.posted(), a, b))
+        return before, final, at_age, after
+    before, final, at_age, after = live.run(go())
+    assert before and final == 2                                # control: posted, and final since
+    assert at_age == set()
+    assert after == [set(), set()]

@@ -39,6 +39,7 @@ import seat_evidence as se  # noqa: E402
 import seat_evidence_fixtures as fx  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
+from test_flag_unfound_live import trigger  # noqa: E402,F401  (migration 148's trigger, on this file's `live`)
 
 # Synthetic 16-digit seats per case (no Steam account has 16 digits).
 M3_A, M3_B = fx.SEAT_A, fx.SEAT_B
@@ -85,7 +86,7 @@ def _posting_doc(post_since):
 def revs(tmp_path_factory):
     """Synthetic revisions in one store: everything in shadow; the same rules
     with the two-seat gap rule armed from one day ago; the rules with a second
-    sitting rule (rate_doc); and those with the step rule armed."""
+    sitting rule (rate_doc); and those with the step rule armed, twice."""
     tmp = tmp_path_factory.mktemp("review")
     store, shadow = tk.build_revision(tmp, name="shadow")
     since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -97,8 +98,9 @@ def revs(tmp_path_factory):
     _store, rate = tk.build_revision(tmp, tk.rate_doc(), name="rate")
     since = (datetime.now(timezone.utc) - timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
     _store, posting = tk.build_revision(tmp, _posting_doc(since), name="posting")
+    _store, posting_next = tk.build_revision(tmp, _posting_doc(since), name="posting-next")
     return types.SimpleNamespace(store=store, shadow=state(shadow), armed=state(armed), rate=state(rate),
-                                 posting=state(posting))
+                                 posting=state(posting), posting_next=state(posting_next))
 
 
 @pytest.fixture
@@ -1285,6 +1287,49 @@ def test_a_posted_finding_and_its_flag_stay_when_the_rule_no_longer_fires(live, 
     assert s["rule_errors"] == 0
     assert [dict(r) for r in after] == [dict(r) for r in before]
     assert [dict(r) for r in flag_after] == [dict(r) for r in flag]
+
+
+@pytest.mark.parametrize("n,later", [(0, False), (1, True)], ids=["same-games", "played-on"])
+def test_a_new_rule_set_posts_a_posted_day_again_only_for_a_later_game(live, revs, trigger, n, later):  # noqa: F811
+    """A pair's day, flagged and posted. The first pass of another rule set
+    rewrites the flag, and it stays posted; with a game of the day that ended
+    after the post it is due again. The post is dated behind the day's last game,
+    and two later games, the first of them a step, an hour behind that."""
+    a, b = "10000000000065%d1" % n, "10000000000065%d2" % n
+
+    async def flag(sm, fid):
+        (f,) = await _rows(sm, "SELECT flag_details ->> 'rules_rev' AS wrote, discord_posted_at AS at "
+                               "FROM flagged_matches WHERE id = :i", i=fid)
+        return f["wrote"], f["at"]
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "pd%d" % n)
+        await se.sitting_pass(sm, revs.posting)
+        (f,) = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+        async with sm() as db:
+            posted = (await db.execute(text(
+                "UPDATE flagged_matches SET discord_posted_at = (SELECT max(ended_at) + make_interval(mins => 1) "
+                "  FROM matches WHERE player1_id = :a AND player2_id = :b) WHERE id = :i RETURNING discord_posted_at"),
+                {"a": ids[a], "b": ids[b], "i": f["flag_id"]})).scalar_one()
+            await db.commit()
+        if later:
+            for g in range(2):
+                mid = await _match(sm, ids, a, b, "ranked_sevpd_00000%d_r8" % g, duration_seconds=40,
+                                   p1_obs_batches=400)
+                async with sm() as db:
+                    await db.execute(text(
+                        "UPDATE matches SET ended_at = t.stamp, created_at = t.stamp FROM (SELECT "
+                        "  CAST(:t AS timestamptz) + make_interval(hours => 1, mins => CAST(:g AS int)) AS stamp) t "
+                        "WHERE id = :i"), {"t": posted, "g": g, "i": mid})
+                    await db.commit()
+        s = await se.sitting_pass(sm, revs.posting_next)
+        assert s["rule_errors"] == 0, s
+        return posted, await flag(sm, f["flag_id"])
+    posted, (wrote, at) = live.run(go())
+    assert wrote == revs.posting_next.ruleset.rev               # control: rewritten by the other rule set
+    assert at == (None if later else posted)
 
 
 def test_other_domains_scopes_and_rules_are_not_removed(live, revs):

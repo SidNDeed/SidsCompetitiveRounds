@@ -871,13 +871,61 @@ def review_flag_payload(rs, rule, finding_id, details, pair=None, hands=None) ->
     return out
 
 
-async def post_finding(db, finding_id: int, rs) -> str:
+_RECORD_IDS = re.compile(r"(?:^|[|,])(\d+):")       # a game's signature holds each record as its id, a colon, its marks
+
+
+def same_records(was_rev, rev, was_signature, signature):
+    """What a visit to a game knows of its evidence, for post_finding: True,
+    another rule set judged this game and no record has come since, so this
+    judging reads the same records again; False, the game is judged for the
+    first time, or holds a record that the last judging did not have; None, not
+    known (the last visit failed) or judged under this rule set already, and
+    post_finding decides by the flag alone. `was_rev` and `was_signature`: what
+    the game's row holds of its last judging."""
+    if was_rev is None:
+        return False
+    had = set(_RECORD_IDS.findall(was_signature or ""))
+    if was_rev == rev or not had:
+        return None
+    return had.issuperset(_RECORD_IDS.findall(signature))
+
+
+async def posted_at(db, finding_id: int):
+    """When the finding's flag was last posted; None while there is no flag, or
+    while the flag is due. The flag is locked, so an acknowledgement is either in
+    the answer or refused once the flag is rewritten."""
+    return (await db.execute(text(
+        "SELECT discord_posted_at FROM flagged_matches WHERE id = "
+        "(SELECT flag_id FROM seat_evidence_findings WHERE id = :i) FOR NO KEY UPDATE"), {"i": finding_id})).scalar()
+
+
+def keeps_its_post(same, scope, ended_at, was, rev):
+    """Whether a posted flag whose details were rewritten stays posted. The
+    caller's word (`same`) decides where there is one. Without one: not under the
+    rule set that wrote the details before (new evidence), and under another one
+    only while the match of a finding over several games ended before the post. That
+    match is the last game the check counted; a step check names the last game it
+    saw a step at."""
+    if same is not None:
+        return same
+    if was["rules_rev"] == rev:
+        return False
+    return scope != "sitting" or ended_at <= was["discord_posted_at"]
+
+
+async def post_finding(db, finding_id: int, rs, same=None) -> str:
     """The posting step: a finding reaches flagged_matches (and so the admin
     Discord feed) only while the loaded revision arms its rule (`post`), and
     only for a game that ended at or after the rule's `post_since`. Under the
-    finding's row lock, so two passes cannot both insert. Returns what it did."""
+    finding's row lock, so two passes cannot both insert. Returns what it did.
+
+    `same`: whether the judging read records that were judged before
+    (same_records), from a caller that knows. A flag that was posted is not
+    posted again for them, and is for a record that is new, whichever rule set
+    wrote its details last. A caller that does not know leaves it out: then
+    the flag and the finding's match decide (keeps_its_post)."""
     f = (await db.execute(text(
-        "SELECT id, rule_id, match_id, dedup_key, details, flag_id FROM seat_evidence_findings "
+        "SELECT id, scope, rule_id, match_id, dedup_key, details, flag_id FROM seat_evidence_findings "
         "WHERE id = :i FOR UPDATE"), {"i": finding_id})).mappings().first()
     if f is None or f["match_id"] is None:
         return "no_match"
@@ -900,9 +948,11 @@ async def post_finding(db, finding_id: int, rs) -> str:
         # of an open flag's details raises discord_evidence_revision and
         # empties discord_posted_at in the database
         # (trg_flag_discord_evidence_revision), whoever writes it: new
-        # evidence is posted again. Details that another rule set wrote are
-        # rewritten without that: the flag gets back the time it had, by a
-        # statement the trigger does not fire on. One that was never posted
+        # evidence is posted again. A judging of the same records under another
+        # rule set rewrites them without that: the flag gets back the time it had,
+        # by a statement the trigger does not fire on. A card window is rewritten
+        # once for each of its games, so whose details they were does not say it
+        # there: the caller does (`same`). One that was never posted
         # had none, and is posted. The row is locked before that time is read,
         # so an acknowledgement is either in it or refused for its revision.
         was = (await db.execute(text(
@@ -913,7 +963,8 @@ async def post_finding(db, finding_id: int, rs) -> str:
             "WHERE id = :fid AND reviewed_at IS NULL "
             "  AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
             {"d": det, "fid": f["flag_id"]})).rowcount
-        if written and was["rules_rev"] != rs.rev and was["discord_posted_at"] is not None:
+        if (written and was["discord_posted_at"] is not None
+                and keeps_its_post(same, f["scope"], m["ended_at"], was, rs.rev)):
             await db.execute(text(
                 "UPDATE flagged_matches SET discord_posted_at = CAST(:at AS timestamptz) WHERE id = :fid"),
                 {"at": was["discord_posted_at"], "fid": f["flag_id"]})
@@ -1121,13 +1172,14 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
         errors = raised
         dedup = "%s|%s|%s" % (key, lo, hi)
         stored = await stored_findings(db, dedup)
+        same = same_records(g["evaluated_rev"], rev, g["signature"], sig)
         rows_of = row_reader(rs, lambda: _game_rows(rs, records, dict(match), registry))
         produced = set()
         for rule, det in findings:
             det = with_unanswered_rows(stored, rule, det, rows_of, rev)
             fid = await upsert_finding(db, "game", dedup, rule.id, rev, match["id"], det)
             produced.add(rule.id)
-            await post_finding(db, fid, rs)
+            await post_finding(db, fid, rs, same)
         fired = len(findings)
         # The evaluator says how many rules raised, not which. A rule that
         # raised gave no answer, so then no finding of the game is removed:
@@ -1363,7 +1415,7 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 answered = await _sitting_answered(db, rs, rule, days, failed) if marks else []
                 for dedup, mid, det in details:
                     fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid, det)
-                    await post_finding(db, fid, rs)
+                    await post_finding(db, fid, rs)      # a day has no signature: the flag and the match decide
                 removed = (await db.execute(_SITTING_NOT_PRODUCED, days)).rowcount
                 if marks:
                     await db.execute(_FOUND_AGAIN, {"s": "sitting", "pk": produced,

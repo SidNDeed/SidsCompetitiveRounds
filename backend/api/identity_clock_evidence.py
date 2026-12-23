@@ -644,13 +644,14 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         errors = raised
         dedup = ice_dedup_key(key, lo, hi)
         stored = await se.stored_findings(db, dedup)
+        same = se.same_records(g["evaluated_rev"], rev, g["signature"], sig)
         rows_of = se.row_reader(rs, lambda: icm.icm_subjects(views, regs))
         produced = set()
         for rule, det in findings:
             det = se.with_unanswered_rows(stored, rule, det, rows_of, rev)
             fid = await se.upsert_finding(db, "game", dedup, rule.id, rev, match["id"], det)
             produced.add(rule.id)
-            await se.post_finding(db, fid, rs)
+            await se.post_finding(db, fid, rs, same)
         fired = len(findings)
         # A rule that raised gave no answer: then no finding of the game is
         # removed (seat_evidence.evaluate_one).
