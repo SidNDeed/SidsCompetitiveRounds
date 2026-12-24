@@ -93,8 +93,8 @@ def an_own_volleys(hist, summed, caps, lost):
 
 
 def an_spreads(guns, left_out):
-    """The gun's own spread (half angle, mrad) in each state the record's `gun_s` rows hold. None where `left_out`,
-    its count of the later ones, is not a stored nought: the middle of a game's first states is not the game's."""
+    """The gun's own spread (half angle, mrad) in each state the record's `gun_s` rows hold; [] without rows. With rows,
+    None where `left_out`, the count of the later ones, is not a stored nought: the first states are not the game's."""
     at, rows = _an_cm.IX["gun_s"]["spr"], guns if isinstance(guns, list) else []
     return None if rows and an_count(left_out) != 0 else [
         e[at] for e in rows if isinstance(e, list) and len(e) > at and an_count(e[at]) is not None]

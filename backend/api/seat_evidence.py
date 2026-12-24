@@ -537,7 +537,7 @@ async def upsert_finding(db, scope: str, dedup_key: str, rule_id: str, rules_rev
 #
 # Behind the revision, or alone, unfound_rev can end in a word that is not about
 # the last judging. It says whom the rule set that wrote the finding (rules_rev)
-# has judged since it last found it, and did not find (_own_missed):
+# has judged since it last found it, and did not find (_own_missed says where it need not be so):
 #
 #   ~      everybody the finding is about
 #   ~lo    the pair's lower id; for the other player it has not answered
@@ -561,10 +561,10 @@ UNFOUND_SIDE = {True: "~lo", False: "~hi"}         # by the stored word of an it
 
 
 def _own_missed(unfound_at, unfound_rev, computed_at, rules_rev, now=None) -> str:
-    """SQL: whom the rule set that wrote a finding has judged and not found since
-    the finding was last found, of the four columns named: UNFOUND_OWN, a word of
-    UNFOUND_SIDE, or null for nobody. `now`: by side, the condition that the
-    judging which is being written down says so of that player."""
+    """SQL: whom the rule set that wrote a finding has judged and not found since the finding was last found, of the
+    four columns named: UNFOUND_OWN, a word of UNFOUND_SIDE, or null for nobody. The word does not say whose it is and
+    is read as that rule set's; where an api that clears no marks began before one and wrote the finding after it, it
+    need not be. `now`: by side, the condition that the judging which is being written down says so of that player."""
     def missed(side):
         was = "%s >= %s AND (%s = %s OR right(%s, 1) = '%s' OR right(%s, 3) = '%s')" % (
             unfound_at, computed_at, unfound_rev, rules_rev, unfound_rev, UNFOUND_OWN, unfound_rev, UNFOUND_SIDE[side])
@@ -737,7 +737,7 @@ def purges_failed() -> bool:
 
 
 # Whom the rule set that wrote a finding has judged since it last found it, and
-# did not find (_own_missed; missed_sides reads it): what the finding holds of
+# did not find (_own_missed, with its exception; missed_sides reads it): what the finding holds of
 # them is then nothing that rule set says, whatever judging came behind. Null
 # where the finding was found since, where only other rule sets or judgings
 # without an answer came, and where the table has no such columns
