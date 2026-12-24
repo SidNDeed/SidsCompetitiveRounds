@@ -148,12 +148,49 @@ INTENDED = [
 ]
 
 # The rows of the clients from v1.41.0 on, beside INTENDED's: an answer that
-# depends on the version which asks.
+# depends on the version which asks. The list is the wire's own, written out.
+OPEN_GETS = """
+    /api/v1/admin/actions /api/v1/admin/admins /api/v1/admin/alerts/list /api/v1/admin/banned-users
+    /api/v1/admin/bans/ended /api/v1/admin/bans/links /api/v1/admin/card-evidence /api/v1/admin/cheat-tab/cheats
+    /api/v1/admin/cheat-tab/findings /api/v1/admin/cheat-tab/game /api/v1/admin/cheat-tab/overview
+    /api/v1/admin/cheat-tab/play /api/v1/admin/cheat-tab/player /api/v1/admin/cheat-tab/players
+    /api/v1/admin/combat-evidence /api/v1/admin/cosmetic-frames /api/v1/admin/cosmetic-release-candidates
+    /api/v1/admin/cosmetic-submissions /api/v1/admin/flagged-matches /api/v1/admin/i18n/grants/list
+    /api/v1/admin/identity-clock-evidence /api/v1/admin/maintenance/status /api/v1/admin/missing-discord-usernames
+    /api/v1/admin/moderation-cases /api/v1/admin/modlog /api/v1/admin/operators /api/v1/admin/overview
+    /api/v1/admin/pc/trades /api/v1/admin/player-file /api/v1/admin/player-reports
+    /api/v1/admin/player-reports/{report_id}/log /api/v1/admin/quarantine /api/v1/admin/quarantine/triage
+    /api/v1/admin/quarantine/triage/{mode}/{group_id} /api/v1/admin/read-census /api/v1/admin/recent-series
+    /api/v1/admin/seat-evidence /api/v1/alerts/active /api/v1/ban/appeal /api/v1/ban/me /api/v1/broadcast/target
+    /api/v1/bug-reports /api/v1/bug-reports/{report_id} /api/v1/bug-reports/{report_id}/log
+    /api/v1/chat/moderate/mutes /api/v1/chat/moderate/spam-patterns /api/v1/ffa/queue/poll/{steam_id}
+    /api/v1/ffa/readmit/offer /api/v1/health /api/v1/i18n/approved /api/v1/i18n/contributors /api/v1/i18n/grants/mine
+    /api/v1/i18n/history /api/v1/i18n/keys /api/v1/i18n/pack/{locale} /api/v1/i18n/progress /api/v1/i18n/proposals
+    /api/v1/internal/channel-posts/pending /api/v1/internal/chat/lockdown-state /api/v1/internal/chat/mod-actions
+    /api/v1/internal/chat/since /api/v1/internal/evidence-report/game/{code} /api/v1/internal/evidence-report/pair
+    /api/v1/internal/evidence-report/player/{steam_id} /api/v1/internal/evidence-report/series/{code}
+    /api/v1/internal/janitor-selftest /api/v1/internal/lfp-pings /api/v1/internal/linked-players
+    /api/v1/internal/modlog /api/v1/internal/pc/binder /api/v1/internal/pc/binder/{owner_ref}/page/{page}/{locale}.png
+    /api/v1/internal/pc/card /api/v1/internal/pc/collection /api/v1/internal/pc/events/pending
+    /api/v1/internal/pc/face/back /api/v1/internal/pc/face/preview/{player_ref}/{locale}
+    /api/v1/internal/pc/face/print/{print_id}/{locale} /api/v1/internal/pc/lease/{lease_id}
+    /api/v1/internal/pc/motion/preview/{player_ref}/{locale}.gif /api/v1/internal/pc/packs
+    /api/v1/internal/pc/packs/{pack_id}/strip/{locale}.png /api/v1/internal/pending-dms
+    /api/v1/internal/pending-dms/{dm_id}/cancelled /api/v1/internal/quarantine/digest /api/v1/internal/recent-bans
+    /api/v1/internal/recent-flags /api/v1/internal/stream-posts/pending /api/v1/internal/tournament-notices
+    /api/v1/match/hold/mine /api/v1/mod-version /api/v1/music/ratings/mine /api/v1/ovt/lobby/resolve
+    /api/v1/ovt/lobby/state /api/v1/ovt/queue/poll/{steam_id} /api/v1/pc/face/preview /api/v1/pc/packs/result
+    /api/v1/presence/ping /api/v1/queue/poll/{steam_id} /api/v1/release-notes/full/{locale}
+    /api/v1/release-notes/{locale} /api/v1/releases/recent /api/v1/series/active /api/v1/team/lobby/resolve
+    /api/v1/team/lobby/state /api/v1/team/queue/poll/{steam_id} /api/v1/team/series/{series_id}/state
+    /api/v1/tournaments/internal/watch /api/v1/tournaments/players/{steam_id}/penalty /translate
+""".split()
 INTENDED_1410 = [
-    ("GET", "/api/v1/mod-version", "/leave_seen_ago", NO_KEY, True,
-     "A server that reads seen_ago_s in a late leave report says so to a client that asks as "
-     "1.41.0 or later; an older one gets the answer without the word. The lane's test: test_two_"
-     "short_1v1.py::test_the_version_answer_says_that_the_age_of_a_leave_is_read."),
+    ("GET", "/api/v1/mod-version", "/read_gate_open",
+     sorted(OPEN_GETS + ["/api/v1/mail/inbox", "/api/v1/mail/{message_id}"]), OPEN_GETS,
+     "The podium titles are the janitor's work and no longer a read's (server batch 2), so the two mail reads "
+     "write nothing: they leave the list of the reads that need no session, as mail/sent did. Their handlers "
+     "asked for the session before. The lane's test: test_client_open_set.py."),
 ]
 
 # Headers a landing sets ON PURPOSE on an answer that is trunk's in every other
@@ -604,7 +641,8 @@ def intended_closing(requests, base, lane):
     least one request of the list, and over the requests it names it must be
     USED (trunk holds the old value and the lane the new one) or SETTLED (both
     hold the lane's value), the same state at every one of them. For a row with
-    NO_KEY, the requests whose answers lack the key on both sides are left out."""
+    NO_KEY, and for a row of INTENDED_1410 (a request that names no version gets
+    no such key), the requests whose answers lack the key on both sides are left out."""
     problems = []
     for row in INTENDED:
         method, url, path, old, new, _reason = row
@@ -617,7 +655,7 @@ def intended_closing(requests, base, lane):
             except (KeyError, IndexError, ValueError, TypeError):
                 states.add("neither")
                 continue
-            if old is NO_KEY and vb is NO_KEY and vl is NO_KEY:
+            if (old is NO_KEY or row in INTENDED_1410) and vb is NO_KEY and vl is NO_KEY:
                 states.add("no key")
             elif _same(vb, old) and _same(vl, new):
                 states.add("used")
@@ -1092,6 +1130,13 @@ def test_intended_closing_control(monkeypatch):
     assert [p[:4] for p in stale] == [("INTENDED row is neither USED nor SETTLED", "GET", url, path)], stale
     mixed = intended_closing(req, [trunk, lane], [lane, lane])
     assert [p[:4] for p in mixed] == [("INTENDED row is neither USED nor SETTLED", "GET", url, path)], mixed
+    # a row of INTENDED_1410: the answer without the key is left out on both sides, never on one
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED_1410", [row])
+    bare = _r(_encode({"other": 1}), status=403)
+    assert intended_closing(req, [trunk, bare], [lane, bare]) == []
+    for b, l in ((trunk, bare), (bare, lane)):
+        assert [p[4] for p in intended_closing(req, [trunk, b], [lane, l])] == [["neither", "used"]]
+    assert [p[4] for p in intended_closing(req, [bare, bare], [bare, bare])] == [["no key"]]
     elsewhere = [dict(q, url="/api/v1/mod-version") for q in req]
     gone = intended_closing(elsewhere, [trunk, trunk], [lane, lane])
     assert gone == [("INTENDED row names no request of the list", "GET", url, path)], gone
