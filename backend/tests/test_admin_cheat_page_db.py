@@ -890,6 +890,9 @@ def _apart(read, body):
     return body.pop("mode_players", None)
 
 
+MODE_REV = "UPDATE seat_evidence_findings SET rules_rev = :new WHERE domain = 'mode' AND rules_rev = :old"
+
+
 def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data):
     """With 2v2 and FFA findings stored, every other key of each of the six reads answers what it answers without
     them, the two reads that list findings carry them apart, and the players read names their players apart."""
@@ -951,8 +954,12 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
         assert all(m["games_played"] >= 1 for p in who.values() for m in p["by_mode"])
         # the same answers under a rule set without the checks: only `modes` and judging.summary say anything else,
         # and the summary is the old text and one sentence
+        # (a revision is the digest of its rules, so a rule set without the checks is another revision, under which
+        # no finding of theirs is stored; the reads list what stands under the loaded revision, whatever it checks)
         live.state["rules"] = saved
+        live.run(_sql(live, MODE_REV, old=REV, new="r0cdb0002"))
         plain = every()
+        live.run(_sql(live, MODE_REV, old="r0cdb0002", new=REV))
         assert named[2] == dict(TABLES, **NOBODY)
         assert all(m in (None, {"items": [], "total": 0}) for _r, m, _b in plain)
         assert "Ranked" not in signs[2] and signs[2].startswith("Judging is ") and signs == [signs[2] + (
