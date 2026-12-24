@@ -498,6 +498,9 @@ GUN = IX["gun_s"]
 TOT = IX["tot_s"]
 CX = IX["cx_s"]
 TB = IX["tb"]
+# A point's number ends here: the client counts on through every game of a room and
+# writes no higher one, so a row with it is of that point or of any later one.
+POINT_LAST = SPEC["tb"][3][TB["pt"]][2]
 END = W["end"]
 WHY = W["why"]
 FL = W["fl"]
@@ -1002,10 +1005,16 @@ def wrap(v: int) -> int:
 
 
 def stat_at(gun_list, pt, left_out):
-    """The stat block in force at a point: the last entry at or before it. The
-    client writes one where a point begins with other stats than the last, and a
-    list with entries left out (`left_out`) holds the first of them: behind its last
-    entry the stats may have changed unlisted, so a point there has no block."""
+    """The stat block a point began with: the last entry at or before its number;
+    None where the list does not say it. The client writes an entry where a point
+    begins with other stats than the last one it wrote. With entries left out
+    (`left_out`) the list holds the first of them: behind its last one the stats may
+    have changed unlisted. POINT_LAST names no single point, so it has no block.
+    One thing no list shows: where the client found no gun or no ammunition to read
+    as a point began, it wrote no entry and counted none (StatBlock), and the block
+    before it is the one answered."""
+    if pt == POINT_LAST:
+        return None
     if left_out and gun_list and pt > gun_list[-1][GUN["pt"]]:
         return None
     best = None
@@ -1213,17 +1222,23 @@ def _named(row, fields):
     return {f[0]: v for f, v in zip(fields, row)}
 
 
-def _point_row(rec, pt):
-    for e in rec["tb"]:
-        if e[TB["pt"]] == pt:
-            real = e[TB["real"]]
-            return {"pt": pt, "ps": e[TB["ps"]], "real": real, "game": e[TB["game"]],
-                    "srv": e[TB["srv"]], "slow": e[TB["slow"]], "ramp": e[TB["ramp"]],
-                    "clamp": e[TB["clamp"]], "base": e[TB["base"]], "frames": e[TB["frames"]],
-                    "dt_med_us": e[TB["dt_med_us"]], "dt_max_us": e[TB["dt_max_us"]],
-                    "game_real_pm": e[TB["game"]] * PER_MILLE // real if real else None,
-                    "srv_real_pm": e[TB["srv"]] * PER_MILLE // real if real else None}
-    return None
+def _point_row(e):
+    """One listed point of a seat's time base, by name."""
+    real = e[TB["real"]]
+    return {"pt": e[TB["pt"]], "ps": e[TB["ps"]], "real": real, "game": e[TB["game"]],
+            "srv": e[TB["srv"]], "slow": e[TB["slow"]], "ramp": e[TB["ramp"]],
+            "clamp": e[TB["clamp"]], "base": e[TB["base"]], "frames": e[TB["frames"]],
+            "dt_med_us": e[TB["dt_med_us"]], "dt_max_us": e[TB["dt_max_us"]],
+            "game_real_pm": e[TB["game"]] * PER_MILLE // real if real else None,
+            "srv_real_pm": e[TB["srv"]] * PER_MILLE // real if real else None}
+
+
+def _point_numbered(rec, pt):
+    """The listed point of that number; None where none is listed, and for
+    POINT_LAST, which names no single point."""
+    if pt == POINT_LAST:
+        return None
+    return next((_point_row(e) for e in rec["tb"] if e[TB["pt"]] == pt), None)
 
 
 def _shot_key(s):
@@ -1469,8 +1484,8 @@ def _stat_time(row, c, owner_rec, meas_rec, compared):
                    "diff": _stat_diff(sb or None, mb or None) if compared else None}
     if row["stat"]["diff"] and any(row["stat"]["diff"].values()):
         _mark(row, "stat")
-    row["time"] = {"self": _point_row(owner_rec, c["pt"]) if owner_rec else None,
-                   "meas": _point_row(meas_rec, c["pt"]) if meas_rec else None}
+    row["time"] = {"self": _point_numbered(owner_rec, c["pt"]) if owner_rec else None,
+                   "meas": _point_numbered(meas_rec, c["pt"]) if meas_rec else None}
 
 
 def _lone_row(c, acct, owner_rec, meas_rec, why):
@@ -2410,7 +2425,7 @@ def pair_view(records: list) -> dict:
         seat, other = str(r["seat"]), str(r["other"])
         lost = _marks_for(rec, HOMING_INPUTS)
         view["points"].append({"seat": seat,
-                               "rows": [_point_row(rec, e[TB["pt"]]) for e in rec["tb"]],
+                               "rows": [_point_row(e) for e in rec["tb"]],
                                "omitted": rec["omit"]["tb"], "label": LABEL_SELF})
         view["b3"].append({"measuring_seat": seat, "subject": other, "label": LABEL_MEAS,
                            "counts": _named(rec["p3n"], SPEC["p3n"][1]),
@@ -2735,8 +2750,7 @@ def combat_subjects(view: dict) -> dict:
             add("combat.stat", dict(st, owner=d["owner"]))
     for p in view["points"]:
         for r in p["rows"]:
-            if r is not None:
-                add("combat.point", dict(r, seat=p["seat"]))
+            add("combat.point", dict(r, seat=p["seat"]))
     for b in view["blocks"]:
         for r in b["rows"]:
             add("combat.block", dict(r, victim=b["victim"]))

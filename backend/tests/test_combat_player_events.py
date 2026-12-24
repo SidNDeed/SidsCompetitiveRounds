@@ -142,8 +142,9 @@ def test_reaction_rows_say_not_reached_as_none():
     assert rows == [{"aim_on": None, "first": 250, "err": 7}]
 
 
-def test_a_cycle_behind_a_cut_list_of_gun_states_has_no_magazine():
-    for pt, left_out, mag in ((0, 1, 3), (1, 0, 3), (1, 1, None)):
+def test_a_cycle_whose_gun_state_is_not_known_has_no_magazine():
+    """Behind a list with entries left out, and at the number that ends the count of a room's points."""
+    for pt, left_out, mag in ((0, 1, 3), (1, 0, 3), (1, 1, None), (98, 0, 3), (99, 0, None)):
         r = rec_with(gun_s=left_out)
         r["gun_s"], r["sh_s"] = [cfx.gun(pt=0)], [cfx.cycle_group(0, 1, 4)]
         r["sh_s"][0][0][cm.HDR["pt"]] = pt
