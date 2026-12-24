@@ -190,7 +190,10 @@ INTENDED_1410 = [
      sorted(OPEN_GETS + ["/api/v1/mail/inbox", "/api/v1/mail/{message_id}"]), OPEN_GETS,
      "The podium titles are the janitor's work and no longer a read's (server batch 2), so the two mail reads "
      "write nothing: they leave the list of the reads that need no session, as mail/sent did. Their handlers "
-     "asked for the session before. The lane's test: test_client_open_set.py."),
+     "asked for the session before. One more thing follows from the class they are in now: while an api has "
+     "not yet read the gate's stage, it answers the two 503 read_gate_unavailable with a retry after 5 s, as "
+     "it answers mail/sent; before, it let them through to the handler (read_gate._UNKNOWN_EXEMPT). "
+     "The lane's test: test_client_open_set.py."),
 ]
 
 # Headers a landing sets ON PURPOSE on an answer that is trunk's in every other
