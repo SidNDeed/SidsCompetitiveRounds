@@ -304,6 +304,53 @@ def _seed(lane):
                      sid, name, ANCHOR)
     lane.execute("INSERT INTO steam_sessions (steam_id, token_hash, verified, issued_at, expires_at) "
                  "VALUES ($1, $2, true, now(), now() + interval '1 day')", ME, K.sha(SESSION))
+    _seed_title_holders(lane)
+
+
+# Three players who earned one achievement, each first on the board of one ladder
+# and wearing its podium title. The titles in the list of the earners come from
+# the podium read (main._podium_maps_for), which has no request of its own: for
+# this list alone the replay would else compare two answers without a title.
+EARNERS_URL = "/api/v1/achievements/untouchable/earners"
+HOLDERS = [("76561190000004373", "vr-oracle-c", "title_podium", "1v1 1st Place"),
+           ("76561190000004374", "vr-oracle-d", "title_podium_2v2", "2v2 1st Place"),
+           ("76561190000004375", "vr-oracle-e", "title_podium_ffa", "FFA 1st Place")]
+
+
+def _seed_title_holders(lane):
+    """The same ids and instants on every side. Seen ten days ago: a podium takes
+    no player who was away for long, and no answer may name a day of the build.
+    The titles are migrations 123's and 216's rows: the build replays tables, not rows."""
+    seen = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=10)
+    ids = [f"00000000-0000-4000-8000-0000000000a{n}" for n in range(1, 4)]
+    for n, (pid, (sid, name, sku, title)) in enumerate(zip(ids, HOLDERS)):
+        lane.execute("INSERT INTO shop_items (sku, kind, name, description, price, rarity, rotation_pool, preview_color) "
+                     "SELECT $1::varchar, 'title', $2::varchar, 'Held by the top 3', 0, 'legendary', 'achievement', '#FFD700' "
+                     "WHERE NOT EXISTS (SELECT 1 FROM shop_items WHERE sku = $1::varchar)", sku, title.split()[0] + " Podium")
+        lane.execute("INSERT INTO players (id, steam_id, display_name, last_seen, presence_seen_at, active_title_id) "
+                     "SELECT $1::uuid, $2, $3, $4, $4, id FROM shop_items WHERE sku = $5", pid, sid, name, seen, sku)
+        lane.execute("INSERT INTO player_items (player_id, item_id, purchased_at, purchase_price) "
+                     "SELECT $1::uuid, id, $2, 0 FROM shop_items WHERE sku = $3", pid, ANCHOR, sku)
+        lane.execute("INSERT INTO player_achievements (player_id, achievement_key, unlocked_at) "
+                     "VALUES ($1::uuid, 'untouchable', $2)", pid, ANCHOR + timedelta(hours=n))
+    for table, pid, count in (("glicko_ratings", ids[0], "games_in_period"),
+                              ("glicko_ratings_2v2", ids[1], "completed_series"),
+                              ("glicko_ratings_ffa", ids[2], "games_played")):
+        lane.execute(f"INSERT INTO {table} (player_id, rating, rating_deviation, volatility, {count}, "
+                     "last_calculated, updated_at) VALUES ($1::uuid, 1800, 60, 0.06, 1, $2, $2)", pid, ANCHOR)
+    lane.execute("INSERT INTO ranked_series (id, player1_id, player2_id, status, winner_id, p1_series_wins, "
+                 "p2_series_wins, live_p1_points, live_p2_points, is_tournament, is_private, created_at, completed_at) "
+                 "VALUES ('00000000-0000-4000-8000-0000000000b1', $1::uuid, $2::uuid, 'completed', $1::uuid, 2, 0, 0, 0, "
+                 "false, false, $3, $3)", ids[0], ids[1], ANCHOR)
+
+
+def earners_shown(requests, base, lane):
+    """Each request for the earners with both statuses and both sides' titles."""
+    def titles(r):
+        doc = _decode(r)
+        return [e.get("title") for e in doc.get("earners", [])] if isinstance(doc, dict) else None
+    return [(q["method"], q["url"], q["session"], b["status"], l["status"], titles(b), titles(l))
+            for q, b, l in zip(requests, base, lane) if q["url"] == EARNERS_URL]
 
 
 def _pin_build_clock(lane, built_after):
@@ -703,7 +750,6 @@ NOT_FOUND = [
     ("POST", r"/api/v1/team/series/[^/]+/spawn-confirm", OLD + NEW, "no 2v2 series of that id"),
     ("GET", r"/api/v1/team/series/[^/]+/state", OLD + NEW, "no 2v2 series of that id"),
     ("GET", r"/api/v1/team/series/[^/]+/status", NEW, "no 2v2 series of that id"),
-    ("GET", r"/api/v1/achievements/[^/]+/earners", OLD + NEW, "no achievement of that key"),
     ("GET", r"/api/v1/pc-face/[^/]+/[^/]+/[^/]+/[^/]+\.png", NEW, "no card of that id"),
     ("GET", r"/api/v1/pc-face/motion/[^/]+/[^/]+/[^/]+/[^/]+\.png", NEW, "no card of that id"),
     ("GET", r"/api/v1/match/hold/[^/]+/state", NEW, "no hold of that id"),
@@ -795,7 +841,12 @@ def _replay(three_lanes, tmp_path, capsys, client, calls, requests):
                       sorted(_paths(_decode(b), _decode(c)))[:6])
         for p in problems[:40]:
             print("[bv-a problem]", p)
+        shown = earners_shown(requests, base["results"], lane["results"])
+        for row in shown:
+            print("[bv-a earners] client", client, *row)
     assert not problems
+    want = [title for *_, title in HOLDERS]
+    assert [row[2:] for row in shown] == [(s, 200, 200, want, want) for s in (False, True)], shown
     # No answer names a day of the build window as a date-only value (see
     # build_day_leaks): _pin_build_clock is what keeps this empty, and this is
     # what notices the next build-time stamp a response starts to carry.

@@ -281,6 +281,7 @@ _SYN = [
     (r"selector", "series_id"),
     (r"filter", "all"),
     (r"joinedkey", "{ME}"),
+    (r"^achievementkey$", "untouchable"),   # one that exists: any other key is a 404 before the first read
     (r"query|value|cardname|^q$|sku|reason|note|text", "x"),
     (r"team$|betonteam", "1"),
 ]

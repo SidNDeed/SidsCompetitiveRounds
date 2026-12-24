@@ -117,6 +117,7 @@ _PIECES = {"PollQuery", "QueryPair", "QueryToken", "InactiveQuery", "Word"}
 # Names that stand for one of a few words: each word is its own request.
 WORDS = {"mode": ("team", "ovt"), "which": ("inbox", "sent"), "action": ("accept", "decline", "cancel")}
 _VALUES = [
+    (r"^achievementkey$", "untouchable"),      # one that exists: any other key is a 404 before the first read
     (r"series|lobby|parsed|room|hold|trade|print|^ids$|^g$|^t$|give|^get$", "{UUID}"),
     (r"bettorsteam|reportersteam|reporter_steam|leaversteam|mysteam|participant", "{ME}"),
     (r"target|opp|betonsteam|disconnected|artiststeam|other|subject|tosteam", "{ME2}"),
