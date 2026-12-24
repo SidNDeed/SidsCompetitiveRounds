@@ -844,8 +844,8 @@ async def _store_modes(live, w):
                                           ("ffa", "D", [], OLD_REV, None)):
             await db.execute(text(
                 "INSERT INTO seat_evidence_findings (scope, domain, mode, game_id, dedup_key, rule_id, rules_rev, "
-                "  details, flag_id, computed_at, changed_at) VALUES ('sitting', 'mode', :m, :g, :k, :r, :rev, "
-                "  CAST(:d AS jsonb), :f, now() - interval '9 days', now() - interval '9 days')"),
+                "  details, flag_id, computed_at, changed_at, first_found_at) VALUES ('sitting', 'mode', :m, :g, :k, :r, :rev, "
+                "  CAST(:d AS jsonb), :f, now() - interval '9 days', now() - interval '9 days', now() - interval '9 days')"),
                 {"m": mode, "g": w.team if mode == "2v2" else w.ffa, "k": "mode %s|%s|%s" % (mode, w.pid[who], w.day),
                  "r": R_MODE[mode], "rev": rev, "f": f,
                  "d": json.dumps({"items": [{"games": 2, "z": -3.5, "seat": 2}], "player": w.pid[who],
@@ -993,9 +993,10 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
             assert ": 1 finding in the last 30 days," in _get(live, "overview")[1]["judging"]["summary"], table
             live.run(_sql(live, "UPDATE %s SET invalidated_at = NULL WHERE id = :i" % table, i=i))
         assert listed() == ["ffa", "ranked_2v2"]
-        # an account that was deleted keeps its row and its id: still marked, under the row's new words
+        # an account that was deleted keeps its row and its id: still marked, under the row's new words, and at the
+        # last place, for the places of an FFA game go by the steam id as text
         live.run(_sql(live, "UPDATE players SET steam_id = :d, display_name = 'Deleted' WHERE steam_id = :s",
-                      s=S_C, d="deleted_" + uuid.uuid4().hex[:16]))
+                      s=S_C, d="deleted_" + uuid.uuid4().hex[:8]))
         st, body = _get(live, "findings")
         it = body["mode_findings"]["items"][0]
         assert (it["players"][0]["name"], it["players"][0]["seat"], it["players"][0]["marked"]) == ("Deleted", 3, True)
@@ -1004,6 +1005,8 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
         for sql in ("DELETE FROM seat_evidence_findings WHERE domain = 'mode'",
                     "DELETE FROM flagged_matches WHERE match_id IS NULL"):
             live.run(_sql(live, sql))
+        live.run(_sql(live, "UPDATE players SET steam_id = :s, display_name = 'Made-up C' WHERE id = :i",
+                      s=S_C, i=uuid.UUID(w.pid["C"])))
 
 
 def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data, monkeypatch):
