@@ -2472,8 +2472,8 @@ def test_m4_the_clock_inputs_answer_none_never_minus_one():
     own_iv = [c for c in subs["combat.interval"] if c.row["account"] == "self"]
     assert [m("b2.ivl.gmin")(c, None) for c in own_iv] == [None]
     assert [m("b5.refused.since_prev")(c, None) for c in subs["combat.refused"]] == [None]
-    copy_rx = [c for c in subs["combat.react"] if c.row["account"] == "meas"]
-    assert [m("b1.react.first")(c, None) for c in copy_rx] == [260]       # control
+    whole = cm.combat_subjects(cm.pair_view(fx.records(*full_pair())))["combat.react"]
+    assert [m("b1.react.first")(c, None) for c in whole if c.row["account"] == "self"] == [260]    # control
 
 
 def test_m4_a_trimmed_list_has_no_listed_count():
@@ -2986,12 +2986,14 @@ def test_a1_mutant_the_marks_reach_the_measures():
     (vel0,) = [x for x in view0["velocity"] if x["owner"] == B]
     assert vel0["bounces"][0]["los_self"] == 1
     victim, shooter = full_pair()
+
+    def own_times():
+        subs = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))
+        return [[m("b1.react." + f)(c, None) for f in ("first", "aim_on")]
+                for c in subs["combat.react"] if c.row["account"] == "self"]
+    assert own_times() == [[260, 120]]                                                # control
     victim[cm.DROP_KEY][cm.DROP_FIELDS.index("vol_s")] = 1
-    subs = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))
-    own = [c for c in subs["combat.react"] if c.row["account"] == "self"]
-    copy = [c for c in subs["combat.react"] if c.row["account"] == "meas"]
-    assert [m("b1.react.first")(c, None) for c in own] == [None]
-    assert [m("b1.react.first")(c, None) for c in copy] == [260]                      # control
+    assert own_times() == [[None, 120]]
     victim[cm.DROP_KEY][cm.DROP_FIELDS.index("ray_full")] = 1
     subs = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))
     assert [m("b1.react.aim_on")(c, None) for c in subs["combat.react"]] == [None, None]

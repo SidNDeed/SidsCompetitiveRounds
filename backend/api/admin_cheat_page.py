@@ -1174,7 +1174,7 @@ _NO_READING = (
     ("the block never closed", 0, ("b5.ctl.fr",)),
     ("no expected block was recorded", 600000, ("b5.contact.pred_since",)),
     # an aim exactly straight away reads the same number, and cannot be told from none
-    ("the aim was not measured, or not at an even pace", 3142, ("b1.react.err",)),
+    ("the aim was not measured, or not at an even pace, or only in the other player's record", 3142, ("b1.react.err",)),
     ("no measured frame rate was published", 0, ("seat.published_fps", "ic.point.seen_pub_fps")),
     ("the rate was not read", 0, ("ic.seat.ser_rate_start", "ic.seat.ser_rate_end")),
     ("the record does not say who was picking", -1, ("b4.ph.role",)),
@@ -1192,7 +1192,8 @@ _NO_READING = (
     ("no aim reading could be used", None, tuple(
         "rec.a1sum.%s.%s" % (s, f) for s, _w in _AIM_SETS for f in ("mean", "sd", "size")) + tuple(
         "rec.a2sum.%s.%s" % (s, f) for s, _w in _LEVEL_AIM_SETS for f in ("mean", "sd", "up_mean", "up_sd"))),
-    ("no such moment was seen, or not at an even pace", None, ("b1.react.first", "b1.react.aim_on")),
+    ("no such moment was seen, or not at an even pace, or only in the other player's record", None, (
+        "b1.react.first", "b1.react.aim_on")),
     ("this record does not hold it", None, tuple("rec.bsrc." + k for k, _w in _BLOCK_SOURCE_WORDS) + (
         "rec.a3_tot.a1m_short", "rec.a3_tot.a1n_short", "rec.a3_tot.plain", "rec.vchg.caused")),
     ("no such change, or this record does not hold it", None, ("rec.a3_tot.plain_turn",)),

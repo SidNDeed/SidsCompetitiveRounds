@@ -424,9 +424,9 @@ COMBAT_WIRE_A2 = {
 # `runs`: under the bit the velocity list and its whole-game count hold every run
 # but the ordinary ones (the game's own move step alone), counted in `plain` beside
 # the largest turn of one; `most` is where a client's whole-game count ends.
-# The bit also says that the reaction sampler had one pace to keep. A frame longer than `paced_frame_us`
-# broke it: the median frame is asked of a record, and of each copied row the longest of its own point
-# as well. The measurement version stays. Pinned by its literal's sha256.
+# The bit also says that the reaction sampler had one pace to keep. It takes one
+# sample a frame at most, so it kept it where the median frame was no longer than
+# `paced_frame_us`. The measurement version stays. Pinned by its literal's sha256.
 COMBAT_WIRE_A3 = {
     "caps": {"aim_source": 128},
     "caps_hi": 255,
@@ -2448,15 +2448,9 @@ def pair_view(records: list) -> dict:
                               "omitted": {k: rec["omit"][k] for k in ("rx_s", "rx_o")},
                               "not_run": None if rx else "not_collected"})
         # `even_pace`: the third amendment's bit, and frames short enough to keep its pace.
-        # The copy's rows are of the other player and timed by this seat's frames, and the
-        # median says nothing about one long frame: each of them asks for itself whether the
-        # longest frame of the point it began in kept the pace too (`copy_paced`, by row).
-        paced = aim_source(rec) and 0 < rec["frame_p50_us"] <= WA3["paced_frame_us"]
-        longest = [_longest_frame(rec, e[IX["rx_o"]["onset"]]) for e in rec["rx_o"]] if paced and rx else []
         _noted(view["react"][-1], incomplete={k: v for k, v in a1_marks(rec).items()
                                               if k.split(".")[0] in RX_LISTS},
-               even_pace=paced,
-               copy_paced=[us is not None and us <= WA3["paced_frame_us"] for us in longest])
+               even_pace=aim_source(rec) and 0 < rec["frame_p50_us"] <= WA3["paced_frame_us"])
         view["interval"].append({"seat": seat, "other": other,
                                  "own": [_named(e, SPEC["ivl_s"][3]) for e in rec["ivl_s"]],
                                  "copy": [_named(e, SPEC["ivl_o"][3]) for e in rec["ivl_o"]]})
@@ -2767,9 +2761,13 @@ def combat_subjects(view: dict) -> dict:
     # lost volley stamp marks the first-volley time. All three are withheld too
     # where the sampler's pace followed the frame rate: each is read from the
     # sample that first saw the other body, and that sample came later the
-    # slower the pace. In a copy's row they are withheld as well where the point
-    # it began in had a longer frame than the pace allows, or its longest frame
-    # is not known: that frame was the recording seat's, not the player's.
+    # slower the pace.
+    # In a row of the other player (`meas`) all three are withheld, always. It
+    # begins where the two bodies came into each other's sight on the recording
+    # seat's screen, and ends by the other player's own stamps. That player saw it
+    # begin on another screen, and how much earlier or later depends on when each
+    # one's positions reached the other: no record holds the time a position came.
+    # The row stays, and so do the counts of such moments.
     sight = WA["sight_counter"]
     for r in view["b1"]:
         add("combat.aim", r)
@@ -2801,13 +2799,12 @@ def combat_subjects(view: dict) -> dict:
         inc = x.get("incomplete", {})
         for account, rows, subject, key in (("self", x["own"], x["seat"], RX_LISTS[0]),
                                             ("meas", x["copy"], x["other"], RX_LISTS[1])):
-            for i, r in enumerate(rows):
-                withheld = {}
-                if (sight in inc.get(key, ()) or not x.get("even_pace")
-                        or (account == "meas" and not x["copy_paced"][i])):
-                    withheld.update(aim_on=None, first=None, err=None)
-                if key + ".first" in inc:
-                    withheld["first"] = None
+            withheld = {}
+            if account == "meas" or sight in inc.get(key, ()) or not x.get("even_pace"):
+                withheld.update(aim_on=None, first=None, err=None)
+            if key + ".first" in inc:
+                withheld["first"] = None
+            for r in rows:
                 add("combat.react", dict(r, seat=x["seat"], account=account, subject=subject,
                                          **withheld))
     for x in view["interval"]:

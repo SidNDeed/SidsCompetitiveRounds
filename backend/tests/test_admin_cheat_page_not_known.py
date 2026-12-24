@@ -114,9 +114,11 @@ def test_the_cause_is_said_where_it_is_known():
         "not known (the two records do not both show when this block started, or its own sending is not known)")
     assert _said("rec.tb_tot.real", None)[0] == "not known (the game had more points than the record lists)"
     assert _said("ic.seat.ser_rate_end", 0)[0] == "not known (the rate was not read)"
-    # both causes of the null are named where the null cannot tell them apart
-    assert _said("b1.react.first", None)[0] == "not known (no such moment was seen, or not at an even pace)"
-    assert _said("b1.react.err", 3142)[0] == "not known (the aim was not measured, or not at an even pace)"
+    # every cause of the null is named where the null cannot tell them apart
+    assert _said("b1.react.first", None)[0] == (
+        "not known (no such moment was seen, or not at an even pace, or only in the other player's record)")
+    assert _said("b1.react.err", 3142)[0] == (
+        "not known (the aim was not measured, or not at an even pace, or only in the other player's record)")
     assert _said("rec.a3_tot.plain_turn", None)[0] == "not known (no such change, or this record does not hold it)"
     # a homing figure of a record that lost bullet updates
     lost = "bullet updates were lost while recording"

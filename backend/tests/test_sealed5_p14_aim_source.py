@@ -270,7 +270,6 @@ def _without_the_new(view):
             row.pop(key, None)
     for row in view["react"]:
         row.pop("even_pace", None)
-        row.pop("copy_paced", None)
     return view
 
 
