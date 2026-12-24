@@ -87,7 +87,7 @@ def fact_row(*, reporter=PA, version="1.41.2", never=(), seat=None, imp=(11, 0, 
     return row
 
 
-def combat(seat, *, hist=None, no_sight=0, refused=0, volleys=0, spreads=(), purged=False):
+def combat(seat, *, hist=None, no_sight=0, refused=0, volleys=0, spreads=(), left_out=0, purged=False):
     rec = cfx.empty_record()
     if hist:
         rec["a1s"] = list(hist)
@@ -96,6 +96,7 @@ def combat(seat, *, hist=None, no_sight=0, refused=0, volleys=0, spreads=(), pur
     rec["tot_s"] = list(rec["tot_s"])
     rec["tot_s"][1] = volleys                   # tot_s: cycles, volleys, ...
     rec["gun_s"] = [cfx.gun(pt=i, spr=s) for i, s in enumerate(spreads)]
+    rec["omit"]["gun_s"] = left_out
     if purged:
         del rec["gun_s"]
     return {"seat": seat, "other": {PA: PB, PB: PA}[seat], "rec": rec, "purged": purged}
@@ -280,7 +281,19 @@ def check_spread(rp):
     assert p["state"] == "ok" and p["n"] == 1, "the bins are kept when the lists are removed"
     assert (p["spr_state"], p["spr_why"]) == ("missing", "gone") and "spr" not in p
     p = aim(rp, records=[combat(PA, hist=hist_of(b3=1))])
-    assert p["spr_state"] == "missing" and "spr_why" not in p
+    assert p["spr_state"] == "missing" and not {"spr_why", "spr_reason"} & set(p)
+
+
+def check_spread_of_a_part(rp):
+    """The list of the gun's states keeps the first ones: with others left out, or a count of them that cannot be read,
+    its middle is not the game's."""
+    for left_out in (1, None):
+        p = aim(rp, records=[combat(PA, hist=hist_of(b3=1), spreads=(50, 10, 30, 20), left_out=left_out)])
+        assert (p["state"], p["spr_state"], p.get("spr_reason")) == ("ok", "missing", "record_partial"), \
+            "the spread of a cut list was given as the game's"
+        assert not {"spr", "spr_why", "reason"} & set(p)
+    p = aim(rp, records=[combat(PA, hist=hist_of(b3=1), left_out=1, purged=True)])
+    assert (p["spr_state"], p["spr_why"], "spr_reason" in p) == ("missing", "gone", False)     # removed by age, not cut
 
 
 # -- the why words: each is proved, and the order holds ---------------------------------
@@ -586,6 +599,8 @@ MUTANTS = [
     (check_partial, " or an_aim_lost(caps, lost):", ":", "a part of a game was shown as the game"),
     (check_spread, "return xs[(len(xs) - 1) // 2] if xs else None", "return xs[-1] if xs else None",
      "the spread is not the lower middle"),
+    (check_spread_of_a_part, "and (an_count(left_out) is None or left_out):", "and False:",
+     "the spread of a cut list was given as the game's"),
     # play_why.py's rules
     (check_why_mode, "    if not ranked:\n", "    if False:\n", "WORD-MODE"),
     (check_why_gone, 'return "gone" if purged else None', "return None", "WORD-GONE"),

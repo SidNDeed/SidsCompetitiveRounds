@@ -92,9 +92,14 @@ def an_own_volleys(hist, summed, caps, lost):
     return hist, n, no_sight
 
 
-def an_spreads(guns):
-    """The gun's own spread (half angle, mrad) at each point the record's
-    `gun_s` rows hold."""
+def an_spreads(guns, left_out):
+    """The gun's own spread (half angle, mrad) in each state the record's
+    `gun_s` rows hold, [] without a row. None where the rows are a part: the
+    list keeps the first states of a game and `left_out` (the record's own
+    count, `omit`) says how many came behind them, so the middle of the kept
+    ones is not the game's. A count that cannot be read says no better."""
+    if isinstance(guns, list) and guns and (an_count(left_out) is None or left_out):
+        return None
     at = _an_cm.IX["gun_s"]["spr"]
     return [e[at] for e in (guns if isinstance(guns, list) else ())
             if isinstance(e, list) and len(e) > at and an_count(e[at]) is not None]

@@ -236,7 +236,7 @@ def test_the_usual_share_is_read_once_until_its_time_is_up_and_a_failed_read_is_
 def _aim_row(rec, cv=1):
     return {"cv": cv, "caps": json.dumps(rec["caps"]), "lost": json.dumps(rec.get("drop")),
             "hist": json.dumps(rec["a1s"]), "summed": json.dumps(rec["a1sum"][0]),
-            "guns": json.dumps(rec["gun_s"])}
+            "guns": json.dumps(rec["gun_s"]), "guns_cut": json.dumps(rec["omit"]["gun_s"])}
 
 
 def _volleys(n_bin3, no_sight=0, spr=()):
@@ -364,6 +364,24 @@ def test_the_guns_spread_of_a_part_of_a_game_is_not_said_to_be_unrecorded():
     # control: a whole record without the gun's list, beside a part
     a = pl.pl_aim(2, [_aim_row(_volleys(8)), _aim_row(cf.amend(_volleys(70), aim=1))])
     assert (a["state"], a["gun_state"], a["gun_reason"]) == ("ok", "missing", "not_recorded")
+
+
+@pytest.mark.parametrize("left_out", (1, None))
+def test_the_guns_spread_of_a_cut_list_is_not_known(left_out):
+    """The list keeps a game's first states. The spread stands beside the aim of all the games added, so one cut list,
+    or a count that cannot be read, takes it from all of them."""
+    whole, part = _volleys(8, 0, (10, 30)), _volleys(6, 0, (50,))
+    part["omit"]["gun_s"] = left_out
+    a = pl.pl_aim(2, [_aim_row(whole), _aim_row(part)])
+    assert (a["state"], a["volleys"], a["games_partial"]) == ("ok", 14, 0)               # the aim's own figures stay
+    assert (a["gun_state"], a["gun_reason"], a["gun_spread_mrad"], a["gun_points"]) == (
+        "missing", "record_partial", None, 0)
+    part["omit"]["gun_s"] = 0
+    a = pl.pl_aim(2, [_aim_row(whole), _aim_row(part)])                                   # control: both are whole
+    assert (a["gun_state"], a["gun_reason"], a["gun_spread_mrad"], a["gun_points"]) == ("ok", None, 30, 3)
+    whole["gun_s"], whole["omit"]["gun_s"] = [], 4                                        # a list that was removed by age
+    a = pl.pl_aim(1, [_aim_row(whole)], {"gun": {1: "gone"}})
+    assert (a["gun_state"], a["gun_reason"], a["gun_why"]) == ("missing", "not_recorded", "gone")
 
 
 def test_hands_that_entered_no_sum_are_not_said_to_be_unrecorded():

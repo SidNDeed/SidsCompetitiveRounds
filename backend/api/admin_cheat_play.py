@@ -104,7 +104,8 @@ SELECT DISTINCT ON (g.match_id) g.match_id, e.consts_version cv,
        (e.lists_purged_at IS NOT NULL) purged, CAST(e.payload->'tot_s' AS text) totals,
        CAST(e.payload->'caps' AS text) caps, CAST(e.payload->'drop' AS text) lost,
        CAST(e.payload->'a1s' AS text) hist, CAST(e.payload->'a1sum'->0 AS text) summed,
-       CAST(e.payload->'gun_s' AS text) guns, CAST(e.payload->'b5_tot' AS text) blocks
+       CAST(e.payload->'gun_s' AS text) guns, CAST(e.payload->'omit'->'gun_s' AS text) guns_cut,
+       CAST(e.payload->'b5_tot' AS text) blocks
   FROM combat_evidence e
   JOIN combat_games g ON g.stable_game_key = e.stable_game_key
    AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id)
@@ -527,10 +528,12 @@ PL_B5_WIDTH = len(_pl_combat.IX["b5_tot"])
 def pl_aim(games_played, rows, causes=None):
     """The summed histogram of the player's own volleys. Only games of ONE
     measurement version are added, the newest among the records; the games of
-    another version and those whose record is a part are counted beside it."""
+    another version and those whose record is a part are counted beside it.
+    The gun's own spread stands beside the aim of all the games added, so with
+    the list of its states cut in one of them it is not known."""
     versions = {r["cv"] for r in rows}
     cv = max(versions) if versions else None
-    hist, volleys, no_sight, spreads, n_games, partial = [0] * _pl_an.AN_BINS, 0, 0, [], 0, 0
+    hist, volleys, no_sight, listed, n_games, partial = [0] * _pl_an.AN_BINS, 0, 0, [], 0, 0
     for r in rows:
         if r["cv"] != cv:
             continue
@@ -542,7 +545,9 @@ def pl_aim(games_played, rows, causes=None):
         hist = [a + b for a, b in zip(hist, whole[0])]
         volleys += whole[1]
         no_sight += whole[2]
-        spreads += _pl_an.an_spreads(_pl_load(r["guns"]))
+        listed.append(_pl_an.an_spreads(_pl_load(r["guns"]), _pl_load(r["guns_cut"])))
+    cut = None in listed
+    spreads = [] if cut else [s for game in listed for s in game]
     state = pl_state(n_games, volleys)
     lacks = "record_partial" if partial else "not_recorded"
     known, ok = state != PL_MISSING, state == PL_OK
@@ -558,7 +563,8 @@ def pl_aim(games_played, rows, causes=None):
             "no_sight_share": round(no_sight / volleys, 4) if ok else None,
             "middle_mrad": _pl_an.an_hist_bound(hist, 0.5) if ok else None,
             "bound80_mrad": _pl_an.an_hist_bound(hist, 0.8) if ok else None,
-            "gun_state": g_state, "gun_reason": _pl_reason(g_state, games_played, lacks if state == PL_MISSING else "not_recorded"),
+            "gun_state": g_state, "gun_reason": _pl_reason(
+                g_state, games_played, "record_partial" if cut else lacks if state == PL_MISSING else "not_recorded"),
             "gun_spread_mrad": _pl_an.an_lower_middle(spreads), "gun_points": len(spreads)}
     _pl_why(out, "state", causes.get("aim", {}).values())
     _pl_why(out, "gun_state", causes.get("gun", {}).values())

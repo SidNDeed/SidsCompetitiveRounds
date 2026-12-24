@@ -45,7 +45,8 @@ report opened right after the game). The word `mode` stands for a game
 that is no ranked 1v1 (matches.is_ranked, or another mode's table), and never
 for the used/ok counters, which every mode's table has. An aim part whose combat
 record is stored but does not hold the whole of the player's aim carries
-`reason` (and `spr_reason`) "record_partial". A measured aim part names its
+`reason` (and `spr_reason`) "record_partial"; `spr_reason` alone where only the
+list of the gun's states was cut. A measured aim part names its
 `consts_version`: aims are compared only within one measurement version.
 
 Every name of this module and of its imports has its own prefix: the route
@@ -245,10 +246,12 @@ def rplay_aim_part(body_id, *, combat, seat_known=False, never=False, build=None
         out["state"], out["n"] = "none", 0
     # The gun's own spread is a list of the record, and leaves it before the histogram does.
     purged = bool(combat and combat.get("purged"))
-    spr = None if aim is None or purged else _rplay_an.an_lower_middle(_rplay_an.an_spreads(rec.get("gun_s")))
+    omit = rec.get("omit")
+    spreads = _rplay_an.an_spreads(rec.get("gun_s"), omit.get("gun_s") if isinstance(omit, dict) else None)
+    spr = None if aim is None or purged else _rplay_an.an_lower_middle(spreads or ())
     if spr is None:
         out.update(rplay_missing("spr_state", _rplay_pw.pw_record(purged=purged, **known),
-                                 partial=aim is None and combat is not None))
+                                 partial=combat is not None and (aim is None or spreads is None)))
     else:
         out["spr_state"], out["spr"] = "ok", spr
     return out
