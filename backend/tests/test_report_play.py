@@ -289,8 +289,8 @@ def check_spread_of_a_part(rp):
     its middle is not the game's."""
     for left_out in (1, None):
         p = aim(rp, records=[combat(PA, hist=hist_of(b3=1), spreads=(50, 10, 30, 20), left_out=left_out)])
-        assert (p["state"], p["spr_state"], p.get("spr_reason")) == ("ok", "missing", "record_partial"), \
-            "the spread of a cut list was given as the game's"
+        assert (p["state"], p["spr_state"]) == ("ok", "missing"), "the spread of a cut list was given as the game's"
+        assert p.get("spr_reason") == "record_partial", "a cut list was not called a part"
         assert not {"spr", "spr_why", "reason"} & set(p)
     p = aim(rp, records=[combat(PA, hist=hist_of(b3=1), left_out=1, purged=True)])
     assert (p["spr_state"], p["spr_why"], "spr_reason" in p) == ("missing", "gone", False)     # removed by age, not cut
@@ -618,10 +618,12 @@ MUTANTS = [
      "a combat record that is stored was called lost"),
     (check_why_unattached, '"came": combat is not None or combat_stored', '"came": combat is not None',
      "an aim that is stored was called lost"),
-    (check_why_unattached, "partial=combat is not None", 'partial=known["came"]',
+    (check_why_unattached, "pw_record(**known), partial=combat is not None", 'pw_record(**known), partial=known["came"]',
      "a record that was not read was called partial"),
-    (check_why_unattached, "partial=aim is None and combat is not None", 'partial=aim is None and known["came"]',
-     "a record that was not read was called partial"),
+    (check_why_unattached, "partial=combat is not None and (aim is None or spreads is None)",
+     'partial=known["came"] and (aim is None or spreads is None)', "a record that was not read was called partial"),
+    (check_spread_of_a_part, "partial=combat is not None and (aim is None or spreads is None)",
+     "partial=combat is not None and aim is None", "a cut list was not called a part"),
     (check_why_unattached_sibling, "sibling = came and seat_read", "sibling = combat is not None and seat_read",
      "the stored combat record says nothing of the seat record"),
     (check_why_unattached_sibling, "record=seat is not None or came", "record=seat is not None or combat is not None",
