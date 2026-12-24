@@ -444,13 +444,15 @@ PINNED_SRC = {
         "4eb8807691a71039b526e04deb45d4a67c631b3c4c81c43a1b46318e7583bc68",
     # how the mark of a stored finding is laid out in its one column, a rule set's name and a word behind it: the words
     # (for everybody it is about, and for one player of the pair), the SQL that reads one back, the SQL that writes the
-    # mark, the two lists of keys that one is given, and the two readers that compare a word. The words stand here and
-    # not in PINNED: a name pinned by its value is judged at no use, and a new comparison with one would pass unseen.
+    # mark, the two lists of keys that one is given, the two readers that compare a word, and the two that cut the mark
+    # at one, which is no comparison and is judged nowhere else. The words stand here and not in PINNED: a name pinned
+    # by its value is judged at no use, and a new comparison with one would pass unseen. A comment behind the last
+    # character of a definition is no part of its hash (source_pin).
     # A hash is renewed only after somebody has read the change it is renewed for
     ("seat_evidence", "UNFOUND_OWN"):
         "e40778b427b17bde0356fdbb0dbbe9cb42c1cb7f8e9dd55720c44ccdeb52a9c5",
     ("seat_evidence", "UNFOUND_SIDE"):
-        "d55d86b92f160384cf4e8f0a8a5f187502694a8b2ebcc8c1f2ce66757927de9f",
+        "22435ff152c70b8bc178d4d96c86774f105973578ad5f8eed572ead09543f702",
     ("seat_evidence", "_own_missed"):
         "944a4e71f7393c0bd7801b9d74e059e00ce1c35e483d7c949d15f12a18bd9089",
     ("seat_evidence", "_mark"):
@@ -461,6 +463,10 @@ PINNED_SRC = {
         "2b7c26263f3e65535a870bedb0d00e65e9f6015bac08bff0b460a9d68609ef48",
     ("seat_evidence", "stored_findings"):
         "f10e172d9412c40f743647fe97f5be30ba19003d054681e80546f972ac807507",
+    ("seat_evidence", "unfound_under"):
+        "ec259c1f5c7a7bc08fc5f7f99b65eab32288360b868d76a34fe2f74d047c780c",
+    ("seat_evidence", "_SITTING_UNFOUND"):
+        "a05c1150fc0e279d403279bcedd9fbcd0ded7220e76f877ea0e97ef1c9c593aa",
 }
 SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge",
             "identity_clock_evidence_accept", "identity_clock_evidence_worker",

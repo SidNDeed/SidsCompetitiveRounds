@@ -163,6 +163,21 @@ def test_a_turned_comparison_in_a_reader_of_the_mark_is_refused(tmp_path, monkey
     assert classes == ["select"], findings                           # that pin alone gave the answer above
 
 
+@pytest.mark.parametrize("name,old,new", [
+    ("unfound_under", "split(UNFOUND_OWN)[0] or None", "split(UNFOUND_OWN)[-1] or None"),
+    ("_SITTING_UNFOUND", "own=UNFOUND_OWN))", "own=UNFOUND_SIDE[True]))"),
+], ids=["rule-set", "days"])
+def test_a_changed_cut_of_the_mark_is_refused(tmp_path, monkeypatch, name, old, new):
+    """The two places that cut a finding's mark at its word compare nothing: a pin of their own alone holds them."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "seat_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
+    monkeypatch.delitem(g.PINNED_SRC, ("seat_evidence", name))
+    assert _classes(repo)[0] == []                                   # without that pin the change would pass
+
+
 def _new_use(dst, word):
     """A comparison with a word of a finding's mark in a judged function that no pin holds."""
     _edit(dst, "seat_evidence", "missed_sides(r[3]) for r in rows}",
