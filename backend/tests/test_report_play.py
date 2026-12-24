@@ -599,7 +599,7 @@ MUTANTS = [
     (check_partial, " or an_aim_lost(caps, lost):", ":", "a part of a game was shown as the game"),
     (check_spread, "return xs[(len(xs) - 1) // 2] if xs else None", "return xs[-1] if xs else None",
      "the spread is not the lower middle"),
-    (check_spread_of_a_part, "and (an_count(left_out) is None or left_out):", "and False:",
+    (check_spread_of_a_part, "return None if rows and an_count(left_out) != 0 else [", "return [",
      "the spread of a cut list was given as the game's"),
     # play_why.py's rules
     (check_why_mode, "    if not ranked:\n", "    if False:\n", "WORD-MODE"),
