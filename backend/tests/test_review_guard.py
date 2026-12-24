@@ -133,6 +133,32 @@ def test_a_change_of_which_items_are_relayed_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("old,new", [
+    ("right(%s, 3) = '%s'", "right(%s, 2) = '%s'"),
+    ("THEN CAST(:rev AS varchar) ELSE '' END", "THEN CAST(:rev AS varchar) ELSE 'x' END"),
+    ("if False in who)}", "if True in who)}"),
+    ('UNFOUND_OWN = "~"\n', 'UNFOUND_OWN = "!"\n'),
+    ('{True: "~lo", False: "~hi"}', '{True: "~hi", False: "~lo"}'),
+], ids=["read", "write", "lists", "everybody", "one-player"])
+def test_a_change_of_a_findings_mark_is_refused(tmp_path, old, new):
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "seat_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
+
+
+@pytest.mark.parametrize("old,new", [("r[4] == UNFOUND_OWN else", 'r[4] == "~" else'),
+                                     ("word in (UNFOUND_OWN, one)", 'word in ("~", one)')], ids=["whole", "sides"])
+def test_the_word_of_a_mark_is_read_by_its_name_alone(tmp_path, old, new):
+    """The pin holds the word where it is defined. The same word written out in a comparison is one nobody pinned."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "seat_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["select"], findings
+
+
+@pytest.mark.parametrize("old,new", [
     ("            row[place] = v\n", "            row[place] = v if v > 5 else 0\n"),
     ('"b5_tot": (("b5_tot_s", (0, 2, 3))', '"b5_tot": (("b5_tot_s", (0, 3, 2))'),
     ('"b5_r", "push_s", "vchg"', '"b5_r", "vchg"'),

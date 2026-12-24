@@ -263,6 +263,10 @@ PINNED = {
     # stored shape check (PINNED_SRC below holds the layout itself)
     ("seat_evidence", "LIST_CAP"): 160,
     ("seat_evidence", "BIG"): 10_000_000,
+    # the words a stored finding's mark can end in: for everybody it is about, and for one player of the pair, by the
+    # stored word of the side. The SQL that writes them and the SQL that reads them back are pinned in PINNED_SRC below
+    ("seat_evidence", "UNFOUND_OWN"): "~",
+    ("seat_evidence", "UNFOUND_SIDE"): {True: "~lo", False: "~hi"},
     # the modes whose findings may be posted: none (mode_evidence's text)
     ("mode_evidence", "MODE_POSTS"): (),
     # what a day rule's second reading leaves of the pass's step: time to store, mark and commit
@@ -442,6 +446,14 @@ PINNED_SRC = {
     # which items of a stored finding rest on what the other seat's game relayed: the page's words and a flag's
     ("review_rules", "relayed_items"):
         "4eb8807691a71039b526e04deb45d4a67c631b3c4c81c43a1b46318e7583bc68",
+    # how the mark of a stored finding is laid out in its one column, a rule set's name and a word behind it: the SQL
+    # that reads the word back, the SQL that writes the mark, and the two lists of keys that one is given
+    ("seat_evidence", "_own_missed"):
+        "944a4e71f7393c0bd7801b9d74e059e00ce1c35e483d7c949d15f12a18bd9089",
+    ("seat_evidence", "_mark"):
+        "67386d48635183d1d629613dbab7e6255c4be640f1158f291cc81f23894958de",
+    ("seat_evidence", "missed_binds"):
+        "8935254d5e774519053647a8f56f2d144ca62e15e65ec9d668dd366575c16cf3",
 }
 SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge",
             "identity_clock_evidence_accept", "identity_clock_evidence_worker",
