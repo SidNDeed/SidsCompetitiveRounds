@@ -1211,8 +1211,10 @@ def test_a_finding_follows_the_ladder_when_only_other_pairs_play(live, revs):
         before = await _sitting_found(sm, ids, c, d, tk.ID_RATE)
         await _shot_sitting(sm, ids, a, b, 1, "ab", 12, (100, 80), (100, 70))
         s2 = await se.sitting_pass(sm, revs.rate)
-        return (s1, s2, before, await _sitting_found(sm, ids, c, d, tk.ID_RATE),
-                await _sitting_found(sm, ids, a, b, tk.ID_RATE))
+        after, other = [await _sitting_found(sm, ids, x, y, tk.ID_RATE) for x, y in ((c, d), (a, b))]
+        for x, y in ((a, b), (c, d)):                       # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return s1, s2, before, after, other
     s1, s2, before, after, other = live.run(go())
     assert not s1.get("rule_errors") and not s2.get("rule_errors"), (s1, s2)
     assert len(before) == 1 and se._jsonv(before[0]["details"])["items"][0]["rate"] == 0.3  # it fired on C's rate
