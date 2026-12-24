@@ -915,11 +915,15 @@ def _replay(three_lanes, tmp_path, capsys, client, calls, requests):
             stamp = _decode(side["results"][i])["last_updated"]
             assert datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() == freeze, stamp
     # the replay reached the app: the version check and the boot probe answered 200
-    mv = [r for q, r in zip(requests, lane["results"]) if q["url"] == "/api/v1/mod-version"]
-    assert mv and all(r["status"] == 200 for r in mv)
-    for r in mv:
-        body = _decode(r)
-        assert "read_gate" not in body and "read_gate_open" not in body, body
+    mv = [(q, r) for q, r in zip(requests, lane["results"]) if q["url"] == "/api/v1/mod-version"]
+    assert mv and all(r["status"] == 200 for _q, r in mv)
+    # The gate's two words answer a request that names 1.41.0 or later, and no other.
+    told = []
+    for q, r in mv:
+        named, body = q["headers"].get("X-Mod-Version"), _decode(r)
+        told.append(bool(named) and tuple(int(p) for p in named.split(".")) >= (1, 41, 0))
+        assert ("read_gate" in body, "read_gate_open" in body) == (told[-1], told[-1]), (named, body)
+    assert any(told) == (client != "1.40.3"), (client, told)
 
 
 def _r(body: bytes, t0=0.0, t1=0.0, status=200):
