@@ -147,15 +147,51 @@ def test_a_change_of_a_findings_mark_is_refused(tmp_path, old, new):
     assert classes == ["pinned"], findings
 
 
-@pytest.mark.parametrize("old,new", [("r[4] == UNFOUND_OWN else", 'r[4] == "~" else'),
-                                     ("word in (UNFOUND_OWN, one)", 'word in ("~", one)')], ids=["whole", "sides"])
-def test_the_word_of_a_mark_is_read_by_its_name_alone(tmp_path, old, new):
-    """The pin holds the word where it is defined. The same word written out in a comparison is one nobody pinned."""
+@pytest.mark.parametrize("name,old,new", [
+    ("missed_sides", "word in (UNFOUND_OWN, one)", "word not in (UNFOUND_OWN, one)"),
+    ("stored_findings", "r[4] == UNFOUND_OWN else", "r[4] != UNFOUND_OWN else"),
+], ids=["sides", "whole"])
+def test_a_turned_comparison_in_a_reader_of_the_mark_is_refused(tmp_path, monkeypatch, name, old, new):
+    """The two definitions that compare a word of a finding's mark are held by a pin of their own."""
     repo, dst = _copy(tmp_path)
     assert _classes(repo)[0] == []                                   # negative control: the copy is clean
     _edit(dst, "seat_evidence", old, new)
     classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
+    monkeypatch.delitem(g.PINNED_SRC, ("seat_evidence", name))
+    classes, findings = _classes(repo)
+    assert classes == ["select"], findings                           # that pin alone gave the answer above
+
+
+def _new_use(dst, word):
+    """A comparison with a word of a finding's mark in a judged function that no pin holds."""
+    _edit(dst, "seat_evidence", "missed_sides(r[3]) for r in rows}",
+          "missed_sides(r[3]) for r in rows if r[3] != " + word + "}")
+
+
+@pytest.mark.parametrize("word", ["~", "~lo", "~hi"], ids=["everybody", "lower", "higher"])
+def test_a_word_of_a_mark_written_out_in_a_comparison_is_refused(tmp_path, monkeypatch, word):
+    """The words of a finding's mark are none of the closed public selectors."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _new_use(dst, '"' + word + '"')
+    classes, findings = _classes(repo)
     assert classes == ["select"], findings
+    monkeypatch.setattr(g, "SELECTORS", g.SELECTORS | {word})
+    assert _classes(repo)[0] == []                                   # with the word in that list it would pass
+
+
+@pytest.mark.parametrize("name,use", [("UNFOUND_OWN", "UNFOUND_OWN"), ("UNFOUND_SIDE", "UNFOUND_SIDE[True]"),
+                                      ("UNFOUND_SIDE", "UNFOUND_SIDE[False]")], ids=["everybody", "lower", "higher"])
+def test_a_word_of_a_mark_compared_by_its_name_is_refused(tmp_path, monkeypatch, name, use):
+    """The words are pinned by their source, so a use of the name is judged; a name pinned by its value is not."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _new_use(dst, use)
+    classes, findings = _classes(repo)
+    assert classes == ["select"], findings
+    monkeypatch.setitem(g.PINNED, ("seat_evidence", name), None)
+    assert _classes(repo)[0] == []                                   # with a pin by its value it would pass
 
 
 @pytest.mark.parametrize("old,new", [
