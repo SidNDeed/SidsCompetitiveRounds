@@ -94922,8 +94922,8 @@ _QCLOSE_BUILD = 1
 # /health as `leave_free_build`, on both arms. It names build identity only
 # (learnings 780, 794, 1186): a code constant, equal on both boxes by
 # construction. Its test reads its one module-level binding, not its
-# place. Absent on any build before it.
-_LEAVE_FREE_BUILD = 1
+# place. Absent on any build before it; 2 = a leave frees its own mode's place alone.
+_LEAVE_FREE_BUILD = 2
 
 
 # LEAVE-FREE-1, ASK Z (C1 to C6): the 1v2 in-room exit that names its series.

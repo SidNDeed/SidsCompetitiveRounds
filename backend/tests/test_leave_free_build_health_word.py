@@ -1,7 +1,8 @@
 """LEAVE-FREE-1's build discriminator: /health carries `leave_free_build`,
-the module constant main._LEAVE_FREE_BUILD (1), on both health_check arms,
+the module constant main._LEAVE_FREE_BUILD (2), on both health_check arms,
 required by the schema. It names build identity only: 1 = this build serves
-the two room-exit routes and the leave record (migration 438). Without this
+the two room-exit routes and the leave record (migration 438), 2 = a leave of
+one mode's queue frees the place of that mode alone. Without this
 key the train could not tell a refreshed box from a stale one (learnings 780,
 794). A constant equal on both roles, so the train can read it through the
 edge. The form is test_admin_overview_build_health_word.py's, with one mutant
@@ -47,7 +48,7 @@ def _health_try(tree):
 def _marker_problems(tree, key=KEY, const=CONST):
     """Every way the tree misses the marker, as sentences; empty when both
     arms pass the constant, nothing else in main.py passes the key, and the
-    constant is bound once, to 1 (the train refuses a falsy word)."""
+    constant is bound once, to 2 (the train refuses a falsy word)."""
     problems = []
     tried = _health_try(tree)
     connected = [ast.unparse(k.value) for s in tried.body for k in ast.walk(s)
@@ -66,7 +67,7 @@ def _marker_problems(tree, key=KEY, const=CONST):
               and n.id == const and isinstance(n.ctx, ast.Store)]
     bindings = [n for n in tree.body if isinstance(n, ast.Assign)
                 and [ast.unparse(t) for t in n.targets] == [const]]
-    if len(stores) != 1 or len(bindings) != 1 or ast.unparse(bindings[0].value) != "1":
+    if len(stores) != 1 or len(bindings) != 1 or ast.unparse(bindings[0].value) != "2":
         problems.append(f"{len(stores)} stores, bindings {[ast.unparse(b) for b in bindings]}")
     return problems
 
@@ -98,7 +99,7 @@ def _bindings(tree, const=CONST):
             and [ast.unparse(t) for t in n.targets] == [const]]
 
 
-def _binding_problems(tree, const=CONST, value="1"):
+def _binding_problems(tree, const=CONST, value="2"):
     """What the health word needs of its constant, as sentences: one store of
     the name in main.py, made by one module-level statement, binding the
     pinned value. Empty when so. The statement's place is not read."""
@@ -114,7 +115,7 @@ def _binding_problems(tree, const=CONST, value="1"):
 
 def test_the_constant_is_bound_once_at_module_level_to_its_value():
     """M-a: the constant is assigned exactly once, at module level, to the
-    pinned value 1. Its place in the module is not asserted."""
+    pinned value 2. Its place in the module is not asserted."""
     assert _binding_problems(_main_tree()) == []
 
 
@@ -129,8 +130,8 @@ def test_the_binding_check_reads_no_place_and_turns_red_on_a_second_binding_or_v
     tree.body.append(copy.deepcopy(binding))
     assert _binding_problems(tree) == ["2 stores, 2 module-level bindings"]
     tree.body.pop()
-    binding.value = ast.Constant(2)
-    assert _binding_problems(tree) == ["bound to 2"]
+    binding.value = ast.Constant(1)
+    assert _binding_problems(tree) == ["bound to 1"]
 
 
 @pytest.mark.parametrize("arm", ["connected", "degraded"])
@@ -156,11 +157,11 @@ def test_control_a_neighbour_word_taken_out_leaves_the_check_green(arm):
 def test_the_schema_requires_the_word_and_the_answer_carries_it():
     """HealthResponse declares it an int with no default, so an arm that left
     it out would raise rather than drop the key; the degraded answer, built
-    for real, reads 1."""
+    for real, reads 2."""
     field = schemas.HealthResponse.model_fields.get(KEY)
     assert field is not None and field.annotation is int and field.is_required(), field
     answer = asyncio.run(main.health_check(db=_DownSession())).model_dump()
-    assert answer["status"] == "degraded" and answer[KEY] == 1, answer
+    assert answer["status"] == "degraded" and answer[KEY] == 2, answer
     answer.pop(KEY)
     with pytest.raises(pydantic.ValidationError):
         schemas.HealthResponse(**answer)
