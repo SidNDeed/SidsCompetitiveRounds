@@ -281,6 +281,7 @@ _SYN = [
     (r"selector", "series_id"),
     (r"filter", "all"),
     (r"joinedkey", "{ME}"),
+    (r"^achievementkey$", "untouchable"),   # one that exists: any other key is a 404 before the first read
     (r"query|value|cardname|^q$|sku|reason|note|text", "x"),
     (r"team$|betonteam", "1"),
 ]
@@ -290,6 +291,13 @@ _SYN = [
 EXPAND = {"mode": ("team", "ovt"),          # the lobby flow serves both lobby modes
           "which": ("inbox", "sent")}       # MailClient.FetchInbox / FetchSent
 _OVERRIDE: dict[str, str] = {}
+# Two calls glue a whole query, its "?" included, to the path: `$"..count{q}"`.
+# Its value is written out here as the tag builds it for a signed-in player. A
+# third such call is a KeyError: a stand-in value there would change the path.
+WHOLE_QUERY = {
+    "/api/v1/queue/count": "?steam_id={ME}",
+    "/api/v1/tournaments/current": "?steam_id={ME}&kind=sync",
+}
 
 
 def concrete_urls(expr: str, me: str, me2: str, uuid_: str) -> list[str]:
@@ -374,7 +382,8 @@ def concrete_url(expr: str, me: str, me2: str, uuid_: str) -> str:
                     i += 2
                 elif expr[i] == "{":
                     inner, i = _balanced(expr, i + 1, "{", "}")
-                    out += _value(inner)
+                    glued = inner.strip() == "q" and not out.endswith(("?", "&", "="))
+                    out += WHOLE_QUERY[out] if glued else _value(inner)
                 else:
                     out += expr[i]
                     i += 1

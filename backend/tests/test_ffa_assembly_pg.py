@@ -3446,41 +3446,40 @@ def _s30_raw(ids):
         "candidates": [{"region": "us", "sum": 3, "worst": 4, "gain": 5, "max_regret": 6,
                         "admitted_by": "majority", "note": "x"},
                        {"region": "US!", "sum": 1},
-                       {"region": "asia", "admitted_by": "other text"}],
+                       {"region": "asia", "gain": 250000, "admitted_by": "other text"},
+                       {"region": "sa", "gain": -5, "admitted_by": "bounded"}],
         "steam": "76561190035500009", "lobby": ids[2], "text": "free words"}
 
 
 def test_s30_the_region_projection(monkeypatch):
-    """S30: for each why token and the error path: v = 1, the whitelisted
-    keys, slots for ids, integers clamped, no UUID-shaped, 17-digit or
-    free-text value; the error collapses to {"v": 1, "error": true}; a Start
-    stores the projection on the lobby row."""
+    """S30: for each why token and the error path: v = 2, the whitelisted
+    keys (none of them a ping, a sum of pings or a difference of pings, though
+    the raw detail carries all of these), slots for ids, integers clamped, no
+    UUID-shaped, 17-digit or free-text value; the error collapses to
+    {"v": 2, "error": true}; a Start stores the projection on the lobby row."""
     ids = [str(uuid.uuid4()) for _ in range(3)]
     slot_of = {ids[0]: 0, ids[1]: 1, ids[2]: 2}
     raw = _s30_raw(ids)
-    top = {"v", "baseline", "tie", "n", "sum_b", "sum_pick", "worst_b", "worst_pick", "gain",
-           "max_regret", "seats", "candidates"}
+    top = {"v", "baseline", "tie", "n", "gain", "seats", "candidates"}
     for why in ("baseline", "majority", "bounded", "quorum", "surprise"):
         tok, out = main._region_projection(why, raw, slot_of)
         assert tok == (why if why != "surprise" else "other"), ("S30 token", why, tok)
-        assert out["v"] == 1 and set(out) == top, ("S30 keys", why, sorted(out))
-        assert out["seats"] == [{"slot": 0, "state": "fresh", "cost_b": 10, "cost_pick": 20},
-                                {"slot": 1, "state": None, "cost_b": 100000,
-                                 "cost_pick": None}], ("S30 seats", why, out["seats"])
+        assert out["v"] == 2 and set(out) == top, ("S30 keys", why, sorted(out))
+        assert out["seats"] == [{"slot": 0, "state": "fresh"},
+                                {"slot": 1, "state": None}], ("S30 seats", why, out["seats"])
         assert out["candidates"] == [
-            {"region": "us", "sum": 3, "worst": 4, "gain": 5, "max_regret": 6,
-             "admitted_by": "majority"},
-            {"region": "asia", "sum": None, "worst": None, "gain": None, "max_regret": None,
-             "admitted_by": None}], ("S30 candidates", why, out["candidates"])
-        assert (out["baseline"], out["tie"], out["n"], out["sum_b"], out["sum_pick"],
-                out["worst_b"], out["worst_pick"], out["gain"], out["max_regret"]) == \
-            ("eu", "measured", 3, 100000, 0, 12, None, None, None), ("S30 scalars", why, out)
+            {"region": "us", "gain": 5, "admitted_by": "majority"},
+            {"region": "asia", "gain": 100000, "admitted_by": None},
+            {"region": "sa", "gain": 0, "admitted_by": "bounded"}], \
+            ("S30 candidates", why, out["candidates"])
+        assert (out["baseline"], out["tie"], out["n"], out["gain"]) == \
+            ("eu", "measured", 3, None), ("S30 scalars", why, out)
         _s30_clean(out, why)
     for why, r in (("error", raw), ("baseline", {"error": "Traceback 76561190035500001"}),
                    ("majority", "not a dict"), ("bounded", _S30Exploding()),
                    ("quorum", None)):
         tok, out = main._region_projection(why, r, slot_of)
-        assert out == {"v": 1, "error": True}, ("S30 error form", why, out)
+        assert out == {"v": 2, "error": True}, ("S30 error form", why, out)
 
     async def body(env):
         seen = {}
@@ -3503,7 +3502,7 @@ def test_s30_the_region_projection(monkeypatch):
             detail = _json.loads(detail) if isinstance(detail, str) else detail
             assert row["region_why"] == why, ("S30 stored token", why, row["region_why"])
             if why == "error":
-                assert detail == {"v": 1, "error": True}, ("S30 stored error", detail)
+                assert detail == {"v": 2, "error": True}, ("S30 stored error", detail)
             else:
                 assert [s["slot"] for s in detail["seats"]] == [0, 1], ("S30 stored", detail)
                 _s30_clean(detail, "stored")

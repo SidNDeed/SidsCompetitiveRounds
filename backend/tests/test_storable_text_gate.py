@@ -676,7 +676,7 @@ def test_small_a_json_body_is_refused_naming_the_leaf_before_the_route():
 
 def test_small_lib_a_bounded_field_with_a_surrogate_is_a_500_without_the_edge():
     """(lib) pydantic refuses a lone surrogate in a bounded str as string_unicode and FastAPI's 422 echoes
-    the input, which cannot be written out (main.py:91215-91218): the edge's own 422 replaces that 500."""
+    the input, which cannot be written out (main.py:91295-91298): the edge's own 422 replaces that 500."""
     c, _ = _small(gated=False)
     assert c.post("/model", content=b'{"name":"\\ud800"}', headers=JSON).status_code == 500
     c, _ = _small()

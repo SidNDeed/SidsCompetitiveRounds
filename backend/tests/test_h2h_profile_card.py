@@ -786,8 +786,8 @@ def test_the_fake_models_an_aborted_transaction_until_a_savepoint_exits():
 
 
 def test_a_the_profile_card_reads_the_podium_maps_without_refreshing_or_granting():
-    """Review a-H1: the card is a read; the refreshing podium lookup can sync
-    (grant/revoke) the podium cosmetics and must not run on a hover."""
+    """Review a-H1: the card is a read on a hover: it takes the kept podium maps
+    and neither asks a board again nor reaches the title sync (the janitor's)."""
     src = inspect.getsource(main._h2h_profile_block)
     assert "_podium_maps_cached(" in src
     for forbidden in ("_podium_maps_for(", "_podium_map(", "_podium_map_2v2(", "_podium_map_ffa(", "_sync_podium"):

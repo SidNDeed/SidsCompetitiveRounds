@@ -1329,6 +1329,11 @@ class HealthResponse(BaseModel):
     # by the release train and read by nothing else (#306). No default, as
     # above. Absent on any build before it.
     casual_streak_build: int
+    # server_batch2_build: release-train verification plumbing, not a design
+    # mechanism (main._SERVER_BATCH2_BUILD; 1 = this build carries server batch
+    # 2). Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    server_batch2_build: int
     # qclose_build: release-train verification plumbing, not a design
     # mechanism (main._QCLOSE_BUILD; 1 = this build stores a group's in-match
     # time from the presence ping and the 1v1 live-points POST, migration 437,

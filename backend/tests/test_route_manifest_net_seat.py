@@ -2282,7 +2282,8 @@ def test_the_helper_closure_stays_affordable():
     # 98926126's 767 the client's four session report helpers, main's _CHEAT_TAB_BUILD and landing 2's marker
     # main._PLAYER_REPORTS_BUILD, one code binding each, at GET /api/v1/health: 773.
     # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 774.
-    assert code_worst <= 774, f"worst code closure {code_worst} of {total}"
+    # Server batch 2's build marker, main._SERVER_BATCH2_BUILD, is one code binding more at GET /api/v1/health: 775.
+    assert code_worst <= 775, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2392,7 +2393,12 @@ def test_the_helper_closure_stays_affordable():
     # (_left_room_free, 12 routes) and the assembly's two shortest gaps (4). No
     # route crossed into a hub. The bound is the measurement itself, with no room
     # above it: the next name that moves this median is read before it passes.
-    assert all_median <= 262, f"median closure {all_median} of {total}"
+    # Server batch 2 (24 Dec 2026), measured on the joined tree by this test's own expressions: all_median 265 of
+    # 7545 indexed bindings at GET /api/v1/mail/sent. The value is a rank over all routes, so it moves with the routes that pass the rank.
+    # The batch adds bindings that routes run: the kept answers of the card pages
+    # and the record boards, and the janitor's podium step, which the start of the app and what reaches it hold. The bound
+    # moves from 262 to 265, the measured value, for that reason and no other.
+    assert all_median <= 265, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
@@ -2952,7 +2958,8 @@ def test_the_helper_closure_stays_affordable():
     # 98926126's 1075 the client's five (the four helpers and schemas.functools), main's five (its marker and
     # the four import lines above) and landing 2's marker main._PLAYER_REPORTS_BUILD: 1086.
     # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 1087.
-    assert all_worst <= 1087, f"worst closure {all_worst} of {total}"
+    # Server batch 2's build marker, main._SERVER_BATCH2_BUILD, is one code binding more at GET /api/v1/health: 1088.
+    assert all_worst <= 1088, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

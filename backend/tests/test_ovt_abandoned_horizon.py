@@ -3333,6 +3333,42 @@ def test_a_report_moving_a_player_into_the_solo_seat_mid_series_is_refused(
 
 
 @live
+def test_a_game_after_a_completed_series_is_recorded_and_pays_nobody(monkeypatch, capsys):
+    """The series is won 2-0 and has paid its own bonus. A game that is filed
+    under it afterwards stays on record. It pays no XP, no gold and no pack,
+    moves nothing of the series, and the log names the status."""
+    _sink_patch(monkeypatch)
+    grants = _record_pack_grants(monkeypatch)
+    solo, lo, hi = SIDS
+
+    async def go():
+        engine = _engine()
+        try:
+            await _reset(engine, _sink_schema_to_completion())
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with engine.begin() as conn:
+                sid = await _sink_series(conn, (solo, lo, hi))
+            for room in (405, 406):
+                won = await _submit(Session, _sink_report(
+                    sid, _game_room(room), solo, lo, hi))
+            assert won.series_status == "completed", won
+            before = await _ledger(engine)
+            late = await _submit(Session, _sink_report(
+                sid, _game_room(407), solo, lo, hi, solo_won=False))
+            assert (late.message, late.series_status, late.xp_gained, late.gold_gained) == (
+                "Series already resolved", "completed", 0, 0), late
+            after = await _ledger(engine)
+            assert (len(before["matches"]), len(after["matches"])) == (2, 3), after
+            for what in ("players", "gold", "series"):
+                assert after[what] == before[what], what
+            assert len(grants) == 1, grants
+        finally:
+            await engine.dispose()
+    _run(go())
+    assert "resolved as status=completed" in capsys.readouterr().out
+
+
+@live
 def test_a_settled_series_refuses_a_report_moving_the_solo_seat_too(
         monkeypatch, capsys):
     """The same refusal on the other arm that pays a game (#432: the class).

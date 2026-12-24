@@ -1,5 +1,7 @@
 """Verified reads, bar BV-A: with the stage off, every request the released
-v1.40.3 client sends answers byte for byte as TRUNK answers it.
+clients v1.40.3, v1.41.0 and v1.41.1 send answers byte for byte as TRUNK
+answers it. The live server's version floor is 1.41.0, so the last two are the
+clients that people play with; v1.40.3's list is kept beside them.
 
 The oracle is trunk itself: the lane's merge base with `main` (override with
 READ_GATE_ORACLE_BASE) is exported with `git archive` and its app is served
@@ -33,6 +35,8 @@ import io
 import json
 import math
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -42,6 +46,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import read_gate_1403_requests as Q
+import read_gate_1411_requests as R
 import read_gate_pg_harness as PG
 import read_gate_testkit as K
 
@@ -53,6 +58,7 @@ ME2 = "76561190000004372"          # synthetic
 UUID = "00000000-0000-4000-8000-000000000001"
 SESSION = "vr-oracle-session-token-0001"
 CALLS_AT_TAG = 255                  # the tag never changes
+SITES_1410, REQUESTS_1410 = 306, 648     # read_gate_1411_requests, v1.41.0's source: neither does this one
 # The opponent's last_seen and presence_seen_at, seeded at this fixed instant,
 # so h2h's last_seen_s = floor(database now - ANCHOR).
 ANCHOR = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -141,6 +147,55 @@ INTENDED = [
      "shows it; no client code at either tag matches the old text."),
 ]
 
+# The rows of the clients from v1.41.0 on, beside INTENDED's: an answer that
+# depends on the version which asks. The list is the wire's own, written out.
+OPEN_GETS = """
+    /api/v1/admin/actions /api/v1/admin/admins /api/v1/admin/alerts/list /api/v1/admin/banned-users
+    /api/v1/admin/bans/ended /api/v1/admin/bans/links /api/v1/admin/card-evidence /api/v1/admin/cheat-tab/cheats
+    /api/v1/admin/cheat-tab/findings /api/v1/admin/cheat-tab/game /api/v1/admin/cheat-tab/overview
+    /api/v1/admin/cheat-tab/play /api/v1/admin/cheat-tab/player /api/v1/admin/cheat-tab/players
+    /api/v1/admin/combat-evidence /api/v1/admin/cosmetic-frames /api/v1/admin/cosmetic-release-candidates
+    /api/v1/admin/cosmetic-submissions /api/v1/admin/flagged-matches /api/v1/admin/i18n/grants/list
+    /api/v1/admin/identity-clock-evidence /api/v1/admin/maintenance/status /api/v1/admin/missing-discord-usernames
+    /api/v1/admin/moderation-cases /api/v1/admin/modlog /api/v1/admin/operators /api/v1/admin/overview
+    /api/v1/admin/pc/trades /api/v1/admin/player-file /api/v1/admin/player-reports
+    /api/v1/admin/player-reports/{report_id}/log /api/v1/admin/quarantine /api/v1/admin/quarantine/triage
+    /api/v1/admin/quarantine/triage/{mode}/{group_id} /api/v1/admin/read-census /api/v1/admin/recent-series
+    /api/v1/admin/seat-evidence /api/v1/alerts/active /api/v1/ban/appeal /api/v1/ban/me /api/v1/broadcast/target
+    /api/v1/bug-reports /api/v1/bug-reports/{report_id} /api/v1/bug-reports/{report_id}/log
+    /api/v1/chat/moderate/mutes /api/v1/chat/moderate/spam-patterns /api/v1/ffa/queue/poll/{steam_id}
+    /api/v1/ffa/readmit/offer /api/v1/health /api/v1/i18n/approved /api/v1/i18n/contributors /api/v1/i18n/grants/mine
+    /api/v1/i18n/history /api/v1/i18n/keys /api/v1/i18n/pack/{locale} /api/v1/i18n/progress /api/v1/i18n/proposals
+    /api/v1/internal/channel-posts/pending /api/v1/internal/chat/lockdown-state /api/v1/internal/chat/mod-actions
+    /api/v1/internal/chat/since /api/v1/internal/evidence-report/game/{code} /api/v1/internal/evidence-report/pair
+    /api/v1/internal/evidence-report/player/{steam_id} /api/v1/internal/evidence-report/series/{code}
+    /api/v1/internal/janitor-selftest /api/v1/internal/lfp-pings /api/v1/internal/linked-players
+    /api/v1/internal/modlog /api/v1/internal/pc/binder /api/v1/internal/pc/binder/{owner_ref}/page/{page}/{locale}.png
+    /api/v1/internal/pc/card /api/v1/internal/pc/collection /api/v1/internal/pc/events/pending
+    /api/v1/internal/pc/face/back /api/v1/internal/pc/face/preview/{player_ref}/{locale}
+    /api/v1/internal/pc/face/print/{print_id}/{locale} /api/v1/internal/pc/lease/{lease_id}
+    /api/v1/internal/pc/motion/preview/{player_ref}/{locale}.gif /api/v1/internal/pc/packs
+    /api/v1/internal/pc/packs/{pack_id}/strip/{locale}.png /api/v1/internal/pending-dms
+    /api/v1/internal/pending-dms/{dm_id}/cancelled /api/v1/internal/quarantine/digest /api/v1/internal/recent-bans
+    /api/v1/internal/recent-flags /api/v1/internal/stream-posts/pending /api/v1/internal/tournament-notices
+    /api/v1/match/hold/mine /api/v1/mod-version /api/v1/music/ratings/mine /api/v1/ovt/lobby/resolve
+    /api/v1/ovt/lobby/state /api/v1/ovt/queue/poll/{steam_id} /api/v1/pc/face/preview /api/v1/pc/packs/result
+    /api/v1/presence/ping /api/v1/queue/poll/{steam_id} /api/v1/release-notes/full/{locale}
+    /api/v1/release-notes/{locale} /api/v1/releases/recent /api/v1/series/active /api/v1/team/lobby/resolve
+    /api/v1/team/lobby/state /api/v1/team/queue/poll/{steam_id} /api/v1/team/series/{series_id}/state
+    /api/v1/tournaments/internal/watch /api/v1/tournaments/players/{steam_id}/penalty /translate
+""".split()
+INTENDED_1410 = [
+    ("GET", "/api/v1/mod-version", "/read_gate_open",
+     sorted(OPEN_GETS + ["/api/v1/mail/inbox", "/api/v1/mail/{message_id}"]), OPEN_GETS,
+     "The podium titles are the janitor's work and no longer a read's (server batch 2), so the two mail reads "
+     "write nothing: they leave the list of the reads that need no session, as mail/sent did. Their handlers "
+     "asked for the session before. One more thing follows from the class they are in now: while an api has "
+     "not yet read the gate's stage, it answers the two 503 read_gate_unavailable with a retry after 5 s, as "
+     "it answers mail/sent; before, it let them through to the handler (read_gate._UNKNOWN_EXEMPT). "
+     "The lane's test: test_client_open_set.py."),
+]
+
 # Headers a landing sets ON PURPOSE on an answer that is trunk's in every other
 # byte: (method, the URL's exact path with the query left out, the header's name
 # as the replay records it, trunk's value or None where trunk sends none, the
@@ -169,10 +224,19 @@ def test_1403_request_list_is_exhaustive():
     assert residue["constructors"] == {"UnityWebRequest.Get(": 7, "UnityWebRequest.Delete(": 1,
                                        "newUnityWebRequest(": 3}, residue["constructors"]
     assert len(calls) == CALLS_AT_TAG, len(calls)
+    sent = set()
     for c in calls:
         assert c["method"] in ("GET", "POST", "PUT", "DELETE"), c
         for url in Q.concrete_urls(c["expr"], ME, ME2, UUID):
             assert url.startswith("/api/v1/") and "{" not in url and " " not in url, (c, url)
+            sent.add(url)
+    # The calls that glue a whole query to the path keep their path.
+    for path, query in Q.WHOLE_QUERY.items():
+        assert path + query.replace("{ME}", ME) in sent, path
+    # A declared difference names a path that the client really asks for; the
+    # replay says the same, behind its three runs.
+    paths = {url.split("?")[0] for url in sent}
+    assert {row[1] for row in INTENDED + INTENDED_HEADERS} <= paths
 
 
 def test_exhaustiveness_controls():
@@ -186,6 +250,68 @@ def test_exhaustiveness_controls():
     _, residue = Q.extract(WORKTREE, dict(src, **{"plugin/ApiClient.cs": lines}))
     assert any("zz-orphan" in o[2] for o in residue["orphan_lines"]), residue["orphan_lines"]
     assert any("zzNowhere" in u[2] for u in residue["unresolved_sites"]), residue["unresolved_sites"]
+
+
+@pytest.fixture(scope="module")
+def harvest():
+    return R.Harvest(R.sources(WORKTREE))
+
+
+def test_1411_request_list_is_exhaustive(harvest):
+    assert harvest.residue == {"unresolved": [], "orphans": [], "glued": [], "path_values": [],
+                               "constructors": 16, "unused_rows": []}, harvest.residue
+    asked = R.request_list(harvest, "1.41.1", ME, ME2, UUID, SESSION)
+    assert (len(harvest.calls), len(asked)) == (SITES_1410, REQUESTS_1410), (len(harvest.calls), len(asked))
+    for req in asked:
+        assert re.fullmatch(r"/api/v1/[^\s{}?]+(\?[^\s{}?]*)?", req["url"]), req
+        assert "//" not in req["url"], req
+        assert req["headers"].get("X-Mod-Version", "1.41.1") == "1.41.1", req
+    paths = {req["url"].split("?")[0] for req in asked}
+    assert {row[1] for row in INTENDED + INTENDED_1410 + INTENDED_HEADERS} <= paths
+    # Every path that v1.40.3 asked is still asked.
+    before = {req["url"].split("?")[0] for req in Q.request_list(WORKTREE, ME, ME2, UUID, SESSION)}
+    assert before - paths == set(), before - paths
+
+
+def _asked(harvest, version):
+    """The list without its places in the source and without the version it names."""
+    return [dict(req, site=None, headers={k: v for k, v in req["headers"].items() if k != "X-Mod-Version"})
+            for req in R.request_list(harvest, version, ME, ME2, UUID, SESSION)]
+
+
+def test_1411_list_against_its_own_source(harvest):
+    """v1.41.0's source with SINCE_1410 gives v1.41.1's own list. A clone
+    without the released commit has nothing to compare, as release_commits
+    says of the tags."""
+    held = subprocess.run(["git", "-C", WORKTREE, "cat-file", "-e", R.RELEASED_1411 + "^{commit}"],
+                          capture_output=True).returncode == 0
+    if held:
+        own = R.Harvest(R.sources(WORKTREE, R.RELEASED_1411))
+        assert _asked(own, "1.41.0") == _asked(harvest, "1.41.1")
+    assert _asked(harvest, "1.41.0") != _asked(harvest, "1.41.1")
+    for path, (old, new) in R.SINCE_1410.items():
+        path = path.replace("{UUID}", UUID)
+        for version, words in (("1.41.0", old), ("1.41.1", new)):
+            hits = [r["url"] for r in _asked(harvest, version) if r["url"].split("?")[0] == path]
+            assert hits and all(words in url for url in hits), (version, hits)
+
+
+def test_1411_exhaustiveness_controls():
+    """What each closure is for, on a source of its own."""
+    def residue(body):
+        return R.Harvest({"ApiClient": "class ApiClient {\n" + body + "\n}"}).residue
+    ask = 'private static void Zz(string who, string q) { Run(GetRequest(%s, cb)); }'
+    clean = residue(ask % '$"{baseUrl}/api/v1/zz/{Escape(who)}?q={q}"')
+    assert not (clean["unresolved"] or clean["orphans"] or clean["glued"]), clean
+    assert residue(ask % "zzNowhere")["unresolved"]
+    assert residue('const string ZZ = "/api/v1/zz-orphan";')["orphans"]
+    assert residue(ask % '$"{baseUrl}/api/v1/zz{q}"')["glued"]
+    assert residue(ask % '$"{baseUrl}/api/v1/zz/{word}"')["path_values"]
+    # A local's own text is used, not a value by its name.
+    local = ('private static void Zz(string sid) { string q = sid != null ? $"?steam_id={Escape(sid)}" : "";'
+             ' Run(GetRequest($"{baseUrl}/api/v1/zz{q}", cb)); }')
+    h = R.Harvest({"ApiClient": "class ApiClient {\n" + local + "\n}"})
+    assert [c["urls"] for c in h.calls] == [["/api/v1/zz?steam_id={ME}"]] and not h.residue["glued"], h.calls
 
 
 # -- the oracle --------------------------------------------------------------
@@ -203,6 +329,11 @@ def _export(sha: str, dest: str) -> str:
                           capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
         tar.extractall(dest)
+    # git does not hold the card fonts; both sides have what this tree has, or
+    # their 503 answers name two different things that are missing.
+    fonts = os.path.join("backend", "api", "assets", "fonts")
+    if os.path.isdir(os.path.join(WORKTREE, fonts)):
+        shutil.copytree(os.path.join(WORKTREE, fonts), os.path.join(dest, fonts), dirs_exist_ok=True)
     return dest
 
 
@@ -213,6 +344,53 @@ def _seed(lane):
                      sid, name, ANCHOR)
     lane.execute("INSERT INTO steam_sessions (steam_id, token_hash, verified, issued_at, expires_at) "
                  "VALUES ($1, $2, true, now(), now() + interval '1 day')", ME, K.sha(SESSION))
+    _seed_title_holders(lane)
+
+
+# Three players who earned one achievement, each first on the board of one ladder
+# and wearing its podium title. The titles in the list of the earners come from
+# the podium read (main._podium_maps_for), which has no request of its own: for
+# this list alone the replay would else compare two answers without a title.
+EARNERS_URL = "/api/v1/achievements/untouchable/earners"
+HOLDERS = [("76561190000004373", "vr-oracle-c", "title_podium", "1v1 1st Place"),
+           ("76561190000004374", "vr-oracle-d", "title_podium_2v2", "2v2 1st Place"),
+           ("76561190000004375", "vr-oracle-e", "title_podium_ffa", "FFA 1st Place")]
+
+
+def _seed_title_holders(lane):
+    """The same ids and instants on every side. Seen ten days ago: a podium takes
+    no player who was away for long, and no answer may name a day of the build.
+    The titles are migrations 123's and 216's rows: the build replays tables, not rows."""
+    seen = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=10)
+    ids = [f"00000000-0000-4000-8000-0000000000a{n}" for n in range(1, 4)]
+    for n, (pid, (sid, name, sku, title)) in enumerate(zip(ids, HOLDERS)):
+        lane.execute("INSERT INTO shop_items (sku, kind, name, description, price, rarity, rotation_pool, preview_color) "
+                     "SELECT $1::varchar, 'title', $2::varchar, 'Held by the top 3', 0, 'legendary', 'achievement', '#FFD700' "
+                     "WHERE NOT EXISTS (SELECT 1 FROM shop_items WHERE sku = $1::varchar)", sku, title.split()[0] + " Podium")
+        lane.execute("INSERT INTO players (id, steam_id, display_name, last_seen, presence_seen_at, active_title_id) "
+                     "SELECT $1::uuid, $2, $3, $4, $4, id FROM shop_items WHERE sku = $5", pid, sid, name, seen, sku)
+        lane.execute("INSERT INTO player_items (player_id, item_id, purchased_at, purchase_price) "
+                     "SELECT $1::uuid, id, $2, 0 FROM shop_items WHERE sku = $3", pid, ANCHOR, sku)
+        lane.execute("INSERT INTO player_achievements (player_id, achievement_key, unlocked_at) "
+                     "VALUES ($1::uuid, 'untouchable', $2)", pid, ANCHOR + timedelta(hours=n))
+    for table, pid, count in (("glicko_ratings", ids[0], "games_in_period"),
+                              ("glicko_ratings_2v2", ids[1], "completed_series"),
+                              ("glicko_ratings_ffa", ids[2], "games_played")):
+        lane.execute(f"INSERT INTO {table} (player_id, rating, rating_deviation, volatility, {count}, "
+                     "last_calculated, updated_at) VALUES ($1::uuid, 1800, 60, 0.06, 1, $2, $2)", pid, ANCHOR)
+    lane.execute("INSERT INTO ranked_series (id, player1_id, player2_id, status, winner_id, p1_series_wins, "
+                 "p2_series_wins, live_p1_points, live_p2_points, is_tournament, is_private, created_at, completed_at) "
+                 "VALUES ('00000000-0000-4000-8000-0000000000b1', $1::uuid, $2::uuid, 'completed', $1::uuid, 2, 0, 0, 0, "
+                 "false, false, $3, $3)", ids[0], ids[1], ANCHOR)
+
+
+def earners_shown(requests, base, lane):
+    """Each request for the earners with both statuses and both sides' titles."""
+    def titles(r):
+        doc = _decode(r)
+        return [e.get("title") for e in doc.get("earners", [])] if isinstance(doc, dict) else None
+    return [(q["method"], q["url"], q["session"], b["status"], l["status"], titles(b), titles(l))
+            for q, b, l in zip(requests, base, lane) if q["url"] == EARNERS_URL]
 
 
 def _pin_build_clock(lane, built_after):
@@ -466,7 +644,8 @@ def intended_closing(requests, base, lane):
     least one request of the list, and over the requests it names it must be
     USED (trunk holds the old value and the lane the new one) or SETTLED (both
     hold the lane's value), the same state at every one of them. For a row with
-    NO_KEY, the requests whose answers lack the key on both sides are left out."""
+    NO_KEY, and for a row of INTENDED_1410 (a request that names no version gets
+    no such key), the requests whose answers lack the key on both sides are left out."""
     problems = []
     for row in INTENDED:
         method, url, path, old, new, _reason = row
@@ -479,7 +658,7 @@ def intended_closing(requests, base, lane):
             except (KeyError, IndexError, ValueError, TypeError):
                 states.add("neither")
                 continue
-            if old is NO_KEY and vb is NO_KEY and vl is NO_KEY:
+            if (old is NO_KEY or row in INTENDED_1410) and vb is NO_KEY and vl is NO_KEY:
                 states.add("no key")
             elif _same(vb, old) and _same(vl, new):
                 states.add("used")
@@ -601,6 +780,45 @@ def compare(requests, base, lane, ctl):
     return problems, counts
 
 
+# Requests that both sides answer 404 because the thing they name does not
+# exist here: (method, the path as a pattern, which clients ask it, reason).
+# Any other pair of 404 answers is a problem: it says that the list asked for a
+# path that no route has, and compared nothing. The router's own answer
+# ({"detail": "Not Found"}) is never accepted.
+OLD, NEW = ("1.40.3",), ("1.41.0", "1.41.1")
+NOT_FOUND = [
+    ("POST", r"/api/v1/team/series/[^/]+/report-dc", OLD + NEW, "no 2v2 series of that id"),
+    ("POST", r"/api/v1/team/series/[^/]+/spawn-confirm", OLD + NEW, "no 2v2 series of that id"),
+    ("GET", r"/api/v1/team/series/[^/]+/state", OLD + NEW, "no 2v2 series of that id"),
+    ("GET", r"/api/v1/team/series/[^/]+/status", NEW, "no 2v2 series of that id"),
+    ("GET", r"/api/v1/pc-face/[^/]+/[^/]+/[^/]+/[^/]+\.png", NEW, "no card of that id"),
+    ("GET", r"/api/v1/pc-face/motion/[^/]+/[^/]+/[^/]+/[^/]+\.png", NEW, "no card of that id"),
+    ("GET", r"/api/v1/match/hold/[^/]+/state", NEW, "no hold of that id"),
+    ("GET", r"/api/v1/match/hold/by-room", NEW, "no hold of that room and game"),
+]
+# For a thing that exists the live server answers each of them 200: the replay
+# holds their refusal equal and says nothing about that answer. The same goes
+# for the requests that both sides answer 503 by this setup: no key for the
+# signatures is set (HMAC not configured), and no card colours are loaded, so
+# /pc/face/preview and /pc-face/motion?ids= are asked here and not covered.
+
+
+def not_found(requests, base, lane, client):
+    problems, used = [], set()
+    rows = [row for row in NOT_FOUND if client in row[2]]
+    for req, b, l in zip(requests, base, lane):
+        if not b["status"] == l["status"] == 404:
+            continue
+        path = req["url"].split("?")[0]
+        row = next((r for r in rows if r[0] == req["method"] and re.fullmatch(r[1], path)), None)
+        if row is None or _decode(l) == {"detail": "Not Found"}:
+            problems.append((req["site"], req["method"], req["url"], req["session"],
+                             "404 on both sides", str(_decode(l))[:120]))
+        else:
+            used.add(row)
+    return problems + [("NOT_FOUND row names no 404 answer of " + client, *row[:2]) for row in rows if row not in used]
+
+
 @pytest.fixture(scope="module")
 def three_lanes():
     PG.require_live_pg()
@@ -620,10 +838,21 @@ def three_lanes():
 
 
 def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
+    _replay(three_lanes, tmp_path, capsys, "1.40.3", CALLS_AT_TAG,
+            Q.request_list(WORKTREE, ME, ME2, UUID, SESSION))
+
+
+@pytest.mark.parametrize("version", R.VERSIONS)
+def test_1411_replay_matches_trunk_oracle(three_lanes, harvest, tmp_path, capsys, monkeypatch, version):
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", INTENDED + INTENDED_1410)
+    _replay(three_lanes, tmp_path, capsys, version, SITES_1410,
+            R.request_list(harvest, version, ME, ME2, UUID, SESSION))
+
+
+def _replay(three_lanes, tmp_path, capsys, client, calls, requests):
     (base_lane, lane_lane, ctl_lane), built_from = three_lanes
     sha = _base_sha()
     trunk = _export(sha, str(tmp_path / "trunk"))
-    requests = Q.request_list(WORKTREE, ME, ME2, UUID, SESSION)
     req_path = tmp_path / "requests.json"
     req_path.write_text(json.dumps(requests), encoding="utf-8")
     freeze = int(time.time())          # one instant for all three sides
@@ -637,12 +866,13 @@ def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
     # Every INTENDED row is USED or SETTLED over the requests it names (see INTENDED).
     problems += intended_closing(requests, base["results"], lane["results"])
     problems += intended_headers_closing(requests, base["results"], lane["results"])
+    problems += not_found(requests, base["results"], lane["results"], client)
     statuses = {}
     for r in base["results"]:
         statuses[r["status"]] = statuses.get(r["status"], 0) + 1
     with capsys.disabled():
-        print(f"\n[bv-a oracle] base {sha[:8]} requests {len(requests)} "
-              f"(calls {CALLS_AT_TAG}) frozen at {freeze} deterministic {counts['deterministic']} "
+        print(f"\n[bv-a oracle] client {client} base {sha[:8]} requests {len(requests)} "
+              f"(calls {calls}) frozen at {freeze} deterministic {counts['deterministic']} "
               f"varying {counts['varying']} validated {counts['validated']} intended {counts['intended']} "
               f"trunk statuses {sorted(statuses.items())} problems {len(problems)}")
         for q, b, c in zip(requests, base["results"], ctl["results"]):
@@ -652,7 +882,12 @@ def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
                       sorted(_paths(_decode(b), _decode(c)))[:6])
         for p in problems[:40]:
             print("[bv-a problem]", p)
+        shown = earners_shown(requests, base["results"], lane["results"])
+        for row in shown:
+            print("[bv-a earners] client", client, *row)
     assert not problems
+    want = [title for *_, title in HOLDERS]
+    assert [row[2:] for row in shown] == [(s, 200, 200, want, want) for s in (False, True)], shown
     # No answer names a day of the build window as a date-only value (see
     # build_day_leaks): _pin_build_clock is what keeps this empty, and this is
     # what notices the next build-time stamp a response starts to carry.
@@ -680,11 +915,15 @@ def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
             stamp = _decode(side["results"][i])["last_updated"]
             assert datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() == freeze, stamp
     # the replay reached the app: the version check and the boot probe answered 200
-    mv = [r for q, r in zip(requests, lane["results"]) if q["url"] == "/api/v1/mod-version"]
-    assert mv and all(r["status"] == 200 for r in mv)
-    for r in mv:
-        body = _decode(r)
-        assert "read_gate" not in body and "read_gate_open" not in body, body
+    mv = [(q, r) for q, r in zip(requests, lane["results"]) if q["url"] == "/api/v1/mod-version"]
+    assert mv and all(r["status"] == 200 for _q, r in mv)
+    # The gate's two words answer a request that names 1.41.0 or later, and no other.
+    told = []
+    for q, r in mv:
+        named, body = q["headers"].get("X-Mod-Version"), _decode(r)
+        told.append(bool(named) and tuple(int(p) for p in named.split(".")) >= (1, 41, 0))
+        assert ("read_gate" in body, "read_gate_open" in body) == (told[-1], told[-1]), (named, body)
+    assert any(told) == (client != "1.40.3"), (client, told)
 
 
 def _r(body: bytes, t0=0.0, t1=0.0, status=200):
@@ -898,12 +1137,38 @@ def test_intended_closing_control(monkeypatch):
     assert [p[:4] for p in stale] == [("INTENDED row is neither USED nor SETTLED", "GET", url, path)], stale
     mixed = intended_closing(req, [trunk, lane], [lane, lane])
     assert [p[:4] for p in mixed] == [("INTENDED row is neither USED nor SETTLED", "GET", url, path)], mixed
+    # a row of INTENDED_1410: the answer without the key is left out on both sides, never on one
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED_1410", [row])
+    bare = _r(_encode({"other": 1}), status=403)
+    assert intended_closing(req, [trunk, bare], [lane, bare]) == []
+    for b, l in ((trunk, bare), (bare, lane)):
+        assert [p[4] for p in intended_closing(req, [trunk, b], [lane, l])] == [["neither", "used"]]
+    assert [p[4] for p in intended_closing(req, [bare, bare], [bare, bare])] == [["no key"]]
     elsewhere = [dict(q, url="/api/v1/mod-version") for q in req]
     gone = intended_closing(elsewhere, [trunk, trunk], [lane, lane])
     assert gone == [("INTENDED row names no request of the list", "GET", url, path)], gone
-    calls = {n.func.id for n in ast.walk(ast.parse(inspect.getsource(test_1403_replay_matches_trunk_oracle)))
-             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    assert {"intended_closing", "intended_headers_closing"} <= calls, calls
+    def called(function):
+        return {n.func.id for n in ast.walk(ast.parse(inspect.getsource(function)))
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert {"intended_closing", "intended_headers_closing", "not_found"} <= called(_replay), called(_replay)
+    assert "_replay" in called(test_1403_replay_matches_trunk_oracle)
+    assert "_replay" in called(test_1411_replay_matches_trunk_oracle)
+
+
+def test_not_found_control(monkeypatch):
+    """Two 404 answers are a problem unless a row of the client names them; the
+    router's own answer is one with a row too; a row that no answer uses is
+    named; a 404 on one side alone is compare()'s."""
+    row = ("GET", r"/api/v1/zz/[^/]+", NEW, "a control")
+    monkeypatch.setattr(sys.modules[__name__], "NOT_FOUND", [row])
+    req = [{"site": "s", "method": "GET", "url": "/api/v1/zz/1?q=1", "session": False}]
+    gone, router, there = (_r(_encode({"detail": v}), status=s)
+                           for v, s in (("no such zz", 404), ("Not Found", 404), ("x", 200)))
+    assert not_found(req, [gone], [gone], "1.41.1") == []
+    assert [p[4] for p in not_found(req, [gone], [gone], "1.40.3")] == ["404 on both sides"]
+    assert [p[4] for p in not_found(req, [router], [router], "1.41.1")[:1]] == ["404 on both sides"]
+    assert not_found(req, [there], [there], "1.41.1") == [("NOT_FOUND row names no 404 answer of 1.41.1", *row[:2])]
+    assert not_found(req, [there], [gone], "1.40.3") == []
 
 
 def test_intended_headers_control(monkeypatch):

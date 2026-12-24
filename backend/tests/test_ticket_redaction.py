@@ -273,7 +273,7 @@ def test_the_bundle_scrub_redacts_credentials_first_and_counts_them():
     assert out == expect(body, a, b)
     empty_out, empty_counts, _ = main._scrub_pass_one("")
     assert empty_counts["credential"] == 0 and empty_out == ""
-    assert main._BUG_LOG_SCRUB_VERSION == "2"
+    assert main._BUG_LOG_SCRUB_VERSION == "3"
 
 
 # ── the rule before every cut (round 2, M2): the pieces a reader holds ─────
@@ -1207,7 +1207,7 @@ def test_pg_legacy_row_detail_pane_serves_the_marker(monkeypatch, tmp_path):
     assert_redacted(log_text, served["log_text"], hx_log)
     assert_redacted(description, served["description"], hx_desc)
     assert_redacted(repro, served["repro_steps"], hx_repro)
-    assert served["log_scrub_version"] == "2"
+    assert served["log_scrub_version"] == "3"
     _assert_still_raw_on_disk((hx_log, hx_desc, hx_repro), (log_text, description, repro), stored)
 
 
@@ -1223,7 +1223,7 @@ def test_pg_legacy_row_log_download_serves_the_marker(monkeypatch, tmp_path):
 
     values, sent, (served, version), stored = run(body())
     assert_redacted(sent[0], served, values[0])
-    assert version == "2"
+    assert version == "3"
     _assert_still_raw_on_disk(values, sent, stored)
 
 
