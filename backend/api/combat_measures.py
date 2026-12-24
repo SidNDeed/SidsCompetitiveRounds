@@ -1037,8 +1037,10 @@ def rebuild_cycle(group, side, gun_list, left_out) -> dict:
     units before the shot it precedes, each ammo projectile takes one;
     exhaustion is the projectile that brings the count to zero or below.
     Fields that need a projectile the group no longer lists are None and
-    `not_run` names why; so are those that need the magazine or the reload where
-    the gun's list, with `left_out` entries left out, holds no block for the point."""
+    `not_run` names why. Where the gun's list, with `left_out` entries left out,
+    has no block for the point (stat_at), all that is reckoned from the magazine
+    or the reload is None and `not_run` names that. `vol` is counted from the
+    shots' stamps alone: it is given wherever the group is whole."""
     S = SHOT[side]
     hdr, entries, regens = group
     pid, st = hdr[HDR["pid0"]], hdr[HDR["s0"]]
@@ -1074,6 +1076,13 @@ def rebuild_cycle(group, side, gun_list, left_out) -> dict:
                      "gap_r": r[REGEN["gap_r"]]} for r in regens],
          "shots": shots, "mag": None, "rexp": None, "vol": None, "exh": None, "exh_index": None,
          "tail": None, "in_rl": None, "gaps": None, "why": None, "excess": None, "not_run": None}
+    if complete:
+        vol, last = 0, None
+        for s in shots:
+            if last is None or s["stamp"] != last:
+                vol += 1
+            last = s["stamp"]
+        c["vol"] = vol
     if block is None:
         c["not_run"] = "no_stat_block"
         return c
@@ -1089,12 +1098,6 @@ def rebuild_cycle(group, side, gun_list, left_out) -> dict:
         count -= 1
         if exh is None and count <= 0:
             exh = j
-    vol, last = 0, None
-    for s in shots:
-        if last is None or s["stamp"] != last:
-            vol += 1
-        last = s["stamp"]
-    c["vol"] = vol
     gaps = [-1] * W["gap_count"]
     tail = 0
     in_rl = 0 if exh is None else sum(1 for s in shots[exh + 1:] if s["reloading"])

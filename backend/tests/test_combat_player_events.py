@@ -149,7 +149,10 @@ def test_a_cycle_whose_gun_state_is_not_known_has_no_magazine():
         r["gun_s"], r["sh_s"] = [cfx.gun(pt=0)], [cfx.cycle_group(0, 1, 4)]
         r["sh_s"][0][0][cm.HDR["pt"]] = pt
         (cycle,) = cpe.player_block_aim(records(r), P)["cycles"]
-        assert (cycle["mag"], cycle["units"], cycle["complete"]) == (mag, 4, True)
+        assert (cycle["mag"], cycle["units"], cycle["vol"], cycle["complete"]) == (mag, 4, 4, True)
+        r["sh_s"][0][1].pop()                                # one shot of the group is no longer listed
+        (cycle,) = cpe.player_block_aim(records(r), P)["cycles"]
+        assert (cycle["mag"], cycle["units"], cycle["vol"], cycle["complete"]) == (mag, 4, None, False)
 
 
 def test_the_volley_histogram_has_sixteen_bins():
