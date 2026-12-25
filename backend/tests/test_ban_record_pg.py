@@ -1946,12 +1946,12 @@ def test_n3_the_eight_held_rows_bind_the_id_in_no_statement_of_the_route_in_eith
     of each request and whether it ran inside the session check. In either mode of the check (log-only, as the
     case runs; enforcing: STEAM_AUTH_ENFORCE on, the key set, the client's version past STEAM_AUTH_MIN_VERSION)
     no statement outside the check binds the id, so the answer is the check's own, given before the handler's
-    code: log-only, 503 from the check's ban read (M:19019); enforcing, 401 session_required (M:19004) with no
+    code: log-only, 503 from the check's ban read; enforcing, 401 session_required with no
     statement that binds the id."""
-    with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
-        lines = fh.read().splitlines()
-    assert 'raise HTTPException(status_code=503, detail="session_check_unavailable")' in lines[19019 - 1]
-    assert 'raise HTTPException(status_code=401, detail="session_required")' in lines[19004 - 1]
+    check = inspect.getsource(_REAL_SESSION_CHECK)      # by the text: a line number is wrong when a line above moves
+    for answer in ('raise HTTPException(status_code=503, detail="session_check_unavailable")',
+                   'raise HTTPException(status_code=401, detail="session_required")'):
+        assert check.count(answer) == 1, "_check_steam_session holds %s %d times, not once" % (answer, check.count(answer))
     keys = {label: key for key, label in SWEEP_TOURNAMENT.items()}
     rows = []
 
