@@ -80041,11 +80041,14 @@ async def team_all_series_paged(
     _pmap, _pmap2, _pmapf = await _podium_maps_for(
         db, (r[f"{pfx}_title_sku"]
              for r in rows for pfx in ("t1a", "t1b", "t2a", "t2b")))
-    out_series = []
-    for r in rows:
-        # Per-series matches.
-        m_q = text("""
-            SELECT id AS match_id, ended_at, t1_rounds_won, t2_rounds_won,
+    # The games of all series of the page in one question, then their cards and
+    # their telemetry, each at most 200 games a question.
+    games_of: dict[str, list] = {}
+    page_mids: list[str] = []
+    if rows:
+        for m in (await db.execute(text("""
+            SELECT series_id, id AS match_id, ended_at,
+                   t1_rounds_won, t2_rounds_won,
                    t1_points_total, t2_points_total, duration_seconds,
                    t1a_fps_avg, t1b_fps_avg, t2a_fps_avg, t2b_fps_avg,
                    -- Aug 12 item 1 (migration 216) — per-slot end-of-game
@@ -80053,65 +80056,62 @@ async def team_all_series_paged(
                    t1a_end_stats, t1b_end_stats, t2a_end_stats, t2b_end_stats,
                    t1a_id, t1b_id, t2a_id, t2b_id
               FROM team_matches
-             WHERE series_id = :sid AND invalidated_at IS NULL
-             ORDER BY ended_at ASC
-        """)
-        m_rows = (await db.execute(m_q, {"sid": r["series_id"]})).mappings().all()
-        matches = []
-        # Per-(match, player) cards + telemetry lookups.
-        match_ids = [m["match_id"] for m in m_rows]
+             WHERE series_id = ANY(CAST(:sids AS uuid[])) AND invalidated_at IS NULL
+             ORDER BY series_id, ended_at, id
+        """), {"sids": [str(r["series_id"]) for r in rows]})).mappings().all():
+            games_of.setdefault(str(m["series_id"]), []).append(m)
+            page_mids.append(str(m["match_id"]))
+    cards_of: dict[str, list] = {}
+    tele_of: dict[str, list] = {}
+    for at in range(0, len(page_mids), 200):
+        mids = {"mids": page_mids[at:at + 200]}
+        for c in (await db.execute(text("""
+            SELECT match_id, player_id, card_name FROM team_match_cards
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id, round_number, pick_order, id
+        """), mids)).mappings().all():
+            cards_of.setdefault(str(c["match_id"]), []).append(c)
+        # July 22 (migration 142): per-player telemetry for the game-row stats
+        # line + hover graphs on the 2v2 tab.
+        for t in (await db.execute(text("""
+            SELECT match_id, player_id, fps_timeline, ping_timeline, ping_avg,
+                   hit_timeline, block_timeline, damage_dealt_timeline,
+                   bullets_fired, bullets_hit, blocks_activated, blocks_successful
+              FROM team_match_telemetry
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id
+        """), mids)).mappings().all():
+            tele_of.setdefault(str(t["match_id"]), []).append(t)
+    out_series = []
+    for r in rows:
+        await asyncio.sleep(0)   # other requests get a turn before each series
+        m_rows, matches = games_of.get(str(r["series_id"]), []), []
+        # Only the four players of THIS series are shown in its games.
         pid_to_sid = {
             str(r["t1a_id"]): r["t1a_sid"], str(r["t1b_id"]): r["t1b_sid"],
             str(r["t2a_id"]): r["t2a_sid"], str(r["t2b_id"]): r["t2b_sid"],
         }
-        cards_by_match: dict = {}
-        tele_by_match: dict = {}
-        if match_ids:
-            c_q = text("""
-                SELECT match_id, player_id, card_name, pick_order, round_number
-                  FROM team_match_cards
-                 WHERE match_id = ANY(:mids)
-                 ORDER BY match_id, player_id, round_number, pick_order
-            """)
-            c_rows = (await db.execute(c_q, {"mids": match_ids})).mappings().all()
-            for c in c_rows:
-                mid_key = str(c["match_id"])
-                sid_for = pid_to_sid.get(str(c["player_id"]))
-                if not sid_for: continue
-                cards_by_match.setdefault(mid_key, {}).setdefault(sid_for, []).append(c["card_name"])
-            # July 22 (migration 142): per-player telemetry for the game-row
-            # stats line + hover graphs on the 2v2 tab.
-            t_rows = (await db.execute(text("""
-                SELECT match_id, player_id, fps_timeline, ping_timeline, ping_avg,
-                       hit_timeline, block_timeline, damage_dealt_timeline,
-                       bullets_fired, bullets_hit,
-                       blocks_activated, blocks_successful
-                  FROM team_match_telemetry
-                 WHERE match_id = ANY(:mids)
-            """), {"mids": match_ids})).mappings().all()
-            for t in t_rows:
-                sid_for = pid_to_sid.get(str(t["player_id"]))
-                if not sid_for: continue
-                tele_by_match.setdefault(str(t["match_id"]), {})[sid_for] = {
-                    "fps_timeline": _sample_out(t["fps_timeline"], 1),
-                    "ping_timeline": _sample_out(t["ping_timeline"], 1),
-                    # Client fold fix 1 (R2-M1) and landing 2 fix R1: a counter
-                    # not recorded (NULL, schemas.NotRecordedWhenInvalid) is
-                    # null to a caller that reads "not recorded" (the fold
-                    # client reads these five as nullable) and main's integer
-                    # 0 to every other caller (_history_counter).
-                    "ping_avg": _history_counter(t["ping_avg"], reads_null),
-                    "hit_timeline": _sample_out(t["hit_timeline"], 2),
-                    "block_timeline": _sample_out(t["block_timeline"], 2),
-                    # Aug-7b item 3 — NULL passes straight through (no `or ""`):
-                    # a row with no timeline must register no hover graph at all
-                    # rather than an empty one.
-                    "damage_dealt_timeline": _sample_out(t["damage_dealt_timeline"], 1),
-                    "bullets_fired": _history_counter(t["bullets_fired"], reads_null),
-                    "bullets_hit": _history_counter(t["bullets_hit"], reads_null),
-                    "blocks_activated": _history_counter(t["blocks_activated"], reads_null),
-                    "blocks_successful": _history_counter(t["blocks_successful"], reads_null),
-                }
+        cards_by_match, tele_by_match = {}, {}
+        for mid_key in (str(m["match_id"]) for m in m_rows):
+            for c in cards_of.get(mid_key, ()):
+                if sid_for := pid_to_sid.get(str(c["player_id"])):
+                    cards_by_match.setdefault(mid_key, {}).setdefault(sid_for, []).append(c["card_name"])
+            for t in tele_of.get(mid_key, ()):
+                if sid_for := pid_to_sid.get(str(t["player_id"])):
+                    # Aug-7b item 3: a NULL timeline stays NULL (no `or ""`): the
+                    # client draws no hover graph for it, not an empty one.
+                    # Landing 2 fix R1: a counter not recorded is null to a
+                    # caller that reads "not recorded" and 0 to every other.
+                    tele_by_match.setdefault(mid_key, {})[sid_for] = {
+                        "fps_timeline": _sample_out(t["fps_timeline"], 1), "ping_timeline": _sample_out(t["ping_timeline"], 1),
+                        "ping_avg": _history_counter(t["ping_avg"], reads_null),
+                        "hit_timeline": _sample_out(t["hit_timeline"], 2), "block_timeline": _sample_out(t["block_timeline"], 2),
+                        "damage_dealt_timeline": _sample_out(t["damage_dealt_timeline"], 1),
+                        "bullets_fired": _history_counter(t["bullets_fired"], reads_null),
+                        "bullets_hit": _history_counter(t["bullets_hit"], reads_null),
+                        "blocks_activated": _history_counter(t["blocks_activated"], reads_null),
+                        "blocks_successful": _history_counter(t["blocks_successful"], reads_null),
+                    }
         for m in m_rows:
             # Review [5]: key FPS by the MATCH row's own slot ids (mid-series
             # auto-balance and slot realigns make series-row slots diverge from
