@@ -181,7 +181,7 @@ def test_every_player_gets_what_the_old_route_gave_and_the_pool_is_worked_out_on
     live(body)
 
 
-def test_at_the_edge_of_the_pool_a_deleted_player_gives_the_place_to_the_next(live, monkeypatch):  # noqa: F811
+def test_at_the_edge_of_the_pool_a_deleted_player_gives_the_place_to_the_next_and_ends_the_pool(live, monkeypatch):  # noqa: F811
     monkeypatch.setattr(main, "_SIMILAR_POOL", 5)
     monkeypatch.setattr(main, "_SIMILAR_KEPT", 8)
 
@@ -192,16 +192,93 @@ def test_at_the_edge_of_the_pool_a_deleted_player_gives_the_place_to_the_next(li
                     want = await old_similar(db, steam, 10, size=5)
                     assert len(want) == 5 and await ask(db, steam, 10) == want, steam
             await all_equal()
-            kept = main._shared_kept["similar pool"]
-            first = kept[1][0][0]
+            first = main._shared_kept["similar pool"][1][0][0]
+            asker = PLAYERS[1] if first == uuid.UUID(int=1000) else PLAYERS[0]
             await db.execute(text("UPDATE players SET deleted_at = NOW() WHERE id = :p"), {"p": first})
             await db.commit()
             try:
+                assert await ask(db, asker, 10) == await old_similar(db, asker, 10, size=5)
+                assert "similar pool" not in main._shared_kept, "a pool with a deleted player is still kept"
                 await all_equal()
-                assert main._shared_kept["similar pool"] is kept, "the pool was worked out anew"
+                kept = main._shared_kept["similar pool"]
+                assert len(kept[1]) == 8 and first not in [row[0] for row in kept[1]]
+                await all_equal()
+                assert main._shared_kept["similar pool"] is kept, "worked out anew with nobody deleted since"
             finally:
                 await db.execute(text("UPDATE players SET deleted_at = NULL WHERE id = :p"), {"p": first})
                 await db.commit()
+    live(body)
+
+
+def test_a_pool_renewed_meanwhile_stays_when_an_older_one_had_a_deleted_player(live, monkeypatch):  # noqa: F811
+    """A request holds the older pool; the newer one is kept before it asks who still lives."""
+    real = main._shared_answer
+
+    async def body(sm):
+        async with sm() as db:
+            await ask(db, PLAYERS[0])
+            began, older = main._shared_kept["similar pool"]
+            gone = older[0][0]
+            asker = PLAYERS[1] if gone == uuid.UUID(int=1000) else PLAYERS[0]
+            newer = (began + 1, older[1:])
+
+            async def answer(*args):
+                kept = await real(*args)
+                assert kept is older
+                main._shared_kept["similar pool"] = newer
+                return kept
+            monkeypatch.setattr(main, "_shared_answer", answer)
+            await db.execute(text("UPDATE players SET deleted_at = NOW() WHERE id = :p"), {"p": gone})
+            await db.commit()
+            try:
+                assert await ask(db, asker, 10) == await old_similar(db, asker, 10)
+                assert main._shared_kept.get("similar pool") is newer, "the newer pool was dropped for the older one"
+            finally:
+                await db.execute(text("UPDATE players SET deleted_at = NULL WHERE id = :p"), {"p": gone})
+                await db.commit()
+    live(body)
+
+
+def test_a_pool_of_half_an_hour_is_not_given_any_more(live, monkeypatch):  # noqa: F811
+    now = [1000.0]
+    monkeypatch.setattr(main, "_shared_clock", lambda: now[0])
+
+    async def body(sm):
+        async with sm() as db:
+            want = await old_similar(db, PLAYERS[0])
+            # nobody is in the kept pool: an answer from it is empty, one from a new pool is not
+            main._shared_kept["similar pool"] = (1000.0, ())
+            # the last failure is a moment old: no renewal starts behind the kept pool
+            now[0] += 1799
+            main._shared_failed["similar pool"] = now[0]
+            assert await ask(db, PLAYERS[0]) == [] != want
+            assert main._shared_kept["similar pool"][0] == 1000.0 and not main._shared_tasks
+            # without that failure, which would make it 503 (the next test)
+            del main._shared_failed["similar pool"]
+            now[0] += 1
+            assert await ask(db, PLAYERS[0]) == want, "a pool of half an hour was given"
+            assert main._shared_kept["similar pool"][0] == 2800.0
+    live(body)
+
+
+def test_a_pool_too_old_to_give_is_503_for_60_s_after_a_failure_and_then_worked_out(live, monkeypatch):  # noqa: F811
+    now = [1000.0]
+    monkeypatch.setattr(main, "_shared_clock", lambda: now[0])
+
+    async def body(sm):
+        async with sm() as db:
+            want = await ask(db, PLAYERS[0])
+            now[0] += 1800
+            main._shared_failed["similar pool"] = now[0]
+            for later, left in ((0, "60"), (58.5, "2"), (0.5, "1")):
+                now[0] += later
+                with pytest.raises(HTTPException) as no:
+                    await ask(db, PLAYERS[0])
+                assert (no.value.status_code, no.value.headers) == (503, {"Retry-After": left})
+                assert main._shared_kept["similar pool"][0] == 1000.0 and not main._shared_tasks
+            now[0] += 1
+            assert await ask(db, PLAYERS[0]) == want != []
+            assert main._shared_kept["similar pool"][0] == 2860.0
     live(body)
 
 

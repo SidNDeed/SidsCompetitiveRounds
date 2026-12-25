@@ -17541,6 +17541,7 @@ async def get_player_build_type(
 # counters of the players row are read for each answer.
 _SIMILAR_POOL = 200   # how many are compared with the asked player
 _SIMILAR_KEPT = 220   # those, the asked player, and 19 to spare for players deleted since
+_SIMILAR_KEEP_S = 1800.0    # a pool as old as this is not given: the caller waits
 
 
 async def _similar_figures(db, pids: list) -> dict:
@@ -17639,11 +17640,16 @@ async def get_similar_players(
     match count, floor 10 ranked matches (the >=10-completed-series bar
     excluded too many real profiles). Who is in it, their DPS and their
     build shares are the same for every caller and are kept
-    (_similar_pool through _shared_answer): ten minutes old, or up to 24
-    hours when nobody asked in between. Read for each answer: the names and
-    lifetime counters of the pool, so that a deleted player is out and a new
-    name shows at once, and all figures of the asked player. Scoring happens
-    in Python over <=201 vectors.
+    (_similar_pool through _shared_answer): ten minutes old, or up to 30
+    minutes when nobody asked in between. An answer that finds one of them
+    deleted drops the pool; the next answer works it out anew, or the one
+    after it when a renewal was under way. Who asks then, or after the 30 minutes, waits for the
+    work and for the one turn over all keys. When it fails with nothing kept, each request tries
+    again at once, without the 60 s between; with a pool past its 30 minutes still kept, each gets
+    503 for the rest of the 60 s. The pool is asked for before the player: an unknown Steam id gets
+    its 404 after that work, or the work's error instead. Read for each answer: the names and
+    lifetime counters of the pool, so that a deleted player is out and a new name shows at once,
+    and all figures of the asked player. Scoring happens in Python over <=201 vectors.
 
     The answer does not depend on whether any player carries a review flag
     (small docket item c): the pool reads no flagged_matches row, so a
@@ -17655,7 +17661,7 @@ async def get_similar_players(
     invalidated match leaves the ranked match count, DPS and card
     aggregates this route reads."""
     # Before the first read: who waits here holds no connection, and the work needs one.
-    kept = await _shared_answer("similar pool", _similar_pool)
+    kept = await _shared_answer("similar pool", _similar_pool, _SIMILAR_KEEP_S)
     player = (await db.execute(
         select(Player).where(Player.steam_id == steam_id)
     )).scalar_one_or_none()
@@ -17671,6 +17677,9 @@ async def get_similar_players(
          WHERE p.id = ANY(CAST(:pids AS uuid[]))
            AND p.deleted_at IS NULL
     """), {"pids": [row[0] for row in kept if row[0] != player.id]})).mappings().all()}
+    # Somebody of this pool is deleted since: it goes, if it is still the one kept.
+    if len(living) < sum(row[0] != player.id for row in kept) and _shared_kept.get("similar pool", (0, None))[1] is kept:
+        _shared_kept.pop("similar pool", None)
     pool = [living[row[0]] for row in kept if row[0] in living][:_SIMILAR_POOL]
     if not pool:
         return SimilarPlayersResponse()
@@ -96102,7 +96111,7 @@ def _bigint_pairs(ids: list, claims: list) -> dict:
 
 # ── One answer kept for every caller (CARDS-HELD) ──────────────────────────
 # For an answer that is the same for everybody and slow to work out. It goes by
-# its age ALONE: what could clear it (a report, a deletion, a new name) happens
+# its age (get_similar_players drops its own too): what could clear it (a report, a deletion, a new name) happens
 # on the primary, and the read-only box never hears of it. So what is kept holds
 # no name of a player and nothing of one caller, and nothing that decides gold,
 # a rating or a prize may ask here. The keys are the few written below, never a
