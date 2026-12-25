@@ -1492,7 +1492,10 @@ LEASE_READERS = frozenset({
     "main.py:_lf_sweep_release",
     "main.py:_lf_away_ping",
     "main.py:_rdm_claim",
+    "main.py:=_LEFT_ROOM_READ_SQL",
     "main.py:=_HELD_SEAT_LEASE_SQL",
+    # behind its committed DELETE, for one word of its log line; the answer does not use it
+    "main.py:queues_escape",
 })
 
 

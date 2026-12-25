@@ -273,7 +273,7 @@ def test_the_bundle_scrub_redacts_credentials_first_and_counts_them():
     assert out == expect(body, a, b)
     empty_out, empty_counts, _ = main._scrub_pass_one("")
     assert empty_counts["credential"] == 0 and empty_out == ""
-    assert main._BUG_LOG_SCRUB_VERSION == "2"
+    assert main._BUG_LOG_SCRUB_VERSION == "3"
 
 
 # ── the rule before every cut (round 2, M2): the pieces a reader holds ─────
@@ -1207,7 +1207,7 @@ def test_pg_legacy_row_detail_pane_serves_the_marker(monkeypatch, tmp_path):
     assert_redacted(log_text, served["log_text"], hx_log)
     assert_redacted(description, served["description"], hx_desc)
     assert_redacted(repro, served["repro_steps"], hx_repro)
-    assert served["log_scrub_version"] == "2"
+    assert served["log_scrub_version"] == "3"
     _assert_still_raw_on_disk((hx_log, hx_desc, hx_repro), (log_text, description, repro), stored)
 
 
@@ -1223,7 +1223,7 @@ def test_pg_legacy_row_log_download_serves_the_marker(monkeypatch, tmp_path):
 
     values, sent, (served, version), stored = run(body())
     assert_redacted(sent[0], served, values[0])
-    assert version == "2"
+    assert version == "3"
     _assert_still_raw_on_disk(values, sent, stored)
 
 
@@ -1245,8 +1245,9 @@ def test_pg_legacy_row_admin_list_serves_the_marker(monkeypatch, tmp_path):
 
 def test_pg_legacy_row_discord_feed_serves_the_marker(monkeypatch, tmp_path):
     async def reader(env, rid):
-        reports = ok(await env.client.get("/api/v1/bug-reports/recent",
-                                          params={"unposted": "true"})).json()["reports"]
+        monkeypatch.setenv("API_SECRET_KEY", INTERNAL_KEY)
+        reports = ok(await env.client.get("/api/v1/bug-reports/recent", params={"unposted": "true"},
+                                          headers={"X-Internal-Key": INTERNAL_KEY})).json()["reports"]
         return [r for r in reports if r["id"] == rid]
 
     async def body():
@@ -1261,8 +1262,9 @@ def test_pg_legacy_row_discord_feed_serves_the_marker(monkeypatch, tmp_path):
 
 def test_pg_legacy_row_event_feed_redacts_before_the_140_character_cut(monkeypatch, tmp_path):
     async def reader(env, rid):
-        events = ok(await env.client.get("/api/v1/bug-reports/events/recent",
-                                         params={"unnotified": "true"})).json()["events"]
+        monkeypatch.setenv("API_SECRET_KEY", INTERNAL_KEY)
+        events = ok(await env.client.get("/api/v1/bug-reports/events/recent", params={"unnotified": "true"},
+                                         headers={"X-Internal-Key": INTERNAL_KEY})).json()["events"]
         return [e for e in events if e["bug_report_id"] == rid]
 
     async def body():
@@ -1453,8 +1455,10 @@ def test_pg_legacy_comment_is_served_redacted_on_the_bots_own_feed(monkeypatch, 
             rid, _ = await env.legacy_report(*legacy_texts()[1])
             hx, sent = _comment_with_ticket("legacy-feed-comment")
             eid = await env.legacy_event(rid, sent)
+            monkeypatch.setenv("API_SECRET_KEY", INTERNAL_KEY)
             events = ok(await env.client.get(
-                "/api/v1/bug-reports/events/recent?unnotified=true")).json()["events"]
+                "/api/v1/bug-reports/events/recent?unnotified=true",
+                headers={"X-Internal-Key": INTERNAL_KEY})).json()["events"]
             return hx, sent, [e for e in events if e["event_id"] == eid], await env.event_comments(rid)
 
     hx, sent, served, stored = run(body())

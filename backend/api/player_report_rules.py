@@ -465,13 +465,15 @@ def log_refusal(found: bool, log_stored: bool, created_at, closed_at, now):
 def list_row(r, now) -> dict:
     """One row of the admin list from the list statement's columns. has_log
     applies log_readable, so a log past its day reads as no log here whether
-    or not its row is still stored."""
+    or not its row is still stored. details and close_note go through
+    log_redaction's rules again, as clean_text applied them when each was
+    written: a text older than one of the rules is served by it too."""
     return {
         "id": _plr_key(r["id"]),
         "created_at": utc_stamp(r["created_at"]),
         "status": r["status"],
         "reason": r["reason"],
-        "details": r["details"],
+        "details": _plr_redact.redact_credentials(r["details"]),
         "game_kind": r["game_kind"],
         "game_id": _plr_key(r["game_id"]),
         "game_ended_at": utc_stamp(r["game_ended_at"]),
@@ -485,5 +487,5 @@ def list_row(r, now) -> dict:
         "has_log": bool(r["log_stored"]) and log_readable(r["created_at"], r["closed_at"], now),
         "closed_at": utc_stamp(r["closed_at"]) if r["closed_at"] is not None else None,
         "closed_by": r["closed_by_name"] or None,
-        "close_note": r["close_note"] or "",
+        "close_note": _plr_redact.redact_credentials(r["close_note"]) or "",
     }

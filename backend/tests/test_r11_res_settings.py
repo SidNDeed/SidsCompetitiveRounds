@@ -16,7 +16,7 @@ sweep of every production statement that sets a setting, and, on the
 cluster CF_TEST_PG_DSN names (never skipped), the pg_settings answer itself,
 the GREEN control (a transaction-local set_config inside an ended
 transaction leaves nothing) and its session-scope counterpart. The driver
-controls (the report's case at main.py:18935 and one control per route) are
+controls (the report's case at main.py:19338 and one control per route) are
 in test_r8_ro_covered_pg.py.
 """
 
@@ -290,26 +290,22 @@ def test_r11_res_sweep_production_settings_statements():
     # report's band (report_play.rplay_band) send the same constant before
     # each of their statements, in a savepoint of their own, and put the
     # page's limit back before that ends: no form more, so the count stays 39.
-    # Judged, +3. main._card_offer_totals_read (everyone's card offers) sends
-    # SET LOCAL statement_timeout = '15s' before its one read and SET LOCAL
-    # statement_timeout TO DEFAULT after it: the request goes on in the same
-    # transaction under the limit it had; the task behind the callers has a
-    # session of its own. movement_evidence.mve_retention_pass sets lock_timeout
+    # Judged, +1. movement_evidence.mve_retention_pass sets lock_timeout
     # and statement_timeout as the first statement of its own transaction, the
     # values bound from two constants. Every name is literal, transaction-local
     # and already measured, so `names` does not move. The count moves from 39
-    # to 42 for these three and no other reason.
+    # to 40 for this one and no other reason.
     # Judged, +1. report_play.rplay_rows sets lock_timeout and statement_timeout
     # before the session report's read of the seat records, in a savepoint that is
     # always rolled back, so both limits end with it. The names are literal and
-    # already measured. The count moves from 42 to 43 for this one and no other
+    # already measured. The count moves from 40 to 41 for this one and no other
     # reason.
     # Judged, +1. seat_evidence.judging_limits sets the same two, transaction-local:
     # the first statement of a game's visit in the seat, card, combat and identity
     # lanes and of the record of a failed card visit, and before a day rule's second
     # reading. purge_limits sends the same text as the first statement of those
     # lanes' purges, with no statement limit. One text for all. The count moves
-    # from 43 to 44 for this one and no other reason.
+    # from 41 to 42 for this one and no other reason.
     # Judged, +2: a transaction-local statement_timeout with its value bound as
     # milliseconds, for 2v2 and FFA. mode_evidence.LIMIT_SQL is sent before every
     # statement of the day pass and of its purge (_Timed), with what is left of the
@@ -318,10 +314,53 @@ def test_r11_res_sweep_production_settings_statements():
     # _mode_apart, with what is left of its time, and by admin_cheat_team.tm_game
     # with the page's own limit, all in the read's transaction, which never
     # commits. The name is literal and already measured, so `names` does not move.
-    # The count moves from 44 to 46 for these two and no other reason.
+    # The count moves from 42 to 44 for these two and no other reason.
+    # Judged, +1. flag_now._FN_LIMIT_SQL sets statement_timeout, transaction-local,
+    # its value bound from FN_FEED_MS or FN_LIST_MS, as the first statement of the
+    # savepoint of one look (_fn_look), which is always rolled back, so the limit
+    # ends with it. The name is literal and already measured, so `names` does not
+    # move. The count moves from 44 to 45 for this one and no other reason.
+    # Judged, +4 (server batch 2, read in main.py at the join with set 5): four literal
+    # texts, no part of any a request input, each on a session its function
+    # opens for itself with database.async_session. In _sync_podium_holders,
+    # SET LOCAL lock_timeout = '2s' (:602) is the first statement on the
+    # session opened at :599, so it begins the transaction, ahead of the
+    # INSERT, the DELETE and the UPDATE it bounds; that transaction ends at
+    # the commit after them (:661) or, on failure, at the session's close
+    # (which rolls back) before the except branch prints (:667). In
+    # _podium_janitor_step, SET LOCAL statement_timeout = '10s' (:993) is the
+    # second statement on the session opened at :989: the first, which begins
+    # the transaction, is the try of the pass's advisory lock (:990), which
+    # does not wait, and a pass that does not get the lock returns before the
+    # setting (:992), its transaction ended by the session's close. The
+    # setting stands ahead of the three boards' reads, each in a savepoint of
+    # its own opened after it, so a failed read's rollback leaves it set; no
+    # commit stands on this session (the holders' commit is
+    # _sync_podium_holders' own), and the transaction ends at the rollback
+    # after the last board (:1006) or, on an error no try takes, at the
+    # session's close. In _shared_run, SET TRANSACTION READ ONLY (:95277) and
+    # SET LOCAL statement_timeout = '30s' (:95278) are the first two
+    # statements on the session opened at :95276: the first begins the
+    # transaction and sets its own characteristic (the reading counts no form
+    # and reads no name in it, the row of READING above), the second bounds
+    # each statement of the work (:95279). The five works given to it
+    # (_card_rarity, _card_stats_rows, _records_rows, _card_pickers_rows,
+    # _card_leaders_rows) each send one SELECT and hold no commit and no
+    # rollback, so the transaction, and both settings with it, ends at the
+    # session's close, whether the work returns or raises. The session is
+    # _shared_run's own, handed to the work alone and closed when its block
+    # ends, and _shared_answer's five call sites (:15928, :16572, :16755,
+    # :16802, :95307) get the work's value back, never the session: no caller
+    # goes on in this transaction, and its READ ONLY refuses a write by a work
+    # (an INSERT, UPDATE or DELETE on a table that is not temporary).
+    # lock_timeout and
+    # statement_timeout are literal names with pg_settings rows, already
+    # measured, so `names` does not move; none of the four holds
+    # synchronous_commit or a bind, so the two lists below do not move. The
+    # count moves from 45 to 49 for these four and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 46, got
+    assert len(got) == 49, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got

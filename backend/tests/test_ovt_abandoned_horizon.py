@@ -1768,10 +1768,15 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     assert not any(r["func"] == "_lf_sweep_release" for r in census["waits"]), census["waits"]
     assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
     assert [r["func"] for r in census["declines"]].count("_ban_retention_batch") == 2, census["declines"]
-    assert len(census["declines"]) == 52, census["declines"]
-    assert len(census["waits"]) == 32, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 49, census["decline_sites"]
-    assert len(census["wait_sites"]) == 29, census["wait_sites"]   # 22 before: the four queue-row lock literals
+    assert len(census["declines"]) == 54, census["declines"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
+    # The refund of a series' bets locks them in one order before its claim
+    # (_refund_series_bets, FOR NO KEY UPDATE; reached from tournament_tick
+    # through a forfeit): one waiter at one site. The claim after it waited on
+    # the same rows before, and a plain UPDATE is not in this census. 32 + 1, 29 + 1.
+    assert [r["func"] for r in census["waits"]].count("_refund_series_bets") == 1, census["waits"]
+    assert len(census["waits"]) == 33, census["waits"]   # 25 before the queue-row lock became visible
+    assert len(census["decline_sites"]) == 51, census["decline_sites"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
+    assert len(census["wait_sites"]) == 30, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 
 def test_a_lock_taking_path_outside_the_counted_set_reds_the_census():
@@ -3325,6 +3330,42 @@ def test_a_report_moving_a_player_into_the_solo_seat_mid_series_is_refused(
     assert f"it names solo {ids[lo]} with duo " in refusals[0], refusals
     assert f"the series holds solo {ids[solo]} with duo " in refusals[0], refusals
     assert "leaving as-is" not in out, out
+
+
+@live
+def test_a_game_after_a_completed_series_is_recorded_and_pays_nobody(monkeypatch, capsys):
+    """The series is won 2-0 and has paid its own bonus. A game that is filed
+    under it afterwards stays on record. It pays no XP, no gold and no pack,
+    moves nothing of the series, and the log names the status."""
+    _sink_patch(monkeypatch)
+    grants = _record_pack_grants(monkeypatch)
+    solo, lo, hi = SIDS
+
+    async def go():
+        engine = _engine()
+        try:
+            await _reset(engine, _sink_schema_to_completion())
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with engine.begin() as conn:
+                sid = await _sink_series(conn, (solo, lo, hi))
+            for room in (405, 406):
+                won = await _submit(Session, _sink_report(
+                    sid, _game_room(room), solo, lo, hi))
+            assert won.series_status == "completed", won
+            before = await _ledger(engine)
+            late = await _submit(Session, _sink_report(
+                sid, _game_room(407), solo, lo, hi, solo_won=False))
+            assert (late.message, late.series_status, late.xp_gained, late.gold_gained) == (
+                "Series already resolved", "completed", 0, 0), late
+            after = await _ledger(engine)
+            assert (len(before["matches"]), len(after["matches"])) == (2, 3), after
+            for what in ("players", "gold", "series"):
+                assert after[what] == before[what], what
+            assert len(grants) == 1, grants
+        finally:
+            await engine.dispose()
+    _run(go())
+    assert "resolved as status=completed" in capsys.readouterr().out
 
 
 @live

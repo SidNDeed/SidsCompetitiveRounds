@@ -1,19 +1,19 @@
 """The pass rate of a card, from the stored rows of card_offers, on PostgreSQL.
 
 Three readers of main.py read card_offers: a player's top cards
-(get_player_stats), the card statistics (get_card_stats) and the Luckiest
-board (get_records_board). All three take their hands from one piece of SQL,
-main._CARD_OFFER_HANDS_CTE:
+(get_player_stats), the card statistics (get_card_stats, by _card_stats_rows)
+and the Luckiest board (get_records_board, by _records_rows). All three take
+their hands from one piece of SQL, main._CARD_OFFER_HANDS_CTE:
 
   - a card counts once per match, player and round, picked when any stored
     row of it is picked (released clients store the picked card twice);
   - a round counts only when it holds at least three distinct cards (released
     clients store the first hand as the picked card alone).
 
-Everyone's figures (get_card_stats without a player) are read in one statement
-and kept (main._card_offer_totals): from ten minutes on they are still
-served while one task reads them again, up to six hours. One player's are read
-at each call.
+Everyone's figures (get_card_stats without a player) are kept by
+main._shared_answer, one answer for each of the three questions of is_ranked;
+how old they may be and what a failed read does is test_shared_answer.py's.
+One player's figures are read at each call.
 
 Each case plants rows and calls the real handlers. Expected numbers are
 written out, never computed from the module under test. The generated tables
@@ -28,6 +28,7 @@ and not waived (CF_TEST_PG_OPTOUT=1), every database case FAILS.
 """
 import asyncio
 import collections
+import contextlib
 import inspect
 import os
 import random
@@ -56,19 +57,33 @@ ALL = (A, B, C, D, E, FF, G)
 
 
 def _forget_kept():
-    """Drops everyone's kept figures (a main.py that keeps none has no such name)."""
-    getattr(main, "_CARD_OFFER_TOTALS_CACHE", {}).clear()
-    getattr(main, "_CARD_OFFER_TOTALS_TASKS", set()).clear()
+    """Drops every kept answer. No work may be under way."""
+    for held in (main._shared_kept, main._shared_failed, main._shared_tasks):
+        held.clear()
 
 
 @pytest.fixture(autouse=True)
 def _no_kept_figures(monkeypatch):
-    """Each test starts without kept figures and with a lock of its own (a lock
-    that was waited for belongs to that test's event loop)."""
+    """Each test has maps of its own, empty, and gives main's own back."""
+    for name in ("_shared_kept", "_shared_failed", "_shared_tasks"):
+        monkeypatch.setattr(main, name, {})
+    monkeypatch.setattr(main, "_shared_turn", asyncio.Lock())
+
+
+@contextlib.asynccontextmanager
+async def _case():
+    """cf_pg's case, with nothing kept from before it. The works of the kept
+    answers open their sessions on it, and all have ended before it is given
+    back. A turn of its own: a lock that was waited for belongs to its event loop."""
     _forget_kept()
-    monkeypatch.setattr(main, "_CARD_OFFER_TOTALS_LOCK", asyncio.Lock(), raising=False)
-    yield
-    _forget_kept()
+    main._shared_turn = asyncio.Lock()
+    async with cf_pg.case("offerhands") as (c, sm):
+        real, database.async_session = database.async_session, sm
+        try:
+            yield c, sm
+        finally:
+            await asyncio.gather(*main._shared_tasks.values(), return_exceptions=True)
+            database.async_session = real
 
 
 def _match(hands, *, opp_hands=None, ranked=False, invalidated=False, mid=None):
@@ -127,8 +142,7 @@ async def _read_async(matches, ranked_filter):
     seven whatever the offers say: the rows of match_cards are no part of what
     is measured. Returns {"top", "everyone", "player"}: {card: (times_offered,
     pass_rate)}, and "luckiest": [(percent, [cards of the counted hands])]."""
-    _forget_kept()       # a test may plant more than one set
-    async with cf_pg.case("offerhands") as (c, sm):
+    async with _case() as (c, sm):
         ids = await _players(sm, ME, OPP)
         for i, m in enumerate(matches):
             mid = m["id"] or uuid.uuid4()
@@ -290,12 +304,12 @@ def test_pg_the_ranked_filter_still_splits_the_offers():
 
 
 def test_pg_the_columns_everyones_read_relies_on_are_never_null():
-    """A row with a null match_id, or of a match with a null is_ranked, would be
-    read as casual. The schema allows neither."""
+    """A row with a null match_id, or of a match with a null is_ranked, would count
+    for everyone and in neither the ranked nor the casual figures. The schema allows neither."""
     cf_pg.require_live_pg()
 
     async def go():
-        async with cf_pg.case("offerhands") as (c, _sm):
+        async with _case() as (c, _sm):
             rows = await c.conn.fetch(
                 "SELECT c.relname, a.attname, a.attnotnull FROM pg_attribute a"
                 " JOIN pg_class c ON c.oid = a.attrelid"
@@ -314,8 +328,8 @@ def test_pg_the_columns_everyones_read_relies_on_are_never_null():
     asyncio.run(go())
 
 
-# The same rule in its plain form, over the whole scope at once: what everyone's
-# figures were read with before they were kept.
+# The same rule in its plain form, over the whole scope at once, written out here:
+# a change of the shared SQL in main.py does not change it.
 REFERENCE = """
     WITH offer_rows AS (SELECT co.* FROM card_offers co %s),
     offer_cards AS (SELECT r.match_id, r.player_id, r.round_number, r.card_name, BOOL_OR(r.was_picked) AS was_picked
@@ -367,7 +381,7 @@ def test_pg_generated_tables_give_what_the_plain_form_gives():
 
     async def go():
         shapes, offers_seen = collections.Counter(), collections.Counter()
-        async with cf_pg.case("offerhands") as (c, sm):
+        async with _case() as (c, sm):
             ids = await _players(sm, ME, OPP, THIRD)
             rng = random.Random(28402)
             mids = [uuid.UUID(int=i) for i in range(4)]
@@ -402,50 +416,49 @@ def test_pg_generated_tables_give_what_the_plain_form_gives():
     asyncio.run(go())
 
 
-def _clock(monkeypatch):
-    """Gives main a monotonic clock of the test's own; returns its cell."""
-    cell, real = {"now": 1000.0}, main.time
-
-    class _Time:
-        def __getattr__(self, name):
-            return (lambda: cell["now"]) if name == "monotonic" else getattr(real, name)
-
-    monkeypatch.setattr(main, "time", _Time())
-    return cell
-
-
-async def _settle():
-    """Waits for the reads behind the callers; returns how many were running."""
-    tasks = list(main._CARD_OFFER_TOTALS_TASKS)
-    for task in tasks:
-        await task
-    await asyncio.sleep(0)
-    assert not main._CARD_OFFER_TOTALS_TASKS
-    return len(tasks)
-
-
-class _CountingSession:
-    """A session that counts the statements of everyone's offers."""
-
-    def __init__(self, db):
-        self.db, self.asked = db, 0
-
-    async def execute(self, statement, *args, **kw):
-        self.asked += str(statement) == main._CARD_OFFER_ALL_SQL
-        return await self.db.execute(statement, *args, **kw)
-
-
-def test_pg_everyones_figures_are_kept_and_one_players_are_not(monkeypatch):
-    """One read serves all, ranked and casual. A later
-    game shows for the player at once. For everyone it shows after the read
-    behind the callers, which uses a session of its own."""
+def test_pg_without_a_row_the_answer_is_empty_and_without_an_offer_the_picks_still_show():
     cf_pg.require_live_pg()
-    clock = _clock(monkeypatch)
-    hand = [(A, T), (B, F), (C, F)]
 
     async def go():
-        async with cf_pg.case("offerhands") as (c, sm):
-            monkeypatch.setattr(database, "async_session", sm)
+        async with _case() as (c, sm):
+            ids = await _players(sm, ME, OPP)
+            async with sm() as db:
+                for scope in (None, "true", "false"):
+                    assert await _card_stats(None, None, scope) == {}
+                    assert await _card_stats(db, ME, scope) == {}
+            mid = uuid.uuid4()
+            await _plant_match(c.conn, mid, ids[ME], ids[OPP], BASE, ranked=True)
+            await _plant_picks(c.conn, mid, ids[ME])
+            _forget_kept()
+            async with sm() as db:
+                for scope, cards in ((None, ALL), ("true", ALL), ("false", ())):
+                    assert await _card_stats(None, None, scope) == {card: (0, 0.0) for card in cards}
+                    assert await _card_stats(db, ME, scope) == {card: (0, 0.0) for card in cards}
+    asyncio.run(go())
+
+
+def test_pg_everyones_figures_are_kept_for_each_scope_and_one_players_are_not(monkeypatch):
+    """One run of the statement for each scope. A later game shows for the
+    player at once. For everyone it shows after the renewal behind the callers,
+    and in a scope only after that scope's own."""
+    cf_pg.require_live_pg()
+    clock, runs, real = {"now": 1000.0}, [], main._card_stats_rows
+    monkeypatch.setattr(main, "_shared_clock", lambda: clock["now"])
+
+    async def counted(*args):
+        runs.append(args[-2:])
+        return await real(*args)
+    monkeypatch.setattr(main, "_card_stats_rows", counted)
+    hand = [(A, T), (B, F), (C, F)]
+
+    async def behind():
+        """Waits for the renewals behind the callers; returns their keys."""
+        tasks = dict(main._shared_tasks)
+        await asyncio.gather(*tasks.values())
+        return sorted(tasks)
+
+    async def go():
+        async with _case() as (c, sm):
             ids = await _players(sm, ME, OPP)
             mids = [uuid.uuid4(), uuid.uuid4()]
             for i, mid in enumerate(mids):
@@ -453,244 +466,69 @@ def test_pg_everyones_figures_are_kept_and_one_players_are_not(monkeypatch):
                                    ranked=i == 0)
                 await _plant_picks(c.conn, mid, ids[ME])
             await _plant_offers(c.conn, [(mids[0], ids[ME], 1, card, p) for card, p in hand])
-            async with sm() as raw:
-                db = _CountingSession(raw)
-                got = [(await _card_stats(db, None, s))[A] for s in (None, "true", "false")]
-                assert (got, db.asked) == ([(1, 0.0), (1, 0.0), (0, 0.0)], 1)
-                await _plant_offers(c.conn, [(mids[1], ids[ME], 1, card, p) for card, p in hand])
-                clock["now"] += 599
-                assert (await _card_stats(db, ME))[A] == (2, 0.0)
-                assert (await _card_stats(db))[A] == (1, 0.0)
-                assert await _settle() == 0
-                clock["now"] += 1
-                assert (await _card_stats(db))[A] == (1, 0.0)
-                assert await _settle() == 1
-                assert (await _card_stats(db))[A] == (2, 0.0)
-                assert (await _card_stats(db, None, "false"))[A] == (1, 0.0)
-                assert db.asked == 1
-    asyncio.run(go())
 
+            async def everyone(scope=None):
+                return (await _card_stats(None, None, scope))[A]      # no session: the caller reads nothing itself
 
-class _FakeTable:
-    """No database: a session, and the factory that opens it. It answers the
-    read after a turn of the event loop (or when `gate` opens) with `games`
-    times the rows below; while `failing`, it raises."""
-
-    ROWS = [(A, True, 4, 1), (B, False, 2, 2), (A, False, 5, 2)]
-
-    def __init__(self, games=1, failing=False, gate=None):
-        self.games, self.failing, self.gate = games, failing, gate
-        self.asked = self.opened = 0
-        self.sent = []
-
-    def __call__(self):
-        self.opened += 1
-        return self
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def execute(self, statement):
-        self.sent.append(str(statement))
-        if self.sent[-1].startswith("SET LOCAL statement_timeout "):
-            return self
-        assert self.sent[-1] == main._CARD_OFFER_ALL_SQL
-        self.asked += 1
-        await (self.gate.wait() if self.gate else asyncio.sleep(0))
-        if self.failing:
-            raise RuntimeError("planted")
-        self.rows = [{"card_name": card, "ranked": ranked, "offered": n * self.games,
-                      "picked": p * self.games} for card, ranked, n, p in self.ROWS]
-        return self
-
-    def mappings(self):
-        return self
-
-    def all(self):
-        return self.rows
-
-
-class _Untouched:
-    """The session of a caller that must not read anything."""
-
-    async def execute(self, *args, **kw):
-        raise AssertionError("this caller read the table itself")
-
-
-def _sums(games):
-    return {None: {A: (9 * games, 3 * games), B: (2 * games, 2 * games)},
-            "true": {A: (4 * games, 1 * games)},
-            "false": {A: (5 * games, 2 * games), B: (2 * games, 2 * games)}}
-
-
-def test_first_callers_wait_for_one_read(monkeypatch):
-    """No database. Twenty callers with nothing kept: the table is read once
-    and all get its sums. Control: where nothing is kept for any time,
-    twenty reads."""
-    async def go():
-        db = _FakeTable()
-        got = await asyncio.gather(*[main._card_offer_totals(db) for _ in range(20)])
-        assert db.asked == 1 and got == [_sums(1)] * 20
-        assert await _settle() == 0
-        _forget_kept()
-        monkeypatch.setattr(main, "_CARD_OFFER_TOTALS_TTL_S", 0)
-        monkeypatch.setattr(main, "_CARD_OFFER_TOTALS_MAX_AGE_S", 0)
-        db = _FakeTable()
-        await asyncio.gather(*[main._card_offer_totals(db) for _ in range(20)])
-        assert db.asked == 20
-    asyncio.run(go())
-
-
-def test_the_read_of_everyone_has_a_limit_of_its_own():
-    """No database. The read holds the lock every other caller waits for, so it
-    may not run without an end."""
-    db = _FakeTable()
-    asyncio.run(main._card_offer_totals(db))
-    assert db.sent == ["SET LOCAL statement_timeout = '15s'", main._CARD_OFFER_ALL_SQL,
-                       "SET LOCAL statement_timeout TO DEFAULT"]
-
-
-def test_pg_the_limit_of_everyones_read_ends_with_it():
-    """The request goes on in the same transaction, under the limit it had."""
-    cf_pg.require_live_pg()
-
-    async def go():
-        async with cf_pg.case("offerhands") as (_c, sm):
+            assert [await everyone(s) for s in (None, "true", "false")] == [(1, 0.0), (1, 0.0), (0, 0.0)]
+            assert runs == [(None, None), (None, "true"), (None, "false")]
+            await _plant_offers(c.conn, [(mids[1], ids[ME], 1, card, p) for card, p in hand])
+            clock["now"] += 599
             async with sm() as db:
-                before = (await db.execute(main.text("SHOW statement_timeout"))).scalar()
-                await main._card_offer_totals_read(db)
-                assert before != "15s"
-                assert (await db.execute(main.text("SHOW statement_timeout"))).scalar() == before
+                assert (await _card_stats(db, ME))[A] == (2, 0.0)
+            assert await everyone() == (1, 0.0)
+            assert await behind() == []
+            clock["now"] += 1
+            assert await everyone() == (1, 0.0)
+            assert await behind() == ["card rarity", "cards ranked=None"]
+            assert await everyone() == (2, 0.0)
+            assert await everyone("false") == (0, 0.0)
+            assert await behind() == ["cards ranked=false"]
+            assert await everyone("false") == (1, 0.0)
+            assert runs[3:] == [(ME, None), (None, None), (None, "false")]
     asyncio.run(go())
 
 
-def test_old_figures_are_served_while_one_task_reads_new_ones(monkeypatch):
-    """No database. At 599 s nothing is read. At 600 s twenty callers all get
-    the old figures and read nothing themselves; one session is opened behind
-    them and reads the table once; then the new figures are served."""
-    clock = _clock(monkeypatch)
-    behind = _FakeTable(games=2)
-    monkeypatch.setattr(database, "async_session", behind)
+def test_pg_the_limit_and_the_read_only_mark_of_the_kept_answer_stand_behind_the_cards_statement(monkeypatch):
+    """The statement of /cards leaves its transaction's settings as they were:
+    everyone's 30 s and read only, and the request's own when a player is asked."""
+    cf_pg.require_live_pg()
+    look = main.text("SELECT current_setting('transaction_read_only'), current_setting('statement_timeout')")
+    seen, real = [], main._card_stats_rows
+
+    async def watched(db, *args):
+        got = await real(db, *args)
+        seen.append(tuple((await db.execute(look)).one()))
+        return got
+    monkeypatch.setattr(main, "_card_stats_rows", watched)
 
     async def go():
-        await main._card_offer_totals(_FakeTable())
-        clock["now"] += 599
-        assert await main._card_offer_totals(_Untouched()) == _sums(1)
-        assert (await _settle(), behind.opened) == (0, 0)
-        clock["now"] += 1
-        got = await asyncio.gather(*[main._card_offer_totals(_Untouched()) for _ in range(20)])
-        assert got == [_sums(1)] * 20
-        assert (await _settle(), behind.opened, behind.asked) == (1, 1, 1)
-        assert await main._card_offer_totals(_Untouched()) == _sums(2)
-        assert (await _settle(), behind.opened) == (0, 1)
-    asyncio.run(go())
-
-
-def test_a_failed_read_behind_the_callers_keeps_the_old_figures(monkeypatch, capsys):
-    """No database. The read raises: one line is logged, the old figures
-    stay whole, and the next caller starts another read."""
-    clock = _clock(monkeypatch)
-    behind = _FakeTable(games=2, failing=True)
-    monkeypatch.setattr(database, "async_session", behind)
-
-    async def go():
-        await main._card_offer_totals(_FakeTable())
-        clock["now"] += 600
-        capsys.readouterr()
-        assert await main._card_offer_totals(_Untouched()) == _sums(1)
-        assert (await _settle(), behind.asked) == (1, 1)
-        lines = [x for x in capsys.readouterr().out.splitlines() if x.startswith("[CARD-OFFERS]")]
-        assert len(lines) == 1 and lines[0].endswith("RuntimeError: planted")
-        behind.failing, behind.asked = False, 0
-        assert await main._card_offer_totals(_Untouched()) == _sums(1)
-        assert (await _settle(), behind.opened, behind.asked) == (1, 2, 1)
-        assert await main._card_offer_totals(_Untouched()) == _sums(2)
-    asyncio.run(go())
-
-
-def test_figures_of_six_hours_are_not_served(monkeypatch):
-    """No database. One second before six hours the old figures are served; at
-    six hours the caller waits and reads on its own session. The task that the
-    first of the two started comes after that read and opens no session."""
-    clock = _clock(monkeypatch)
-    behind = _FakeTable(games=2)
-    monkeypatch.setattr(database, "async_session", behind)
-
-    async def go():
-        await main._card_offer_totals(_FakeTable())
-        clock["now"] += 21599
-        assert await main._card_offer_totals(_Untouched()) == _sums(1)
-        clock["now"] += 1
-        own = _FakeTable(games=3)
-        assert await main._card_offer_totals(own) == _sums(3)
-        assert own.asked == 1
-        await _settle()
-        assert behind.opened == 0
-        assert await main._card_offer_totals(_Untouched()) == _sums(3)
-    asyncio.run(go())
-
-
-def test_a_caller_that_must_wait_takes_the_read_already_running(monkeypatch):
-    """No database. The task began at 600 s and is still reading at six hours:
-    the caller waits for it and reads nothing itself."""
-    clock = _clock(monkeypatch)
-
-    async def go():
-        gate = asyncio.Event()
-        behind = _FakeTable(games=2, gate=gate)
-        monkeypatch.setattr(database, "async_session", behind)
-        await main._card_offer_totals(_FakeTable())
-        clock["now"] += 600
-        assert await main._card_offer_totals(_Untouched()) == _sums(1)
-        for _ in range(5):
-            await asyncio.sleep(0)
-        assert behind.asked == 1
-        clock["now"] += 21000
-        late = asyncio.create_task(main._card_offer_totals(_Untouched()))
-        for _ in range(5):
-            await asyncio.sleep(0)
-        assert not late.done()
-        gate.set()
-        assert await late == _sums(2)
-        assert await _settle() in (0, 1) and behind.asked == 1
-    asyncio.run(go())
-
-
-def test_a_failed_first_read_keeps_nothing_and_the_next_caller_reads_again():
-    """No database."""
-    async def go():
-        db = _FakeTable(failing=True)
-        with pytest.raises(RuntimeError, match="planted"):
-            await main._card_offer_totals(db)
-        assert main._CARD_OFFER_TOTALS_CACHE == {}
-        db.failing, db.asked = False, 0
-        assert await main._card_offer_totals(db) == _sums(1)
-        assert db.asked == 1
+        async with _case() as (_c, sm):
+            for scope in (None, "true", "false"):
+                await _card_stats(None, None, scope)
+            assert seen == [("on", "30s")] * 3
+            async with sm() as db:
+                own = tuple((await db.execute(look)).one())
+                await _card_stats(db, ME)
+            assert own[0] == "off" and own[1] != "30s"
+            assert seen[3:] == [own]
     asyncio.run(go())
 
 
 def test_every_reader_of_card_offers_takes_the_shared_hands():
-    """No database. main.py reads card_offers in four places, each the scope
-    (offer_rows) of the shared SQL; a fifth reader, or one with a rule of its
+    """No database. main.py reads card_offers in three places, each the scope
+    (offer_rows) of the shared SQL; a fourth reader, or one with a rule of its
     own, is red here."""
     whole = inspect.getsource(main)
-    assert whole.count("FROM card_offers") == 4
-    for handler, shared in ((main.get_player_stats, "_CARD_PASS_RATE_CTE + "),
-                            (main.get_card_stats, "{_CARD_PASS_RATE_CTE}"),
-                            (main.get_records_board, "{_CARD_OFFER_HANDS_CTE}")):
-        src = inspect.getsource(handler)
-        assert src.count("FROM card_offers") == 1, handler.__name__
-        assert src.count("offer_rows AS (") == 1, handler.__name__
-        assert src.count(shared) == 1, handler.__name__
-    # The fourth: everyone's offers, over the whole table.
-    everyone = main._CARD_OFFER_ALL_SQL
-    assert everyone.count("offer_rows AS (SELECT co.* FROM card_offers co),") == 1
-    assert (everyone.count("FROM card_offers"), everyone.count(main._CARD_OFFER_HANDS_CTE)) == (1, 1)
-    # One formula for the rate, after the shared hands and after the kept counts.
+    assert whole.count("FROM card_offers") == 3
+    for reader, shared in ((main.get_player_stats, "_CARD_PASS_RATE_CTE + "),
+                           (main._card_stats_rows, "{_CARD_PASS_RATE_CTE}"),
+                           (main._records_rows, "{_CARD_OFFER_HANDS_CTE}")):
+        src = inspect.getsource(reader)
+        assert src.count("FROM card_offers") == 1, reader.__name__
+        assert src.count("offer_rows AS (") == 1, reader.__name__
+        assert src.count(shared) == 1, reader.__name__
+    # One formula for the rate, behind the shared hands.
     assert main._CARD_PASS_RATE_CTE.startswith(main._CARD_OFFER_HANDS_CTE)
     assert main._CARD_PASS_RATE_CTE.endswith(main._CARD_RATE_CTE)
-    assert main._CARD_KEPT_RATE_CTE.endswith(main._CARD_RATE_CTE)
     assert whole.count("::numeric / t.offered") == 1

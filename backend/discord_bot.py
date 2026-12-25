@@ -9100,7 +9100,7 @@ def _board_medal(rank: int) -> str:
     deliberately not reused: the tiers and the Discord rank roles are both
     derived from the 1v1 rating (update_member_role), so a tier glyph beside a
     2v2 or FFA rating would name a tier nothing grants. Mode podiums do exist
-    server-side (bootstrap_mode_podium_titles in main.py), so top-3 is the one
+    server-side (_podium_janitor_step in main.py), so top-3 is the one
     distinction these rows can honestly draw."""
     return {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, "▫️")
 

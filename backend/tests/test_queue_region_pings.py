@@ -202,8 +202,7 @@ def test_the_homes_bound_a_seat_and_the_live_snapshots_do_not(capsys):
                                   p2_pings={"asia": 500, "eu": 20, "sa": 30}, p1_pings_at=fresh,
                                   p2_pings_at=fresh, now=now) == "asia"
     lines = [line for line in capsys.readouterr().out.splitlines() if "[QUEUE-REGION]" in line]
-    assert lines[0] == ("[QUEUE-REGION] room=r pick=asia rung=pings worst=500 ladder=asia cand=asia "
-                        "cand_ms=20/500 ladder_ms=20/500 bound=40/520 refs=asia,eu")
+    assert lines[0] == "[QUEUE-REGION] room=r pick=asia rung=pings ladder=asia cand=asia refs=asia,eu"
     assert "_region_home_refs(mh, oh, m1, m2)" in inspect.getsource(main._pick_room_region)
     assert "_region_ladder_refs" not in inspect.getsource(main)
     # one home sent (asia, seat 2; both maps measured it, so the ladder reads it ahead of the
@@ -214,8 +213,7 @@ def test_the_homes_bound_a_seat_and_the_live_snapshots_do_not(capsys):
                                   p2_pings={"eu": 500, "asia": 20}, p1_pings_at=fresh, p2_pings_at=fresh,
                                   now=now) == "asia"
     lines = [line for line in capsys.readouterr().out.splitlines() if "[QUEUE-REGION]" in line]
-    assert lines[0] == ("[QUEUE-REGION] room=r pick=asia rung=pings worst=300 ladder=asia cand=asia "
-                        "cand_ms=300/20 ladder_ms=300/20 bound=320/520 refs=eu,asia")
+    assert lines[0] == "[QUEUE-REGION] room=r pick=asia rung=pings ladder=asia cand=asia refs=eu,asia"
 
 
 def test_missing_maps_and_no_overlap_leave_the_ladder():
@@ -351,7 +349,7 @@ def test_fresh_maps_replace_the_ladder_and_stale_or_absent_ones_do_not(capsys):
     assert main._pick_room_region("us", "us", "us", "us", "r", p1_pings_at=fresh, p2_pings_at=fresh, **kw) == "eu"
     out = capsys.readouterr().out
     rung, ladder = [line for line in out.splitlines() if "[QUEUE-REGION]" in line][:2]
-    assert rung == "[QUEUE-REGION] room=r pick=eu rung=pings worst=30 ladder=us cand=eu cand_ms=30/25 ladder_ms=100/90 bound=120/110 refs=eu,us"
+    assert rung == "[QUEUE-REGION] room=r pick=eu rung=pings ladder=us cand=eu refs=eu,us"
     assert "chosen=eu" in ladder and "seen=" in ladder, "the existing line reports the FINAL pick"
     # one stale stamp -> ladder
     assert main._pick_room_region("us", "us", "us", "us", "r", p1_pings_at=fresh, p2_pings_at=stale, **kw) == "us"
@@ -409,11 +407,11 @@ def test_the_room_window_is_judged_to_the_microsecond(capsys):
             assert "rung=ladder why=stale" in capsys.readouterr().out, outside
 
 
-def test_the_refusal_line_records_the_candidate_and_both_seats_numbers(capsys):
-    """The maps leave with the queue rows, so the pick line is the only record
-    of what the rung saw. A margin refusal must therefore name the candidate
-    and both seats' pings at it and at the ladder's region — 2026-09-09's
-    picks could not be reconstructed because the line said only why=pareto."""
+def test_the_refusal_line_records_the_candidate_and_the_references_and_no_ping(capsys):
+    """The maps leave with the queue rows and the printed line does not. A
+    margin refusal therefore names the candidate, the reason and the home
+    references, which is what a reader needs to tell which regions were
+    weighed, and none of the numbers they were weighed by."""
     now = _now()
     fresh = now - timedelta(seconds=30)
     # same-home pair (the ladder's only candidate is us): eu is within both
@@ -422,7 +420,7 @@ def test_the_refusal_line_records_the_candidate_and_both_seats_numbers(capsys):
                                   p2_pings={"us": 60, "eu": 75}, p1_pings_at=fresh, p2_pings_at=fresh,
                                   now=now) == "us"
     lines = [line for line in capsys.readouterr().out.splitlines() if "[QUEUE-REGION]" in line]
-    assert lines[0] == "[QUEUE-REGION] room=r pick=us rung=ladder why=margin cand=eu cand_ms=90/75 ladder_ms=100/60 bound=120/95 refs=eu,us"
+    assert lines[0] == "[QUEUE-REGION] room=r pick=us rung=ladder why=margin cand=eu refs=eu,us"
     # the two homes are the reference set: with homes (us, eu) the ladder
     # answers eu once corroboration is cold (the alphabet), so eu lies inside
     # BOTH seats' bounds and the maps confirm it as the pair's least-worst
@@ -431,7 +429,7 @@ def test_the_refusal_line_records_the_candidate_and_both_seats_numbers(capsys):
                                   p2_pings={"us": 100, "eu": 30}, p1_pings_at=fresh, p2_pings_at=fresh,
                                   now=now) == "eu"
     lines = [line for line in capsys.readouterr().out.splitlines() if "[QUEUE-REGION]" in line]
-    assert lines[0] == "[QUEUE-REGION] room=r pick=eu rung=pings worst=80 ladder=eu cand=eu cand_ms=80/30 ladder_ms=80/30 bound=100/120 refs=us,eu"
+    assert lines[0] == "[QUEUE-REGION] room=r pick=eu rung=pings ladder=eu cand=eu refs=us,eu"
     # the no-maps branch has nothing to record and says nothing extra
     assert main._pick_room_region("us", "us", "us", "us", "r") == "us"
     lines = [line for line in capsys.readouterr().out.splitlines() if "[QUEUE-REGION]" in line]
@@ -498,7 +496,7 @@ def test_maps_with_an_empty_key_decide_nothing_at_the_room_picker(capsys):
     main._REGION_SEEN.clear()
     assert main._pick_room_region("", "eu", "", "eu", "r", p1_pings={"eu": 90, "us": 50},
                                   p2_pings={"eu": 1, "us": 50}, p1_pings_at=at, p2_pings_at=at, now=now) == "us"
-    assert "rung=pings worst=50" in _region_lines(capsys)[0]
+    assert " rung=pings ladder=eu cand=us " in _region_lines(capsys)[0]
 
 
 def test_a_map_the_validator_refuses_reads_as_no_map_at_either_seat(capsys):
@@ -578,13 +576,11 @@ def test_replay_of_4_november_lands_on_the_shared_region(capsys):
     now = _now()
     assert main._pick_room_region("ru", "usw", "ru", "ru", "r", **_fresh_pair(now)) == "us"
     lines = _region_lines(capsys)
-    assert lines[0] == (
-        "[QUEUE-REGION] room=r pick=us rung=pings worst=90 ladder=ru cand=us cand_ms=64/90 "
-        "ladder_ms=147/40 bound=167/170 refs=usw,eu,ru")
+    assert lines[0] == "[QUEUE-REGION] room=r pick=us rung=pings ladder=ru cand=us refs=usw,eu,ru"
     assert lines[1] == "[QUEUE-REGION] room=r chosen=us seen=n live=(ru,ru) home=(usw,ru) home_ok=(y,y)"
     # whichever seat's request issued the room
     assert main._pick_room_region("ru", "ru", "ru", "usw", "r", **_fresh_pair(now, SPIRIT_MAP, SID_MAP)) == "us"
-    assert _region_lines(capsys)[0].endswith("bound=170/167 refs=eu,ru,usw")
+    assert _region_lines(capsys)[0].endswith(" rung=pings ladder=ru cand=us refs=eu,ru,usw")
 
 
 def test_replay_of_3_november_is_unchanged():
@@ -602,8 +598,7 @@ def test_a_seat_without_a_home_token_is_represented_by_its_maps_lowest_region(ca
     name."""
     main._REGION_SEEN.clear()
     assert main._pick_room_region("ru", "", "ru", "ru", "r", **_fresh_pair(_now())) == "us"
-    assert _region_lines(capsys)[0].endswith(
-        "ladder=ru cand=us cand_ms=64/90 ladder_ms=147/40 bound=167/170 refs=usw,eu,ru")
+    assert _region_lines(capsys)[0].endswith(" rung=pings ladder=ru cand=us refs=usw,eu,ru")
     assert main._region_home_refs("", "ru", SID_MAP, SPIRIT_MAP) == ("usw", "eu", "ru")
     assert main._region_home_refs("", "", {"us": 30, "eu": 30}, {"us": 5}) == ("eu", "us"), "tie: code order"
     assert main._region_home_refs("", "eu", {"eu": 1}, None) == ("eu",), "duplicates collapse"
@@ -623,11 +618,10 @@ def test_with_no_home_sent_the_ladders_answer_is_a_reference_too(capsys):
     now = _now()
     assert main._pick_room_region("ru", "", "ru", "", "r", **_fresh_pair(now)) == "us"
     assert _region_lines(capsys)[0] == (
-        "[QUEUE-REGION] room=r pick=us rung=pings worst=90 ladder=ru cand=us cand_ms=64/90 "
-        "ladder_ms=147/40 bound=167/170 refs=usw,eu")
+        "[QUEUE-REGION] room=r pick=us rung=pings ladder=ru cand=us refs=usw,eu")
     # whichever seat's request issued the room
     assert main._pick_room_region("ru", "", "ru", "", "r", **_fresh_pair(now, SPIRIT_MAP, SID_MAP)) == "us"
-    assert _region_lines(capsys)[0].endswith("bound=170/167 refs=eu,usw")
+    assert _region_lines(capsys)[0].endswith(" rung=pings ladder=ru cand=us refs=eu,usw")
 
 
 def test_a_confirmed_home_outranks_a_live_snapshot_in_the_ladder(capsys):
@@ -703,18 +697,16 @@ def test_a_home_token_its_own_map_never_measured_is_no_reference(capsys):
     main._REGION_SEEN.clear()
     now = _now()
     assert main._pick_room_region("", "sa", "", "ru", "r", **_fresh_pair(now)) == "us"
-    assert _region_lines(capsys)[0].endswith(
-        "ladder=ru cand=us cand_ms=64/90 ladder_ms=147/40 bound=167/170 refs=usw,eu,ru")
+    assert _region_lines(capsys)[0].endswith(" rung=pings ladder=ru cand=us refs=usw,eu,ru")
     # whichever seat's request issued the room
     assert main._pick_room_region("", "ru", "", "sa", "r", **_fresh_pair(now, SPIRIT_MAP, SID_MAP)) == "us"
-    assert _region_lines(capsys)[0].endswith("bound=170/167 refs=eu,ru,usw")
+    assert _region_lines(capsys)[0].endswith(" rung=pings ladder=ru cand=us refs=eu,ru,usw")
     # seat 1 measured neither its token nor the ladder's ru: read as a reference, the token
     # left seat 1 with no bound at all and the rung declined (why=unbounded); now seat 1's
     # bound is its own usw + 20 and the room is the one shared region inside both bounds
     assert main._pick_room_region("", "sa", "", "ru", "r", **_fresh_pair(now, {"usw": 19, "us": 64})) == "usw"
     lines = _region_lines(capsys)
-    assert lines[0] == ("[QUEUE-REGION] room=r pick=usw rung=pings worst=150 ladder=ru cand=usw "
-                        "cand_ms=19/150 ladder_ms=-/40 bound=39/170 refs=usw,eu,ru")
+    assert lines[0] == "[QUEUE-REGION] room=r pick=usw rung=pings ladder=ru cand=usw refs=usw,eu,ru"
     assert lines[1] == "[QUEUE-REGION] room=r chosen=usw seen=n live=(,) home=(sa,ru) home_ok=(n,y)"
     assert main._region_home_refs("sa", "", {"us": 30, "eu": 10}, {"us": 5}) == ("eu", "us")
     assert main._region_home_refs("us", "", {"us": 30, "eu": 10}, None) == ("eu", "us"), "measured home, then token"
@@ -737,12 +729,11 @@ def test_a_cached_home_far_from_the_measured_one_does_not_bound_the_other_seat(c
     other = {"asia": 50, "us": 95, "eu": 210}
     assert main._pick_room_region("", "asia", "", "", "r", **_fresh_pair(now, moved, other)) == "us"
     lines = _region_lines(capsys)
-    assert lines[0] == ("[QUEUE-REGION] room=r pick=us rung=pings worst=95 ladder=asia cand=us "
-                        "cand_ms=90/95 ladder_ms=220/50 bound=240/230 refs=eu,asia")
+    assert lines[0] == "[QUEUE-REGION] room=r pick=us rung=pings ladder=asia cand=us refs=eu,asia"
     assert lines[1] == "[QUEUE-REGION] room=r chosen=us seen=n live=(,) home=(asia,) home_ok=(y,-)"
     # whichever seat's request issued the room
     assert main._pick_room_region("", "", "", "asia", "r", **_fresh_pair(now, other, moved)) == "us"
-    assert _region_lines(capsys)[0].endswith("bound=230/240 refs=asia,eu")
+    assert _region_lines(capsys)[0].endswith(" rung=pings ladder=asia cand=us refs=asia,eu")
 
 
 def test_with_each_others_lowest_region_measured_the_room_is_within_the_margin_of_the_best_shared_one(capsys):

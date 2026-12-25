@@ -1205,27 +1205,7 @@ def _write_call(call, cn):
 # READ routes whose handler reaches a write, each with what it writes. None
 # writes for the caller's account: each write is a function of the clock or of
 # standings, or an audit row of the read itself.
-_PODIUM_SYNC = (
-    "the podium holder sync (_podium_player_ids -> _sync_podium_holders): grants and revokes the"
-    " podium title by the leaderboard's top three, the same for every caller and none, in its own"
-    " session; skipped on the read-only standby")
 READ_WRITES: dict = {
-    ("GET", "/api/v1/achievements/{key}/earners"): _PODIUM_SYNC,
-    ("GET", "/api/v1/chat/recent"): _PODIUM_SYNC,
-    ("GET", "/api/v1/ffa/leaderboard"): _PODIUM_SYNC,
-    ("GET", "/api/v1/ffa/lobbies"): _PODIUM_SYNC,
-    ("GET", "/api/v1/ffa/recent"): _PODIUM_SYNC,
-    ("GET", "/api/v1/leaderboard"): _PODIUM_SYNC,
-    ("GET", "/api/v1/ovt/leaderboard"): _PODIUM_SYNC,
-    ("GET", "/api/v1/ovt/lobbies"): _PODIUM_SYNC,
-    ("GET", "/api/v1/players/{steam_id}"): _PODIUM_SYNC,
-    ("GET", "/api/v1/players/{steam_id}/matches"): _PODIUM_SYNC,
-    ("GET", "/api/v1/presence/online"): _PODIUM_SYNC,
-    ("GET", "/api/v1/records"): _PODIUM_SYNC,
-    ("GET", "/api/v1/spectate/games"): _PODIUM_SYNC,
-    ("GET", "/api/v1/team/all-series-paged"): _PODIUM_SYNC,
-    ("GET", "/api/v1/team/leaderboard"): _PODIUM_SYNC,
-    ("GET", "/api/v1/team/lobbies"): _PODIUM_SYNC,
     ("GET", "/api/v1/admin/quarantine"): (
         "_triage_read_txn commits its read-only transaction (lock and idle timeouts set); no row is written"),
     ("GET", "/api/v1/admin/quarantine/triage"): (

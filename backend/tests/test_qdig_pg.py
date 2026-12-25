@@ -956,3 +956,54 @@ def test_pg_qdig_a_failed_eligibility_check_answers_one_fixed_sentence(monkeypat
         assert r["accept_blocked_reason"] == ("The server could not check whether these players have played "
                                               "since; try again later.")
         assert r["can_accept"] is False
+
+
+ACCEPT_KEYS = {"can_accept", "accept_blocked_reason", "can_credit", "blocked_key", "recommend", "recommend_why"}
+
+
+def test_pg_qdig_d1_works_out_no_verdict_for_a_row_it_has_posted(monkeypatch):
+    """QUIETER-LOOPS 3: the bot shows the verdict of a new row only, so D1 asks none for a posted one. The posted
+    row stays in the answer with its class, players and game, and its accept keys read as a check not made; the
+    count and the daily reminder go by the class and stay as they were."""
+    async def body():
+        async with QEnv(monkeypatch) as env:
+            await env.seed_live()
+            await main._qdig_janitor_pass()          # the four FOR THE RECORD rows are filed: C2 and C3 are left
+            asked, real = [], main._qapply_verdict
+
+            async def counted(db, row, held):
+                asked.append(str(row["id"]))
+                return await real(db, row, held)
+            monkeypatch.setattr(main, "_qapply_verdict", counted)
+
+            async def look():
+                asked.clear()
+                return tq.ok(await env.d1()), list(asked)
+            none = await look()
+            assert (await env.post({"kind": "new", "ids": [C2]})).json()["marked"] == 1
+            one = await look()
+            assert (await env.post({"kind": "new", "ids": [C3]})).json()["marked"] == 1
+            await env.ex("UPDATE match_report_quarantine SET digest_posted_at = NOW() - INTERVAL '25 hours'"
+                         " WHERE status = 'pending'", {})
+            both = await look()
+            feed = RealFeed(env, both[0])
+            ns, channel, _ = tb.new_bot(feed)
+            await ns["poll_quarantine_digest"]()
+            return none, one, both, feed.posts, tb.texts(channel)
+
+    (d0, asked0), (d1, asked1), (d2, asked2), posts, said = run(body())
+    assert asked0 == [C2, C3]                                                 # control: both are new
+    assert all(r["can_accept"] is not None for r in d0["rows"]), d0["rows"]
+    assert asked1 == [C3], "D1 worked out a verdict for a row the bot has posted"
+    assert asked2 == [], "D1 worked out a verdict for a row the bot has posted"
+    for d in (d0, d1, d2):
+        assert [(r["id"], r["class"]) for r in d["rows"]] == [(C2, "needs_decision"), (C3, "needs_decision")]
+        assert d["totals"]["needs_decision_games"] == 2 and d["totals"]["needs_decision_complete"] is True
+    posted, new = d1["rows"]
+    assert new == d0["rows"][1]                                               # the new row's answer is as before
+    assert {k for k in posted if posted[k] != d0["rows"][0][k]} <= ACCEPT_KEYS | {"posted"}
+    assert (posted["posted"], posted["can_accept"], posted["can_credit"], posted["blocked_key"],
+            posted["recommend"]) == (True, None, False, "unchecked", "wait")
+    assert [d["totals"]["reminder_due"] for d in (d0, d1, d2)] == [False, False, True]
+    assert len(said) == 1 and said[0].startswith("Held game reports: 2 games still need a decision")
+    assert posts == [{"kind": "reminder", "ids": [C2, C3]}]

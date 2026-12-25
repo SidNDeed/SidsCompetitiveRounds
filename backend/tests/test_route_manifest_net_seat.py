@@ -2286,11 +2286,15 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 767 the client's four session report helpers, main's _CHEAT_TAB_BUILD and landing 2's marker
     # main._PLAYER_REPORTS_BUILD, one code binding each, at GET /api/v1/health: 773.
+    # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 774.
+    # Server batch 2's build marker, main._SERVER_BATCH2_BUILD, is one code binding more at GET /api/v1/health: 775.
     # R-009 (22 Dec 2026), computed, not measured: main._SEEN_PLAY_BUILD and the eight names of seen_play.py.
     # over the base's 773: 782.
     # The team evidence store (A1), computed at the join, not measured: main._TEAM_EVIDENCE_BUILD, read by
     # health_check's two HealthResponse calls, one more: 783.
-    assert code_worst <= 783, f"worst code closure {code_worst} of {total}"
+    # At the join both sides' growth over the base gives at least 792, computed, not measured: the bound stays the
+    # ground's until a run prints the worst.
+    assert code_worst <= 775, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2391,7 +2395,21 @@ def test_the_helper_closure_stays_affordable():
     # none executed by the route, and no code binding of the program is in
     # any closure. The bound moves to 261, ~5% over the measurement, for that
     # reason and no other.
-    assert all_median <= 261, f"median closure {all_median} of {total}"
+    # Small batch 1 and the speed batch at their join (2026-12-22): 262 measured
+    # at POST /api/v1/admin/mail/broadcast, position 233 of 466 (260 at small
+    # batch 1's join, POST /api/v1/team/queue/leave there). No route is new. 415
+    # routes stand, 34 gain one name, 17 gain 3 to 16, all by name: the question
+    # the 1v1 board asks first (_ANY_RANKED_GAME_WITHOUT_SERIES_SQL, 38 routes),
+    # the release of a room its player has left with the session check in it
+    # (_left_room_free, 12 routes) and the assembly's two shortest gaps (4). No
+    # route crossed into a hub. The bound is the measurement itself, with no room
+    # above it: the next name that moves this median is read before it passes.
+    # Server batch 2 (24 Dec 2026), measured on the joined tree by this test's own expressions: all_median 265 of
+    # 7545 indexed bindings at GET /api/v1/mail/sent. The value is a rank over all routes, so it moves with the routes that pass the rank.
+    # The batch adds bindings that routes run: the kept answers of the card pages
+    # and the record boards, and the janitor's podium step, which the start of the app and what reaches it hold. The bound
+    # moves from 262 to 265, the measured value, for that reason and no other.
+    assert all_median <= 265, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
@@ -2950,11 +2968,15 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 1075 the client's five (the four helpers and schemas.functools), main's five (its marker and
     # the four import lines above) and landing 2's marker main._PLAYER_REPORTS_BUILD: 1086.
+    # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 1087.
+    # Server batch 2's build marker, main._SERVER_BATCH2_BUILD, is one code binding more at GET /api/v1/health: 1088.
     # R-009 (22 Dec 2026), computed, not measured: main._SEEN_PLAY_BUILD and the eight names of seen_play.py and its import,
     # over the base's 1086: 1096.
     # The team evidence store (A1), computed at the join, not measured: main._TEAM_EVIDENCE_BUILD, read by
     # health_check's two HealthResponse calls, one more: 1097.
-    assert all_worst <= 1097, f"worst closure {all_worst} of {total}"
+    # At the join both sides' growth over the base gives at least 1106, computed, not measured: the bound stays the
+    # ground's until a run prints the worst.
+    assert all_worst <= 1088, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

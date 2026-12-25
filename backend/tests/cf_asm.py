@@ -1050,7 +1050,15 @@ class Env:
                                        lob.lid)
         new = real - _dt.timedelta(seconds=t)
         await self._shift(lob.lid, new - old)
-        self.now = new + _dt.timedelta(seconds=t)
+        before, self.now = self.now, new + _dt.timedelta(seconds=t)
+        # The process's marks of answered censuses are the lobby's history
+        # too, and main's monotonic clock stands still here (self.mono): each
+        # is moved back by the lobby time that passed. Absent in a main.py
+        # from before them, skipped.
+        marks = getattr(main, "_ASM_LAST_ANSWERS", {})
+        for key in marks if before is not None else ():
+            if key[0] == lob.lid:
+                marks[key] -= ((self.now - before) - (new - old)).total_seconds()
         return self.now
 
     async def ts(self, lob, t):

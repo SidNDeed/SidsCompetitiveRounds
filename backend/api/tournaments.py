@@ -619,6 +619,13 @@ async def _recompute_player_penalty(db: AsyncSession, player_id: uuid.UUID) -> f
       raw_penalty = sum(decay(age) for each miss) / sum(decay(age) for each signup)
       decay(d) = max(0, 1 - d/90)
     Upserts the cache row, returns the numeric penalty pct (0..1)."""
+    # The no-show sweep sets `forfeited` on the signup object and calls this at
+    # once. The count below is a text statement, and a session sends its pending
+    # changes by itself before an ORM statement only (SQLAlchemy 2.0), so they
+    # are sent here: without this the stored rate is one miss behind the no-show
+    # it is computed for. No write and no lock is added: the upsert at the end,
+    # an ORM statement, sent the same changes, after the count.
+    await db.flush()
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=90)
     q = text("""
@@ -1751,9 +1758,12 @@ async def _enqueue_match_ready_notices(db: AsyncSession, t: "Tournament",
                 return
             info = {}
             for r in (await db.execute(text(
-                "SELECT ts.id::text AS sig_id, ts.player_id, p.steam_id, p.display_name "
+                "SELECT ts.id::text AS sig_id, ts.player_id, p.steam_id, p.display_name, "
+                "       tn.payload::jsonb ->> 'match_id' AS told_match_id "
                 "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
-                " WHERE ts.id::text = ANY(:ids)"),
+                "  LEFT JOIN tournament_notices tn ON tn.tournament_id = ts.tournament_id "
+                "       AND tn.player_id = ts.player_id AND tn.notice_type = 'match_ready' "
+                " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"),
                 {"ids": [str(m.p1_signup_id), str(m.p2_signup_id)]})).mappings().all():
                 info[r["sig_id"]] = r
             a = info.get(str(m.p1_signup_id))
@@ -1763,6 +1773,8 @@ async def _enqueue_match_ready_notices(db: AsyncSession, t: "Tournament",
             dl_ts = (int(m.deadline_at.timestamp())
                      if (t.kind == "async" and m.deadline_at) else None)
             for me, opp in ((a, b), (b, a)):
+                if me["told_match_id"] == str(m.id):
+                    continue  # the notice names this match already; the upsert would only lock its row
                 payload = json.dumps({
                     "kind": t.kind,
                     "label": f"{_kind_label(t.kind)} tournament",
@@ -2517,7 +2529,7 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
             "SELECT ts.id::text AS sig_id, ts.player_id, ts.placed_rank, "
             "       p.steam_id, p.display_name "
             "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
-            " WHERE ts.id::text = ANY(:ids)"), {"ids": ids})).mappings().all():
+            " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})).mappings().all():
             sig_map[r["sig_id"]] = r
 
     def _name(sig_id) -> str:
@@ -3499,7 +3511,7 @@ async def _ensure_next_tournament(db: AsyncSession) -> None:
     ))
     if (await db.execute(aaq)).scalars().first():
         return
-    last_async_q = select(Tournament).where(Tournament.kind == "async").order_by(Tournament.created_at.desc())
+    last_async_q = select(Tournament).where(Tournament.kind == "async").order_by(Tournament.created_at.desc()).limit(1)
     last_async = (await db.execute(last_async_q)).scalars().first()
     if last_async:
         # Safety net: never spawn within 24h of the prior creation, no matter
@@ -3753,9 +3765,9 @@ async def tournament_tick() -> None:
                     # or whose notice insert failed inside its non-fatal
                     # savepoint — with the bot's legacy ready-DM deleted,
                     # such a match would never be revisited and its players
-                    # would run out the deadline unnotified. The upsert's
-                    # same-match_id conflict predicate makes this a pure
-                    # no-op for every already-enqueued (or delivered) row,
+                    # would run out the deadline unnotified. A player whose
+                    # notice names the match already (delivered or not) is
+                    # left out after one read, with no write and no lock on it,
                     # so sweeping every currently-ready match each tick is
                     # cheap (a bracket holds at most ~31 matches).
                     # FOR UPDATE SKIP LOCKED (r4 find 3): a report completing
@@ -5793,11 +5805,11 @@ async def player_tournaments(steam_id: str, limit: int = 10, db: AsyncSession = 
 
 
 @router.get("/players/{steam_id}/penalty", response_model=TournamentPenaltyResponse)
-async def player_penalty(steam_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+async def player_penalty(steam_id: str, request: Request, x_internal_key: Optional[str] = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db)):
     # This GET writes (it recomputes and commits the account's cached penalty)
-    # and acts for the account its path names; no client calls it, so an
-    # actively banned account is refused like every route of the BAN class.
+    # and no client calls it: internal key, then the ban gate of its class.
     import main as _main
+    _main._require_internal_key(x_internal_key)
     await _main._ban_lock_and_gate(db, [steam_id], request)
     player = await _get_player_by_steam(db, steam_id)
     await _recompute_player_penalty(db, player.id)

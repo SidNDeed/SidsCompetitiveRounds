@@ -286,9 +286,8 @@ def test_group_pick_takes_the_members_measured_homes_over_their_connection_regio
                    " FROM player_region_pings WHERE player_id = ANY(:ids)")
     assert params == {"ids": [A, B, C]}
     line = _line(capsys)
-    assert (" pick=eu why=baseline baseline=eu legacy=us n=3 sum_b=105 sum_pick=105"
-            " worst_b=35 worst_pick=35 gain=0 regret=0 tie=- ") in line
-    assert line.endswith(f"members={A}:fresh:35/35,{B}:fresh:35/35,{C}:fresh:35/35")
+    assert line == ("[GROUP-REGION] team room=team_x pick=eu why=baseline baseline=eu legacy=us n=3"
+                    " gain=0 tie=- seats=[fresh][fresh][fresh]")
 
 
 def test_group_pick_moves_the_room_to_a_region_nobody_calls_home(monkeypatch, capsys):
@@ -299,9 +298,8 @@ def test_group_pick_moves_the_room_to_a_region_nobody_calls_home(monkeypatch, ca
     pick, log = _pick(monkeypatch, ROWS, stored)
     assert pick == "ussc"
     line = _line(capsys)
-    assert (" pick=ussc why=bounded baseline=us legacy=us n=3 sum_b=260 sum_pick=165"
-            " worst_b=200 worst_pick=55 gain=1 regret=25 tie=- ") in line
-    assert line.endswith(f"members={A}:fresh:30/55,{B}:fresh:30/55,{C}:fresh:200/55")
+    assert line == ("[GROUP-REGION] team room=team_x pick=ussc why=bounded baseline=us legacy=us n=3"
+                    " gain=1 tie=- seats=[fresh][fresh][fresh]")
 
 
 def test_group_pick_stays_on_the_baseline_without_quorum(monkeypatch, capsys):
@@ -311,13 +309,14 @@ def test_group_pick_stays_on_the_baseline_without_quorum(monkeypatch, capsys):
     pick, _ = _pick(monkeypatch, ROWS, [_stored(A, NEAR), _stored(B, NEAR)])
     assert pick == "eu"
     line = _line(capsys)
-    assert " pick=eu why=quorum baseline=eu legacy=us n=3 " in line and f"{C}:absent:-/-" in line
+    assert line == ("[GROUP-REGION] team room=team_x pick=eu why=quorum baseline=eu legacy=us n=3"
+                    " gain=- tie=- seats=[fresh][fresh][absent]")
     # a STALE map still says where C is (its home stays eu) but proves no cost
     stale = _stored(C, NEAR, age_s=main.REGION_PINGS_ISSUANCE_MAX_AGE_S + 5)
     pick, _ = _pick(monkeypatch, ROWS, [_stored(A, NEAR), _stored(B, NEAR), stale])
     assert pick == "eu"
     line = _line(capsys)
-    assert " why=quorum baseline=eu " in line and f"{C}:stale:35/35" in line
+    assert " why=quorum baseline=eu " in line and line.endswith(" seats=[fresh][fresh][stale]")
 
 
 def test_group_pick_refuses_a_minority_gain_that_costs_the_others_over_the_bound(monkeypatch, capsys):
@@ -329,7 +328,7 @@ def test_group_pick_refuses_a_minority_gain_that_costs_the_others_over_the_bound
               _stored(C, {"us": 60, "eu": 100})]
     pick, _ = _pick(monkeypatch, ROWS, stored)
     assert pick == "us"
-    assert " pick=us why=baseline baseline=us legacy=us n=3 sum_b=320 sum_pick=320 " in _line(capsys)
+    assert " pick=us why=baseline baseline=us legacy=us n=3 gain=0 tie=- " in _line(capsys)
     assert main.REGION_GROUP_REGRET_MS == 30 and main.REGION_PINGS_MARGIN_MS == 20
     src = inspect.getsource(main._group_region)
     assert "margin_ms=REGION_PINGS_MARGIN_MS, regret_ms=REGION_GROUP_REGRET_MS," in src
@@ -346,7 +345,7 @@ def test_group_pick_decodes_json_text_maps_and_naive_stamps(monkeypatch, capsys)
     pick, _ = _pick(monkeypatch, ROWS, stored)
     assert pick == "eu", "garbage text is an absent map (quorum), not an exception"
     line = _line(capsys)
-    assert " why=quorum baseline=eu " in line and f"{A}:absent:-/-" in line
+    assert " why=quorum baseline=eu " in line and line.endswith(" seats=[absent][fresh][fresh]")
 
 
 def test_overlay_supplies_the_callers_own_uncommitted_header(monkeypatch, capsys):
@@ -354,7 +353,7 @@ def test_overlay_supplies_the_callers_own_uncommitted_header(monkeypatch, capsys
     current = (C, NEAR, _now() - timedelta(seconds=3), None)
     pick, _ = _pick(monkeypatch, ROWS, stored, current=current)
     assert pick == "eu"
-    assert f"{C}:fresh:35/35" in _line(capsys)
+    assert _line(capsys).endswith(" seats=[fresh][fresh][fresh]")
     # the overlay is the caller's OWN seat only: a header for a seat outside
     # the room changes nothing — C stays unmeasured and the verdict is the
     # no-overlay one (eu by quorum)
@@ -384,7 +383,7 @@ def test_read_failure_falls_back_to_the_legacy_pick_and_says_so(monkeypatch, cap
     assert pick == "usw"
     line = _line(capsys)
     assert " pick=usw why=error baseline=- legacy=usw n=- " in line
-    assert line.endswith("members=- error=RuntimeError: boom")
+    assert line.endswith(" gain=- tie=- seats=- error=RuntimeError: boom")
 
 
 def test_group_pick_never_returns_an_empty_region(monkeypatch):

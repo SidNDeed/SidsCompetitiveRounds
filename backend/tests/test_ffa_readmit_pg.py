@@ -709,19 +709,27 @@ def test_t4_18_the_bound_arms_every_janitor_transaction(monkeypatch):
 
 def test_m1_started_readmit_uses_cadence_and_per_hold_caps(monkeypatch):
     """M1: a started readmit-v1 sitting is not killed by the historical
-    lifetime write count.  Its census uses the stored server receipt cadence,
-    and claim/bind/entered traffic is instead bounded per hold by attempts."""
+    lifetime write count.  Its census uses the stored server receipt cadence
+    (2 s after the last one it is answered and not written, at once after the
+    answer it is refused), and claim/bind/entered traffic is instead bounded
+    per hold by attempts."""
     async def body(env):
         lob = await _rdm_lobby(env)
         await env.set_seat(lob, 0, writes=170, census_at=30.0)
         await env.at(lob, 40.0)
         first = await env.census_of(lob, 0, list(range(lob.n)))
         assert first.status == 200, ("M1 post-start census", first.status, first.body)
+        await env.at(lob, 42.0)
         after_first = await env.seat(lob, 0)
         second = await env.census_of(lob, 0, list(range(lob.n)))
         after_second = await env.seat(lob, 0)
-        assert second.status == 429 and after_second == after_first, \
-            ("M1 census cadence", second.status, after_first, after_second)
+        assert (second.status, second["status"]) == (200, "start_ok") \
+            and after_second == after_first, \
+            ("M1 census cadence", second.status, second.body, after_first, after_second)
+        third = await env.census_of(lob, 0, list(range(lob.n)))
+        after_third = await env.seat(lob, 0)
+        assert third.status == 429 and after_third == after_first, \
+            ("M1 census loop", third.status, after_first, after_third)
 
         returning = await _held(env)
         await env.set_seat(returning, 1, writes=170)

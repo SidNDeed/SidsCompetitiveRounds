@@ -27,7 +27,7 @@ def test_the_live_inventory_resolves_every_reachable_site():
     funcs = {s["func"] for s in inv["statements"]}
     assert {"_pc_snapshot_janitor_step", "_pc_take_snapshot", "_pc_reconcile_earned_packs",
             "_pc_grant_earned_packs", "_podium_player_ids", "_publish_pair_sitting",
-            "_pc_edition_rollover"} <= funcs
+            "_pc_edition_rollover", "_podium_janitor_step", "_sync_podium_holders"} <= funcs
     sqls = [" ".join(s["sql"].split()) for s in inv["statements"]]
     assert sum("rs.winner_id AS w1" in q for q in sqls) == 1
     assert sum("UPDATE pc_packs p SET status = 'voided'" in q for q in sqls) == 4

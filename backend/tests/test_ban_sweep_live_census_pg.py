@@ -671,7 +671,7 @@ _LFP_OUTSIDE = ('    await db.execute(text(\n'
 _LFP_INSIDE = ('        await db.execute(text(\n'
                '            "DELETE FROM lfp_pings WHERE steam_id = :sid AND posted_at IS NULL"\n'
                '        ), {"sid": target_steam_id})\n')
-_LFP_INSIDE_ANCHOR = "        await _ban_void_apply(db, _bpid, _ban_void_found)\n"
+_LFP_INSIDE_ANCHOR = "        _left_open = await _ban_void_apply(db, _bpid, _ban_void_found)\n"
 
 
 # ---------------------------------------------------------------- FIX-3 section 2 b, c

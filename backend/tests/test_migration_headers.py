@@ -48,7 +48,12 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # 434 (trading with gold: four columns, five CHECKs, the replaced guard and
 # three tables, every step inside a guard) likewise.
 # 435 (one row on the admin roster, a data migration with no code change)
-# likewise. 491 (one value of runtime_settings, a data migration with no code
+# likewise.
+# 489 (the partial index of ranked games without a series) likewise: its one
+# DDL statement is built CONCURRENTLY, which cannot stand in a guard block, so
+# like 333 it guards no DDL on the catalog and is not a subject of the omission
+# arm.
+# 491 (one value of runtime_settings, a data migration with no code
 # change) likewise.
 # 492 (the same value, set back) likewise.
 # 440 (team evidence: two tables and the switch's row outside its guards, the
@@ -62,6 +67,16 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # indexes outside its guards, the two keys to players inside them) likewise.
 # 479 (one row of stats_epoch_resets) and 485 (one table) guard no DDL on the
 # catalog and are held to the deploy-order line, like 333.
+# 507 (one row of runtime_settings, a data migration with no code change)
+# likewise.
+# 495 (eight indexes, each built CONCURRENTLY in a statement of its own, and a
+# last transaction that only reads the catalog) likewise: it has no guard on
+# the catalog, so like 333 and 432 it is held to the deploy-order line and is
+# not a subject of the omission arm.
+# 501 (the ping numbers out of ffa_lobbies.region_detail, a data migration
+# that follows its api) likewise.
+# 502 (three indexes dropped, each CONCURRENTLY in a statement of its own,
+# behind a transaction that only reads the catalog) likewise, as 495.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -90,8 +105,13 @@ OWNED = ("331_animal_title_ladders.sql",
          "478_flag_unfound.sql",
          "479_lifetime_other_seat_from.sql",
          "485_own_test_builds.sql",
+         "489_matches_ranked_no_series_index.sql",
          "491_player_reports_closed.sql",
-         "492_player_reports_open.sql")
+         "492_player_reports_open.sql",
+         "495_player_and_feed_indexes.sql",
+         "501_region_detail_without_pings.sql",
+         "502_indexes_once.sql",
+         "507_min_version_hold.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 
@@ -140,11 +160,21 @@ _LEFT_OUT_OF_OWNED = {
     "447_rule_cheat.sql":
         "states its order on a line that starts `ORDER:`; it came with an "
         "earlier landing and its text stays as laid",
+    "533_release_digests_v1411.sql":
+        "one row of the register of released builds, with no deploy-order "
+        "line; it came with an earlier landing and its text stays as laid",
+    "534_release_digests_v1411_ts.sql":
+        "one row of the register of released builds, with no deploy-order "
+        "line; it came with an earlier landing and its text stays as laid",
 }
 _LEFT_OUT_OF_RERUNS = {
     "444_async_lb_concede_repair.sql":
         "in a database without that one tournament its first run writes "
         "nothing, so a second run would show nothing",
+    "495_player_and_feed_indexes.sql":
+        "test_migration_495_pg.py runs it twice and compares every index",
+    "502_indexes_once.sql":
+        "test_migration_502_pg.py runs it twice and compares every index",
 }
 
 

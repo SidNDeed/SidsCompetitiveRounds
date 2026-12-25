@@ -858,7 +858,6 @@ CLOSED = {
     'read_upkeep': (
         "a read that also keeps the server's own state on the way (a cache, a heartbeat, a poll's step, a delivery attempt, a session refresh), changing no moderator state on a player",
         (
-            ('GET', '/api/v1/achievements/{key}/earners'),
             ('GET', '/api/v1/admin/cheat-tab/findings'),
             ('GET', '/api/v1/admin/cheat-tab/game'),
             ('GET', '/api/v1/admin/cheat-tab/play'),
@@ -868,12 +867,8 @@ CLOSED = {
             ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'),
             ('GET', '/api/v1/broadcast/target'),
             ('GET', '/api/v1/chat/moderate/mutes'),
-            ('GET', '/api/v1/chat/recent'),
-            ('GET', '/api/v1/ffa/leaderboard'),
-            ('GET', '/api/v1/ffa/lobbies'),
             ('GET', '/api/v1/ffa/queue/poll/{steam_id}'),
             ('GET', '/api/v1/ffa/readmit/offer'),
-            ('GET', '/api/v1/ffa/recent'),
             ('GET', '/api/v1/i18n/approved'),
             ('GET', '/api/v1/i18n/contributors'),
             ('GET', '/api/v1/i18n/grants/mine'),
@@ -883,7 +878,6 @@ CLOSED = {
             ('GET', '/api/v1/i18n/proposals'),
             ('GET', '/api/v1/internal/channel-posts/pending'),
             ('GET', '/api/v1/internal/chat/mod-actions'),
-            ('GET', '/api/v1/internal/chat/since'),
             ('GET', '/api/v1/internal/evidence-report/game/{code}'),
             ('GET', '/api/v1/internal/evidence-report/pair'),
             ('GET', '/api/v1/internal/evidence-report/player/{steam_id}'),
@@ -893,30 +887,17 @@ CLOSED = {
             ('GET', '/api/v1/internal/pending-dms'),
             ('GET', '/api/v1/internal/quarantine/digest'),
             ('GET', '/api/v1/internal/stream-posts/pending'),
-            ('GET', '/api/v1/leaderboard'),
-            ('GET', '/api/v1/mail/inbox'),
-            ('GET', '/api/v1/mail/{message_id}'),
             ('GET', '/api/v1/match/hold/mine'),
             ('GET', '/api/v1/music/ratings'),
             ('GET', '/api/v1/music/ratings/mine'),
-            ('GET', '/api/v1/ovt/leaderboard'),
-            ('GET', '/api/v1/ovt/lobbies'),
             ('GET', '/api/v1/ovt/lobby/resolve'),
             ('GET', '/api/v1/ovt/lobby/state'),
             ('GET', '/api/v1/ovt/queue/poll/{steam_id}'),
             ('GET', '/api/v1/pc/face/preview'),
             ('GET', '/api/v1/pc/packs/result'),
-            ('GET', '/api/v1/players/{steam_id}'),
-            ('GET', '/api/v1/players/{steam_id}/matches'),
-            ('GET', '/api/v1/presence/online'),
             ('GET', '/api/v1/presence/ping'),
             ('GET', '/api/v1/queue/poll/{steam_id}'),
-            ('GET', '/api/v1/records'),
             ('GET', '/api/v1/series/active'),
-            ('GET', '/api/v1/spectate/games'),
-            ('GET', '/api/v1/team/all-series-paged'),
-            ('GET', '/api/v1/team/leaderboard'),
-            ('GET', '/api/v1/team/lobbies'),
             ('GET', '/api/v1/team/lobby/resolve'),
             ('GET', '/api/v1/team/lobby/state'),
             ('GET', '/api/v1/team/queue/poll/{steam_id}'),
@@ -966,7 +947,8 @@ CLOSED = {
 # config 25 -> 26 by the tab's one action, the list of our own test builds.
 # The team evidence store (A1): gameplay 93 -> 98 by its five routes.
 # The 1v1 movement record's store: gameplay 98 -> 99 by its one route.
-CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 99, 'own': 66, 'read_upkeep': 64, 'service': 27}
+# The podium titles are written by the janitor (23 Dec 2026): read_upkeep 64 -> 45, nineteen reads wrote nothing else and are 'read' now.
+CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 99, 'own': 66, 'read_upkeep': 45, 'service': 27}
 
 
 def closed_failures(census=None, closed=None):

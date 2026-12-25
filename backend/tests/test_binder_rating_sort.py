@@ -520,7 +520,7 @@ EXPECTED_BOARD_CTE = """
           FROM players p
           JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                         AND m.is_ranked = true AND m.series_id IS NULL
-         GROUP BY p.id
+         WHERE ((SELECT id FROM matches WHERE is_ranked AND series_id IS NULL ORDER BY id LIMIT 1) IS NOT NULL) GROUP BY p.id
     ),
     board_series AS (
         SELECT s.player_id, COUNT(*) AS total

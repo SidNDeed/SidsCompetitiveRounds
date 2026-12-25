@@ -533,16 +533,17 @@ def test_z10_the_report_ack_refuses_a_report_id_no_text_bind_can_carry_before_it
             422, _detail("report_id")), repr(bad)
         assert db.log == [], (repr(bad), db.log)
     db = _Db()      # control: a storable id is bound by the UPDATE, as before
-    assert asyncio.run(main.ack_bug_report_posted(report_id="r1", x_internal_key="k", db=db)) == {"acked": 0}
-    assert "r1" in db.binds(), db.log
+    rid = "0a1b2c3d-0000-4000-8000-000000000001"     # the column's type is uuid: "r1" is no id and binds NULL
+    assert asyncio.run(main.ack_bug_report_posted(report_id=rid, x_internal_key="k", db=db)) == {"acked": 0}
+    assert rid in db.binds(), db.log
 
 
-def test_z10_the_report_ack_negative_control_without_its_check_the_update_binds_it(monkeypatch):
+def test_z10_the_report_ack_negative_control_without_its_check_the_answer_is_no_refusal(monkeypatch):
     _bot_key(monkeypatch)
     route = _without(main.ack_bug_report_posted, '_query_text_or_422(report_id, "report_id"); ')
     db = _Db()
-    asyncio.run(route(report_id="r\x00", x_internal_key="k", db=db))
-    assert "r\x00" in db.binds(), db.log
+    assert asyncio.run(route(report_id="r\x00", x_internal_key="k", db=db)) == {"acked": 0}
+    assert db.binds() == [None], db.log
 
 
 # ---------------------------------------------------------------- Z11: the portal's language
