@@ -79757,30 +79757,30 @@ async def get_player_team_matches(
         LEFT JOIN team_series ts ON ts.id = tm.series_id
         WHERE :pid IN (tm.t1a_id, tm.t1b_id, tm.t2a_id, tm.t2b_id)
           AND tm.invalidated_at IS NULL
-        ORDER BY tm.ended_at DESC
+        ORDER BY tm.ended_at DESC, tm.id DESC
         LIMIT :lim
     """)
     rows = (await db.execute(q, {"pid": player.id, "lim": limit})).mappings().all()
 
+    # Card picks of the page's games, at most 200 games a question.
+    picks: dict[str, dict] = {}
+    for at in range(0, len(rows), 200):
+        for c in (await db.execute(text("""
+            SELECT match_id, player_id, card_name, card_rarity, pick_order, round_number
+              FROM team_match_cards
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id, round_number, pick_order, id
+        """), {"mids": [str(r["match_id"]) for r in rows[at:at + 200]]})).mappings().all():
+            picks.setdefault(str(c["match_id"]), {}).setdefault(str(c["player_id"]), []).append({
+                "card_name": c["card_name"], "card_rarity": c["card_rarity"],
+                "pick_order": c["pick_order"], "round_number": c["round_number"]})
     entries: list[TeamMatchHistoryEntry] = []
-    for r in rows:
+    for n, r in enumerate(rows):
+        if n % 200 == 0:
+            await asyncio.sleep(0)   # other requests get a turn before each 200 games
         my_team = 1 if player.id in (r["t1a_id"], r["t1b_id"]) else 2
         won = (r["winner_team"] == my_team)
-        # Card picks per (match_id, player_id)
-        cards_q = await db.execute(
-            text("""SELECT player_id, card_name, card_rarity, pick_order, round_number
-                   FROM team_match_cards
-                   WHERE match_id = :mid
-                   ORDER BY player_id, round_number, pick_order"""),
-            {"mid": r["match_id"]},
-        )
-        cards_by_player: dict[str, list] = {}
-        for c in cards_q.mappings().all():
-            pid_str = str(c["player_id"])
-            cards_by_player.setdefault(pid_str, []).append({
-                "card_name": c["card_name"], "card_rarity": c["card_rarity"],
-                "pick_order": c["pick_order"], "round_number": c["round_number"],
-            })
+        cards_by_player = picks.get(str(r["match_id"]), {})
         # Re-key by Steam ID for the response (client doesn't know UUIDs).
         pid_to_sid = {
             str(r["t1a_id"]): r["t1a_sid"], str(r["t1b_id"]): r["t1b_sid"],
