@@ -92,6 +92,7 @@ def _forget_odds():
 
 
 async def _bettable(env, caller=""):
+    kit.all_due()     # the route reads none of what main keeps by time: no count depends on its age
     _forget_odds()
     before, asked_before = await kit.ask(env, kit.old(OLD_BETTABLE)["ffa_bettable"], steam_id=caller)
     _forget_odds()

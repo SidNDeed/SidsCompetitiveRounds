@@ -142,6 +142,7 @@ def _plain(rows):
 
 async def _both(env, sid, limit=50):
     """(the new answer, statements before, statements now), after both agree."""
+    kit.all_due()     # the route reads none of what main keeps by time: no count depends on its age
     before, asked_before = await kit.ask(env, _old(), sid, limit=limit)
     now, asked_now = await kit.ask(env, main.get_player_team_matches, sid, limit=limit)
     assert _plain(before) == _plain(now), (sid, limit)

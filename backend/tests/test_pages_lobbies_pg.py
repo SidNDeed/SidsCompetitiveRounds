@@ -142,10 +142,14 @@ async def _browse(env, mode, viewer=None):
     age of a lobby is counted from the call, so it is compared apart."""
     olds = kit.old(OLD_LOBBIES)
     if mode == "ffa":
+        await kit.held(env, main.ffa_lobby_browser, steam_id=None)
         before, asked_before = await kit.ask(env, olds["ffa_lobby_browser"], steam_id=viewer)
+        await kit.held(env, main.ffa_lobby_browser, steam_id=None)
         now, asked_now = await kit.ask(env, main.ffa_lobby_browser, steam_id=viewer)
     else:
+        await kit.held(env, main._lobby_browser_impl, mode, viewer_steam_id=None)
         before, asked_before = await kit.ask(env, olds["_lobby_browser_impl"], mode, viewer_steam_id=viewer)
+        await kit.held(env, main._lobby_browser_impl, mode, viewer_steam_id=None)
         now, asked_now = await kit.ask(env, main._lobby_browser_impl, mode, viewer_steam_id=viewer)
     made = {str(r["id"]): r["created_at"] for r in await env.conn.fetch(
         "SELECT id, created_at FROM %s" % {"team": "team_lobbies", "ovt": "ovt_lobbies", "ffa": "ffa_lobbies"}[mode])}
@@ -200,7 +204,7 @@ def _browser_case(monkeypatch, mode):
         # A lobby that is listed and has no fresh member at the second read is left out.
         with env.rewriting(*NOT_FRESH_LISTED) as hits:
             again, _ = await _browse(env, mode)
-        assert len(hits) == 2 and str(husk) not in {r["lobby_id"] for r in again["lobbies"]}
+        assert len(hits) == 4 and str(husk) not in {r["lobby_id"] for r in again["lobbies"]}
         assert again["count"] == 3
     kit.case(monkeypatch, body)
 
@@ -259,4 +263,16 @@ def test_the_browsers_statements_do_not_grow_with_the_page(monkeypatch):
                 counts[lobbies] = (plain, named)
             assert counts == {1: ((3, 3), None if mode == "ovt" else (4, 4)),
                               20: ((22, 3), None if mode == "ovt" else (23, 4))}, (mode, counts)
+    kit.case(monkeypatch, body)
+
+
+def test_without_the_hold_a_browser_sends_the_colour_read_besides(monkeypatch):
+    async def body(env):
+        for mode in ("team", "ovt", "ffa"):
+            lid, _ = await env.lobby(mode, 2)
+            await env.fresh(mode, lid)
+            if mode == "ffa":
+                await kit.only_the_colours_fall_due(env, main.ffa_lobby_browser, steam_id=None)
+            else:
+                await kit.only_the_colours_fall_due(env, main._lobby_browser_impl, mode, viewer_steam_id=None)
     kit.case(monkeypatch, body)

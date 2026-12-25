@@ -310,7 +310,9 @@ def _plain(answer):
 async def _both(env, page=0, page_size=20, who=None, request=None):
     """(the new answer, statements before, statements now), after both agree."""
     args = {"page": page, "page_size": page_size, "participant_steam_id": who, "request": request}
+    await kit.held(env, main.team_all_series_paged, page=0, page_size=1, participant_steam_id=None)
     before, asked_before = await kit.ask(env, _old(), **args)
+    await kit.held(env, main.team_all_series_paged, page=0, page_size=1, participant_steam_id=None)
     now, asked_now = await kit.ask(env, main.team_all_series_paged, **args)
     # As text: the order of the keys counts too.
     assert repr(_plain(before)) == repr(_plain(now)), args
@@ -380,4 +382,15 @@ def test_the_statements_do_not_grow_with_the_page(monkeypatch):
             await kit.ask(env, main.team_all_series_paged, page=0, page_size=20, participant_steam_id=None)
         got = await kit.stretches(env, "_rules_history", page)
         assert got == [0] + [1] * 20, got
+    kit.case(monkeypatch, body)
+
+
+def test_without_the_hold_the_feed_sends_the_colour_read_besides(monkeypatch):
+    async def body(env):
+        ps = await env.players(4)
+        series = _series(ps, _at(5))
+        await kit.put(env, "team_series", series)
+        await kit.put(env, "team_matches", _game(ps, _at(6), series))
+        await kit.only_the_colours_fall_due(env, main.team_all_series_paged, page=0, page_size=20,
+                                            participant_steam_id=None)
     kit.case(monkeypatch, body)
