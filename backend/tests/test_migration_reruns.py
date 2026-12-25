@@ -399,6 +399,13 @@ def _507_prereq():
             + "\nINSERT INTO runtime_settings (key, value) VALUES ('another_key', '1');")
 
 
+def _release_digests_prereq():
+    """mod_release_digests as 368 creates it, the statement read out of the file,
+    with no row in it."""
+    return _one_statement("368_seat_evidence.sql",
+                          r"CREATE TABLE IF NOT EXISTS mod_release_digests \(.*?\n\);")
+
+
 _501_PREREQ = """
     CREATE TABLE ffa_lobbies (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), region_why VARCHAR(16), region_detail JSONB);
     INSERT INTO ffa_lobbies (region_why, region_detail) VALUES
@@ -671,6 +678,10 @@ PREREQ = {
     "501": _501_PREREQ,
     # 507 makes one row: the first run writes it and the second finds it.
     "507": _507_prereq(),
+    # 533 and 534 enter one row each in mod_release_digests: the first run writes
+    # it and the second finds it.
+    "533": _release_digests_prereq(),
+    "534": _release_digests_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -709,6 +720,8 @@ TABLES = {
     "492": ("runtime_settings",),
     "501": ("ffa_lobbies",),
     "507": ("runtime_settings",),
+    "533": ("mod_release_digests",),
+    "534": ("mod_release_digests",),
 }
 
 MIGRATION_FILES = {
@@ -743,6 +756,8 @@ MIGRATION_FILES = {
     "492": "492_player_reports_open.sql",
     "501": "501_region_detail_without_pings.sql",
     "507": "507_min_version_hold.sql",
+    "533": "533_release_digests_v1411.sql",
+    "534": "534_release_digests_v1411_ts.sql",
 }
 
 
@@ -919,7 +934,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", "448", "489", "491", "492", "501", "507", "533", "534"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -933,7 +948,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", "448", "489", "491", "492", "501", "507", "533", "534"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -948,7 +963,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", "448", "489", "491", "492", "501", "507", "533", "534"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -969,7 +984,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", "448", "489", "491", "492", "501", "507", "533", "534"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -1412,6 +1427,26 @@ def test_507_makes_its_one_row_and_its_rollback_takes_only_that_value_away():
     held, further = dict(other, **{key: own}), dict(other, **{key: later})
     assert _run(_396_in_schema("m507", steps, _507_prereq())) == [
         held, other, other, further, further, held]
+
+
+@pytest.mark.parametrize("number, own, kept", [("533", "standalone", "thunderstore"),
+                                               ("534", "thunderstore", "standalone")])
+def test_533_and_534_enter_one_row_each_and_each_rollback_takes_only_its_own_away(number, own, kept):
+    """Both files enter their row, each rollback deletes its own row and leaves
+    the other file's, its second run deletes nothing, and the file run again
+    enters the row again."""
+    rollback = (SQL_DIR / ("rollback_" + MIGRATION_FILES[number])).read_text(encoding="utf-8")
+
+    async def steps(conn):
+        async def after(text):
+            await conn.execute(text)
+            return sorted(r["variant"] for r in await conn.fetch("SELECT variant FROM mod_release_digests"))
+        return [await after(text) for text in (
+            migration_text("533"), migration_text("534"), rollback, rollback, migration_text(number))]
+
+    both = sorted([own, kept])
+    assert _run(_396_in_schema("m" + number, steps, _release_digests_prereq())) == [
+        ["standalone"], both, [kept], [kept], both]
 
 
 def test_377_keeps_its_statistics_object_across_a_second_run():
