@@ -5721,7 +5721,7 @@ async def queue_cleanup_loop():
             print(f"[HOLD] report window janitor error: {type(e).__name__}: {e}")
         # Multiplayer region maps (migration 307, Sept 10): a row outlives its
         # last write by ONE HOUR at most — the consent copy's promise; the
-        # rule itself reads only maps under 180 s old. SKIP LOCKED so the
+        # rule itself reads only maps under 15 minutes old. SKIP LOCKED so the
         # sweep never waits behind a live upsert. Static literal on purpose:
         # the boot self-test EXPLAINs it (deploy the migration before the api).
         try:
@@ -21189,7 +21189,7 @@ def _region_agreed(a, b, now=None):
 # `region_pings_age_s`) and, while it keeps polling, as the request header
 # `X-Region-Pings: us=42,eu=31;age=12` on every poll while the map is young
 # enough to be worth sending (the client stopped counting sends; it now caps on
-# age instead, mirroring REGION_PINGS_ISSUANCE_MAX_AGE_S below).
+# age instead, at no more than REGION_PINGS_ISSUANCE_MAX_AGE_S below).
 # Both arrive through ONE validator; a map that fails it is stored as NULL at
 # join and ignored at poll (a poll never clears the columns). The columns are
 # deliberately NOT declared on the RankedQueue ORM model — raw SQL on both
@@ -21231,10 +21231,10 @@ def _region_agreed(a, b, now=None):
 REGION_PINGS_MAX_ENTRIES = 24
 REGION_PINGS_MAX_MS = 5000
 REGION_PINGS_MAX_AGE_S = 900           # accepted at join / poll
-REGION_PINGS_ISSUANCE_MAX_AGE_S = 180  # the group picker's window; the client's poll-header cap mirrors it (7/3-1)
-# A stored map may decide a 1v1 room for as long as the join would have
-# accepted it. Until 2026-11-05 this path read the 180 s window above, so a
-# pair matched on a join-body map older than that got the ladder.
+REGION_PINGS_ISSUANCE_MAX_AGE_S = REGION_PINGS_MAX_AGE_S  # the group picker's window; the client's poll header stays inside it
+# A stored map may decide a room for as long as the join would have accepted
+# it. Until 2026-11-05 the 1v1 path read a window of 180 s, the group picker until 2026-12-22: an older
+# map left a 1v1 room to the ladder and a group's room on its baseline (region_pick.py, rules 1 and 2).
 REGION_PINGS_ROOM_MAX_AGE_S = REGION_PINGS_MAX_AGE_S
 REGION_PINGS_MARGIN_MS = 20            # the candidate must beat the ladder's worst ping by more
 _REGION_PINGS_DIGITS_RE = _re.compile(r"^[0-9]{1,6}$")
