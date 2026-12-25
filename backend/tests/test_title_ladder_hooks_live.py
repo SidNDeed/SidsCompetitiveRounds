@@ -2042,6 +2042,9 @@ async def _app(schema):
         async with session() as db:
             yield db
     main.app.dependency_overrides[database.get_db] = _db
+    # The limit per address (20 posts in 10 s) counts the cases of one process together: each
+    # client begins with empty counts, so cases that run fast do not meet it.
+    main._RL_BUCKETS.clear()
     try:
         transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
         async with httpx.AsyncClient(

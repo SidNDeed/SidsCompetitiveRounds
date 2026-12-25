@@ -3167,6 +3167,7 @@ R10_FROZEN = {'api/admin_evidence.py#complete': [],
                                                      '    '
                                                      'main.app.dependency_overrides[database.get_db] '
                                                      '= _db\n'
+                                                     '    main._RL_BUCKETS.clear()\n'
                                                      '    try:\n'
                                                      '        transport = '
                                                      'httpx.ASGITransport(app=main.app, '
