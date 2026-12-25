@@ -8680,7 +8680,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD, server_batch3_build=_SERVER_BATCH3_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -8766,7 +8766,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD, server_batch3_build=_SERVER_BATCH3_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -96529,3 +96529,14 @@ async def _ffa_bets_for_page(db: AsyncSession, player_id, lobby_ids) -> set:
         SELECT lobby_id, game_number FROM ffa_bets
          WHERE player_id = CAST(:pid AS uuid) AND lobby_id = ANY(CAST(:lids AS uuid[]))
     """), {"pid": str(player_id), "lids": [str(x) for x in lobby_ids]})).mappings().all()}
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of server batch 3 (1v1 holds of players who never met or have left,
+# one question a page for the 2v2 lists, the lobby browsers and the betting
+# list, a kept pool for the similar players). Build identity only. A code
+# constant, equal on both boxes by construction, probed by the release train
+# and read by nothing else (#306). Reported on /health as
+# `server_batch3_build`; absent before it.
+# At the end of the file, so that no line key of this module moves.
+_SERVER_BATCH3_BUILD = 1
