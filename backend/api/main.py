@@ -6490,31 +6490,31 @@ async def queue_cleanup_loop():
         except Exception as e:
             print(f"[LOBBY-BETS] janitor sweep error: {e}")
         # ── Queue-lease hygiene (migration 174) ─────────────────────────
-        # Its OWN try/except: a raise here must not kill the sweeps after it
-        # (learning #228 — one shared handler once silently killed every sweep
-        # behind it for a day).
+        # Its OWN try/except: a raise here must not kill the sweeps after it (learning #228 — one shared
+        # handler once silently killed every sweep behind it for a day).
         #
         # Note what this is NOT. It is not a strand-recovery path; leases
         # expire on read and a player is free the moment theirs lapses whether
         # or not this ever runs. It only (a) reclaims table space and (b)
         # releases a lease EARLY when its group has properly finished, so a
-        # normal sitting ending via a janitor close or the sitting-over heal
-        # frees its members immediately instead of after the 10-minute TTL.
+        # normal sitting ending via a janitor close or the sitting-over heal frees its members immediately instead of when their
+        # leases run out. A lease in use is left for the next minute; one taken anew since the snapshot ends this sweep, deleting nothing.
         try:
             async with async_session() as db:
+                await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
                 gone = await db.execute(text("""
-                    DELETE FROM queue_leases l
+                    DELETE FROM queue_leases WHERE player_id IN (SELECT l.player_id FROM queue_leases l
                      WHERE l.expires_at <= NOW() - INTERVAL '10 minutes'
                         OR (l.mode = 'ffa' AND l.group_id IS NOT NULL AND EXISTS (
                               SELECT 1 FROM ffa_lobbies x
                                WHERE x.id = l.group_id
                                  AND x.status NOT IN ('active', 'open')))
                         OR (l.mode = 'team' AND l.group_id IS NOT NULL AND EXISTS (
-                              SELECT 1 FROM team_series x
-                               WHERE x.id = l.group_id AND x.status <> 'active'))
+                              SELECT 1 FROM team_series x WHERE x.id = l.group_id AND x.status <> 'active'))
                         OR (l.mode = 'ovt' AND l.group_id IS NOT NULL AND EXISTS (
-                              SELECT 1 FROM ovt_series x
-                               WHERE x.id = l.group_id AND x.status <> 'active'))
+                              SELECT 1 FROM ovt_series x WHERE x.id = l.group_id AND x.status <> 'active'))
+                        OR (l.mode = 'ranked' AND l.acquired_at < NOW() - INTERVAL '30 seconds' AND EXISTS (SELECT 1
+                              FROM ranked_series x WHERE x.id = l.group_id AND (x.status <> 'active' OR x.invalidated_at IS NOT NULL))) FOR UPDATE SKIP LOCKED)
                     RETURNING mode
                 """))
                 n = len(gone.fetchall())
@@ -6522,7 +6522,7 @@ async def queue_cleanup_loop():
                 if n:
                     print(f"[LEASE-CLEANUP] released {n} finished/expired lease(s)")
         except Exception as e:
-            print(f"[QUEUE-CLEANUP] lease sweep error: {e}")
+            print(f"[QUEUE-CLEANUP] lease sweep error: {str(e).partition(chr(10))[0]}")   # its first line; the statement is long
         # ── Spectate game closure (bug 199 adjacent finding) ────────────
         # Own try/except, same reason as the lease sweep above (#228).
         #
