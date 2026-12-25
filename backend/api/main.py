@@ -76621,7 +76621,7 @@ def _ffa_field_odds(field: list[tuple[str, float, float]],
     steam_id -> payout multiplier (uncapped by lobby size here; caller caps).
     score_target is the lobby's first-to-N — the race length changes true win
     probabilities materially (§8b), so it is part of the price."""
-    n = len(field)
+    field, n = sorted(field), len(field)   # one order of the sums for the list and for the bet
     if n < 2:
         return {s: 1.01 for s, _, _ in field}
     _ck = (int(score_target or 5),
@@ -77143,8 +77143,8 @@ async def _reconcile_ffa_lobby_bets(db: AsyncSession, lobby_id, reason: str, rai
 
 @app.get("/api/v1/ffa/bettable", tags=["Betting"])
 async def ffa_bettable(steam_id: str = Query(""), db: AsyncSession = Depends(get_db)):
-    """Active FFA lobbies with per-player odds for the bet UI. Lobbies the
-    requester is a member of are flagged (client hides the buttons)."""
+    """Active FFA lobbies with per-player odds for the bet UI. Lobbies the requester is a member of,
+    also one they have left, are flagged: the bet route refuses them (client hides the buttons)."""
     lobbies = (await db.execute(text("""
         SELECT l.id, l.member_ids, l.departed_ids, l.player_count, l.games_played,
                l.created_at, l.score_target, l.live_total_points, l.live_points_game,
@@ -77157,47 +77157,47 @@ async def ffa_bettable(steam_id: str = Query(""), db: AsyncSession = Depends(get
                                     -- no rating stakes to price)
            AND NOT l.bets_disabled  -- a re-formed or short-started lobby
                                     -- takes no new wagers (connect-failure I3)
-         ORDER BY l.created_at DESC LIMIT 20
+         ORDER BY l.created_at DESC, l.id DESC LIMIT 20
     """))).mappings().all()
     me = None
     if steam_id:
         me = (await db.execute(text(
             "SELECT id FROM players WHERE steam_id = :sid"
         ), {"sid": steam_id})).scalar()
-    out = []
+    page = []
     for l in lobbies:
-        if not _ffa_lobby_is_live(l):
-            continue
-        # Codex wave-5 finding 6: listing a lobby whose per-game window has
-        # closed made the shipped client render live Bet buttons that the POST
-        # then rejected with a 409. The listing and the enforcement must use the
-        # SAME predicate; `bets_open` lets the panel dim rather than lie.
-        window_open = _ffa_bet_window_open(l)
-        # Review CRITICAL: a lobby with any member unable to report live
-        # points can never reach the 2-point cutoff, so betting is CLOSED for
-        # it rather than open until the result lands.
-        if window_open and not await _live_points_capable(db, list(l["member_ids"] or [])):
-            window_open = False
         # Departed members are out of the field: no odds, no bet target
         # (round-2 review find 6).
         departed = set(l["departed_ids"] or [])
         live_ids = [m for m in (l["member_ids"] or []) if m not in departed]
-        if len(live_ids) < 2:
-            continue
-        field_rows = await _ffa_lobby_field(db, live_ids)
+        if _ffa_lobby_is_live(l) and len(live_ids) >= 2:
+            # Codex wave-5 finding 6: the listing and the POST use the SAME
+            # predicate; `bets_open` lets the panel dim rather than lie.
+            page.append((l, live_ids, _ffa_bet_window_open(l)))
+    # Three questions for the page: who can report live points, the players,
+    # the caller's own wagers.
+    able = await _live_points_capable_bulk(
+        db, [m for l, _ids, window_open in page if window_open for m in l["member_ids"]])
+    player_of = {f["player_id"]: f for f in await _ffa_lobby_field(
+        db, [m for _l, live_ids, _open in page for m in live_ids])}
+    my_bets = await _ffa_bets_for_page(db, me, [l["id"] for l, _ids, _open in page])
+    out = []
+    for l, live_ids, window_open in page:
+        await asyncio.sleep(0)   # other requests get a turn before each lobby's odds
+        # Review CRITICAL: a lobby with any member unable to report live points
+        # can never reach the 2-point cutoff, so betting is CLOSED for it.
+        members = [m for m in l["member_ids"] if m is not None]
+        window_open = window_open and bool(members) and all(able.get(m, False) for m in members)
+        field_rows = [player_of[m] for m in dict.fromkeys(live_ids) if m in player_of]
         field = [(f["steam_id"], f["rating"], f["rd"]) for f in field_rows]
         mults = _ffa_field_odds(field, _ffa_lobby_config(l)["score_target"])
         next_game = int(l["games_played"] or 0) + 1
-        already = False
-        if me is not None:
-            already = bool((await db.execute(text(
-                "SELECT 1 FROM ffa_bets WHERE lobby_id = :lid AND game_number = :g AND player_id = :pid"
-            ), {"lid": l["id"], "g": next_game, "pid": me})).scalar())
+        already = (l["id"], next_game) in my_bets
         out.append({
             "lobby_id": str(l["id"]),
             "player_count": int(l["player_count"] or len(field)),
             "game_number": next_game,
-            "is_member": bool(me is not None and any(f["player_id"] == me for f in field_rows)),
+            "is_member": me is not None and me in members,   # who left too, as the bet route asks
             "already_bet": already,
             "bets_open": window_open,
             "players": [
@@ -96474,3 +96474,15 @@ async def _lobby_members_for_page(db: AsyncSession, mode: str, lobby_ids) -> dic
     """), {"lids": [str(x) for x in lobby_ids]})).mappings().all():
         out.setdefault(m["series_id"], []).append(m)
     return out
+
+
+async def _ffa_bets_for_page(db: AsyncSession, player_id, lobby_ids) -> set:
+    """{(lobby id, game number)} of ONE player's wagers on the listed lobbies.
+    A wager is on one game: a caller asks for the pair, never for the lobby
+    alone. No player or no lobby: no question."""
+    if player_id is None or not lobby_ids:
+        return set()
+    return {(b["lobby_id"], int(b["game_number"])) for b in (await db.execute(text("""
+        SELECT lobby_id, game_number FROM ffa_bets
+         WHERE player_id = CAST(:pid AS uuid) AND lobby_id = ANY(CAST(:lids AS uuid[]))
+    """), {"pid": str(player_id), "lids": [str(x) for x in lobby_ids]})).mappings().all()}
