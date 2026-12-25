@@ -399,8 +399,10 @@ PINNED_SRC = {
         "97cb07fc10add704f8a2aa46c736c6e987c040a92a9a7a89e05ac81fe8f85558",
     ("seat_evidence", "ENTRY"):
         "907e65223b1179a7638919db5f96f742e0eb317cdd7675054e1c3516b01e9f53",
+    ("seat_evidence", "DLL_ID"):
+        "2c97f5c612c917365a0c9a292c1eba59fc9c5b98726fc3df1d0f1379e1224f0f",
     ("seat_evidence", "RECORD_SPEC"):
-        "863403f971b9e931e56a71ac8e6e89a731cf67e1a62ae44dc6f3d56dc34015e4",
+        "56d49b498a186e4ec23705cf819e42144a5ed5d7d4a0400671cfb5b7aee1b1d2",
     ("seat_evidence", "check_events"):
         "0869c549b3fbdf38e50ae50b95139a8df91085e586ce8bea759561a0590f9d06",
     ("seat_evidence", "stored_spec_ok"):

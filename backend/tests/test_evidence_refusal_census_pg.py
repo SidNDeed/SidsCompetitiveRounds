@@ -1140,9 +1140,10 @@ def test_b2_seat_real_records_stored_repeat_conflict_and_a_made_up_key(live, mon
                       text=json.dumps(rec, separators=(",", ":")))
     out = [live.run(_through_app(live, monkeypatch, body=b, patch=False))
            for b in (first, first, sl._body(CA, CB, key, t0=12345), bad)]
-    assert (out[0]["status"], out[0]["body"], out[0]["delta"]) == (200, {"status": "recorded"}, {}), out[0]
+    assert (out[0]["status"], out[0]["body"], out[0]["delta"]) == (
+        200, {"status": "recorded", "takes": ["dll_id"]}, {}), out[0]
     assert (out[1]["status"], out[1]["body"], out[1]["delta"]) == (
-        200, {"status": "already_recorded"}, {}), out[1]
+        200, {"status": "already_recorded", "takes": ["dll_id"]}, {}), out[1]
     assert (out[2]["status"], out[2]["body"]) == (409, {"status": "conflict"}), out[2]
     _once(out[2], ("seat", 409, "conflict", "1.41.0"))
     assert (out[3]["status"], out[3]["body"]) == (422, {"detail": "zz_extra_key"}), out[3]

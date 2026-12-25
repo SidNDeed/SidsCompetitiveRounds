@@ -50,6 +50,7 @@ sys.path.insert(0, HERE)
 
 import register_release_digests as rrd  # noqa: E402
 import release_digests_fixture as fx  # noqa: E402
+import release_module_id_pg as rmi  # noqa: E402
 
 DSN_VAR = "RELEASE_DIGESTS_TEST_PG_DSN"
 OPTOUT_VAR = "RELEASE_DIGESTS_TEST_PG_OPTOUT"
@@ -58,7 +59,7 @@ OPTOUT = str(os.environ.get(OPTOUT_VAR) or "").strip().lower() in {"1", "true", 
 SQL_DIR = os.path.join(HERE, "..", "sql")
 REGISTRIES = (("368_seat_evidence.sql", "mod_release_digests"),
               ("372_identity_clock_evidence.sql", "game_file_digests"))
-RELEASE_COLS = "version, variant, commit_sha, dll_sha256, source"
+RELEASE_COLS = "version, variant, commit_sha, dll_sha256, source, module_id, file_length"
 GAME_COLS = "file_id, game_version, sha256"
 
 
@@ -89,6 +90,7 @@ def _ddl():
             found = re.findall(r"CREATE TABLE IF NOT EXISTS %s \(.*?\n\);" % table, f.read(), re.S)
         assert len(found) == 1, (fname, table)
         out.append(found[0])
+    out.append(rmi.block())
     return out
 
 
@@ -230,7 +232,8 @@ def release(tmp_path):
     data = fx.build_assembly(version="1.41.0")
     dll = tmp_path / "CompetitiveRounds.dll"
     dll.write_bytes(data)
-    rows = ([("1.41.0", "standalone", fx.FULL_SHA[:12], hashlib.sha256(data).hexdigest(), "release")],
+    rows = ([("1.41.0", "standalone", fx.FULL_SHA[:12], hashlib.sha256(data).hexdigest(), "release",
+              fx.MODULE_ID, len(data))],
             [(fid, "steam." + fx.BUILD_ID, sha) for fid, (_name, sha) in sorted(expected.items())])
     argv = ["--dll", str(dll), "--version", "1.41.0", "--variant", "standalone", "--commit", fx.FULL_SHA,
             "--game-root", root]
@@ -326,6 +329,88 @@ def test_p4_the_emitted_migration_holds_the_api_rows_and_reruns_to_nothing(rig, 
     before = rig.registries(fresh, stamped=True)
     assert rig.run(rig.script(sql, fresh)) == "COMMIT"
     assert rig.registries(fresh, stamped=True) == before
+
+
+def test_p8_a_release_that_stands_without_its_module_id_is_given_it_once(rig, release, tmp_path):
+    """Both ways to register: the api and the emitted file fill a release registered before the columns, a second run
+    changes nothing, and a module id that stands is never written over."""
+    argv, expected = release
+    admin = _steam_id()
+    rig.run(rig.add_admin(admin))
+    env = {"ADMIN_HMAC_SECRET": rig.secret, "SCR_API_BASE": "http://t"}
+
+    def by_api():
+        return _run(argv + ["--admin", admin], env, rig.transport)
+
+    def stands(module_id, length):
+        rig.run(rig.script("UPDATE mod_release_digests SET module_id = %s, file_length = %s;" % (module_id, length),
+                           rig.name))
+    code, out = by_api()
+    assert code == rrd.EXIT_OK and rig.registries() == expected, out
+    stands("NULL", "NULL")
+    assert rig.registries()[0] == [expected[0][0][:5] + (None, None)]
+    code, out = by_api()
+    assert code == rrd.EXIT_OK and "18 rows: 0 inserted, 17 already registered, 1 given its module id." in out, out
+    assert rig.registries() == expected
+    code, out = by_api()
+    assert code == rrd.EXIT_OK and "nothing inserted, every row was already registered." in out, out
+    path = tmp_path / "fixture_release_digests.sql"
+    code, out = _run(argv + ["--emit-sql", str(path)], {})
+    assert code == rrd.EXIT_OK, out
+    sql = path.read_text(encoding="ascii")
+    stands("NULL", "NULL")
+    assert rig.run(rig.script(sql, rig.name)) == "COMMIT" and rig.registries() == expected
+    another = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    stands("'%s'" % another, 5)
+    kept = [expected[0][0][:5] + (another, 5)]
+    code, out = by_api()
+    assert code == rrd.EXIT_SERVER and "DIFFERS  release " in out and rig.registries()[0] == kept, out
+    with pytest.raises(Exception) as raised:                          # the emitted file says it too
+        rig.run(rig.script(sql, rig.name))
+    assert "1 release row(s) and 0 game-file row(s) did not land" in str(raised.value)
+    assert "or a release stands with another module id or length" in str(raised.value)
+    assert rig.registries()[0] == kept
+
+
+def test_p10_a_release_step_from_before_the_two_fields_still_registers(rig, release):
+    """It signs version|variant|commit|digest and sends neither field. The two fields beside that signature are refused."""
+    import hmac
+    import json
+    from urllib.parse import urlencode
+    _argv, expected = release
+    admin = _steam_id()
+    rig.run(rig.add_admin(admin))
+    version, variant, commit, sha = expected[0][0][:4]
+    signature = hmac.new(rig.secret.encode(), ("admin:%s:release_digest:%s|%s|%s|%s" % (
+        admin, version, variant, commit, sha)).encode(), hashlib.sha256).hexdigest()
+
+    def post(**more):
+        q = dict(admin_steam_id=admin, hmac_signature=signature, version=version, variant=variant, commit=commit,
+                 dll_sha256=sha, **more)
+        return rig.transport("http://t" + rrd.RELEASE_ROUTE + "?" + urlencode(q), {"X-Mod-Version": version})
+    assert post(module_id=fx.MODULE_ID, dll_length=5)[0] == 403 and rig.registries() == ([], [])
+    status, body = post()
+    assert (status, json.loads(body)) == (200, {"status": "registered"})
+    assert rig.registries()[0] == [expected[0][0][:5] + (None, None)]
+
+
+def test_p9_the_two_columns_stand_together_and_go_with_the_rollback(rig, release):
+    argv, _expected = release
+    rig.run(rig.script("INSERT INTO mod_release_digests (version, dll_sha256) VALUES ('1.0', repeat('a', 64));", rig.name))
+    for half in ("module_id = 'x'", "file_length = 5"):
+        with pytest.raises(Exception) as raised:
+            rig.run(rig.script("UPDATE mod_release_digests SET %s;" % half, rig.name))
+        assert "mod_release_digests_module_id_ck" in str(raised.value)
+    columns = ("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
+               "AND table_name = 'mod_release_digests'")
+    assert rig.run(rig.fetch(columns)) == [(8,)]
+    for _turn in range(2):
+        assert rig.run(rig.script(rmi.read(rmi.ROLLBACK_NAME), rig.name)) == "COMMIT"
+        assert rig.run(rig.fetch(columns)) == [(6,)]
+    for _turn in range(2):
+        assert rig.run(rig.script(rmi.read(), rig.name)) == "COMMIT"
+        assert rig.run(rig.fetch(columns)) == [(8,)]
+    assert rig.run(rig.fetch("SELECT version, module_id, file_length FROM mod_release_digests")) == [("1.0", None, None)]
 
 
 def test_p5_the_post_check_block_raises_when_its_rows_are_absent(rig, release, tmp_path):

@@ -148,52 +148,23 @@ INTENDED = [
 ]
 
 # The rows of the clients from v1.41.0 on, beside INTENDED's: an answer that
-# depends on the version which asks. The list is the wire's own, written out.
-OPEN_GETS = """
-    /api/v1/admin/actions /api/v1/admin/admins /api/v1/admin/alerts/list /api/v1/admin/banned-users
-    /api/v1/admin/bans/ended /api/v1/admin/bans/links /api/v1/admin/card-evidence /api/v1/admin/cheat-tab/cheats
-    /api/v1/admin/cheat-tab/findings /api/v1/admin/cheat-tab/game /api/v1/admin/cheat-tab/overview
-    /api/v1/admin/cheat-tab/play /api/v1/admin/cheat-tab/player /api/v1/admin/cheat-tab/players
-    /api/v1/admin/combat-evidence /api/v1/admin/cosmetic-frames /api/v1/admin/cosmetic-release-candidates
-    /api/v1/admin/cosmetic-submissions /api/v1/admin/flagged-matches /api/v1/admin/i18n/grants/list
-    /api/v1/admin/identity-clock-evidence /api/v1/admin/maintenance/status /api/v1/admin/missing-discord-usernames
-    /api/v1/admin/moderation-cases /api/v1/admin/modlog /api/v1/admin/operators /api/v1/admin/overview
-    /api/v1/admin/pc/trades /api/v1/admin/player-file /api/v1/admin/player-reports
-    /api/v1/admin/player-reports/{report_id}/log /api/v1/admin/quarantine /api/v1/admin/quarantine/triage
-    /api/v1/admin/quarantine/triage/{mode}/{group_id} /api/v1/admin/read-census /api/v1/admin/recent-series
-    /api/v1/admin/seat-evidence /api/v1/alerts/active /api/v1/ban/appeal /api/v1/ban/me /api/v1/broadcast/target
-    /api/v1/bug-reports /api/v1/bug-reports/{report_id} /api/v1/bug-reports/{report_id}/log
-    /api/v1/chat/moderate/mutes /api/v1/chat/moderate/spam-patterns /api/v1/ffa/queue/poll/{steam_id}
-    /api/v1/ffa/readmit/offer /api/v1/health /api/v1/i18n/approved /api/v1/i18n/contributors /api/v1/i18n/grants/mine
-    /api/v1/i18n/history /api/v1/i18n/keys /api/v1/i18n/pack/{locale} /api/v1/i18n/progress /api/v1/i18n/proposals
-    /api/v1/internal/channel-posts/pending /api/v1/internal/chat/lockdown-state /api/v1/internal/chat/mod-actions
-    /api/v1/internal/chat/since /api/v1/internal/evidence-report/game/{code} /api/v1/internal/evidence-report/pair
-    /api/v1/internal/evidence-report/player/{steam_id} /api/v1/internal/evidence-report/series/{code}
-    /api/v1/internal/janitor-selftest /api/v1/internal/lfp-pings /api/v1/internal/linked-players
-    /api/v1/internal/modlog /api/v1/internal/pc/binder /api/v1/internal/pc/binder/{owner_ref}/page/{page}/{locale}.png
-    /api/v1/internal/pc/card /api/v1/internal/pc/collection /api/v1/internal/pc/events/pending
-    /api/v1/internal/pc/face/back /api/v1/internal/pc/face/preview/{player_ref}/{locale}
-    /api/v1/internal/pc/face/print/{print_id}/{locale} /api/v1/internal/pc/lease/{lease_id}
-    /api/v1/internal/pc/motion/preview/{player_ref}/{locale}.gif /api/v1/internal/pc/packs
-    /api/v1/internal/pc/packs/{pack_id}/strip/{locale}.png /api/v1/internal/pending-dms
-    /api/v1/internal/pending-dms/{dm_id}/cancelled /api/v1/internal/quarantine/digest /api/v1/internal/recent-bans
-    /api/v1/internal/recent-flags /api/v1/internal/stream-posts/pending /api/v1/internal/tournament-notices
-    /api/v1/match/hold/mine /api/v1/mod-version /api/v1/music/ratings/mine /api/v1/ovt/lobby/resolve
-    /api/v1/ovt/lobby/state /api/v1/ovt/queue/poll/{steam_id} /api/v1/pc/face/preview /api/v1/pc/packs/result
-    /api/v1/presence/ping /api/v1/queue/poll/{steam_id} /api/v1/release-notes/full/{locale}
-    /api/v1/release-notes/{locale} /api/v1/releases/recent /api/v1/series/active /api/v1/team/lobby/resolve
-    /api/v1/team/lobby/state /api/v1/team/queue/poll/{steam_id} /api/v1/team/series/{series_id}/state
-    /api/v1/tournaments/internal/watch /api/v1/tournaments/players/{steam_id}/penalty /translate
-""".split()
+# depends on the version which asks. A row of one URL that is SETTLED goes out
+# when a new row of that URL comes in: _intended accepts an answer only when the
+# paths that differ are all the paths declared for it.
 INTENDED_1410 = [
-    ("GET", "/api/v1/mod-version", "/read_gate_open",
-     sorted(OPEN_GETS + ["/api/v1/mail/inbox", "/api/v1/mail/{message_id}"]), OPEN_GETS,
-     "The podium titles are the janitor's work and no longer a read's (server batch 2), so the two mail reads "
-     "write nothing: they leave the list of the reads that need no session, as mail/sent did. Their handlers "
-     "asked for the session before. One more thing follows from the class they are in now: while an api has "
-     "not yet read the gate's stage, it answers the two 503 read_gate_unavailable with a retry after 5 s, as "
-     "it answers mail/sent; before, it let them through to the handler (read_gate._UNKNOWN_EXEMPT). "
-     "The lane's test: test_client_open_set.py."),
+    ("GET", "/api/v1/mod-version", "/combat_caps_hi", NO_KEY, 255,
+     "The answer states the highest caps of a combat record that the ingest takes. The clients v1.41.0 and "
+     "v1.41.1 look a key up by its quoted name and pass over any other. The lane's tests: "
+     "test_read_gate_outcomes.py. (The movement key and the team caps key need no row: this replay's database has no accept switch on.)"),
+    ("GET", "/api/v1/mod-version", "/card_schema_hi", NO_KEY, 2,
+     "The answer states the highest schema of a card record that the ingest takes; the clients of the first row "
+     "pass over this key too. The lane's tests: test_read_gate_outcomes.py and test_sealed5_card_schema.py."),
+    ("GET", "/api/v1/mod-version", "/seat_obs_null", NO_KEY, True,
+     "The answer says that a seat record may carry null for `obs`; the clients of the first row pass over this "
+     "key too. The lane's tests: test_read_gate_outcomes.py and test_seat_evidence_unit.py."),
+    ("GET", "/api/v1/mod-version", "/blocks_strict", NO_KEY, 1,
+     "The answer says that this build stores the stricter count of blocks; the clients of the first row pass "
+     "over this key too. The lane's tests: test_read_gate_outcomes.py and test_strict_blocks.py."),
 ]
 
 # Headers a landing sets ON PURPOSE on an answer that is trunk's in every other

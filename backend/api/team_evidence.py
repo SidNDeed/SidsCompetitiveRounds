@@ -326,7 +326,7 @@ def _split(spec, self_keys, other_keys, override=None):
     return tuple(out_s), tuple(out_o)
 
 
-SEAT_SELF = ("schema", "t0", "t0_src", "master", "ranked", "end", "build", "dll", "game_dll",
+SEAT_SELF = ("schema", "t0", "t0_src", "master", "ranked", "end", "build", "dll", "dll_id", "game_dll",
              "compat", "foreign", "rtt", "offset", "clk_ppm", "mono_send", "blk_faults")
 SEAT_OTHER = ("rounds", "age", "age_b", "drift", "cad", "obs", "other_build", "other_caps",
               "other_pub", "shots", "fire_floor", "imp", "dec", "push", "blk_sent", "hit_recv",

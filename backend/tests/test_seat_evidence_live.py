@@ -304,12 +304,40 @@ def test_m2_two_suffixes_on_one_stable_key_keep_the_first_and_mark_once(live, si
         return out, mark1, rows
     out, mark1, rows = live.run(go())
     assert [o[0] for o in out] == [200, 409, 409, 409, 200], out
-    assert out[0][1] == {"status": "recorded"} and out[1][1] == {"status": "conflict"}
-    assert out[4][1] == {"status": "already_recorded"}
+    assert out[0][1] == {"status": "recorded", "takes": ["dll_id"]} and out[1][1] == {"status": "conflict"}
+    assert out[4][1] == {"status": "already_recorded", "takes": ["dll_id"]}
     assert len(rows) == 1 and rows[0]["attach_key"] == "ranked_sevm2_000001_r5"
     assert rows[0]["conflict_kind"] == "attach_key"
     assert mark1[0]["conflict_at"] is not None
     assert rows[0]["conflict_at"] == mark1[0]["conflict_at"]     # counted once
+
+
+def test_a_record_that_says_not_observed_is_stored_as_it_came(live, signing):
+    """Null for `obs` goes through the route and stands in the row as null; the same record again is
+    already there; ten zeros are another record and are stored as ten zeros."""
+    async def go():
+        sm = live.sm
+        await _players(sm, M3_A, M3_B)
+        tok = await _session(sm, M3_A)
+        await _set(sm, "seat_evidence_accept", "1")
+        keys = ("ranked_sevob_000001", "ranked_sevob_000002")
+        bodies = [_body(M3_A, M3_B, keys[0], obs=None), _body(M3_A, M3_B, keys[1])]
+        out = [await _post(sm, b, tok) for b in (bodies[0], bodies[0], bodies[1])]
+        out.append(await _post(sm, _body(M3_A, M3_B, "ranked_sevob_000003", obs=[0] * 9), tok))
+        rows = await _rows(sm, "SELECT payload FROM seat_evidence WHERE stable_game_key LIKE 'ranked_sevob_%' "
+                               "ORDER BY stable_game_key")
+        # no later test's pass is to meet these two games
+        async with sm() as db:
+            await db.execute(text("DELETE FROM seat_evidence WHERE stable_game_key LIKE 'ranked_sevob_%'"))
+            await db.commit()
+        return out, bodies, [se._jsonv(r["payload"]) for r in rows]
+    out, bodies, stored = live.run(go())
+    assert [(code, ans.get("status")) for code, ans in out[:3]] == [
+        (200, "recorded"), (200, "already_recorded"), (200, "recorded")], out
+    assert out[3][0] == 422, out[3]
+    assert [r["obs"] for r in stored] == [None, [0] * 10]
+    assert stored == [json.loads(b["record"]) for b in bodies]
+    assert [se.record_fault(r) for r in stored] == [None, None]
 
 
 # -- M3 / B4: evidence before its match, both orders, both seats racing --------
@@ -400,7 +428,7 @@ def test_m3_both_seats_and_two_passes_racing_on_separate_connections(live, signi
         return out
     for res, settle, g, n, f, mid in live.run(go()):
         assert not any(isinstance(r, BaseException) for r in res), res
-        assert res[0] == (200, {"status": "recorded"}) and res[1] == (200, {"status": "recorded"})
+        assert res[0] == res[1] == (200, {"status": "recorded", "takes": ["dll_id"]})
         assert not _errors(res[2]) and not _errors(res[3]) and not _errors(settle)
         assert n == 2 and len(g) == 1 and g[0]["match_id"] == mid and g[0]["finalized_at"] is not None
         assert f and all(r["n"] == 1 for r in f), f
@@ -2048,7 +2076,7 @@ def test_b7_the_client_envelopes_go_through_the_route_and_all_eight_are_stored_b
     assert len(out) == 8
     for case, (code, ans, row) in out.items():
         mine = read(case + ".record.txt")
-        assert (code, ans) == (200, {"status": "recorded"}), (case, code, ans)
+        assert (code, ans) == (200, {"status": "recorded", "takes": ["dll_id"]}), (case, code, ans)
         assert len(row) == 1
         assert row[0]["payload_sha256"] == hashlib.sha256(mine).hexdigest(), case
         assert row[0]["payload_bytes"] == len(mine)

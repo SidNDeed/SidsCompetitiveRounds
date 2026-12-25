@@ -7,6 +7,7 @@ identity-clock record states the digests of a fixed list of game files. The
 server compares them with two registries that start empty:
 
     mod_release_digests  (migration 368)  version, variant, commit_sha, dll_sha256, source
+                         (migration 523)  module_id, file_length
     game_file_digests    (migration 372)  file_id, game_version, sha256
 
 This step reads the release DLL and the game files exactly as the client does
@@ -17,7 +18,12 @@ and registers each row through the admin routes that already exist:
 
 Both are signed with ADMIN_HMAC_SECRET over admin:{steam id}:{action}:{target}
 (main._admin_canonical) by an admin_users steam id, and both insert ON CONFLICT
-DO NOTHING, answering "registered" or "already_registered".
+DO NOTHING, answering "registered" or "already_registered". A release that was
+registered before migration 523 has no module id; the same run gives it the
+file's own and answers "completed". One that stands with another module id or
+length is not changed: the answer is "differs" and the step stops. An api from
+before the two fields signs without them, so it answers this step 403 "Bad admin
+signature" and writes nothing: the api is deployed first.
 
 What a row must hold, byte for byte, because the server compares exact tuples:
 
@@ -31,6 +37,10 @@ What a row must hold, byte for byte, because the server compares exact tuples:
               InformationalVersion attribute, or "nosha" when there is none
   dll_sha256  SHA-256 of the DLL file's bytes, 64 lowercase hex
               (SeatEvidence.Hash); the uploaded release asset is the authority
+  module_id   the Mvid of the DLL's Module row, 36 characters, lower case with
+              dashes: another one in every build that differs, and the same one
+              in a copy of this file whose bytes were changed later
+  file_length the DLL file's length in bytes
   file_id     the position in IdentityClockEvidence.FileList: GAME_FILES under
               <root>/<exe name>_Data/Managed (0..7), LOADER_FILES under
               <root>/BepInEx/core (8..15), winhttp.dll in <root> (16)
@@ -106,6 +116,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 # ---------------------------------------------------------------------------
 # What the client reports. Each constant names the source it mirrors; the
@@ -151,6 +162,7 @@ _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
 BUILD_PART = re.compile(r"[A-Za-z0-9._+\-]*")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+MODULE_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 SOURCES = ("release", "beta")
 RELEASE_ROUTE = "/api/v1/admin/release-digests"
 GAME_FILE_ROUTE = "/api/v1/admin/game-file-digests"
@@ -270,10 +282,10 @@ class _Metadata:
             name = d[p + 8:end].decode("ascii")
             streams[name] = (md + off, size)
             p += 8 + (((end - (p + 8)) + 4) & ~3)
-        for need in ("#~", "#Strings", "#Blob"):
+        for need in ("#~", "#Strings", "#Blob", "#GUID"):
             if need not in streams:
                 raise Refused("the DLL's metadata has no %s stream" % need)
-        self._strings, self._blobs = streams["#Strings"], streams["#Blob"]
+        self._strings, self._blobs, self._guids = streams["#Strings"], streams["#Blob"], streams["#GUID"]
         t = streams["#~"][0]
         heap = d[t + 6]
         if heap & ~0x07:
@@ -327,6 +339,16 @@ class _Metadata:
         if end < 0:
             raise Refused("the DLL's metadata names a string outside its heap")
         return self.d[base + index:end].decode("utf-8")
+
+    def module_id(self):
+        """The Mvid of the one Module row, as the client writes it (Guid.ToString): lower case, with dashes."""
+        if self._rows[0x00] != 1:
+            raise Refused("the DLL's metadata has %d Module rows, not one" % self._rows[0x00])
+        index, (base, size) = self._row(0x00, 1)[2], self._guids
+        if not 1 <= index <= size // 16:
+            raise Refused("the DLL's metadata names a module id outside its heap")
+        at = base + 16 * (index - 1)
+        return str(uuid.UUID(bytes_le=bytes(self.d[at:at + 16])))
 
     def blob(self, index):
         base, size = self._blobs
@@ -416,6 +438,7 @@ def build_identity(data: bytes) -> dict:
     md = _Metadata(data)
     plugins, informational = [], []
     try:
+        module_id = md.module_id()
         for ptable, prow, owner, name, sig, value in md.custom_attributes():
             if name != ".ctor":
                 continue
@@ -424,7 +447,7 @@ def build_identity(data: bytes) -> dict:
             elif owner == INFORMATIONAL_VERSION and ptable == _ASSEMBLY_TABLE:
                 informational.append(_string_arguments(md.blob(sig), md.blob(value), 1)[0])
     except (IndexError, ValueError, struct.error, UnicodeDecodeError) as e:
-        raise Refused("the DLL's custom attributes cannot be read (%s)" % e.__class__.__name__)
+        raise Refused("the DLL's module id or custom attributes cannot be read (%s)" % e.__class__.__name__)
     if len(plugins) != 1:
         raise Refused("the DLL carries %d BepInPlugin attributes, not exactly one" % len(plugins))
     ptable, prow, (guid, plugin_name, version) = plugins[0]
@@ -451,7 +474,7 @@ def build_identity(data: bytes) -> dict:
         raise Refused("the client would report an empty build tuple for this DLL "
                       "(version %r, commit %r)" % (version, commit))
     return {"version": version, "variant": variant, "commit": commit,
-            "dll_sha256": hashlib.sha256(data).hexdigest(), "guid": guid,
+            "dll_sha256": hashlib.sha256(data).hexdigest(), "module_id": module_id, "length": len(data), "guid": guid,
             "plugin_name": plugin_name, "informational": informational[0] if len(informational) == 1 else None,
             "plugin_type": md.type_name(ptable, prow) if ptable == _TYPEDEF else None}
 
@@ -582,10 +605,13 @@ def steam_label(root):
 
 def signed_target(row):
     """The target main's handlers sign: version|variant|commit|dll_sha256,
-    plus |source only when it is not the default; file_id|game_version|sha256."""
+    plus |source only when it is not the default, plus |module_id|file_length;
+    file_id|game_version|sha256."""
     if row["kind"] == "release":
         target = "%s|%s|%s|%s" % (row["version"], row["variant"], row["commit"], row["dll_sha256"])
-        return target if row["source"] == "release" else target + "|" + row["source"]
+        if row["source"] != "release":
+            target += "|" + row["source"]
+        return target + "|%s|%d" % (row["module_id"], row["file_length"])
     return "%d|%s|%s" % (row["file_id"], row["game_version"], row["sha256"])
 
 
@@ -603,6 +629,7 @@ def request_url(base, admin, secret, row):
                    ("dll_sha256", row["dll_sha256"])]
         if row["source"] != "release":
             params.append(("source", row["source"]))
+        params += [("module_id", row["module_id"]), ("dll_length", str(row["file_length"]))]
         path = RELEASE_ROUTE
     else:
         params += [("file_id", str(row["file_id"])), ("game_version", row["game_version"]),
@@ -623,8 +650,9 @@ def urllib_post(url, headers, timeout=30, body=b""):
 
 def _row_text(row):
     if row["kind"] == "release":
-        return "release   version=%s variant=%s commit=%s dll_sha256=%s source=%s" % (
-            row["version"], row["variant"], row["commit"], row["dll_sha256"], row["source"])
+        return "release   version=%s variant=%s commit=%s dll_sha256=%s source=%s module_id=%s file_length=%d" % (
+            row["version"], row["variant"], row["commit"], row["dll_sha256"], row["source"], row["module_id"],
+            row["file_length"])
     return "game_file id=%-2d game_version=%s sha256=%s  %s (%d bytes)" % (
         row["file_id"], row["game_version"], row["sha256"], row["name"], row["size"])
 
@@ -644,6 +672,12 @@ _MIGRATION_NAME = re.compile(r"[A-Za-z0-9_]{1,80}\.sql")
 # game-version label, the digests) when one holds a token (CENSUS-R2 V1). The api path has no such rule:
 # the server admits any value of its character set, so the refusal is the SQL channel's alone.
 _NAME_RESOLUTION = re.compile(r"search_path|set_config", re.I)
+# The limits every migration of the house sets right behind BEGIN: how long a statement waits for a lock and runs, how
+# long the transaction idles, and that its COMMIT never waits for a standby. The data-only landing admits these four.
+_MIGRATION_LIMITS = ("SET LOCAL lock_timeout = '5s';",
+                     "SET LOCAL idle_in_transaction_session_timeout = '5s';",
+                     "SET LOCAL statement_timeout = '25s';",
+                     "SET LOCAL synchronous_commit = local;")
 
 
 def _sql_target(path):
@@ -667,7 +701,7 @@ def _embedded_values(row):
     """Every value of a row the migration text embeds: the header comment, the INSERT literals, the game-file
     rows' trailing name comments and the DO block's VALUES draw from no other (file_id is an integer)."""
     if row["kind"] == "release":
-        return [row["version"], row["variant"], row["commit"], row["source"], row["dll_sha256"]]
+        return [row["version"], row["variant"], row["commit"], row["source"], row["dll_sha256"], row["module_id"]]
     return [row["game_version"], row["sha256"], row["name"]]
 
 
@@ -699,17 +733,25 @@ def migration_text(name, rows):
         "-- game install; re-generate rather than edit. POST /api/v1/admin/release-digests",
         "-- and POST /api/v1/admin/game-file-digests insert these rows ON CONFLICT DO",
         "-- NOTHING; this file performs the identical inserts through the migration",
-        "-- channel (learnings #421, #443). Data only: requires 368 (mod_release_digests)",
-        "-- and 372 (game_file_digests) and writes no other table. A re-run inserts",
-        "-- nothing (INSERT 0 0). Explicit BEGIN/COMMIT (#340).",
-        "BEGIN;",
+        "-- channel (learnings #421, #443). Data only: requires 368 and 523 (mod_release_digests)",
+        "-- and 372 (game_file_digests) and writes no other table. A release registered",
+        "-- without its module id is given it. A re-run inserts nothing (INSERT 0 0) and",
+        "-- fills nothing (UPDATE 0). Explicit BEGIN/COMMIT (#340).",
+        "BEGIN;", *_MIGRATION_LIMITS,
     ]
     for r in rel:
-        lines += ["", "INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) VALUES",
-                  "    (%s, %s, %s, %s, %s)" % (_sql_text(r["version"]), _sql_text(r["variant"]),
-                                                _sql_text(r["commit"]), _sql_text(r["dll_sha256"]),
-                                                _sql_text(r["source"])),
-                  "ON CONFLICT DO NOTHING;"]
+        lines += ["", "INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source, module_id, "
+                  "file_length) VALUES",
+                  "    (%s, %s, %s, %s, %s, %s, %d)" % (_sql_text(r["version"]), _sql_text(r["variant"]),
+                                                        _sql_text(r["commit"]), _sql_text(r["dll_sha256"]),
+                                                        _sql_text(r["source"]), _sql_text(r["module_id"]),
+                                                        r["file_length"]),
+                  "ON CONFLICT DO NOTHING;",
+                  "UPDATE mod_release_digests SET module_id = %s, file_length = %d" % (_sql_text(r["module_id"]),
+                                                                                       r["file_length"]),
+                  " WHERE version = %s AND variant = %s AND commit_sha = %s" % (
+                      _sql_text(r["version"]), _sql_text(r["variant"]), _sql_text(r["commit"])),
+                  "   AND dll_sha256 = %s AND module_id IS NULL;" % _sql_text(r["dll_sha256"])]
     if games:
         lines += ["", "INSERT INTO game_file_digests (file_id, game_version, sha256) VALUES"]
         for i, r in enumerate(games):
@@ -720,17 +762,20 @@ def migration_text(name, rows):
     # The post-check in 376's form: every row above must now be present as the exact tuple.
     # Both primary keys are the whole tuple (368:110, 372:108), so ON CONFLICT DO NOTHING
     # skips only an identical row and the count after the inserts must be complete: the
-    # NOTICE is the operator's acceptance line; the raise is a guard that should never fire
-    # (a tuple absent after its own insert means the inserts did not run here).
+    # NOTICE is the operator's acceptance line. The raise fires for a release that stands with
+    # another module id or length than its file's, which the UPDATE leaves alone and which is
+    # counted as missing, or when the inserts did not run here.
     lines += ["", "DO $$", "DECLARE", "  rel_missing integer := 0;", "  game_missing integer := 0;", "BEGIN"]
     if rel:
         lines += ["  SELECT count(*) INTO rel_missing FROM (VALUES %s)" % ", ".join(
-                      "(%s, %s, %s, %s)" % (_sql_text(r["version"]), _sql_text(r["variant"]),
-                                            _sql_text(r["commit"]), _sql_text(r["dll_sha256"])) for r in rel),
-                  "    AS want(version, variant, commit_sha, dll_sha256)",
+                      "(%s, %s, %s, %s, %s, %d)" % (_sql_text(r["version"]), _sql_text(r["variant"]),
+                                                    _sql_text(r["commit"]), _sql_text(r["dll_sha256"]),
+                                                    _sql_text(r["module_id"]), r["file_length"]) for r in rel),
+                  "    AS want(version, variant, commit_sha, dll_sha256, module_id, file_length)",
                   "   WHERE NOT EXISTS (SELECT 1 FROM mod_release_digests r WHERE r.version = want.version",
                   "                     AND r.variant = want.variant AND r.commit_sha = want.commit_sha",
-                  "                     AND r.dll_sha256 = want.dll_sha256);"]
+                  "                     AND r.dll_sha256 = want.dll_sha256 AND r.module_id = want.module_id",
+                  "                     AND r.file_length = want.file_length);"]
     if games:
         lines += ["  SELECT count(*) INTO game_missing FROM (VALUES %s)" % ", ".join(
                       "(%d, %s, %s)" % (r["file_id"], _sql_text(r["game_version"]), _sql_text(r["sha256"]))
@@ -740,7 +785,8 @@ def migration_text(name, rows):
                   "                     AND g.game_version = want.game_version AND g.sha256 = want.sha256);"]
     lines += ["  IF rel_missing > 0 OR game_missing > 0 THEN",
               "    RAISE EXCEPTION 'migration %s: %% release row(s) and %% game-file row(s) did not land"
-              " after their own inserts; nothing was committed', rel_missing, game_missing;" % name,
+              " after their own inserts, or a release stands with another module id or length; nothing was"
+              " committed', rel_missing, game_missing;" % name,
               "  END IF;",
               "  RAISE NOTICE 'migration %s: %d release row(s) and %d game-file row(s) present';"
               % (name, len(rel), len(games)),
@@ -867,7 +913,7 @@ def census_migration_text(name, row):
         "-- through the migration channel (learnings #421, #443). Data only: requires 370",
         "-- (card_pool_registry) and writes no other table. A re-run inserts nothing",
         "-- (INSERT 0 0). Explicit BEGIN/COMMIT (#340).",
-        "BEGIN;",
+        "BEGIN;", *_MIGRATION_LIMITS,
         "",
         "INSERT INTO card_pool_registry (digest, census, card_count, slot_count, game_dll_sha256) VALUES",
         "    ('%s', CAST('%s' AS jsonb), %s, %s, '%s')" % (d, census.replace("'", "''"), n, s, g),
@@ -1070,7 +1116,8 @@ def plan(args):
         if have == NO_COMMIT or n < 7 or want[:n] != have[:n]:
             raise Refused("the DLL's embedded commit is %s, which is not %s" % (have, args.commit))
     rows = [{"kind": "release", "version": ident["version"], "variant": ident["variant"],
-             "commit": ident["commit"], "dll_sha256": ident["dll_sha256"], "source": args.source}]
+             "commit": ident["commit"], "dll_sha256": ident["dll_sha256"], "source": args.source,
+             "module_id": ident["module_id"], "file_length": ident["length"]}]
     targets = []
     if args.game_root:
         targets = game_targets(args.game_root)
@@ -1111,6 +1158,9 @@ def plan(args):
         digest = r["dll_sha256"] if r["kind"] == "release" else r["sha256"]
         if not HEX64.fullmatch(digest) or not all(BUILD_PART.fullmatch(v) for v in values):
             raise Refused("a computed row is outside the registry's rules")
+        if r["kind"] == "release" and not (MODULE_ID.fullmatch(r["module_id"])
+                                           and 0 < r["file_length"] <= FILE_BYTES_MAX):
+            raise Refused("the DLL's module id or length is outside the registry's rules")
     return ident, rows
 
 
@@ -1131,6 +1181,7 @@ def main(argv=None, environ=None, transport=None):
     print("  build  version %s, variant %s, commit %s (BepInPlugin %s, InformationalVersion %s)"
           % (ident["version"], ident["variant"], ident["commit"], ident["guid"], ident["informational"]))
     print("  sha256 %s" % ident["dll_sha256"])
+    print("  module id %s, %d bytes" % (ident["module_id"], ident["length"]))
     games = [r for r in rows if r["kind"] == "game_file"]
     if games:
         print("GAME     %s files under %s, label %s"
@@ -1190,7 +1241,7 @@ def main(argv=None, environ=None, transport=None):
         return EXIT_ENV
 
     headers = {"X-Mod-Version": ident["version"], "Accept": "application/json"}
-    inserted = already = 0
+    inserted = already = completed = 0
     for r in rows:
         url = request_url(base, args.admin, secret, r)
         try:
@@ -1201,20 +1252,28 @@ def main(argv=None, environ=None, transport=None):
             return EXIT_SERVER
         word = None
         if status == 200:
-            m = re.fullmatch(r'\s*\{\s*"status"\s*:\s*"(registered|already_registered)"\s*\}\s*', body)
+            m = re.fullmatch(r'\s*\{\s*"status"\s*:\s*"(registered|already_registered|completed|differs)"\s*\}\s*', body)
             word = m.group(1) if m else None
         if word is None:
             print("FAILED   %s: HTTP %s %s. Stopped; rows before it stand, a re-run is safe."
                   % (_row_text(r), status, body[:200]))
             return EXIT_SERVER
+        if word == "differs":
+            print("DIFFERS  %s: this release stands with another module id or length, and nothing of it was changed. "
+                  "Stopped; rows before it stand." % _row_text(r))
+            return EXIT_SERVER
         if word == "registered":
             inserted += 1
             print("INSERTED " + _row_text(r))
+        elif word == "completed":
+            completed += 1
+            print("FILLED   " + _row_text(r) + " (it stood without its module id)")
         else:
             already += 1
             print("HELD     " + _row_text(r) + " (already registered)")
-    if inserted:
-        print("DONE     %d rows: %d inserted, %d already registered." % (len(rows), inserted, already))
+    if inserted or completed:
+        print("DONE     %d rows: %d inserted, %d already registered%s."
+              % (len(rows), inserted, already, ", %d given its module id" % completed if completed else ""))
     else:
         print("DONE     %d rows: nothing inserted, every row was already registered." % len(rows))
     return EXIT_OK

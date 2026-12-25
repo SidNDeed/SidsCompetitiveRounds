@@ -1245,3 +1245,52 @@ def test_the_residual_detector_can_fail():
 # left to read. What stands in its place is
 # test_the_transitional_alias_is_gone_from_the_wire in section (4), which
 # asserts the removal itself rather than the promise of one.
+
+
+# ── (11) /ffa/recent names the columns it reads ──────────────────────────
+#
+# A prepared `SELECT fmp.*` changes its result's shape when a migration adds a
+# column to the table, and the driver then fails that statement once. With the
+# columns written out the shape stays, so the two lists below have to agree.
+
+def _recent_players_columns(src: str) -> tuple[set[str], set[str]]:
+    """(the names the players statement of ffa_recent gives out, the names its
+    code reads from a row of it). A star is given out as `*`."""
+    fn = next(n for n in ast.parse(src).body
+              if isinstance(n, ast.AsyncFunctionDef) and n.name == "ffa_recent")
+    sql = [n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+           and "FROM ffa_match_players fmp" in n.value]
+    assert len(sql) == 1, f"ffa_recent has {len(sql)} statements over the players of its games"
+    listed = sql[0].split("FROM ffa_match_players fmp")[0].split("SELECT", 1)[1]
+    given = {part.split()[-1].split(".")[-1] for part in listed.split(",")}
+    loops = [n for n in ast.walk(fn) if isinstance(n, (ast.For, ast.comprehension))
+             and isinstance(n.iter, ast.Name) and n.iter.id == "prow"]
+    assert len(loops) == 2, f"ffa_recent walks those rows at {len(loops)} places"
+    whole = next(n for n in loops if isinstance(n, ast.For))
+    title = next(n for n in ast.walk(fn) if isinstance(n, ast.GeneratorExp) and n.generators[0] in loops)
+    read = set()
+    for node in [*ast.walk(whole), *ast.walk(title)]:
+        key = None
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "r":
+            key = node.slice
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "r"):
+            key = node.args[0]
+        if key is not None:
+            assert isinstance(key, ast.Constant), "a key of a row is not written out"
+            read.add(key.value)
+    return given, read
+
+
+def test_ffa_recent_names_every_column_it_reads_and_no_other():
+    given, read = _recent_players_columns(MAIN_SRC)
+    assert len(read) > 30 and given == read, (sorted(given - read), sorted(read - given))
+
+
+@pytest.mark.parametrize("old, new", [
+    ("SELECT fmp.match_id, fmp.player_id, fmp.slot,", "SELECT fmp.*, fmp.slot,"),
+    ("fmp.end_stats,\n", "\n")])
+def test_mutant_a_star_or_a_lost_column_is_seen(old, new):
+    assert MAIN_SRC.count(old) == 1, old
+    given, read = _recent_players_columns(MAIN_SRC.replace(old, new))
+    assert given != read

@@ -18,6 +18,7 @@ import admin_cheat_play as pl  # noqa: E402
 import cp_active  # noqa: E402
 import own_builds as ob  # noqa: E402
 import test_admin_cheat_page_fix_c as fc  # noqa: E402
+import release_module_id_pg as rmi  # noqa: E402
 from test_admin_cheat_page_fix_c import REV, S_ADMIN, Seed, _docs, _get, live  # noqa: E402,F401
 from test_admin_cheat_tab_db import _tab, held  # noqa: E402,F401  (the tab's own door, over this file's `live`)
 from test_sitting_base_db import _rule, _rules  # noqa: E402
@@ -390,6 +391,52 @@ def test_a_release_is_known_by_its_build_id_and_a_beta_is_no_release(live, table
     assert {(r["sha"], r["registered"], r["released"]) for rs in recs for r in rs} == \
         {(OURS, False, True), (RELEASED, True, True), (OTHER, False, False)}
     assert [ob.ob_markable(rs) for rs in recs] == [[], [OTHER]]
+
+
+def test_what_a_record_states_of_its_file_is_said_beside_the_release_it_is_compared_with(live, table):
+    s, lo, hi = table, live.ids["lo"], live.ids["hi"]
+    ours, another = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "1a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    _mid, fid = _game(s, "own12", lo, OTHER, hi, RELEASED)
+
+    def words(*stated):
+        s._do("UPDATE seat_evidence SET payload = CAST(:p AS jsonb) WHERE stable_game_key = 'own12' "
+              "AND dll_sha256 = :h", {"p": json.dumps({"dll_id": list(stated)} if stated else {}), "h": OTHER})
+        (it,) = [i for i in _get(live, "findings")["items"] if i["id"] == fid]
+        return it["build"]["file_words"]
+    (named,) = _run_on(live, lambda run: run("SELECT display_name n FROM players WHERE steam_id = :s",
+                                             {"s": live.ids["slo"]}))
+    assert named["n"]
+    who = 'The game of "%s" states ' % named["n"]                  # the player whose record it is, not the other one
+    changed = who + "the module id of release 1.0 and another file, 512 bytes longer: "
+    elsewhere = who + "version 1.0 and a module id that is not that release's: "
+    with _rules(live, BUILD):
+        assert words(ours, 1512) is None                           # the release stands without its module id
+        s._do("UPDATE mod_release_digests SET module_id = :m, file_length = 1000 WHERE dll_sha256 = :h",
+              {"m": ours, "h": RELEASED})
+        assert words() is None                                     # an older client's record
+        assert words(ours, 1512).startswith(changed) and words(another, 1512).startswith(elsewhere)
+        assert words(another, 1512).endswith("It is no proof.")
+        s._do("UPDATE mod_release_digests SET source = 'beta'", {})                  # a tester build is no release
+        assert (words(ours, 1512), words(another, 1512)) == (None, None)
+        s._do("UPDATE mod_release_digests SET source = 'release'", {})
+        s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256) VALUES ('1.0', 'STANDALONE', "
+              "'abd', :h)", {"h": "d" * 64})                       # a second release of the version, without its own
+        assert words(another, 1512) is None and words(ours, 1512).startswith(changed)
+        s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256) VALUES ('1.0', 'OTHER', "
+              "'abc', :h)", {"h": OTHER})                          # the record's own file, under another variant
+        assert words(ours, 1512) is None
+        s._do("DELETE FROM mod_release_digests WHERE dll_sha256 <> :h", {"h": RELEASED})
+        assert words(ours, 1512).startswith(changed)
+
+        async def again():
+            async with live.sm() as db:
+                await db.execute(fc.text(rmi.block()))
+                await db.commit()
+        _file(live, rmi.ROLLBACK_NAME)
+        try:
+            assert words(ours, 1512) is None                       # a table without the columns: the page answers
+        finally:
+            live.run(again())
 
 
 def test_before_and_after_the_rollback_every_read_answers(live, table):

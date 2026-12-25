@@ -993,7 +993,7 @@ def _model_stores_number(mode, pat):
         dumped = MODELS[mode].model_validate(body).model_dump()
     except ValidationError:
         return False
-    return _get(dumped, place) is not None
+    return _get(dumped, place[:-1]).get(place[-1]) is not None      # a key that schemas.KeptReport leaves out stores nothing
 
 
 def number_takes(mode, pat):
@@ -1110,12 +1110,12 @@ def test_the_kind_plant_set_is_every_kind_leaf_of_the_models_with_every_owner_an
            | {("number", m, p, x) for m, p, x in NUMBER_ROWS})
     assert got == want, (sorted(got - want, key=str)[:8], sorted(want - got, key=str)[:8])
     rows = len(G2_ROWS) + len(NAME_ROWS) + len(DATE_ROWS) + len(ID_ROWS) + len(NUMBER_ROWS)
-    assert rows == len(got) == 208, (rows, len(got))
+    assert rows == len(got) == 218, (rows, len(got))      # 208, and five leaves (1 FFA, 4 team) of each of blocks_strict and blocks_strict_presses
     assert (n["kind ffa"], n["kind team"], n["kind top"], n["kind entry"]) == (5, 12, 7, 10), n
     assert (n["in"], n["out"], n["id"], n["refused"]) == (27, 27, 15, 12), n
     assert (n["name"], n["datetime"], n["id whole"], n["id longer"]) == (5, 4, 8, 8), n
-    assert (n["number ffa"], n["number team"]) == (22, 64), n
-    assert (n["number whole"], n["number longer"], n["number refused"]) == (16, 16, 70), n
+    assert (n["number ffa"], n["number team"]) == (24, 72), n
+    assert (n["number whole"], n["number longer"], n["number refused"]) == (16, 16, 80), n
 
 
 def test_the_short_marker_fits_the_smallest_bound_and_stands_outside_every_grammar():
@@ -1281,7 +1281,8 @@ def test_a_number_leaf_is_refused_the_deleted_id_by_its_bound_or_becomes_its_lea
         except ValidationError as e:
             assert [tuple(x["loc"]) for x in e.errors()] == [place], e.errors()
         else:
-            assert _get(dumped, place) is None, ("neither refused nor stored as null", place, _get(dumped, place))
+            kept = _get(dumped, place[:-1]).get(place[-1])         # a key of schemas.KeptReport may be left out
+            assert kept is None, ("neither refused nor stored as null", place, kept)
         _put(body, place, orig)
         MODELS[mode].model_validate(body)          # the green control: the unplanted body
         return
@@ -1314,7 +1315,7 @@ def _field_at(model, path):
 
 @pytest.mark.parametrize("mode", ["ffa", "team"])
 def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
-    """From model_leaves (22 FFA and 64 team number leaf paths): a leaf whose model takes the deleted id as its number (number_takes: the reader of a held body takes it, a leaf of HELD_BEFORE among them) has exactly one row of _QSCRUB_NUMBER_FLOOR; a leaf that refuses it has none. A new number field without an upper bound fails here until it has its row."""
+    """From model_leaves (24 FFA and 72 team number leaf paths): a leaf whose model takes the deleted id as its number (number_takes: the reader of a held body takes it, a leaf of HELD_BEFORE among them) has exactly one row of _QSCRUB_NUMBER_FLOOR; a leaf that refuses it has none. A new number field without an upper bound fails here until it has its row."""
     taken = refused = 0
     for p in number_leaves(mode):
         place = _concrete(p)
@@ -1326,7 +1327,7 @@ def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
         else:
             refused += 1
             assert rows == [], ("a floor row for a leaf that refuses the deleted id", p)
-    assert (taken, refused) == {"ffa": (3, 19), "team": (13, 51)}[mode], (taken, refused)
+    assert (taken, refused) == {"ffa": (3, 21), "team": (13, 59)}[mode], (taken, refused)
 
 
 @pytest.mark.parametrize("mode", ["ffa", "team"])

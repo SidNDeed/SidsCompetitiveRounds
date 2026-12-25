@@ -43,7 +43,7 @@ import card_evidence as _cev, movement_evidence as _mev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
 import identity_clock_evidence as _ice, team_evidence as _tev
-import conn_ranges as _conn_ranges, seen_play as _seen_play; import mode_evidence as _mode, team_attach as _tatt  # noqa: E702 (one line: main.py's line keys stay put)
+import conn_ranges as _conn_ranges, seen_play as _seen_play; import mode_evidence as _mode, team_attach as _tatt; import strict_blocks as _strict_blocks  # noqa: E702 (one line: main.py's line keys stay put)
 import build_manifest as _build_manifest   # standard library only: /health `build_manifest`
 import modlog as _modlog   # the moderator log's closed action list, labels and sentences (MODLOG-1)
 import discord_text as _dtext   # typed text in a Discord message the api composes (BOT-TEXT-ESCAPE-1)
@@ -121,7 +121,7 @@ from schemas import (
 # schema name (45 handlers to re-review for an import line). Kept apart, the
 # only route whose fingerprint moves is the one that reaches these: h2h_summary.
 # The observation rule's name walk, in its own statement for the same reason.
-from schemas import not_recorded_fields as _schema_not_recorded_fields
+from schemas import not_recorded_fields as _schema_not_recorded_fields, without_nulls as _schema_without_nulls
 from schemas import (
     H2HProfileBlock,
     H2HModesBlock,
@@ -8871,20 +8871,17 @@ async def get_mod_version(request: Request = None):
         _INVOLUNTARY_CAUSE_CAPABILITY_FIELD: _involuntary,
         "leaderboard_active_days": LEADERBOARD_ACTIVE_DAYS,
     }
-    # Verified reads: the stage this box acts on (off | log | enforce |
-    # unknown), which a running client polls to learn a flip or a rollback, and
-    # the GET templates the gate never refuses for want of a read credential
-    # (from the live routing table). Present only for a request whose
-    # X-Mod-Version is READ_GATE_ADVERT_MIN or later; any other request (older,
-    # absent, unparseable) and a bare call with no request get the body above
-    # byte for byte. The header selects the response SHAPE only: both fields
-    # are readable by anyone, and nothing is admitted or refused on it.
+    # Only for a request whose X-Mod-Version is READ_GATE_ADVERT_MIN or later; any other one (older, absent, unparseable) and a bare call get the body above byte for byte. The header selects the response SHAPE only: nothing
+    # is admitted or refused on it. The stage this box acts on, polled to learn a flip or a rollback; the GET templates never refused for want of a read credential (the live routing table); the highest `caps` of a combat record and
+    # the highest `schema` of a card record, each the ingest's own; that a seat record may say "not observed"; that this build stores the stricter block count and the presses it is counted against (strict_blocks.py); the movement records the accept switches let in: 1 of 1v1 games, 2 of team games, 3 both, no key for neither; and, while the team switch is on, the highest `caps` of a team game's combat record, which is the 1v1 number: team_evidence._check_combat asks the same check_record.
     sent_version = request.headers.get("x-mod-version") if request is not None else None
     if read_gate.advert_requested(sent_version):
         body["read_gate"] = await read_gate.current_mode()
         body["read_gate_open"] = read_gate.ungated_templates(app.routes)
-        # POST /report-disconnect of this build reads `seen_ago_s`, so a client
-        # may keep a leave report that names no series and send it later. The
+        body["combat_caps_hi"] = _cbev.cm.WA3["caps_hi"]
+        body["card_schema_hi"] = _cev.cm.CARD_WIRE_2["schema"]
+        body["seat_obs_null"] = True    # `obs` of a seat record, 1v1 and team, may be null: no view batch of that player was read (seat_evidence.RECORD_SPEC)
+        # POST /report-disconnect of this build reads `seen_ago_s`, so a client may keep a leave report that names no series and send it later. The
         # server that answers here need not be the one that takes the report. The
         # one that takes it is always deployed first, so True means that it reads
         # the value, until a rollback: after one, a client can hold True until its
@@ -8893,6 +8890,9 @@ async def get_mod_version(request: Request = None):
         # report (400) and does not guess: in the place of a series id it carries
         # DC_AT_LEAVE_SERIES, which is a malformed id there.
         body["leave_seen_ago"] = True
+        body["blocks_strict"] = _strict_blocks.BLKSTRICT_TAKEN
+        if _moves := await read_gate.advert_switch_bits(_mev.MVE_SWITCH, _tev.SWITCH):
+            body.update(movement_evidence=_moves, **({"team_combat_caps_hi": _cbev.cm.WA3["caps_hi"]} if _moves & 2 else {}))
     # The joiner's region guard (connect-failure D3): advertised only while
     # this server enforces it. JOIN_REGION_GUARD ships False, so the answer
     # carries no such key and a gated joiner only logs a region mismatch.
@@ -10850,18 +10850,18 @@ async def admin_register_release_digest(
     variant: str = Query(..., max_length=16),
     commit: str = Query("", max_length=12),
     dll_sha256: str = Query(..., max_length=64),
-    source: str = Query("release", max_length=16),
+    source: str = Query("release", max_length=16), module_id: str = Query("", max_length=36), dll_length: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
     """Register one released build's tuple for the build comparison. The
     digest must be of the uploaded release asset. `source` is `release`
-    (the default) or `beta` (a tester build the maintainer names)."""
+    (the default) or `beta` (a tester build the maintainer names). `module_id` and `dll_length`, both or neither, are that file's own."""
     # The signed target names the source only when it is not the default, so
     # every existing release registration signs exactly as before.
-    target = f"{version}|{variant}|{commit}|{dll_sha256}" + ("" if source == "release" else f"|{source}")
+    target = f"{version}|{variant}|{commit}|{dll_sha256}" + ("" if source == "release" else f"|{source}") + (f"|{module_id}|{dll_length}" if module_id else "")
     await _require_admin(db, admin_steam_id, "release_digest", target, hmac_signature)
     try:
-        return await _sev.register_digest(db, version, variant, commit, dll_sha256, source)
+        return await _sev.register_digest(db, version, variant, commit, dll_sha256, source, module_id or None, dll_length or None)
     except _sev.EvidenceRefused as r:
         return _sev_refusal(r)
 
@@ -11893,7 +11893,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         # ADVISORY, outside the frozen 7-field HMAC canonical, groups nothing
         # here — the report endpoint resolves sittings from this column only.
         session_uuid=report.session_uuid,
-        **_match_net_seat_values(report, reporter_is_p1), **_seen_play.seenplay_columns(report, reporter_is_p1),
+        **_match_net_seat_values(report, reporter_is_p1), **_seen_play.seenplay_columns(report, reporter_is_p1), **_strict_blocks.blkstrict_columns(report, reporter_is_p1),
     )
     # Plain values for the duplicate answer, taken BEFORE anything can roll
     # back (a rollback expires every ORM object of this request).
@@ -64071,10 +64071,10 @@ def _quarantine_same_payload(stored, incoming: str) -> bool:
 
     Used only where (mode, photon_room_id) already holds a row: the question
     is "is this the outbox delivering the same report again", and the answer
-    decides whether a second, differing account of that room is kept or
-    dropped. Compared as VALUES, not as text — `stored` arrives as a decoded
-    object or as JSON text depending on the driver's codec, and two encodings
-    of one report (key order, separator spacing) are the same report.
+    decides whether a second, differing account of that room is kept or dropped. Compared as VALUES, not as text
+    — `stored` arrives as a decoded object or as JSON text depending on the driver's codec, and two encodings of one
+    report (key order, separator spacing) are the same report. So are a field left out and the same field as null: a
+    copy holds the fields of the build that kept it, and a later build adds its own (schemas.without_nulls).
 
     Returns False when the stored side cannot be read at all. That is the
     conservative direction: an unreadable comparison keeps the new payload as
@@ -64089,7 +64089,7 @@ def _quarantine_same_payload(stored, incoming: str) -> bool:
         right = _json.loads(incoming)
     except Exception:
         return False
-    # SR-CEIL7: also equal when today's model stores both the same
+    left, right = _schema_without_nulls(left), _schema_without_nulls(right)   # SR-CEIL7: also equal when today's model stores both the same
     return (_same_game_points_aside(left, right)
             or _same_game_points_aside(_report_as_stored(left), _report_as_stored(right)))
 
@@ -75641,11 +75641,11 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                 blocks_activated, blocks_successful, keys_pressed, active_seconds,
                 fps_timeline, ping_timeline, hit_timeline, block_timeline,
                 damage_dealt, damage_dealt_timeline, kill_timeline, absent, exclusion_reasons, end_stats,
-                game_points_at_leave, left_early_involuntary, deaths, death_times)
+                game_points_at_leave, left_early_involuntary, deaths, death_times, blocks_strict, blocks_strict_presses)
             VALUES (:m, :p, :slot, :rw, :pt, :k, :pl, :le, :rb, :ra, :rc, :xp, :g, :fps, :ping,
                     :bf, :bh, :ba, :bs, :kp, :asec, :ft, :pt2, :ht, :bt,
                     :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei,
-                    :deaths, :dtl)
+                    :deaths, :dtl, :bstr, :bstrp)
         """), {"m": match_id, "p": pid, "slot": p.slot, "rw": p.rounds_won, "pt": p.points_total,
                "k": int(getattr(p, "kills", 0) or 0),
                # Aug 12 item 1 (migration 216) — this player's end-of-game
@@ -75707,7 +75707,7 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                "fps": p.fps, "ping": tel.ping_avg if tel else None,
                "bf": tel.bullets_fired if tel else None, "bh": tel.bullets_hit if tel else None,
                "ba": tel.blocks_activated if tel else None,
-               "bs": tel.blocks_successful if tel else None,
+               "bs": tel.blocks_successful if tel else None, "bstr": tel.blocks_strict if tel else None, "bstrp": tel.blocks_strict_presses if tel else None,
                "kp": tel.keys_pressed if tel else None,
                "asec": tel.active_seconds if tel else None,
                "ft": tel.fps_timeline if tel else None, "pt2": tel.ping_timeline if tel else None,
@@ -76461,11 +76461,11 @@ async def ffa_recent(page: int = Query(0, ge=0), page_size: int = Query(5, ge=1,
     cards_by_match_player: dict = {}
     if match_ids:
         # Title join mirrors the leaderboard's (live rank-title resolution via
-        # _display_title_sync needs the 1v1 rating for title_rank skus).
+        # _display_title_sync needs the 1v1 rating for title_rank skus). Columns by name: a prepared star read fails when its table gets a column.
         prow = (await db.execute(text("""
-            SELECT fmp.*, p.steam_id, p.display_name,
-                   si.name AS title_name, si.preview_color AS title_pcolor,
-                   si.sku AS title_sku, gr.rating AS rating_1v1
+            SELECT fmp.match_id, fmp.player_id, fmp.slot, fmp.placement, fmp.rounds_won, fmp.points_total, fmp.kills, fmp.left_early, fmp.left_early_involuntary, fmp.absent, fmp.rating_change, fmp.rating_before, fmp.rating_after, fmp.xp_gained, fmp.gold_gained, fmp.fps_avg, fmp.ping_avg, fmp.bullets_fired, fmp.bullets_hit, fmp.blocks_activated,
+                   fmp.blocks_successful, fmp.keys_pressed, fmp.active_seconds, fmp.fps_timeline, fmp.ping_timeline, fmp.hit_timeline, fmp.block_timeline, fmp.damage_dealt, fmp.damage_dealt_timeline, fmp.kill_timeline, fmp.color_name, fmp.color_hex, fmp.end_stats,
+                   p.steam_id, p.display_name, si.name AS title_name, si.preview_color AS title_pcolor, si.sku AS title_sku, gr.rating AS rating_1v1
               FROM ffa_match_players fmp
               JOIN players p ON p.id = fmp.player_id
               LEFT JOIN shop_items si ON si.id = p.active_title_id
@@ -76535,14 +76535,14 @@ async def ffa_recent(page: int = Query(0, ge=0), page_size: int = Query(5, ge=1,
                 "damage_dealt_timeline": _sample_out(r["damage_dealt_timeline"], 1),
                 "kill_timeline": _sample_out(r["kill_timeline"], 1),
                 # Aug 8 (Sid): match-time body-colour stamp for point tinting.
-                # fmp.* carries the columns once migration 206 lands; .get so a
-                # pre-migration row degrades to vanilla, and "" (not null) so
+                # The statement names the columns of migration 206; .get so a row
+                # without them degrades to vanilla, and "" (not null) so
                 # the client's flat JsonUtility parse stays parser-free (#73).
                 "color_name": r.get("color_name") or "",
                 "color_hex": r.get("color_hex") or "",
                 # Aug 12 item 1 (migration 216) — this player's end-of-game
                 # build, beside the cards it is rendered with. `.get` so a
-                # pre-216 row (the query is `fmp.*`) degrades to "" rather
+                # row without the column degrades to "" rather
                 # than KeyError-ing the whole feed, and "" — not null —
                 # because the flat value keeps the client parser-free (#73).
                 "end_stats": r.get("end_stats") or "",
@@ -78877,7 +78877,7 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
             bullets_fired=tele.bullets_fired,
             bullets_hit=tele.bullets_hit,
             blocks_activated=tele.blocks_activated,
-            blocks_successful=tele.blocks_successful,
+            blocks_successful=tele.blocks_successful, blocks_strict=tele.blocks_strict, blocks_strict_presses=tele.blocks_strict_presses,
             keys_pressed=tele.keys_pressed,
             active_seconds=tele.active_seconds,
             # Ask 9 (migration 403): combat facts per slot, same NULL rule.
@@ -94232,7 +94232,7 @@ _QSCRUB_SEAT = frozenset(_QSCRUB_TEAM_SEATS)
 _QSCRUB_TELEMETRY_TEXT = frozenset({"fps_timeline", "ping_timeline", "hit_timeline", "block_timeline",
                                     "damage_dealt_timeline", "kill_timeline", "death_times"})
 _QSCRUB_TELEMETRY_NUM = frozenset({"ping_avg", "bullets_fired", "bullets_hit", "blocks_activated",
-                                   "blocks_successful", "keys_pressed", "active_seconds", "damage_dealt", "kills", "deaths"})
+                                   "blocks_successful", "keys_pressed", "active_seconds", "damage_dealt", "kills", "deaths", "blocks_strict", "blocks_strict_presses"})
 _QSCRUB_TEAM_FPS = frozenset({"t1a_fps", "t1b_fps", "t2a_fps", "t2b_fps"})
 _QSCRUB_TEAM_TELEMETRY = frozenset({"t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry"})
 

@@ -135,6 +135,36 @@ def test_the_combat_slot_fields_stop_at_the_last_slot(k):
     assert _refused("combat", "ffa", bad).at == "o[%d].bd_o" % (k - 1)
 
 
+def test_a_team_seat_record_may_state_its_files_module_id():
+    def stated(value):
+        rec = fx.seat_record(3)
+        rec["s"] = {k: v for key, old in rec["s"].items()
+                    for k, v in ([(key, old), ("dll_id", value)] if key == "dll" else [(key, old)])}
+        return rec
+    made_up = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    assert "dll_id" in stated([made_up, 5])["s"] and "dll_id" not in fx.seat_record(3)["s"]
+    _accept("seat", "2v2", stated([made_up, 5]))
+    _accept("seat", "2v2", fx.seat_record(3))                      # control: without it, as before
+    assert _refused("seat", "2v2", stated([made_up, 0])).at == "s.dll_id"
+    rec = fx.seat_record(3)
+    rec["o"][1] = dict(rec["o"][1], dll_id=[made_up, 5])
+    assert _refused("seat", "2v2", rec).at == "o[1].dll_id"
+
+
+def test_a_team_seat_record_may_say_that_another_player_was_not_observed():
+    """The part of each other player takes null for `obs`, as the 1v1 record does, and one part's
+    null says nothing of the next."""
+    rec = fx.seat_record(3)
+    rec["o"][1]["obs"] = None
+    env = _accept("seat", "2v2", rec)
+    assert [part["obs"] for part in te.parse_team_record(env)["o"]] == [[0] * 10, None, [0] * 10]
+    _accept("seat", "ffa", fx.seat_record(9, obs=None))
+    _accept("seat", "2v2", fx.seat_record(3))                      # control: ten zeros, as before
+    for bad in ([0] * 9, [0] * 11, [None] * 10, 0):
+        rec["o"][1]["obs"] = bad
+        assert _refused("seat", "2v2", rec).at == "o[1].obs"
+
+
 def test_a_self_key_inside_an_other_part_is_refused():
     rec = fx.seat_record(3)
     rec["o"][1] = dict(rec["o"][1], master=1)

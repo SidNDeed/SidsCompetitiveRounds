@@ -49,8 +49,8 @@ class Clock:
 
 
 class _Result:
-    def __init__(self, row=None, scalar=None):
-        self._row, self._scalar = row, scalar
+    def __init__(self, row=None, scalar=None, rows=()):
+        self._row, self._scalar, self._rows = row, scalar, list(rows)
 
     def mappings(self):
         return self
@@ -61,6 +61,9 @@ class _Result:
     def scalar(self):
         return self._scalar
 
+    def all(self):
+        return self._rows
+
 
 class StubDB:
     """Callable like database.async_session; each call is one session."""
@@ -69,7 +72,10 @@ class StubDB:
         self.sessions: dict[str, dict] = {}
         self.operators: dict[str, dict] = {}
         self.mode_row = None            # None = no row
-        self.fail: set[str] = set()     # "session" | "operator" | "mode"
+        self.switch_rows: dict[str, str] = {}   # the accept switches: key -> value
+        self.switch_keys: list[list] = []       # the keys each read of them asked for
+        self.hold = None                # an asyncio.Event a read of them waits for
+        self.fail: set[str] = set()     # "session" | "operator" | "mode" | "switches"
         self.calls = Counter()
 
     # -- fixtures --
@@ -110,6 +116,14 @@ class _StubSession:
             if "operator" in self.db.fail:
                 raise OSError("operator lookup unavailable")
             return _Result(row=self.db.operators.get(params.get("kh")))
+        if "runtime_settings" in sql and "keys" in params:
+            self.db.calls["switches"] += 1
+            self.db.switch_keys.append(list(params["keys"]))
+            if self.db.hold is not None:
+                await self.db.hold.wait()
+            if "switches" in self.db.fail:
+                raise OSError("settings read unavailable")
+            return _Result(rows=[(k, v) for k, v in self.db.switch_rows.items() if k in params["keys"]])
         if "runtime_settings" in sql:
             self.db.calls["mode"] += 1
             if "mode" in self.db.fail:
@@ -121,6 +135,7 @@ class _StubSession:
 def reset_gate():
     read_gate._mode_cache.update({"value": read_gate.UNKNOWN, "loaded": False,
                                   "at": 0.0, "gen": 0})
+    read_gate._advert_switch_cache.clear()
     read_gate.credential_cache_clear()
     read_gate.census_reset()
 

@@ -376,7 +376,9 @@ def test_k6_the_emitted_file_holds_the_one_insert_register_census_performs(tmp_p
     code_lines = "\n".join(l for l in sql.splitlines() if not l.startswith("--"))
     assert code_lines.count("INSERT ") == 1 and "UPDATE " not in code_lines and "DELETE " not in code_lines
     assert sql.startswith("-- 401_card_pool_census.sql: card pool census registry row: digest %s" % row["digest"])
-    assert "\nBEGIN;\n" in sql and sql.endswith("\nCOMMIT;\n")
+    assert ("\nBEGIN;\nSET LOCAL lock_timeout = '5s';\nSET LOCAL idle_in_transaction_session_timeout = '5s';\n"
+            "SET LOCAL statement_timeout = '25s';\nSET LOCAL synchronous_commit = local;\n\nINSERT INTO ") in sql, "the file runs without its limits"
+    assert sql.endswith("\nCOMMIT;\n")
     assert ("SELECT count(*) INTO missing FROM (VALUES ('%s', %d, %d, '%s'))"
             % (row["digest"], row["card_count"], row["slot_count"], row["game_dll_sha256"])) in sql
     assert "RAISE NOTICE 'migration 401_card_pool_census.sql: census %s present (%d cards, %d slots)';" % (

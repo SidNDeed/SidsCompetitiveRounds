@@ -227,6 +227,171 @@ def test_end_survives_the_budgeter_and_the_envelope_parse_in_place():
     assert '"end"' not in plain and plain == text.replace(',"end":"closing"', "")
 
 
+# -- dll_id: the module id and the length of the file, OPTIONAL, after dll --------------------------------
+
+MODULE_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"                       # made up
+
+
+def _with_id(value, after="dll"):
+    out = {}
+    for k, v in fx.base_record().items():
+        out[k] = v
+        if k == after:
+            out["dll_id"] = value
+    return out
+
+
+@pytest.mark.parametrize("length", [1, 1234567, 2 ** 26])
+def test_dll_id_in_its_exact_place_is_accepted_and_reads_back_clean(length):
+    rec = _with_id([MODULE_ID, length])
+    assert list(rec).index("dll_id") == list(rec).index("dll") + 1
+    se.check_record(rec)
+    assert se.record_fault(rec) is None
+    assert "dll_id" not in fx.base_record()                       # control: absent, as every client sent it before
+    se.check_record(fx.base_record())
+
+
+@pytest.mark.parametrize("value", [
+    None, "", MODULE_ID, [], [MODULE_ID], [MODULE_ID, 5, 5], [MODULE_ID, 0], [MODULE_ID, -1], [MODULE_ID, 2 ** 26 + 1],
+    [MODULE_ID, True], [MODULE_ID, "5"], [MODULE_ID, None], ["", 5], [None, 5], [MODULE_ID.upper(), 5],
+    [MODULE_ID.replace("-", ""), 5], ["{" + MODULE_ID + "}", 5], [MODULE_ID + "\n", 5], [MODULE_ID[:-1] + "g", 5]])
+def test_dll_id_of_another_form_is_refused_by_name(value):
+    with pytest.raises(se.EvidenceRefused) as e:
+        se.check_record(_with_id(value))
+    assert (e.value.status, e.value.field) == (422, "dll_id")
+
+
+@pytest.mark.parametrize("after", ["schema", "build", "game_dll", "omit"])
+def test_dll_id_out_of_its_place_is_refused(after):
+    with pytest.raises(se.EvidenceRefused) as e:
+        se.check_record(_with_id([MODULE_ID, 5], after=after))
+    assert (e.value.status, e.value.field) == (422, "key_order")
+
+
+def test_dll_id_survives_the_budgeter_and_the_envelope_parse_in_place():
+    rec = _with_id([MODULE_ID, 5])
+    body = fx.envelope(rec)
+    assert '"ok"],"dll_id":["%s",5],"game_dll"' % MODULE_ID in body["record"]
+    env = se.parse_envelope(body)
+    parsed = se.parse_record(env)
+    assert parsed["dll_id"] == [MODULE_ID, 5] and list(parsed) == list(rec)
+    assert env["record_text"] == body["record"]
+
+
+def test_no_measure_no_rule_and_no_lane_that_judges_reads_dll_id():
+    """It is stored and said, and no rule reads it yet: a judging file that names it is another decision. The files of a
+    rule set's closure, and the lanes that judge beside seat_evidence, which only takes and stores it."""
+    import review_rules as rr
+    for name in (*rr.CODE_REQUIRED, "card_evidence.py", "combat_evidence.py", "identity_clock_evidence.py", "mode_evidence.py",
+                 "rule_pair.py", "team_pairs.py"):
+        assert "dll_id" not in _read(API, name), name
+    assert "dll_id" in _read(API, "seat_evidence.py")             # control: the same question of a file that names it
+
+
+def test_what_the_accept_answer_names_is_optional():
+    assert set(se.RECORD_TAKES) <= set(se.OPTIONAL_KEYS) <= set(se.RECORD_KEYS)
+
+
+# -- obs: null when no view batch of the other player was read --------------------------------------------
+
+@pytest.mark.parametrize("value", [None, [0] * 10, [3, 0, 0, 0, 0, 0, 0, 0, 0, 41], [se.BIG] * 10])
+def test_obs_is_null_or_ten_numbers_and_reads_back_clean(value):
+    """Null is `not observed`; ten zeros, which every released client sends for it, stay a record."""
+    rec = fx.base_record(obs=value)
+    body = fx.envelope(rec)
+    env = se.parse_envelope(body)
+    parsed = se.parse_record(env)
+    assert parsed["obs"] == value and list(parsed) == list(rec) == list(fx.base_record())
+    assert env["record_text"] == body["record"]
+    assert se.record_fault(parsed) is None                                   # what every view asks of a stored record
+    assert se.record_fault({k: v for k, v in parsed.items() if k not in se.LIST_ORDER}) is None      # its lists purged
+
+
+@pytest.mark.parametrize("value", [
+    [], [0] * 9, [0] * 11, [None] * 10, [0] * 9 + [None], [0] * 9 + [-1], [0] * 9 + [se.BIG + 1], [0] * 9 + [True],
+    [0] * 9 + ["0"], [0] * 9 + [0.0], 0, False, "", {}])
+def test_obs_of_another_form_is_refused_by_name(value):
+    with pytest.raises(se.EvidenceRefused) as e:
+        se.check_record(fx.base_record(obs=value))
+    assert (e.value.status, e.value.field) == (422, "obs")
+    assert se.record_fault(fx.base_record(obs=value)) == "obs"
+
+
+def test_a_record_without_the_obs_key_is_still_refused():
+    rec = fx.base_record()
+    del rec["obs"]
+    with pytest.raises(se.EvidenceRefused) as e:
+        se.check_record(rec)
+    assert (e.value.status, e.value.field) == (422, "obs")
+
+
+def test_no_measure_and_no_reader_of_stored_records_reads_obs():
+    """So none can fail on the null, nor take ten zeros for `no gaps`. A file that comes to name it has to say what
+    null is to it. The `obs` of the card lane's files is another thing: the cards that a hand showed."""
+    import review_rules as rr
+    names = {*rr.CODE_REQUIRED, "combat_evidence.py", "flag_evidence.py", "flag_now.py", "identity_clock_evidence.py",
+             "mode_evidence.py", "own_builds.py", "report_play.py", "rule_pair.py", "team_attach.py", "team_pairs.py",
+             "admin_cheat_game.py", "admin_cheat_play.py", "admin_cheat_tab.py", "admin_cheat_team.py"} - {"card_measures.py"}
+    for name in sorted(names):
+        text = _read(API, name)
+        assert '"obs"' not in text and "'obs'" not in text, name
+    assert '"obs"' in _read(API, "seat_evidence.py")              # control: the same question of a file that names it
+
+
+# -- the registration of a release's module id ------------------------------------------------------------
+
+class _Answers:
+    """A session that answers each statement with the next of `rows` and keeps what it was sent."""
+
+    def __init__(self, *rows):
+        self.rows, self.sent = list(rows), []
+
+    async def execute(self, stmt, params=None):
+        self.sent.append((" ".join(str(stmt).split()), params))
+        return self
+
+    def first(self):
+        return self.rows.pop(0)
+
+    async def commit(self):
+        self.sent.append(("COMMIT", None))
+
+
+def _register(db, *more):
+    return asyncio.run(se.register_digest(db, "1.41.0", "standalone", "abc", "f" * 64, "release", *more))
+
+
+def test_a_registration_without_a_module_id_names_no_new_column():
+    for row, word in ((("1.41.0",), "registered"), (None, "already_registered")):
+        db = _Answers(row)
+        assert _register(db) == {"status": word}
+        assert [s.split()[0] for s, _p in db.sent] == ["INSERT", "COMMIT"]
+        assert "module_id" not in db.sent[0][0] and "file_length" not in db.sent[0][0]
+        assert set(db.sent[0][1]) == {"v", "var", "c", "s", "src"}
+
+
+@pytest.mark.parametrize("rows,word", [(((1,),), "registered"), ((None, (1,)), "completed"),
+                                       ((None, None, (1,)), "already_registered"), ((None, None, None), "differs")])
+def test_a_module_id_is_written_with_the_release_or_into_one_that_stands_without(rows, word):
+    db = _Answers(*rows)
+    assert _register(db, MODULE_ID, 5) == {"status": word}
+    assert [s.split()[0] for s, _p in db.sent] == ["INSERT", *["UPDATE", "SELECT"][:len(rows) - 1], "COMMIT"]
+    assert all((p["m"], p["l"]) == (MODULE_ID, 5) for _s, p in db.sent[:-1])
+    if len(rows) > 1:
+        assert db.sent[1][0].endswith("AND module_id IS NULL RETURNING version")        # one that has it keeps it
+    if len(rows) > 2:
+        assert db.sent[2][0].endswith("AND module_id = :m AND file_length = :l")
+
+
+@pytest.mark.parametrize("module_id,length", [(MODULE_ID, None), (None, 5), (MODULE_ID.upper(), 5), ("", 5),
+                                              (MODULE_ID, 0), (MODULE_ID, 2 ** 26 + 1), (MODULE_ID, True)])
+def test_half_a_module_id_or_one_of_another_form_registers_nothing(module_id, length):
+    db = _Answers()
+    with pytest.raises(se.EvidenceRefused) as e:
+        _register(db, module_id, length)
+    assert (e.value.status, e.value.field) == (422, "release_module") and db.sent == []
+
+
 def test_the_relayed_build_holds_the_complete_46_character_tuple():
     full = "9" * 16 + "|" + "V" * 16 + "|" + "c" * 12
     assert len(full) == 46

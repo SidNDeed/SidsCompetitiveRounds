@@ -3019,7 +3019,8 @@ def test_mod_version_advertises_no_series_status_capability():
     the returned mapping is exactly the two version numbers, that
     involuntary-cause field, the leaderboard window field
     ("leaderboard_active_days", which wave A advertises and its own tests pin)
-    and the conditional join_region_guard key read below, so any other key --
+    and the conditional keys read below (join_region_guard, the read gate's
+    two, combat_caps_hi, card_schema_hi, seat_obs_null, leave_seen_ago, blocks_strict, movement_evidence, team_combat_caps_hi), so any other key --
     the series-status flag above all -- turns it red.
 
     Verified reads adds two keys, `read_gate` (the stage this box acts on) and
@@ -3039,9 +3040,37 @@ def test_mod_version_advertises_no_series_status_capability():
     KEEP and send later, and its limit (the answering box need not be the one
     that takes the report) is stated beside it in the route.
 
+    `seat_obs_null` stands there too and gates what a client may SEND: the seat
+    record of this build takes null for `obs`, in a 1v1 record and in each other
+    player's part of a team record. It says what the build is.
+
+    The stricter block count adds one key under the same condition,
+    `blocks_strict`: this build stores that count and its presses. It is the constant of
+    strict_blocks.py, so it says what the build is, not what a row holds.
+
     The connect-failure landing adds one key of its own, `join_region_guard`,
     set only while JOIN_REGION_GUARD is true; it ships False, so with the
     shipped value neither request kind sees it. Pinned below the same way.
+
+    `combat_caps_hi`, the highest caps a combat record may carry, stands under
+    the advert condition too, and gates what a client may SEND. It speaks for the
+    box that answers. No box refuses what the other one stated once BOTH run the
+    build that takes such records. On a way back behind it the primary goes first:
+    until the standby follows, some minutes later, it can still state the number,
+    and in those minutes the primary refuses a record with the newest caps.
+
+    `card_schema_hi`, the highest schema a card record may have, is its like: the
+    ingest's own number, for the 1v1 records and the team records.
+
+    `movement_evidence` stands there too: which movement records the two accept
+    switches let in, 1 of 1v1 games and 2 of team games, and no key at 0. Both
+    boxes read the switches from the same replicated runtime_settings rows, and
+    the route that takes a record reads its own switch again.
+
+    `team_combat_caps_hi` comes with it while the team switch is on, and at no
+    other time: the highest caps of a team game's combat record. It is the number
+    of `combat_caps_hi`, since the team intake asks the same check_record, and it
+    is taken from the same read of the switches.
     """
     node = node_named("get_mod_version")
     joined = "\n".join(code_lines_of(node))
@@ -3049,10 +3078,11 @@ def test_mod_version_advertises_no_series_status_capability():
     returns = [n for n in ast.walk(node) if isinstance(n, ast.Return)]
     assert len(returns) == 1, [ast.unparse(r) for r in returns]
     # The one return is `body`; `body` is bound exactly once, by a plain
-    # assignment to a dict literal, which the checks below read; and no
-    # method is called on it. The only other writes to it are subscript
-    # writes, pinned below: the read gate's two advert keys and
-    # "leave_seen_ago" under the version condition and, since the connect-failure landing, "join_region_guard"
+    # assignment to a dict literal, which the checks below read; and one
+    # method call stands on it, the update that writes the movement key and the
+    # team caps key. The only other writes to it are subscript
+    # writes, pinned below: the read gate's two advert keys, the combat caps key, the card schema key, "seat_obs_null",
+    # "leave_seen_ago" and "blocks_strict" under the version condition and, since the connect-failure landing, "join_region_guard"
     # alone under `if JOIN_REGION_GUARD:` (the joiner's region guard; it ships
     # False). A dict literal cannot carry a conditional key except through a
     # ** entry, whose key this pin could not name, so the pin is stated for
@@ -3067,7 +3097,10 @@ def test_mod_version_advertises_no_series_status_capability():
     calls = [n for n in ast.walk(node) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)
              and n.func.value.id == "body"]
-    assert calls == [], [ast.unparse(c) for c in calls]
+    update = ('body.update(movement_evidence=_moves, **({"team_combat_caps_hi": _cbev.cm.WA3["caps_hi"]}'
+              ' if _moves & 2 else {}))')
+    assert [ast.dump(c) for c in calls] == [ast.dump(ast.parse(update, mode="eval").body)], \
+        [ast.unparse(c) for c in calls]
     answer = binds[0].value
     assert isinstance(answer, ast.Dict), ast.unparse(binds[0])
     keys = sorted(ast.unparse(k) for k in answer.keys)
@@ -3075,7 +3108,7 @@ def test_mod_version_advertises_no_series_status_capability():
                            "_INVOLUNTARY_CAUSE_CAPABILITY_FIELD",
                            "'leaderboard_active_days'"]), keys
     values = {ast.unparse(k): ast.unparse(v) for k, v in zip(answer.keys, answer.values)}
-    # The advert: exactly three subscript writes to body, all under the one
+    # The advert: exactly seven subscript writes to body and the one update, all under the one
     # version condition; the region guard key is the only other subscript
     # write, alone under its own condition.
     sent = [n for n in ast.walk(node) if isinstance(n, ast.Assign)
@@ -3093,17 +3126,31 @@ def test_mod_version_advertises_no_series_status_capability():
     assert sorted(ast.unparse(w) for w in subscript_writes) == sorted([
         "body['read_gate'] = await read_gate.current_mode()",
         "body['read_gate_open'] = read_gate.ungated_templates(app.routes)",
+        "body['seat_obs_null'] = True",
+        "body['combat_caps_hi'] = _cbev.cm.WA3['caps_hi']",
+        "body['card_schema_hi'] = _cev.cm.CARD_WIRE_2['schema']",
         "body['leave_seen_ago'] = True",
+        "body['blocks_strict'] = _strict_blocks.BLKSTRICT_TAKEN",
         "body['join_region_guard'] = 1"]), [ast.unparse(w) for w in subscript_writes]
     writes = {ast.unparse(t): ast.unparse(n.value) for n in subscript_writes
               if isinstance(n, ast.Assign) for t in n.targets
               if ast.unparse(t) != "body['join_region_guard']"}
     assert writes == {"body['read_gate']": "await read_gate.current_mode()",
                       "body['read_gate_open']": "read_gate.ungated_templates(app.routes)",
-                      "body['leave_seen_ago']": "True"}, writes
+                      "body['seat_obs_null']": "True",
+                      "body['combat_caps_hi']": "_cbev.cm.WA3['caps_hi']",
+                      "body['card_schema_hi']": "_cev.cm.CARD_WIRE_2['schema']",
+                      "body['leave_seen_ago']": "True",
+                      "body['blocks_strict']": "_strict_blocks.BLKSTRICT_TAKEN"}, writes
     in_if = {ast.unparse(t) for s in ifs[0].body if isinstance(s, ast.Assign) for t in s.targets}
     assert in_if == set(writes), in_if
-    assert len(ifs[0].body) == 3, [ast.unparse(s) for s in ifs[0].body]
+    assert len(ifs[0].body) == 8, [ast.unparse(s) for s in ifs[0].body]
+    # The movement key and the team caps key: the last statement there, written only when the number is not 0.
+    moves = ifs[0].body[7]
+    assert isinstance(moves, ast.If) and isinstance(moves.test, ast.NamedExpr) and not moves.orelse, ast.unparse(moves)
+    assert moves.test.target.id == "_moves" and ast.unparse(moves.test.value) == (
+        "await read_gate.advert_switch_bits(_mev.MVE_SWITCH, _tev.SWITCH)"), ast.unparse(moves.test)
+    assert len(moves.body) == 1 and isinstance(moves.body[0], ast.Expr) and moves.body[0].value is calls[0], ast.unparse(moves)
     guards = [n for n in ast.walk(node) if isinstance(n, ast.If)
               and ast.unparse(n.test) == "JOIN_REGION_GUARD"]
     assert len(guards) == 1 and [ast.unparse(s) for s in guards[0].body] == [

@@ -3377,6 +3377,13 @@ def test_every_mode_builds_the_same_slot_keys():
 
 # ── ask 9 stage B: the client sends what migration 403 stores (#635) ─────────
 
+# The server takes the stricter block count and its presses before any client sends them: the
+# client in this tree leaves these two keys out. Once it writes one of them, by its name in the
+# writer or through PressCreditRules.ReportFields (which names it in another file), the next
+# check fails: that key then leaves this set, and it is held like every other.
+SERVER_FIRST = {"blocks_strict", "blocks_strict_presses"}
+
+
 def _cs_json_keys(body):
     """The JSON keys a StringBuilder writer emits: the \\"key\\": fragments of its
     interpolated strings, read as TEXT (#635: both sides' literals, not two
@@ -3395,7 +3402,10 @@ def test_the_team_telemetry_blob_names_exactly_the_servers_fields():
     assert "AppendCombatFacts(sb, t);" in blob
     keys = _cs_json_keys(blob) | _cs_json_keys(facts)
     fields = set(schemas.TeamPlayerTelemetry.model_fields)
-    assert keys == fields, sorted(keys ^ fields)
+    assert keys | SERVER_FIRST == fields, sorted(keys ^ fields)
+    assert not (SERVER_FIRST & keys), "the client writes %s now: empty SERVER_FIRST" % sorted(SERVER_FIRST & keys)
+    assert "PressCreditRules.ReportFields(" not in blob, (
+        "the client sends the pair now: hold the names it writes there to the server's, and empty SERVER_FIRST")
     assert _cs_json_keys(facts) == {"damage_dealt", "kills", "deaths", "kill_timeline", "death_times"}
     ffa = _cs_body(api, "public static void ReportFfaMatch(")
     tele_open = ffa.index('\\"telemetry\\":{')   # the C# literal, read as text
@@ -3550,7 +3560,7 @@ def test_the_telemetry_counters_are_clamped_to_the_schemas_upper_bounds():
                               ("AppendCombatFacts", facts, False)):
         emitted = _emissions(body)
         if whole:
-            assert set(emitted) | set(_emissions(facts)) == set(tel.model_fields), name
+            assert set(emitted) | set(_emissions(facts)) | SERVER_FIRST == set(tel.model_fields), name
         for key, lines in emitted.items():
             assert key in tel.model_fields, (name, key)
             ge, le, ml = _decl_bounds(tel, key)
@@ -3558,7 +3568,7 @@ def test_the_telemetry_counters_are_clamped_to_the_schemas_upper_bounds():
             assert not bad, (name, key, (ge, le, ml), bad)
             assert any(f'\\"{key}\\":null' not in ln for ln in lines), (name, key, "never sends a value")
             checked.add(key)
-    assert checked == set(tel.model_fields), sorted(set(tel.model_fields) - checked)
+    assert checked | SERVER_FIRST == set(tel.model_fields), sorted(set(tel.model_fields) - checked)
     assert {"damage_dealt", "kills", "deaths", "kill_timeline", "death_times"} <= set(_emissions(facts))
     # The point pair: one writer, bounded to both report models' declaration,
     # and the only place the 2v2 and 1v2 reports write it.

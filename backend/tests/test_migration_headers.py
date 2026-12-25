@@ -80,6 +80,12 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # 441 (the game's own points total: two columns on each of the three two-sided
 # match tables, plain IF NOT EXISTS statements in one transaction) guards no
 # DDL on the catalog and is held to the deploy-order line, like 333.
+# 520 (the stricter block count and its presses: eight columns on three tables, one
+# transaction a table; its guards count the names, as 449's) likewise.
+# 521 (one row of runtime_settings, the switch of the 1v1 movement records,
+# a data migration behind its api) likewise.
+# 523 (two columns of the release registry and their CHECK, every step inside
+# a guard) likewise.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -115,7 +121,10 @@ OWNED = ("331_animal_title_ladders.sql",
          "495_player_and_feed_indexes.sql",
          "501_region_detail_without_pings.sql",
          "502_indexes_once.sql",
-         "507_min_version_hold.sql")
+         "507_min_version_hold.sql",
+         "520_blocks_strict.sql",
+         "521_movement_evidence_on.sql",
+         "523_release_module_id.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 

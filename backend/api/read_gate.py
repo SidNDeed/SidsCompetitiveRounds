@@ -68,6 +68,7 @@ after the change reaches that box's database.
 
 from __future__ import annotations
 
+import asyncio as _advert_asyncio
 import hashlib
 import hmac
 import os
@@ -101,10 +102,12 @@ MODE_SETTING_KEY = "read_gate_mode"
 READ_GATE_CLIENT_MIN: str | None = None
 
 # The first client version that reads the stage advert. /api/v1/mod-version
-# carries `read_gate` and `read_gate_open` only for a request whose
+# carries `read_gate`, `read_gate_open`, `combat_caps_hi`, `card_schema_hi`, the
+# key of strict_blocks.py, `movement_evidence` and `team_combat_caps_hi` only for a request whose
 # X-Mod-Version parses to this or later (advert_requested); every other
 # request receives the trunk body unchanged. The header is client-attested,
 # so it selects the response shape and nothing else.
+# `seat_obs_null` (seat_evidence.RECORD_SPEC) stands under the same condition.
 READ_GATE_ADVERT_MIN = (1, 41, 0)
 _ADVERT_VERSION_RE = re.compile(r"^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$")
 
@@ -544,6 +547,67 @@ def mode_cache_set(value: str) -> None:
     _mode_cache["value"] = value
     _mode_cache["loaded"] = True
     _mode_cache["at"] = _mono()
+
+
+# -- Accept switches stated in /mod-version ----------------------------------
+#
+# A kept read like the stage's, at the same cadence, for switches that belong
+# to other modules. It only STATES them: the route behind a switch reads its
+# own row at every record, so a kept answer that is out of date lets nothing in.
+# Unlike the stage, a kept "on" ends: a client that is told "on" makes records
+# and sends them, so a switch that went off must not be told as on for as long
+# as the reads fail.
+
+_ADVERT_SWITCH_SQL = "SELECT key, value FROM runtime_settings WHERE key = ANY(CAST(:keys AS varchar[]))"
+ADVERT_SWITCH_WAIT = 1.0         # seconds a request waits for a read
+ADVERT_SWITCH_READ_MAX = 10.0    # seconds after which a read is cancelled; the next one starts when it has ended
+ADVERT_SWITCH_ON_MAX = 300.0     # seconds a kept "on" stands after the last read that succeeded: the period of a
+                                 # client's own look (plugin/ReadGateRules.cs, ModePollSeconds)
+_advert_switch_cache: dict = {}
+
+
+async def _advert_switch_read(keys, c) -> None:
+    """One read into `c`. A failed one leaves the number, and the time of the
+    last read that succeeded (`read_at`), as they were."""
+    async def fetched():
+        async with database.async_session() as s:
+            return (await s.execute(text(_ADVERT_SWITCH_SQL), {"keys": list(keys)})).all()
+    try:
+        rows = await _advert_asyncio.wait_for(fetched(), ADVERT_SWITCH_READ_MAX)
+        on = {key for key, value in rows if str(value) == "1"}
+        c["bits"] = sum(1 << i for i, key in enumerate(keys) if key in on)
+        c["loaded"] = True
+        c["read_at"] = _mono()
+    except Exception as ex:
+        _log_once("advert-switches", f"[READ-GATE] accept switches not read, the last known answer stands for {ADVERT_SWITCH_ON_MAX:.0f} s: {ex!r}")
+    finally:
+        c["at"] = _mono()
+
+
+async def advert_switch_bits(*keys) -> int:
+    """Which of these runtime_settings rows hold exactly "1": the first key
+    counts 1, the second 2, the third 4. No row, or any other value, counts 0.
+
+    Kept per process for MODE_TTL seconds after a read ends. At most one read
+    runs at a time, in a task of its own: a request that is cancelled does not
+    end it. The request that starts it, and every request while no number is
+    known, waits for it at most ADVERT_SWITCH_WAIT; the others are answered the
+    kept number at once. A read that fails keeps the last known number, and the
+    next try waits for the period. The number is known for ADVERT_SWITCH_ON_MAX
+    seconds after the last read that SUCCEEDED, however many failed since;
+    after that, and before any read succeeded, the answer is 0."""
+    c = _advert_switch_cache.setdefault(keys, {"bits": 0, "loaded": False, "read_at": 0.0, "at": 0.0, "task": None})
+
+    def known():
+        return c["loaded"] and _mono() - c["read_at"] <= ADVERT_SWITCH_ON_MAX
+
+    reading = c["task"] is not None and not c["task"].done()
+    starts = not reading and not (c["at"] > 0 and _mono() - c["at"] <= MODE_TTL)
+    if starts:
+        c["task"] = _advert_asyncio.create_task(_advert_switch_read(keys, c))
+    if starts or (reading and not known()):
+        await _advert_asyncio.wait({c["task"]}, timeout=ADVERT_SWITCH_WAIT)
+    return c["bits"] if known() else 0
 
 
 # -- Credentials -------------------------------------------------------------

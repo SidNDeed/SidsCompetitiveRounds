@@ -10,6 +10,8 @@ lookup that produced it -- or to the absence of any lookup.
 """
 from __future__ import annotations
 
+import asyncio
+import json as _json
 import subprocess
 from collections import Counter
 from datetime import timedelta
@@ -21,7 +23,11 @@ from starlette.websockets import WebSocketDisconnect
 
 import read_gate_testkit as K
 import main
+import card_revision_kit as card_kit
+import combat_evidence_fixtures as fx
 import read_gate
+import seat_evidence_fixtures as seat_kit
+import test_team_combat_wire as team_kit
 
 PUBLIC_PATH = "/api/v1/zz-verified-reads/public"
 PLAYER_PATH = "/api/v1/zz-verified-reads/player"
@@ -914,9 +920,445 @@ def test_mod_version_without_advert_for_older_clients(env, sent):
 def test_mod_version_advert_for_1410_and_later(env, sent):
     env.stub.mode_row = "log"
     body = _get(env, "/api/v1/mod-version", version=sent).json()
-    assert set(body) == MOD_VERSION_KEYS | {"read_gate", "read_gate_open", "leave_seen_ago"}, body
+    assert set(body) == MOD_VERSION_KEYS | {"read_gate", "read_gate_open", "combat_caps_hi", "card_schema_hi", "seat_obs_null", "leave_seen_ago", "blocks_strict"}, body
     assert body["read_gate"] == "log"
     assert body["read_gate_open"] == read_gate.ungated_templates(main.app.routes)
+
+
+# -- the combat caps key: what a client may write into a combat record ---------
+
+COMBAT_CAPS_HI = 255      # written out here, never read from the module under test
+
+
+def _combat_caps_taken(caps):
+    """Whether the ingest's own check takes a record with these caps. The record
+    carries the keys of the highest amendment, so a refusal can only be the caps'."""
+    assert fx.cm is main._cbev.cm
+    rec = fx.third(fx.amend(fx.empty_record()))
+    rec["caps"] = caps
+    try:
+        main._cbev.cm.check_record(rec)
+    except main._cbev.cm.Refusal as r:
+        assert r.field == "caps", (caps, r.field)
+        return False
+    return True
+
+
+@pytest.mark.parametrize("sent", ["1.41.0", "1.41.1", "1.42.0"])
+def test_mod_version_states_the_highest_combat_caps_the_ingest_takes(env, sent):
+    body = _get(env, "/api/v1/mod-version", version=sent).json()
+    assert type(body["combat_caps_hi"]) is int and body["combat_caps_hi"] == COMBAT_CAPS_HI, body
+    assert _combat_caps_taken(COMBAT_CAPS_HI)
+    assert not _combat_caps_taken(256 | COMBAT_CAPS_HI)
+
+
+@pytest.mark.parametrize("planted, refused", [(191, 255), (511, 1023)])
+def test_a_moved_combat_bound_moves_the_ingest_and_the_answer(env, monkeypatch, planted, refused):
+    """One number, two readers: with the layout's bound moved, the ingest takes
+    and refuses by the new one, and the answer states the new one."""
+    monkeypatch.setitem(main._cbev.cm.WA3, "caps_hi", planted)
+    assert _combat_caps_taken(planted) and not _combat_caps_taken(refused)
+    body = _get(env, "/api/v1/mod-version", version="1.42.0").json()
+    assert body["combat_caps_hi"] == planted, body
+
+
+def test_the_combat_caps_key_leaves_the_older_keys_as_they_were(env):
+    """The keys an older client gets stand first, in their order, with the same
+    values, in the answer that states the caps; an older client is told no caps."""
+    old = _get(env, "/api/v1/mod-version", version="1.40.3").json()
+    new = _get(env, "/api/v1/mod-version", version="1.42.0").json()
+    assert set(old) == MOD_VERSION_KEYS and "combat_caps_hi" not in old, old
+    assert list(new.items())[:len(old)] == list(old.items()), (old, new)
+    assert list(new)[len(old):] == ["read_gate", "read_gate_open", "combat_caps_hi", "card_schema_hi", "seat_obs_null", "leave_seen_ago", "blocks_strict"], new
+
+
+# -- the card schema key: which form of a card record a client may send --------
+
+CARD_SCHEMA_HI = 2        # written out here, never read from the module under test
+
+
+def _card_schema_taken(schema):
+    """Whether the 1v1 ingest's own check takes a card record of this schema. From
+    the second schema on, a phase row and a hand row have one value more, so a
+    refusal can only be the schema's."""
+    assert main._cev.cm is card_kit.cm
+    rec = card_kit.fixture_record("full_game")
+    if schema > 1:
+        rec["ph"], rec["hd"] = [e + [0] for e in rec["ph"]], [e + [0] for e in rec["hd"]]
+    rec["schema"] = schema
+    try:
+        main._cev.cm.check_record(rec)
+    except main._cev.cm.Refusal as r:
+        assert r.field == "schema", (schema, r.field)
+        return False
+    return True
+
+
+@pytest.mark.parametrize("sent", ["1.41.0", "1.41.1", "1.42.0"])
+def test_mod_version_states_the_highest_card_schema_the_ingest_takes(env, sent):
+    """The clients use the one number for the 1v1 record and for the team record,
+    so the team route has to take the same schemas."""
+    body = _get(env, "/api/v1/mod-version", version=sent).json()
+    assert type(body["card_schema_hi"]) is int and body["card_schema_hi"] == CARD_SCHEMA_HI, body
+    assert [_card_schema_taken(s) for s in (1, 2, 3)] == [True, True, False]
+    assert max(main._tev.CARD_SCHEMAS) == CARD_SCHEMA_HI
+
+
+def test_a_moved_card_schema_moves_the_ingest_and_the_answer(env, monkeypatch):
+    """One number, two readers, as for the caps."""
+    monkeypatch.setitem(main._cev.cm.CARD_WIRE_2, "schema", 3)
+    assert [_card_schema_taken(s) for s in (1, 2, 3)] == [True, False, True]
+    assert _get(env, "/api/v1/mod-version", version="1.42.0").json()["card_schema_hi"] == 3
+
+
+@pytest.mark.parametrize("sent", [None, "1.40.3", "1.40.99", "abc"])
+def test_an_older_client_is_not_told_of_the_card_schema(env, sent):
+    assert "card_schema_hi" not in _get(env, "/api/v1/mod-version", version=sent).text
+
+
+# -- the movement key: which movement records the accept switches let in -------
+
+MOVE_1V1 = "movement_evidence_accept"      # the two settings and the period are written
+MOVE_TEAM = "team_evidence_accept"         # out here, never read from the modules under test
+KEPT_S = 15
+
+
+class _OneSetting:
+    """A session whose settings read answers one value (None = no row)."""
+
+    def __init__(self, value):
+        self.row = None if value is None else (value,)
+
+    async def execute(self, _statement, _params):
+        return self
+
+    def first(self):
+        return self.row
+
+
+def _move_body(env, version="1.42.0"):
+    r = _get(env, "/api/v1/mod-version", version=version)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _move_bits():
+    return await read_gate.advert_switch_bits(MOVE_1V1, MOVE_TEAM)
+
+
+async def _let_it_run():
+    """Lets the read, which runs in a task of its own, go as far as it can."""
+    for _i in range(5):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("one, team, want", [
+    (None, None, None), ("0", "0", None), ("1", None, 1), ("1", "0", 1), (None, "1", 2), ("0", "1", 2),
+    ("1", "1", 3), ("on", "11", None), (" 1", "1 ", None), ("", "", None)])
+def test_the_movement_key_says_what_the_two_routes_switches_say(env, one, team, want):
+    """1 for the 1v1 route, 2 for the team route, both 3, no key for neither, by
+    the values at which each route's own check of its switch lets a record in."""
+    env.stub.switch_rows = {k: v for k, v in ((MOVE_1V1, one), (MOVE_TEAM, team)) if v is not None}
+    body = _move_body(env)
+    assert ("movement_evidence" in body) is (want is not None), body
+    if want is not None:
+        assert type(body["movement_evidence"]) is int and body["movement_evidence"] == want, body
+    assert env.stub.switch_keys == [[MOVE_1V1, MOVE_TEAM]]
+    routes = (asyncio.run(main._mev.mve_open(_OneSetting(one))),
+              asyncio.run(main._tev.team_setting(_OneSetting(team))) == "1")
+    assert routes == (want in (1, 3), want in (2, 3)), routes
+
+
+@pytest.mark.parametrize("sent", [None, "1.40.3", "abc"])
+def test_an_older_client_is_told_no_movement_key_and_costs_no_read(env, sent):
+    env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}
+    assert set(_move_body(env, sent)) == MOD_VERSION_KEYS
+    assert env.stub.calls["switches"] == 0
+    # control: the same switches, a client that is told
+    assert _move_body(env)["movement_evidence"] == 3 and env.stub.calls["switches"] == 1
+
+
+@pytest.mark.parametrize("sent", ["1.41.0", "1.41.1"])
+def test_a_released_client_reads_the_rest_of_the_answer_as_before(env, sent):
+    """1.41.0 and 1.41.1 look a key up by its quoted name and pass over any
+    other. With the switches on the text is the text without the key, to the
+    byte, and the key and the team caps key behind it, so every lookup of theirs
+    finds what it found."""
+    off = _get(env, "/api/v1/mod-version", version=sent).text
+    assert '"movement_evidence"' not in off and off.endswith("}"), off
+    env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}
+    env.clock.advance(KEPT_S + 1)
+    on = _get(env, "/api/v1/mod-version", version=sent).text
+    assert on == off[:-1] + ',"movement_evidence":3,"team_combat_caps_hi":255}', on
+
+
+def test_the_movement_switches_are_read_once_a_period_not_once_a_request(env):
+    env.stub.switch_rows = {MOVE_1V1: "1"}
+    assert [_move_body(env)["movement_evidence"] for _i in range(5)] == [1] * 5
+    assert env.stub.calls["switches"] == 1
+    env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}
+    env.clock.advance(KEPT_S - 1)
+    assert _move_body(env)["movement_evidence"] == 1 and env.stub.calls["switches"] == 1
+    env.clock.advance(2)
+    assert _move_body(env)["movement_evidence"] == 3 and env.stub.calls["switches"] == 2
+    env.stub.switch_rows = {}
+    env.clock.advance(KEPT_S + 1)
+    assert "movement_evidence" not in _move_body(env) and env.stub.calls["switches"] == 3
+
+
+def test_a_failed_read_of_the_movement_switches_keeps_the_last_known_answer(env):
+    """Before any read succeeded: no key, the rest of the answer whole. After
+    one: the last known value. Either way the next try waits for the period."""
+    env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}
+    env.stub.fail.add("switches")
+    for _i in range(3):
+        assert set(_move_body(env)) == MOD_VERSION_KEYS | {"read_gate", "read_gate_open", "combat_caps_hi", "card_schema_hi", "seat_obs_null", "leave_seen_ago", "blocks_strict"}
+    assert env.stub.calls["switches"] == 1
+    env.stub.fail.discard("switches")
+    env.clock.advance(KEPT_S + 1)
+    assert _move_body(env)["movement_evidence"] == 3 and env.stub.calls["switches"] == 2
+    env.stub.fail.add("switches")
+    env.clock.advance(KEPT_S + 1)
+    for _i in range(3):
+        assert _move_body(env)["movement_evidence"] == 3
+    assert env.stub.calls["switches"] == 3
+
+
+ON_KEPT_S = 300           # how long "on" is told without a read that succeeded; written out here
+
+
+def test_a_kept_on_ends_when_no_read_has_succeeded_for_the_bound(env):
+    """The bound counts from the last read that SUCCEEDED. Reads that fail in
+    between renew nothing, and each is still tried at the period."""
+    assert read_gate.ADVERT_SWITCH_ON_MAX == ON_KEPT_S
+    env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}
+    assert _move_body(env)["movement_evidence"] == 3 and env.stub.calls["switches"] == 1
+    env.stub.fail.add("switches")
+    for tries in range(1, 19):                                       # 18 x 16 = 288 seconds
+        env.clock.advance(KEPT_S + 1)
+        assert _move_body(env)["movement_evidence"] == 3 and env.stub.calls["switches"] == 1 + tries
+    env.clock.advance(ON_KEPT_S - 288)
+    assert _move_body(env)["movement_evidence"] == 3
+    env.clock.advance(1)                                             # 301 seconds, and no new try yet
+    body = _move_body(env)
+    assert "movement_evidence" not in body and "team_combat_caps_hi" not in body, "a kept on is told past its bound"
+    assert env.stub.calls["switches"] == 19
+    env.clock.advance(KEPT_S + 1)
+    assert "movement_evidence" not in _move_body(env) and env.stub.calls["switches"] == 20
+    env.stub.fail.discard("switches")
+    env.clock.advance(KEPT_S + 1)
+    assert _move_body(env)["movement_evidence"] == 3 and env.stub.calls["switches"] == 21
+
+
+def test_a_kept_off_stays_off_however_long_the_reads_fail(env):
+    env.stub.switch_rows = {MOVE_1V1: "0"}
+    assert "movement_evidence" not in _move_body(env)
+    env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}           # what no read can see
+    env.stub.fail.add("switches")
+    for _i in range(3):
+        env.clock.advance(ON_KEPT_S)
+        assert "movement_evidence" not in _move_body(env)
+    assert env.stub.calls["switches"] == 4
+
+
+def test_after_a_quiet_time_the_first_requests_read_and_say_on(env, monkeypatch):
+    """Nobody asked for an hour, so no read ran and none failed. The number is
+    out of date, and the first requests wait for the read, all of them."""
+    monkeypatch.setattr(read_gate, "ADVERT_SWITCH_WAIT", 5)
+
+    async def run():
+        env.stub.switch_rows = {MOVE_1V1: "1"}
+        assert await _move_bits() == 1 and env.stub.calls["switches"] == 1
+        env.clock.advance(3600)
+        env.stub.hold = asyncio.Event()
+        first, second = asyncio.create_task(_move_bits()), asyncio.create_task(_move_bits())
+        await _let_it_run()
+        assert not first.done() and not second.done() and env.stub.calls["switches"] == 2
+        env.stub.hold.set()
+        assert await first == 1 and await second == 1 and env.stub.calls["switches"] == 2
+
+    asyncio.run(run())
+
+
+def test_a_slow_read_of_the_movement_switches_holds_one_request_only(env, monkeypatch):
+    """With a known answer, one request waits for the read; a second one that
+    comes meanwhile is answered the known number at once and starts no read."""
+    monkeypatch.setattr(read_gate, "ADVERT_SWITCH_WAIT", 5)
+
+    async def run():
+        env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}
+        assert await _move_bits() == 3 and env.stub.calls["switches"] == 1
+        env.clock.advance(KEPT_S + 1)
+        env.stub.switch_rows, env.stub.hold = {}, asyncio.Event()
+        slow = asyncio.create_task(_move_bits())
+        await _let_it_run()
+        assert env.stub.calls["switches"] == 2 and not slow.done()
+        assert await asyncio.wait_for(_move_bits(), 0.5) == 3 and env.stub.calls["switches"] == 2
+        env.stub.hold.set()
+        assert await slow == 0 and await _move_bits() == 0
+        assert env.stub.calls["switches"] == 2
+
+    asyncio.run(run())
+
+
+def test_at_a_start_one_read_serves_every_caller_and_none_waits_past_the_limit(env, monkeypatch):
+    assert (read_gate.ADVERT_SWITCH_WAIT, read_gate.ADVERT_SWITCH_READ_MAX) == (1.0, 10.0)
+    monkeypatch.setattr(read_gate, "ADVERT_SWITCH_WAIT", 0.05)
+
+    async def run():
+        env.stub.switch_rows, env.stub.hold = {MOVE_1V1: "1"}, asyncio.Event()
+        assert await asyncio.wait_for(asyncio.gather(*[_move_bits() for _i in range(5)]), 2) == [0] * 5
+        assert env.stub.calls["switches"] == 1
+        reading = read_gate._advert_switch_cache[(MOVE_1V1, MOVE_TEAM)]["task"]
+        env.stub.hold.set()
+        await reading
+        assert await _move_bits() == 1 and env.stub.calls["switches"] == 1
+
+    asyncio.run(run())
+
+
+def test_a_cancelled_request_does_not_take_the_read_with_it(env):
+    async def run():
+        env.stub.switch_rows, env.stub.hold = {MOVE_1V1: "1"}, asyncio.Event()
+        asked = asyncio.create_task(_move_bits())
+        await _let_it_run()
+        assert env.stub.calls["switches"] == 1 and asked.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asked
+        env.stub.hold.set()
+        await _let_it_run()
+        assert await _move_bits() == 1 and env.stub.calls["switches"] == 1
+
+    asyncio.run(run())
+
+
+def test_a_read_that_never_ends_is_given_up_and_the_next_one_counts(env, monkeypatch):
+    monkeypatch.setattr(read_gate, "ADVERT_SWITCH_READ_MAX", 0.05)
+
+    async def run():
+        env.stub.switch_rows, env.stub.hold = {MOVE_1V1: "1"}, asyncio.Event()
+        assert await _move_bits() == 0 and env.stub.calls["switches"] == 1
+        env.stub.hold = None
+        env.clock.advance(KEPT_S + 1)
+        assert await _move_bits() == 1 and env.stub.calls["switches"] == 2
+
+    asyncio.run(run())
+
+
+# -- the team caps key: what a client may write into a team game's combat record -----
+
+TEAM_CAPS_HI = 255        # written out here, never read from the module under test
+TEAM_KEY = '"team_combat_caps_hi"'
+
+
+def _team_caps_said(caps, k=3, mode="2v2", case="third"):
+    """What the team intake's own check says of a full team record with these caps:
+    None when it takes the record, else its refusal. `case` names the amendments
+    whose keys the record carries: the third beside the first two, or without the
+    second, whose values stand in the death rows."""
+    assert team_kit.te is main._tev and main._tev._tcbm is main._cbev.cm
+    rec = team_kit.team(team_kit.one(case), k)
+    rec["s"]["caps"] = caps
+    return team_kit.said(rec, k, mode)
+
+
+@pytest.mark.parametrize("one, team", [
+    (None, None), ("0", "0"), ("1", None), ("1", "0"), (None, "1"), ("0", "1"), ("1", "1"), ("1", "11")])
+def test_the_team_caps_stand_in_the_answer_only_while_the_team_switch_is_on(env, one, team):
+    """By the value at which the team route's own check lets a record in; the 1v1
+    switch says nothing about it. One read of the switches serves both keys."""
+    env.stub.switch_rows = {k: v for k, v in ((MOVE_1V1, one), (MOVE_TEAM, team)) if v is not None}
+    body = _move_body(env)
+    lets_in = asyncio.run(main._tev.team_setting(_OneSetting(team))) == "1"
+    assert lets_in is (team == "1") and ("team_combat_caps_hi" in body) is lets_in, body
+    if lets_in:
+        assert type(body["team_combat_caps_hi"]) is int and body["team_combat_caps_hi"] == TEAM_CAPS_HI, body
+        assert body["movement_evidence"] in (2, 3), body
+    assert env.stub.calls["switches"] == 1 and env.stub.switch_keys == [[MOVE_1V1, MOVE_TEAM]]
+
+
+@pytest.mark.parametrize("k, mode", [(3, "2v2"), (1, "ffa"), (3, "ffa"), (9, "ffa")])
+def test_a_full_team_record_with_the_stated_caps_is_taken_and_one_bit_more_is_not(env, k, mode):
+    """Both ends in one case: the number out of the answer is written into a full
+    team record, and the intake's check takes it; the next bit is refused at the caps."""
+    env.stub.switch_rows = {MOVE_TEAM: "1"}
+    stated = _move_body(env)["team_combat_caps_hi"]
+    assert _team_caps_said(stated, k, mode) is None
+    assert _team_caps_said(stated + 1 | stated, k, mode) == (422, "team.record", "s.caps")
+
+
+@pytest.mark.parametrize("planted, case, refused", [(191, "third_alone", 255), (511, "third", 1023)])
+def test_a_moved_combat_bound_moves_the_team_intake_and_its_answer(env, monkeypatch, planted, case, refused):
+    """The one constant of the 1v1 number: with it moved, the team intake takes and
+    refuses by the new one, and both keys of the answer state the new one."""
+    env.stub.switch_rows = {MOVE_TEAM: "1"}
+    monkeypatch.setitem(main._cbev.cm.WA3, "caps_hi", planted)
+    assert _team_caps_said(planted, case=case) is None
+    assert _team_caps_said(refused) == (422, "team.record", "s.caps")
+    body = _move_body(env)
+    assert (body["combat_caps_hi"], body["team_combat_caps_hi"]) == (planted, planted), body
+
+
+@pytest.mark.parametrize("sent", [None, "1.40.3", "1.40.99", "abc"])
+def test_an_older_client_gets_the_same_bytes_whatever_the_team_switch_says(env, sent):
+    off = _get(env, "/api/v1/mod-version", version=sent).content
+    env.stub.switch_rows = {MOVE_1V1: "1", MOVE_TEAM: "1"}
+    env.clock.advance(KEPT_S + 1)
+    assert _get(env, "/api/v1/mod-version", version=sent).content == off and TEAM_KEY.encode() not in off
+    assert env.stub.calls["switches"] == 0
+    # control: the same switches, a client that is told
+    assert TEAM_KEY in _get(env, "/api/v1/mod-version", version="1.42.0").text
+
+
+def test_the_team_caps_key_is_not_found_by_the_name_of_the_1v1_key(env):
+    """The older name ends the new one. A client looks for the name with both its
+    quotes, so it still finds one place, the 1v1 key."""
+    env.stub.switch_rows = {MOVE_TEAM: "1"}
+    text = _get(env, "/api/v1/mod-version", version="1.41.0").text
+    assert text.count('"combat_caps_hi"') == 1 and text.count(TEAM_KEY) == 1, text
+    assert text.index('"combat_caps_hi"') < text.index(TEAM_KEY), text
+
+
+# -- the seat record's "not observed": this build takes null for `obs` --------------
+
+@pytest.mark.parametrize("sent", ["1.41.0", "1.41.1", "1.42.0", "2.0.0"])
+def test_mod_version_says_that_a_seat_record_may_carry_no_look(env, sent):
+    """True, and the check of the 1v1 intake and of the team intake take such a record."""
+    assert _get(env, "/api/v1/mod-version", version=sent).json()["seat_obs_null"] is True
+    main._sev.check_record(seat_kit.base_record(obs=None))
+    assert dict(main._tev.SEAT_SPEC_O)["obs"](None) is True
+
+
+@pytest.mark.parametrize("sent", [None, "1.40.3", "1.40.99", "abc"])
+def test_an_older_client_is_not_told_that_a_seat_record_may_carry_no_look(env, sent):
+    assert "seat_obs_null" not in _get(env, "/api/v1/mod-version", version=sent).text
+
+
+# -- the stricter block count: this build stores it -----------------------------
+
+@pytest.mark.parametrize("sent", ["1.41.0", "1.41.1", "1.42.0", "2.0.0"])
+def test_mod_version_says_that_the_stricter_block_count_is_taken(env, sent):
+    """The number 1, not true: a client reads the number after the key."""
+    said = _get(env, "/api/v1/mod-version", version=sent).json().get("blocks_strict")
+    assert type(said) is int and said == 1, said
+
+
+@pytest.mark.parametrize("sent", [None, "1.40.3", "1.40.99", "abc"])
+def test_an_older_client_is_not_told_of_the_stricter_block_count(env, sent):
+    assert "blocks_strict" not in _get(env, "/api/v1/mod-version", version=sent).text
+
+
+def test_the_new_key_stands_after_everything_a_released_client_reads(env):
+    """With the accept switches off, the answer of a released client ends with
+    the new key: what stands before it is the answer without it, its closing
+    brace apart. The movement key, when there is one, comes behind it."""
+    text = _get(env, "/api/v1/mod-version", version="1.41.0").text
+    tail = ',"blocks_strict":1}'
+    assert text.endswith(tail) and text.count("blocks_strict") == 1, text[-80:]
+    assert set(_json.loads(text[:-len(tail)] + "}")) == MOD_VERSION_KEYS | {"read_gate", "read_gate_open", "combat_caps_hi", "card_schema_hi", "seat_obs_null", "leave_seen_ago"}
+    env.stub.switch_rows = {MOVE_1V1: "1"}
+    env.clock.advance(KEPT_S + 1)
+    assert _get(env, "/api/v1/mod-version", version="1.41.0").text == text[:-1] + ',"movement_evidence":1}'
 
 
 def test_advert_requested_is_strict():
