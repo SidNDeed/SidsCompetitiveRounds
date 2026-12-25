@@ -45015,7 +45015,7 @@ async def update_ffa_live_points(
     lobby_id: str,
     request: Request,
     game_number: int = Query(..., ge=1, le=99),
-    total_points: int = Query(..., ge=0, le=200),
+    total_points: int = Query(..., ge=0, le=1100),   # ten players to ten: 91 rounds of at most 11 points = 1001
     reporter_steam_id: str = Query(...),
     sig: str = Query(...),
     db: AsyncSession = Depends(get_db),

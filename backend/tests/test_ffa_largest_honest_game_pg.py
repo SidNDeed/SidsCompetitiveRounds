@@ -16,6 +16,8 @@ red here. The route tests run over HTTP against a real PostgreSQL.
 
     LADDER_TEST_PG_DSN = the lane database
 """
+import hashlib
+import hmac
 import json
 import os
 import sys
@@ -259,3 +261,27 @@ def test_a_damage_total_over_its_bound_costs_the_value_and_not_the_game(case, op
     assert report.players[3].damage_dealt_timeline == body["players"][3]["damage_dealt_timeline"]
     lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[REPORT-OBS]")]
     assert len(lines) == 1 and "players[3].damage_dealt" in lines[0], lines
+
+
+@pytest.mark.parametrize("total,status", [(200, 200), (201, 200), (POINTS, 200), (1100, 200), (1101, 422)])
+def test_the_points_of_the_whole_field_are_taken_to_the_end_of_the_longest_game(
+        case, opened, monkeypatch, total, status):
+    """The client posts the points of all seats together after every point."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "longest-game-key")
+    path = "/api/v1/ffa/lobbies/{lobby_id}/live-points"
+
+    async def body(sm):
+        ids = await LN._players(sm, SEATS)
+        steams = list(ids)
+        lobby = await lh._ffa_lobby(sm, ids, steams, score_target=TARGET)
+        said = "ffa-live-points:%s:%s:1:%d" % (lobby, steams[0], total)
+        sig = hmac.new(b"longest-game-key", said.encode(), hashlib.sha256).hexdigest()
+        ans = await _send(sm, path, url=path.format(lobby_id=lobby),
+                          params={"game_number": 1, "total_points": total,
+                                  "reporter_steam_id": steams[0], "sig": sig})
+        async with sm() as db:
+            return ans, (await db.execute(text(
+                "SELECT live_total_points FROM ffa_lobbies WHERE id = :l"), {"l": lobby})).scalar()
+    ans, kept = L._with_sm(case, body)
+    assert ans.status_code == status, ans.text
+    assert kept == (total if status == 200 else 0)
