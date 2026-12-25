@@ -5291,7 +5291,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:61837 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:62291 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5357,7 +5357,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:61635 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:62108 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5427,7 +5427,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:60840 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:61105 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -6827,6 +6827,9 @@ app.include_router(_match_hold.router)
 # helpers by late imports inside its functions, as match_hold does.
 import player_reports as _player_reports
 app.include_router(_player_reports.plr_router)
+# Which stored game a match report is about (the 1v1, 2v2 and 1v2 settle
+# cores and the report window ask it before their first write).
+import game_identity as _game_identity
 
 # Mail <-> Discord relay (v1.41.0 item 5). Importing here is safe because
 # mail_discord imports nothing from main; the reverse dependency is supplied
@@ -8692,7 +8695,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, report_intake_build=_REPORT_INTAKE_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8778,7 +8781,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, report_intake_build=_REPORT_INTAKE_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -9339,10 +9342,10 @@ async def _check_fps_lag_flags(
     internet from ever flagging — only DEVIATION from a player's own normal
     flags (the #58 guardrail)."""
     sides = [
-        (p1, match.p1_fps_timeline, match.p1_fps_avg,
+        (p1, _sample_out(match.p1_fps_timeline, 1), match.p1_fps_avg,
          match.p1_freeze_count, match.p1_freeze_focused_count, match.p1_freeze_total_sec,
          match.p1_recv_gap_count, match.p1_hb_gap_count, match.p1_recv_gap_max_ms),
-        (p2, match.p2_fps_timeline, match.p2_fps_avg,
+        (p2, _sample_out(match.p2_fps_timeline, 1), match.p2_fps_avg,
          match.p2_freeze_count, match.p2_freeze_focused_count, match.p2_freeze_total_sec,
          match.p2_recv_gap_count, match.p2_hb_gap_count, match.p2_recv_gap_max_ms),
     ]
@@ -9353,7 +9356,7 @@ async def _check_fps_lag_flags(
             # AND >= 2 buckets below max(30, 0.35 x median).
             if tl:
                 try:
-                    buckets = [int(x) for x in tl.split(",") if x.strip()]
+                    buckets = [r[0] for r in (_sample_rows(tl) or [])]
                 except Exception:
                     buckets = []
                 if buckets:
@@ -11058,6 +11061,223 @@ async def _duplicate_match_response(db, room, p1_id, p2_id, reporter_id):
     )
 
 
+# POINTS-TOTAL-1 (migration 441): a game's own points total per side. This is
+# the only code that decides what a *_game_points column receives.
+
+# The points that win a round in the two-sided modes: the base game's
+# GM_ArmsRace.pointsToWinRound. The plugin never sets it (`git grep -n -E
+# 'pointsToWinRound *=[^=]' fe8d04e8 -- plugin` gives 0), and a client sends no
+# *_game_points key unless it read 2 both when it began counting and at game
+# end (H1 point 2). FFA has its own constant, FFA_POINTS_TO_WIN_ROUND.
+_GAME_POINTS_PER_ROUND = 2
+
+
+def _game_points_or_none(value, own_rounds, opp_rounds, where):
+    """The value a *_game_points column stores, or None (POINTS-TOTAL-1).
+
+    A side that wins a round scores exactly _GAME_POINTS_PER_ROUND points in
+    it (the round ends on that point); a side that loses a round scores at
+    most _GAME_POINTS_PER_ROUND - 1 in it. So a game's own points total for a
+    side lies in [P*own_rounds, P*own_rounds + (P-1)*opp_rounds]. Only a value
+    inside that range is stored. Every other value - negative, out of range,
+    too large for SMALLINT, not an int - is stored as NULL, with one log line
+    that names no player and no id.
+
+    This never raises. An integer of any size or sign in a *_game_points key
+    never changes whether a report is taken, what it rates or what it pays
+    (H1-ADD1 point 2): the schema refuses none, it turns one outside 32 bits
+    into None; this is the only place a value is judged by the game's rounds."""
+    if value is None:
+        return None
+    try:
+        if type(value) is not int or type(own_rounds) is not int or type(opp_rounds) is not int:
+            raise ValueError("not an int")
+        lo = _GAME_POINTS_PER_ROUND * own_rounds
+        hi = lo + (_GAME_POINTS_PER_ROUND - 1) * opp_rounds
+        if own_rounds >= 0 and opp_rounds >= 0 and lo <= value <= hi:
+            return value
+        shown = value if -100000 < value < 100000 else "out-of-range"
+    except Exception:
+        shown = "not-an-int"
+    try:
+        print(f"[GAME-POINTS] refused {where} v={shown} rounds={own_rounds}-{opp_rounds}")
+    except Exception:
+        pass
+    return None
+
+
+# POINTS-TOTAL-1 (lx3, lx4): the report numbers that are no result (points
+# totals, durations, input counters, a card's pick order and round) take any
+# value at intake and when a stored body is read again, as before this lane.
+# Every award, achievement, activity, presence, career-record and derived
+# computation reads the report AS SENT. Only the values bound into a write are
+# fitted to their column, by one helper per write, so the fit can never change
+# a result, a rating, gold or an award:
+#   - a points total over SMALLINT is stored 0 (NOT NULL; 0 = not recorded)
+#   - a duration or a lone counter over INTEGER is stored NULL
+#   - a numerator and its denominator (hits with shots, successes with
+#     activations, keys with active seconds) are stored NULL TOGETHER when
+#     either is over its top, and both are left out of the running sums
+#   - a card's pick order or round over SMALLINT is stored at the column's
+#     top, the game's other values below it, so the card row and the relative
+#     order are kept (_card_positions)
+# Each fitted value writes one log line, with no player and no id.
+_SMALLINT_TOP = 32767
+_INT_TOP = 2147483647
+_DOUBLE_TOP = float("inf")
+
+
+def _over_top(value, top) -> bool:
+    return value is not None and not (type(value) in (int, float) and value <= top)
+
+
+def _fit_log(where):
+    try:
+        print(f"[REPORT-NUMBER] not stored as sent {where}: over the column's top")
+    except Exception:
+        pass
+
+
+def _column_value(value, top, instead, where):
+    """`value` when its column can hold it, else `instead` (logged). Never raises."""
+    if not _over_top(value, top):
+        return value
+    _fit_log(where)
+    return instead
+
+
+def _fit_pair(num, den, where, num_top=_INT_TOP, den_top=_INT_TOP):
+    """A numerator and its denominator as one write stores them: both None
+    when either is over its top, else both as sent."""
+    if _over_top(num, num_top) or _over_top(den, den_top):
+        _fit_log(where)
+        return None, None
+    return num, den
+
+
+def _card_positions(values, where):
+    """{sent: stored} for one game's card pick orders (or rounds): what their
+    SMALLINT column stores. The largest value over 32767 is stored as 32767
+    and each smaller one below the value stored after it, so two values that
+    differ stay different and in order (40000, 40001 -> 32766, 32767). A game
+    with no value over 32767 is stored as sent."""
+    stored = {v: v for v in values}
+    ceiling = _SMALLINT_TOP
+    for v in sorted((v for v in stored if type(v) is int), reverse=True):
+        stored[v] = min(v, ceiling)
+        ceiling = stored[v] - 1
+    if any(_over_top(v, _SMALLINT_TOP) for v in stored):
+        _fit_log(where)
+    return stored
+
+
+def _fit_side_counters(side, where):
+    """A 1v1 seat's (fired, hit, blocks activated, blocks successful, keys,
+    active seconds) as the match row stores them: three pairs."""
+    f, h = _fit_pair(side[0], side[1], f"{where} bullets")
+    ba, bs = _fit_pair(side[2], side[3], f"{where} blocks")
+    k, a = _fit_pair(side[4], side[5], f"{where} keys", den_top=_DOUBLE_TOP)
+    return (f, h, ba, bs, k, a)
+
+
+def _fit_1v1_match_write(report, p1s, p2s):
+    """The values of the 1v1 Match row that can be over a column's top."""
+    k, a = _fit_pair(report.local_keys_pressed, report.local_active_seconds, "1v1 local keys",
+                     den_top=_DOUBLE_TOP)
+    return {
+        "p1_points_total": _column_value(report.p1_points_total, _SMALLINT_TOP, 0, "1v1 p1_points_total"),
+        "p2_points_total": _column_value(report.p2_points_total, _SMALLINT_TOP, 0, "1v1 p2_points_total"),
+        "match_duration": _column_value(report.match_duration, _INT_TOP, None, "1v1 match_duration"),
+        "local_shots_fired": _column_value(report.local_shots_fired, _INT_TOP, None, "1v1 local_shots_fired"),
+        "local_blocks_raised": _column_value(report.local_blocks_raised, _INT_TOP, None, "1v1 local_blocks_raised"),
+        "local_keys_pressed": k, "local_active_seconds": a,
+        "p1s": _fit_side_counters(p1s, "1v1 p1"), "p2s": _fit_side_counters(p2s, "1v1 p2"),
+    }
+
+
+class _AsSentRow:
+    """A stored row seen with the values the report SENT in place of the ones the write fitted (lx5 Q7): every
+    reader downstream of a settle that scores the game (a title ladder, an award, an achievement) reads this view,
+    never the fitted row, so a fit at the write cannot change what anyone earns."""
+    _row, _sent = None, {}   # class defaults, so __getattr__ is never asked for these two names
+
+    def __init__(self, row, sent):
+        self._row, self._sent = row, sent
+
+    def __getattr__(self, name):
+        if name in self._sent:
+            return self._sent[name]
+        return getattr(self._row, name)
+
+
+_SIDE_COUNTER_COLUMNS = ("bullets_fired", "bullets_hit", "blocks_activated", "blocks_successful",
+                         "keys_pressed", "active_seconds")
+
+
+def _as_sent_1v1_row(match, report, p1s, p2s):
+    """The 1v1 Match row as the report sent it: every column _fit_1v1_match_write fits, unfitted."""
+    sent = {"p1_points_total": report.p1_points_total, "p2_points_total": report.p2_points_total,
+            "match_duration": report.match_duration, "duration_seconds": report.match_duration,
+            "local_bullets_fired": report.local_shots_fired, "local_blocks_raised": report.local_blocks_raised,
+            "local_keys_pressed": report.local_keys_pressed, "local_active_seconds": report.local_active_seconds}
+    for pre, side in (("p1", p1s), ("p2", p2s)):
+        for col, value in zip(_SIDE_COUNTER_COLUMNS, side):
+            sent[f"{pre}_{col}"] = value
+    return _AsSentRow(match, sent)
+
+
+def _fit_1v1_running_sums(report):
+    """The reporter's lifetime counters' additions: each pair left out whole
+    when either half is over its per-match column's top."""
+    bf, bh = _fit_pair(report.local_bullets_fired, report.local_bullets_hit, "1v1 sums bullets")
+    ba, bs = _fit_pair(report.local_blocks_activated, report.local_blocks_successful, "1v1 sums blocks")
+    k, a = _fit_pair(report.local_keys_pressed, report.local_active_seconds, "1v1 sums keys",
+                     den_top=_DOUBLE_TOP)
+    return bf, bh, ba, bs, k, a
+
+
+def _fit_team_match_write(report):
+    return {
+        "t1_points_total": _column_value(report.t1_points_total, _SMALLINT_TOP, 0, "team t1_points_total"),
+        "t2_points_total": _column_value(report.t2_points_total, _SMALLINT_TOP, 0, "team t2_points_total"),
+        "match_duration": _column_value(report.match_duration, _INT_TOP, None, "team match_duration"),
+    }
+
+
+def _fit_ovt_match_write(report):
+    return {
+        "solo_points_total": _column_value(report.solo_points_total, _SMALLINT_TOP, 0, "1v2 solo_points_total"),
+        "duo_points_total": _column_value(report.duo_points_total, _SMALLINT_TOP, 0, "1v2 duo_points_total"),
+        "match_duration": _column_value(report.match_duration, _INT_TOP, None, "1v2 match_duration"),
+    }
+
+
+def _fit_ffa_match_write(report):
+    return {"match_duration": _column_value(report.match_duration, _INT_TOP, None, "ffa match_duration")}
+
+
+# The report keys migration 441 added. A body held before 441 has none of them.
+_GAME_POINTS_KEYS = ("p1_game_points", "p2_game_points", "t1_game_points", "t2_game_points",
+                     "solo_game_points", "duo_game_points")
+
+
+def _held_report_body(report):
+    """The body a held report stores (match_report_quarantine.payload), for
+    every caller of _quarantine_report.
+
+    The model's dump, without a *_game_points key whose value is None. A key
+    the client did not send then stays absent, as in every body held before
+    migration 441, so the text of an unchanged retry of such a report is no
+    longer than before 441 (the comparison, _quarantine_same_payload, ignores
+    one of the six keys only when one side lacks it). The held reader validates the body with the same model, which
+    reads an absent key as None, so dropping it changes nothing it reads."""
+    body = report.model_dump()
+    for key in _GAME_POINTS_KEYS:
+        if key in body and body[key] is None:
+            del body[key]
+    return body
+
+
 # The rooms of the other modes, by the prefix their issuer writes, in lower
 # case: (prefix, the mode, the route that records its games). A 1v1 report that
 # names one of them is refused: recorded here it would be a 1v1 game of two of
@@ -11266,20 +11486,20 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         _room_tm_status = await _lock_room_bracket_match(
             db, report.photon_room_id)
         if _room_tm_status in _TM_CLOSED_STATES:
-            # The match's LAST game closes it, so a second delivery of that
-            # game's report (its first answer was lost) arrives here. A game
-            # that stands under this report's key is answered as recorded,
-            # which reads only; the key and the ids are taken as plain values
-            # before the rollback expires the two players.
-            _repeat_key = (report.photon_room_id, p1.id, p2.id,
-                           p1.id if report.reported_by_steam_id == report.player1.steam_id else p2.id)
-            if (await db.execute(text(
-                    "SELECT 1 FROM matches WHERE photon_room_id = :r"
-                    " AND player1_id = :a AND player2_id = :b"),
-                    {"r": _repeat_key[0], "a": _repeat_key[1],
-                     "b": _repeat_key[2]})).first() is not None:
+            # The match's LAST game closes it, so every further report of that
+            # game arrives here: the same one again (its first answer was lost)
+            # and the other seat's, which can list the players the other way
+            # round or name another round total. A game on record is answered as
+            # recorded (GAME-IDENTITY below), which reads only; a further game
+            # is on no record and is refused.
+            _ids = {p1.steam_id: p1.id, p2.steam_id: p2.id}   # plain: the rollback expires the two players
+            _closing = await _game_identity.recorded_game(db, "1v1", report, _ids, at_key=True)
+            if _closing is not None:
                 await db.rollback()
-                return await _duplicate_match_response(db, *_repeat_key)
+                _game_identity.note_second_account("1v1", _closing, report, _ids)
+                return await _duplicate_match_response(
+                    db, _closing["photon_room_id"], _closing["player1_id"],
+                    _closing["player2_id"], _ids[report.reported_by_steam_id])
             print(f"[MATCH] rejected report from a closed bracket match's "
                   f"room (room={report.photon_room_id}, status="
                   f"{_room_tm_status}, reporter="
@@ -11311,6 +11531,20 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # the upgrade path would then run all its work before any lock. Locking an
     # existing current series for this pair is harmless when the report really
     # is casual (the row is simply left alone).
+    # GAME-IDENTITY: a report of a game already on record -- whichever player it
+    # lists first, whatever round total its room string ends in, and whichever
+    # of the two seats sent it -- is answered from the stored row, before any
+    # match row, series or payment. The two identity locks above keep the
+    # pair's reports in turn, so an earlier report of the game has committed or
+    # gone by this read.
+    _game_ids = {p1.steam_id: p1.id, p2.steam_id: p2.id}
+    _stored_game = await _game_identity.recorded_game(db, "1v1", report, _game_ids)
+    if _stored_game is not None:
+        await db.rollback()
+        _game_identity.note_second_account("1v1", _stored_game, report, _game_ids)
+        return await _duplicate_match_response(
+            db, _stored_game["photon_room_id"], _stored_game["player1_id"],
+            _stored_game["player2_id"], _game_ids[report.reported_by_steam_id])
     _early_series = await _take_early_series_lock(db, p1.id, p2.id, report.photon_room_id)
     # Bans part 2a (FIX-2 class I a): a game of a sitting the ban void ended is
     # refused here, before any match row or payment, as the other modes'
@@ -11499,9 +11733,9 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
 
     # Per-game combat stats, both sides (v1.30 item 4) — same reporter-side
     # mapping as FPS. Zero-fired AND zero-blocks means "no data" (old client /
-    # vanilla opponent) → NULL so history rows don't render fake 0% stats.
+    # vanilla opponent) → NULL so history rows don't render fake 0% stats. A half whose other half was not sent is data.
     def _side(f, h, ba, bs, k, a):
-        has_data = (f or 0) > 0 or (ba or 0) > 0 or (k or 0) > 0
+        has_data = any((x or 0) > 0 or (x is None and (y or 0) > 0) for x, y in ((f, h), (ba, bs), (k, a)))
         return (f, h, ba, bs, k, a) if has_data else (None, None, None, None, None, None)
     _loc = _side(report.local_bullets_fired, report.local_bullets_hit,
                  report.local_blocks_activated, report.local_blocks_successful,
@@ -11578,22 +11812,28 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     _p1c = _loc_cmb if reporter_is_p1 else _opp_cmb
     _p2c = _opp_cmb if reporter_is_p1 else _loc_cmb
 
+    # lx4: the fit at the write; every read above and below takes the report as sent.
+    _w = _fit_1v1_match_write(report, _p1s, _p2s)
     match = Match(
         player1_id=p1.id,
         player2_id=p2.id,
         p1_rounds_won=report.p1_rounds_won,
         p2_rounds_won=report.p2_rounds_won,
-        p1_points_total=report.p1_points_total,
-        p2_points_total=report.p2_points_total,
+        p1_points_total=_w["p1_points_total"],
+        p2_points_total=_w["p2_points_total"],
+        p1_game_points=_game_points_or_none(report.p1_game_points, report.p1_rounds_won,
+                                            report.p2_rounds_won, "1v1 p1"),
+        p2_game_points=_game_points_or_none(report.p2_game_points, report.p2_rounds_won,
+                                            report.p1_rounds_won, "1v1 p2"),
         winner_id=winner.id,
-        match_duration=report.match_duration,
-        duration_seconds=report.match_duration,
-        local_bullets_fired=report.local_shots_fired,
-        local_blocks_raised=report.local_blocks_raised,
+        match_duration=_w["match_duration"],
+        duration_seconds=_w["match_duration"],
+        local_bullets_fired=_w["local_shots_fired"],
+        local_blocks_raised=_w["local_blocks_raised"],
         # Same pre-1.29.1 gate as the lifetime accumulators: only persist key
         # metrics from clients running the per-frame sampler (macro field present).
-        local_keys_pressed=report.local_keys_pressed if report.local_macro_suspect_seconds is not None else None,
-        local_active_seconds=report.local_active_seconds if report.local_macro_suspect_seconds is not None else None,
+        local_keys_pressed=_w["local_keys_pressed"] if report.local_macro_suspect_seconds is not None else None,
+        local_active_seconds=_w["local_active_seconds"] if report.local_macro_suspect_seconds is not None else None,
         local_macro_suspect_seconds=report.local_macro_suspect_seconds,
         local_macro_peak_kps=report.local_macro_peak_kps,
         local_macro_peak_cps=report.local_macro_peak_cps,
@@ -11608,12 +11848,12 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         started_at=report.started_at,
         p1_fps_avg=p1_fps,
         p2_fps_avg=p2_fps,
-        p1_bullets_fired=_p1s[0], p1_bullets_hit=_p1s[1],
-        p1_blocks_activated=_p1s[2], p1_blocks_successful=_p1s[3],
-        p1_keys_pressed=_p1s[4], p1_active_seconds=_p1s[5],
-        p2_bullets_fired=_p2s[0], p2_bullets_hit=_p2s[1],
-        p2_blocks_activated=_p2s[2], p2_blocks_successful=_p2s[3],
-        p2_keys_pressed=_p2s[4], p2_active_seconds=_p2s[5],
+        p1_bullets_fired=_w["p1s"][0], p1_bullets_hit=_w["p1s"][1],
+        p1_blocks_activated=_w["p1s"][2], p1_blocks_successful=_w["p1s"][3],
+        p1_keys_pressed=_w["p1s"][4], p1_active_seconds=_w["p1s"][5],
+        p2_bullets_fired=_w["p2s"][0], p2_bullets_hit=_w["p2s"][1],
+        p2_blocks_activated=_w["p2s"][2], p2_blocks_successful=_w["p2s"][3],
+        p2_keys_pressed=_w["p2s"][4], p2_active_seconds=_w["p2s"][5],
         point_timeline=(report.point_timeline or None),
         # Analysis-era filter (July 21): the reporter client's X-Mod-Version.
         # Cannot be backfilled — required to slice per-match stats by
@@ -11658,11 +11898,15 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # Plain values for the duplicate answer, taken BEFORE anything can roll
     # back (a rollback expires every ORM object of this request).
     _dup_key = (report.photon_room_id, p1.id, p2.id, reporter.id)
-    # The INSERT runs at this flush, so this is where a repeated report meets
-    # unique_match; it is answered as recorded with nothing kept.
+    # The INSERT runs at this flush. A repeated report is answered above
+    # (recorded_game); one that reaches unique_match anyway is answered here,
+    # as recorded and with nothing kept.
     if not await _flush_new_match(db, match):  # also gets match.id
         return await _duplicate_match_response(db, *_dup_key)
 
+    _sent_cards = [*report.player1.cards, *report.player2.cards]
+    _po = _card_positions([c.pick_order for c in _sent_cards], "1v1 card pick_order")
+    _rn = _card_positions([c.round_number for c in _sent_cards], "1v1 card round_number")
     # Record card picks for player 1
     for card in report.player1.cards:
         db.add(MatchCard(
@@ -11670,8 +11914,8 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
             player_id=p1.id,
             card_name=_canon_card_name(card.card_name),
             card_rarity=card.card_rarity,
-            pick_order=card.pick_order,
-            round_number=card.round_number,
+            pick_order=_po[card.pick_order],
+            round_number=_rn[card.round_number],
         ))
 
     # Record card picks for player 2
@@ -11681,8 +11925,8 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
             player_id=p2.id,
             card_name=_canon_card_name(card.card_name),
             card_rarity=card.card_rarity,
-            pick_order=card.pick_order,
-            round_number=card.round_number,
+            pick_order=_po[card.pick_order],
+            round_number=_rn[card.round_number],
         ))
 
     # Record per-player offered cards (pass-tracking). SEAT-BOUND to the
@@ -11845,6 +12089,9 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         if _blk_ok and _blk_known and _cnt[2] is not None and _cnt[3] is not None:
             _seatrow.blocks_activated = (_seatrow.blocks_activated or 0) + _cnt[2]
             _seatrow.blocks_successful = (_seatrow.blocks_successful or 0) + _cnt[3]
+    # The key counter's pair (_skp, _sas): left out whole when it is over its per-match column's top. The other
+    # four are the bullets and blocks that the loop above adds for both seats.
+    _sbf, _sbh, _sba, _sbs, _skp, _sas = _fit_1v1_running_sums(report)
     # Input-rate accumulators (v1.29 Compare tab: avg keystrokes/sec). Only
     # accumulate when BOTH values are present and sane — a keys count with no
     # timebase (or vice versa) would skew the lifetime average. The
@@ -11853,10 +12100,10 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # zeroed all data it produced — letting old clients keep accumulating would
     # re-poison the clean baseline. New clients always send the field (>= 0).
     if (report.local_macro_suspect_seconds is not None
-            and report.local_keys_pressed and report.local_active_seconds
-            and report.local_active_seconds >= 5):
-        reporter.keys_pressed_total = (reporter.keys_pressed_total or 0) + report.local_keys_pressed
-        reporter.active_seconds_total = (reporter.active_seconds_total or 0) + report.local_active_seconds
+            and _skp and _sas
+            and _sas >= 5):
+        reporter.keys_pressed_total = (reporter.keys_pressed_total or 0) + _skp
+        reporter.active_seconds_total = (reporter.active_seconds_total or 0) + _sas
 
     # Aug 6 item 1 — career records for the mini-leaderboards, BOTH seats
     # (the report carries both sides' values). Atomic GREATEST updates (#148)
@@ -12384,10 +12631,12 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
                         + _ladder_achievement_gold(db, pid))
             _lrows = {
                 str(p1.id): {**title_ladders.game_row_1v1(
-                    match, p1.id, [_canon_card_name(c.card_name) for c in report.player1.cards]),
+                    _as_sent_1v1_row(match, report, _p1s, _p2s), p1.id,
+                    [_canon_card_name(c.card_name) for c in report.player1.cards]),
                     "play_gold": _lplay(p1.id, gold_p1, level_gold_p1)},
                 str(p2.id): {**title_ladders.game_row_1v1(
-                    match, p2.id, [_canon_card_name(c.card_name) for c in report.player2.cards]),
+                    _as_sent_1v1_row(match, report, _p1s, _p2s), p2.id,
+                    [_canon_card_name(c.card_name) for c in report.player2.cards]),
                     "play_gold": _lplay(p2.id, gold_p2, level_gold_p2)},
             }
             async with db.begin_nested():
@@ -15278,31 +15527,31 @@ async def get_player_matches(
             series_gold_gained=row["series_gold_gained"] or 0,
             player_fps_avg=row["player_fps_avg"],
             opponent_fps_avg=row["opponent_fps_avg"],
-            player_fps_timeline=row["pl_fps_tl"],
-            opp_fps_timeline=row["op_fps_tl"],
+            player_fps_timeline=_sample_out(row["pl_fps_tl"], 1),
+            opp_fps_timeline=_sample_out(row["op_fps_tl"], 1),
             player_ping_avg=row["pl_ping_avg"] or 0,
             opponent_ping_avg=row["op_ping_avg"] or 0,
-            player_ping_timeline=row["pl_ping_tl"],
-            opp_ping_timeline=row["op_ping_tl"],
+            player_ping_timeline=_sample_out(row["pl_ping_tl"], 1),
+            opp_ping_timeline=_sample_out(row["op_ping_tl"], 1),
             player_bullets_fired=row["pl_bf"], player_bullets_hit=row["pl_bh"],
             player_blocks_activated=row["pl_ba"], player_blocks_successful=row["pl_bs"],
             player_keys_pressed=row["pl_kp"], player_active_seconds=row["pl_as"],
             opp_bullets_fired=row["op_bf"], opp_bullets_hit=row["op_bh"],
             opp_blocks_activated=row["op_ba"], opp_blocks_successful=row["op_bs"],
             opp_keys_pressed=row["op_kp"], opp_active_seconds=row["op_as"],
-            point_timeline=_viewer_timeline(row["point_timeline"], bool(row["viewer_is_p1"])),
-            player_hit_timeline=row["pl_hit_tl"],
-            opp_hit_timeline=row["op_hit_tl"],
-            player_block_timeline=row["pl_block_tl"],
-            opp_block_timeline=row["op_block_tl"],
+            point_timeline=_viewer_timeline(_sample_out(row["point_timeline"], 2), bool(row["viewer_is_p1"])),
+            player_hit_timeline=_sample_out(row["pl_hit_tl"], 2),
+            opp_hit_timeline=_sample_out(row["op_hit_tl"], 2),
+            player_block_timeline=_sample_out(row["pl_block_tl"], 2),
+            opp_block_timeline=_sample_out(row["op_block_tl"], 2),
             # Seconds-since-start marks — no orientation, no flip.
-            point_times=row["point_times"],
+            point_times=_sample_out(row["point_times"], 1),
             duration_seconds=row["duration_seconds"] or 0,
             # Aug 6 item 1 — damage + deaths, NULL-preserving (#257).
             player_damage_dealt=row["pl_dmg"],
             opp_damage_dealt=row["op_dmg"],
-            player_damage_timeline=row["pl_dmg_tl"],
-            opp_damage_timeline=row["op_dmg_tl"],
+            player_damage_timeline=_sample_out(row["pl_dmg_tl"], 1),
+            opp_damage_timeline=_sample_out(row["op_dmg_tl"], 1),
             player_deaths=row["pl_deaths"],
             player_deaths_boundary=row["pl_deaths_bnd"],
             player_deaths_own_bullet=row["pl_deaths_own"],
@@ -15328,15 +15577,15 @@ async def get_player_matches(
 def _viewer_timeline(tl: str | None, viewer_is_p1: bool) -> str | None:
     """Flip a 'p1:p2,p1:p2,...' scoring timeline to the viewer's perspective
     (their own total first). Stored in match-row p1/p2 orientation."""
-    if not tl:
+    rows = _sample_rows(tl) if tl else None   # SR-CEIL: the one parse rule, "v2|" stripped
+    if not rows or len(rows[0]) != 2:
         return None
     if viewer_is_p1:
         return tl
-    try:
-        return ",".join(f"{b}:{a}" for a, b in
-                        (pair.split(":", 1) for pair in tl.split(",")))
-    except Exception:
-        return tl
+    mark = _SAMPLE_DIALECT if str(tl).startswith(_SAMPLE_DIALECT) else ""
+    return mark + ",".join(f"{b}:{a}" for a, b in rows)
+    # (before: "v2|1:0" split raw became "0:v2|1", which the response model
+    # then discarded; a stream that fails the rule is absent, never echoed)
 
 
 # ── Routes: Game lookup by short code (July 22, Discord bot /game) ─────────
@@ -15431,11 +15680,11 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
                 "steam_id": row[f"{o}_sid"], "name": row[f"{o}_name"],
                 "rounds_won": row[f"{o}_rounds_won"], "points_total": row[f"{o}_points_total"] or 0,
                 "won": row["winner_id"] == row[pid_col],
-                "fps_avg": row[f"{o}_fps_avg"], "fps_timeline": row[f"{o}_fps_timeline"],
+                "fps_avg": row[f"{o}_fps_avg"], "fps_timeline": _sample_out(row[f"{o}_fps_timeline"], 1),
                 "ping_avg": row[f"{o}_ping_avg"], "ping_max": row[f"{o}_ping_max"],
-                "ping_timeline": row[f"{o}_ping_timeline"],
-                "hit_timeline": row[f"{o}_hit_timeline"],
-                "block_timeline": row[f"{o}_block_timeline"],
+                "ping_timeline": _sample_out(row[f"{o}_ping_timeline"], 1),
+                "hit_timeline": _sample_out(row[f"{o}_hit_timeline"], 2),
+                "block_timeline": _sample_out(row[f"{o}_block_timeline"], 2),
                 "bullets_fired": row[f"{o}_bullets_fired"], "bullets_hit": row[f"{o}_bullets_hit"],
                 "blocks_activated": row[f"{o}_blocks_activated"],
                 "blocks_successful": row[f"{o}_blocks_successful"],
@@ -15446,7 +15695,7 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
                 "max_single_hit": row[f"{o}_max_single_hit"],
                 "max_health": row[f"{o}_max_health"],
                 "best_bounce_kill": row[f"{o}_best_bounce_kill"],
-                "damage_timeline": row[f"{o}_damage_timeline"],
+                "damage_timeline": _sample_out(row[f"{o}_damage_timeline"], 1),
                 "deaths": row[f"{o}_deaths"],
                 "deaths_boundary": row[f"{o}_deaths_boundary"],
                 "deaths_own_bullet": row[f"{o}_deaths_own_bullet"],
@@ -15465,8 +15714,8 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
             "invalidated": row["invalidated_at"] is not None,
             "invalidation_reason": row["invalidation_reason"],
             "duration_seconds": row["duration_seconds"] or 0,
-            "point_timeline": row["point_timeline"],
-            "point_times": row["point_times"],
+            "point_timeline": _sample_out(row["point_timeline"], 2),
+            "point_times": _sample_out(row["point_times"], 1),
             "series_status": row["series_status"],
             "rules": _rules_history(row["series_rules"]),
             "players": [_side1v1(1), _side1v1(2)],
@@ -15519,7 +15768,7 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
         for t in t_rows:
             sid = pid_to_sid.get(str(t["player_id"]))
             if sid:
-                tele[sid] = dict(t)
+                tele[sid] = _streams_out(t)   # SR-CEIL: every stream under the rule
                 tele[sid].pop("player_id", None)
         # Series accumulators are keyed by the SERIES row's slots.
         series_slot_by_pid = {}
@@ -15611,7 +15860,7 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
                 # per-player wire key is the 2v2/FFA one so a client reads the
                 # same key in every mode. NULL passes through — no timeline
                 # means no hover graph, not an empty one.
-                "damage_dealt_timeline": row[f"{slot_col}_damage_timeline"],
+                "damage_dealt_timeline": _sample_out(row[f"{slot_col}_damage_timeline"], 1),
                 "gold_earned": int(row[f"{s_slot}_gold_earned"] or 0) if s_slot else 0,
                 "xp_earned": int(row[f"{s_slot}_xp_earned"] or 0) if s_slot else 0,
                 "cards": cards.get(row[f"{slot_col}_sid"], []),
@@ -15692,7 +15941,7 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
             "invalidation_reason": row["invalidation_reason"],
             "duration_seconds": row["duration_seconds"] or 0,
             "player_count": int(row["player_count"] or len(p_rows)),
-            "timeline": row["timeline"],
+            "timeline": _ffa_timeline_out(row["timeline"]),
             "photon_room_id": row["photon_room_id"],
             "winner_steam_id": row["winner_sid"],
             "series_status": None,
@@ -15723,13 +15972,13 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
                 "blocks_activated": r["blocks_activated"],
                 "blocks_successful": r["blocks_successful"],
                 "keys_pressed": r["keys_pressed"], "active_seconds": r["active_seconds"],
-                "fps_timeline": r["fps_timeline"], "ping_timeline": r["ping_timeline"],
-                "hit_timeline": r["hit_timeline"], "block_timeline": r["block_timeline"],
+                "fps_timeline": _sample_out(r["fps_timeline"], 1), "ping_timeline": _sample_out(r["ping_timeline"], 1),
+                "hit_timeline": _sample_out(r["hit_timeline"], 2), "block_timeline": _sample_out(r["block_timeline"], 2),
                 # #127/#130 telemetry. NULL for every game recorded before
                 # v1.35.3 — consumers must treat all three as optional.
                 "damage_dealt": (int(r["damage_dealt"]) if r["damage_dealt"] is not None else None),
-                "damage_dealt_timeline": r["damage_dealt_timeline"],
-                "kill_timeline": r["kill_timeline"],
+                "damage_dealt_timeline": _sample_out(r["damage_dealt_timeline"], 1),
+                "kill_timeline": _sample_out(r["kill_timeline"], 1),
                 "cards": ffa_cards.get(str(r["player_id"]), []),
                 "cards_detail": ffa_cards_detail.get(str(r["player_id"]), []),
             } for r in p_rows],
@@ -50872,12 +51121,12 @@ async def _check_match_achievements(db: AsyncSession, report, winner_id,
         keys = _check_combo_achievements(counts, swept)
         # Clutch: down 0-3 (six cumulative points against, none for) at some
         # point in the scoring timeline (stored in match p1/p2 orientation).
-        tl = report.point_timeline or ""
+        tl = _sample_out(report.point_timeline, 2) or ""
         if tl:
             try:
-                for pair in tl.split(","):
-                    a_s, b_s = pair.split(":", 1)
-                    a, b = int(a_s), int(b_s)
+                # SR-CEIL: the one parse rule ("v2|" stripped, int pairs)
+                for pair in _sample_rows(tl):
+                    a, b = pair
                     mine, theirs = (a, b) if winner_is_p1 else (b, a)
                     if mine == 0 and theirs >= 6:
                         keys.append("clutch")
@@ -55278,9 +55527,9 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     name = req.display_name or req.steam_id
     player = await get_or_create_player(db, req.steam_id, name)
     await _mark_mod_seen(db, player, stamp_version=True)
-    # Joining 2v2 queue = ranked opt-in. Same race fix as /api/v1/queue/join.
-    if not player.ranked_enabled:
-        player.ranked_enabled = True
+    # A 2v2 search leaves ranked_enabled as the player set it: whether a 1v1 game
+    # in a code room is rated is theirs to say (their switch, the 1v1 queue's
+    # button). 2v2 has its own rating and does not read this setting.
 
     # Cross-queue guard (Codex post-release find 1) — see /queue/join.
     _other = await _locked_in_other_queue(db, player.id, "team_queue")
@@ -55295,7 +55544,7 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     # lifecycle now refuses the join outright; only a lease-dead husk may be
     # reclaimed (#276 — the row-without-lease class must never block forever).
     # Codex r4 f3: flush the dirty Player row BEFORE taking the queue-row
-    # lock. The ranked_enabled write above leaves the ORM row dirty; a later
+    # lock. The stores above (last_seen, name) leave the ORM row dirty; a later
     # autoflush (inside the checks below) would take the players tuple lock
     # AFTER team_queue — inverting the documented players -> team_queue order
     # against the final-report path, which holds players and then wants the
@@ -59126,8 +59375,11 @@ async def team_series_report_dc(
                    VALUES (:sid, :t1a, :t1b, :t2a, :t2b, 0, 0, :t1p, :t2p,
                            :wt, :dpid, NOW(), NOW(), :forfeit_room)"""),
             {"sid": sid_uuid, "t1a": s["t1a_id"], "t1b": s["t1b_id"],
-             "t2a": s["t2a_id"], "t2b": s["t2b_id"], "t1p": t1_points_total or 0,
-             "t2p": t2_points_total or 0, "wt": other_team, "dpid": dc_pid,
+             "t2a": s["t2a_id"], "t2b": s["t2b_id"],
+             # lx3: a custom round's counter over SMALLINT is stored as 0 (not recorded), never refused
+             "t1p": _column_value(t1_points_total or 0, _SMALLINT_TOP, 0, "dc t1_points_total"),
+             "t2p": _column_value(t2_points_total or 0, _SMALLINT_TOP, 0, "dc t2_points_total"),
+             "wt": other_team, "dpid": dc_pid,
              "forfeit_room": f"dc_leadforfeit:{sid_uuid}"},
         )
         new_ratings = await _complete_team_series_with_ratings(
@@ -59826,13 +60078,26 @@ def _ovt_canonical_duo(report):
     })
 
 
-# Advisory-lock class for "one report of a given 1v2 game room at a time"
-# (bug 391 r3). The two-key form is a key space of its own, so it never meets
-# the single-key Steam-id locks elsewhere in this module. Keyed by
-# hashtext(room): the only reports that wait on each other are reports of the
-# same room — and, rarely, two rooms whose hashes collide, which costs a short
-# wait and nothing else.
+# Advisory-lock class for "one report of a given 2v2 or 1v2 room at a time"
+# (bug 391 r3, GAME-IDENTITY). The two-key form is a key space of its own, so
+# it never meets the single-key Steam-id locks elsewhere in this module. Keyed
+# by hashtext(room), the room without its per-game suffix: two reports of one
+# game can carry two suffixes. The only reports that wait on each other are
+# reports of the same room -- and, rarely, of two rooms whose hashes collide,
+# which costs a short wait and nothing else.
 OVT_REPORT_ROOM_LOCK_CLASS = 391120
+
+
+async def _report_room_lock(db, report_room):
+    """Keep the settles of one room's reports in turn, whatever series they
+    name (a continuation series keeps the sitting's room), so that "is this
+    game on record?" and the INSERT are one step. Taken by the 2v2 and 1v2
+    settle cores only, after the series row lock and before any players row;
+    a report that holds it takes no other series row, so it adds no cycle."""
+    await db.execute(text(
+        "SELECT pg_advisory_xact_lock(CAST(:cls AS integer), hashtext(CAST(:room AS text)))"
+    ), {"cls": OVT_REPORT_ROOM_LOCK_CLASS,
+        "room": _game_identity.parse((report_room or "")[:64]).room})
 
 
 # 1v2 podium (factor iv). Runs the SAME query shape as GET
@@ -61109,7 +61374,7 @@ async def _report_window_settle(db, mode, entry, out=None):
     """The settle callable match_report_window calls with the one report a
     window settles: the mode's settle body on the stored payload, inside the
     window's transaction, then the class stamped on the recorded game row
-    (fallback_cls)."""
+    (fallback_cls). `out` gets, for the reporter, that payload and its answer."""
     payload = entry["payload"]
     if isinstance(payload, str):
         payload = _json.loads(payload)
@@ -61121,10 +61386,10 @@ async def _report_window_settle(db, mode, entry, out=None):
     settle = _settle_team_report if mode == "team" else _settle_ovt_report
     outcome = {}
     try:
-        resp = await settle(db, report, in_window=True, outcome=outcome)
+        resp = await settle(db, report, in_window=True, outcome=outcome, received=entry["received_at"])
     except _WindowQuarantineRefusal as exc:
         if out is not None:
-            out[str(entry["reporter_id"])] = JSONResponse(
+            out[str(entry["reporter_id"])] = payload, JSONResponse(
                 status_code=exc.status_code, content={"detail": exc.detail},
                 headers=exc.headers)
         raise _mrw_mod().ReportRefused() from exc
@@ -61137,7 +61402,7 @@ async def _report_window_settle(db, mode, entry, out=None):
             raise _mrw_mod().PermanentReportRefusal(exc) from exc
         raise
     if out is not None:
-        out[str(entry["reporter_id"])] = resp
+        out[str(entry["reporter_id"])] = payload, resp
     physical_game = (mode, str(UUID(report.series_id)), report.photon_room_id)
     if not outcome.get("new_settlement") or outcome.get("physical_game") != physical_game:
         raise _mrw_mod().ReportAlreadyRecorded(
@@ -61167,76 +61432,234 @@ def _report_window_settler(mode, out=None):
     return _settle
 
 
-async def _recorded_physical_report(db, mode, series_id, report, by_steam):
-    """Resolve the signed physical room and roster before selecting any G.
-
-    A valid advisory for a later G cannot change the identity of a match
-    already on record. Team slots retain their ordered duplicate identity;
-    1v2 uses the same unordered trio identity as its settlement body.
-    """
-    if mode == "team":
-        sql = (
-            "SELECT id, series_id, winner_team FROM team_matches WHERE series_id = :sid"
-            " AND photon_room_id = :room AND t1a_id = :a AND t1b_id = :b"
-            " AND t2a_id = :c AND t2b_id = :d LIMIT 1")
-        params = {"sid": series_id, "room": report.photon_room_id,
-                  "a": by_steam[report.t1a.steam_id], "b": by_steam[report.t1b.steam_id],
-                  "c": by_steam[report.t2a.steam_id], "d": by_steam[report.t2b.steam_id]}
-    else:
-        sql = (
-            "SELECT id, series_id FROM ovt_matches WHERE photon_room_id = :room"
-            " AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])"
-            " AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[]) LIMIT 1")
-        params = {"room": (report.photon_room_id or "")[:64],
-                  "trio": list(by_steam.values())}
-    return (await db.execute(text(sql), params)).mappings().first()
+def _own_answer(out, reporter, report):
+    """The answer that the settle gave to this very report, or None. A window
+    can settle the report that its seat had sent before: the game that one was
+    answered with may not be this one's. A refusal names no game and stands."""
+    payload, answer = out.get(str(reporter), (None, None))
+    return answer if isinstance(answer, JSONResponse) or (
+        answer is not None and _journal_holds_report(payload, report)) else None
 
 
-async def _report_window_game(db, series_id, room, reported):
-    """(G of the window, the reported G when valid): the reported game when
-    it is a game of this series in this room, else the room's latest game."""
-    g = None
+async def _seat_filed_another_game(db, room, game_id, reporter_id, report) -> bool:
+    """Whether this seat's decided journal row under G, the game before this report's, is of another game (same_game, in
+    which 2v2 and 1v2 are one), and G is spent for the seat: the row gave G its result, or is G's by itself
+    (tells_its_game). While it waits for its decision: 503, and G's window never takes the report."""
+    filed = (await db.execute(text(
+        "SELECT payload ->> 'photon_room_id' AS room, payload ->> 'started_at' AS began, state, received_at, now(),"
+        " payload ->> 'match_duration' AS lasted, payload ->> 'game_id' AS named,"
+        " (SELECT started_at FROM match_games WHERE id = CAST(:g AS uuid)) AS game_started"
+        " FROM match_report_journal WHERE room_name = :room AND game_id = CAST(:g AS uuid) AND reporter_id = CAST(:pid AS uuid)"),
+        {"room": room, "g": str(game_id), "pid": str(reporter_id)})).mappings().first()
+    began = datetime.fromisoformat(filed["began"]) if filed is not None and filed["began"] else None
+    other = filed is not None and (
+        filed["state"] == "settled" or _game_identity.tells_its_game(filed, game_id)) and not _game_identity.same_game(
+        "team", report.photon_room_id, report.started_at, reporter_id, filed["room"], began, reporter_id,
+        received=filed["now"], other_ended=filed["received_at"])
+    if other and filed["state"] in ("journaled", "held"):
+        raise HTTPException(503, "report_window_retry")
+    return other
+
+
+async def _named_game(db, mode, report):
+    """(reported, own): the started game a 2v2 or 1v2 report names with a valid
+    signature, and the same id again when it is a game of this mode and of the
+    report's series and room, else None. The second is asked before any clock:
+    two seats that name two games report two games, however near their clocks
+    put them, and two that name one game report one, however far apart."""
+    mrw = _mrw_mod()
+    room = _game_identity.parse((report.photon_room_id or "")[:64]).room
+    if not report.game_id or not mrw.verify_game_id(
+            MATCH_HMAC_SECRET, report.game_id, report.reported_by_steam_id, room, report.game_id_sig):
+        return None, None
+    try:
+        reported, series_id = UUID(str(report.game_id)), UUID(str(report.series_id))
+    except (ValueError, TypeError):
+        return None, None
+    started = (await db.execute(text(
+        "SELECT started_at FROM match_games WHERE id = CAST(:g AS uuid) AND mode = :mode"
+        "   AND series_id = CAST(:sid AS uuid) AND room_name = CAST(:room AS varchar)"),
+        {"g": str(reported), "mode": mode, "sid": str(series_id), "room": room})).scalar()
+    own = started is not None   # no start time is compared: a clock can be wrong by minutes
+    return reported, (reported if own else None)
+
+
+async def _report_window_game(db, mode, series_id, room, reported, *, report, reporter_id, active):
+    """The game whose window this report belongs to: the reported game when it
+    is a game of this mode, series and room, else their latest game. A
+    reported game this seat has already filed another report of is over.
+
+    While the series is `active`, the latest game too is not over, and it is
+    one that had started in time (latest_start); and it stays the report's
+    unless something on file proves that it is of another (game_of, whose
+    `sure` comes along). None: it is of no started game and settles directly.
+    Times that the receipt does not confirm say nothing in any of this."""
+    now = await _match_hold._ctx_now(db)
+    confirmed = _game_identity.receipt_confirms(report, now) is not False
+
+    async def _over(game):
+        return (game is not None
+                and confirmed and await _seat_filed_another_game(db, room, game, reporter_id, report))
+    g, sure = None, True
     if reported is not None:
         g = (await db.execute(text(
-            "SELECT id FROM match_games WHERE id = CAST(:g AS uuid)"
+            "SELECT id FROM match_games WHERE id = CAST(:g AS uuid) AND mode = :mode"
             "   AND series_id = CAST(:sid AS uuid) AND room_name = CAST(:room AS varchar)"),
-            {"g": str(reported), "sid": str(series_id), "room": room})).scalar()
+            {"g": str(reported), "mode": mode, "sid": str(series_id), "room": room})).scalar()
+        if await _over(g):
+            g = None
     if g is None:
+        started, near = _game_identity.latest_start(report, now) if active else (None, 0)
         g = (await db.execute(text(
             "SELECT id FROM match_games WHERE series_id = CAST(:sid AS uuid)"
-            "   AND room_name = CAST(:room AS varchar) ORDER BY seq DESC LIMIT 1"),
-            {"sid": str(series_id), "room": room})).scalar()
-    return g
+            "   AND room_name = CAST(:room AS varchar) AND mode = :mode"
+            "   AND (CAST(:started AS timestamptz) IS NULL"
+            "        OR started_at <= CAST(:started AS timestamptz) + make_interval(secs => CAST(:near AS integer)))"
+            " ORDER BY seq DESC LIMIT 1"),
+            {"sid": str(series_id), "room": room, "mode": mode, "started": started,
+             "near": near})).scalar()
+        if active and await _over(g):
+            g = None
+    if active and g is not None and g != reported:   # the game that a report names is the report's
+        near, sure = await _game_identity.game_of(db, report, g, now)
+        g = near if near in (None, g) or not await _over(near) else None
+    return g, sure
 
 
-async def _report_window_duplicate(db, mode, series_id, report, recorded=None):
-    """Today's duplicate answer for a report of a settled window."""
-    stable, mtable = _WINDOW_TABLES[mode]
-    if recorded is not None:
-        series_id = recorded["series_id"]
-    s2 = (await db.execute(text("SELECT * FROM " + stable + " WHERE id = :sid"),
-                           {"sid": series_id})).mappings().first()
-    m = recorded["id"] if recorded is not None else (await db.execute(text(
-        "SELECT id FROM " + mtable + " WHERE series_id = :sid"
-        "   AND photon_room_id = CAST(:room AS varchar) LIMIT 1"),
-        {"sid": series_id, "room": (report.photon_room_id or "")[:64]})).scalar()
-    if s2 is None or m is None:
-        return JSONResponse(status_code=202, content={"status": "journaled", "state": "kept"})
+# The stored game's columns the duplicate answer reads (lx5 B): its id, series, result and the seats that place
+# the reporter on a side. Never a star.
+_STORED_GAME_COLS = {"team": "id, series_id, winner_team, t1a_id, t1b_id, t2a_id, t2b_id",
+                     "ovt": "id, series_id, winner_side, solo_id, duo_a_id, duo_b_id"}
+
+
+# What _stored_game_answer reads when the stored game has no series.
+_NO_SERIES = {"status": "none", "t1a_id": None, "t1b_id": None, "t1_series_wins": 0, "t2_series_wins": 0,
+              "solo_series_wins": 0, "duo_series_wins": 0}
+
+
+async def _stored_game_answer(db, mode, report, row):
+    """THE answer to a late or retried report of a game on record (lx5 B), from the stored game row `row` and that
+    game's OWN series row only (lx6: never the series the request names, which may be a continuation): the stored
+    game's id; its series' id, status and score, from this reporter's side as that series row places it; and its
+    result, named in this reporter's own labels (a 2v2 report may list the teams the other way round). Nothing the
+    report claims about the result is read."""
+    series_id = row["series_id"]   # below, one statement a table: the janitor inventory reads whole texts only
+    s2 = (await db.execute(text("SELECT * FROM team_series WHERE id = :sid"), {"sid": series_id})
+          if mode == "team" else
+          await db.execute(text("SELECT * FROM ovt_series WHERE id = :sid"), {"sid": series_id})).mappings().first()
+    if s2 is None:
+        # A stored game with no series (series_id is ON DELETE SET NULL) has no status and no score to give. The
+        # response model wants an id, so the request's is echoed.
+        series_id = UUID(report.series_id)
+        s2 = _NO_SERIES
+    me = (await db.execute(text("SELECT id FROM players WHERE steam_id = :s"),
+                           {"s": report.reported_by_steam_id})).scalar()
+    me = str(me) if me is not None else None
     if mode == "team":
-        mine = 1 if report.reported_by_steam_id in (report.t1a.steam_id, report.t1b.steam_id) else 2
+        stored_t1 = me in (str(row["t1a_id"]), str(row["t1b_id"]))
+        won = int(row["winner_team"] or 0) == (1 if stored_t1 else 2)
+        label_t1 = report.reported_by_steam_id in (report.t1a.steam_id, report.t1b.steam_id)
+        mine, theirs = (1, 2) if label_t1 else (2, 1)
+        series_t1 = me in (str(s2["t1a_id"]), str(s2["t1b_id"]))
         w1, w2 = int(s2["t1_series_wins"] or 0), int(s2["t2_series_wins"] or 0)
         return TeamMatchResponse(
-            match_id=m, series_id=series_id, series_status=s2["status"],
-            series_score=(f"{w1}-{w2}" if mine == 1 else f"{w2}-{w1}"),
-            winner_team=(int(recorded["winner_team"] or report.winner_team)
-                         if recorded is not None else report.winner_team),
+            match_id=row["id"], series_id=series_id, series_status=s2["status"],
+            series_score=(f"{w1}-{w2}" if series_t1 else f"{w2}-{w1}"),
+            winner_team=mine if won else theirs,
             message="Team match already recorded (duplicate report)")
-    side = 1 if report.reported_by_steam_id == report.solo.steam_id else 2
-    a, b = s2["solo_series_wins"], s2["duo_series_wins"]
+    side = 1 if me == str(row["solo_id"]) else 2
+    a, b = int(s2["solo_series_wins"] or 0), int(s2["duo_series_wins"] or 0)
     return OvtMatchResponse(
-        match_id=m, series_id=series_id, series_status=s2["status"],
+        match_id=row["id"], series_id=series_id, series_status=s2["status"],
         series_score=(f"{a}-{b}" if side == 1 else f"{b}-{a}"),
-        winner_side=report.winner_side, message="Already recorded")
+        winner_side=int(row["winner_side"]), message="Already recorded")
+
+
+def _journal_holds_report(stored, report) -> bool:
+    """Is this report the payload its reporter's journal row holds? A journal
+    keeps one report per game and reporter, the first (ON CONFLICT DO
+    NOTHING), so a row being there does not mean THIS body is on it. Both
+    sides are read through the report's model, so a body an older API stored
+    compares equal to the same report sent again; the six *_game_points keys
+    compare as _same_game_points_aside says. An unreadable row is False."""
+    try:
+        left = _json.loads(stored) if isinstance(stored, (str, bytes)) else stored
+        left = type(report).model_validate(
+            {k: v for k, v in left.items() if k != "_causal_hold_id"}).model_dump(mode="json")
+    except Exception:
+        return False
+    return _same_game_points_aside(left, report.model_dump(mode="json"))
+
+
+def _not_journaled_answer(extra=None):
+    """The answer to a second, different account by one reporter of a game on
+    which the server has finished with that reporter's first one: 202, but
+    never "journaled". The client drops a report on any 2xx, and here it may:
+    the first account is on the journal and no other can be taken."""
+    return JSONResponse(status_code=202, content={
+        "status": "not_journaled", "detail": "This player's first report of the game is the one on file",
+        **(extra or {})})
+
+
+async def _journaled_answer(db, room, game_id, report, body=None, *, no_row=None):
+    """THE place the window arm says "journaled" (lx6): only when this
+    reporter's journal row holds this very payload, because the client drops
+    a report on that answer. Otherwise: no row, or a row still waiting for
+    its decision (journaled, held) with another payload: 503, which the
+    client keeps and sends again, and the decided window answers it then; a
+    row already decided: _not_journaled_answer. `body` is what the answer
+    carries beside the status, else the row's state. With `no_row`, a report
+    without a row is ended with that reason in place of the 503."""
+    row = (await db.execute(text(
+        "SELECT j.state, j.payload FROM match_report_journal j JOIN players p ON p.id = j.reporter_id"
+        " WHERE j.room_name = CAST(:room AS varchar) AND j.game_id = CAST(:g AS uuid)"
+        "   AND p.steam_id = :s"),
+        {"room": room, "g": str(game_id), "s": report.reported_by_steam_id})).mappings().first()
+    if row is None and no_row is not None:
+        print(f"[HOLD] report not taken room={room} game={game_id}")
+        return _not_journaled_answer(no_row)
+    if row is None:
+        raise HTTPException(503, "report_window_retry")
+    if not _journal_holds_report(row["payload"], report):
+        if row["state"] in ("journaled", "held"):
+            raise HTTPException(503, "report_window_retry")
+        return _not_journaled_answer()
+    return JSONResponse(status_code=202, content={
+        "status": "journaled", **(body if body is not None else {"state": row["state"]})})
+
+
+async def _report_window_duplicate(db, mode, series_id, report, recorded=None, *, room=None, game_id=None):
+    """The duplicate answer for a report of a settled window. The stored game is found by the GAME's identity
+    (lx5 B): the recorded row when the caller has it, else the row the window's settled report recorded, and
+    only then the row of this report's own room. No stored game: this reporter's own journal state, or a retry
+    answer (never a journaled answer for a report with no journal row)."""
+    mtable = _WINDOW_TABLES[mode][1]
+    cols = _STORED_GAME_COLS[mode]
+    if recorded is not None:
+        row = (await db.execute(text("SELECT " + cols + " FROM " + mtable + " WHERE id = :mid"),
+                                {"mid": recorded["id"]})).mappings().first()
+    else:
+        row = None
+        if game_id is not None:
+            settled_room = (await db.execute(text(
+                "SELECT payload ->> 'photon_room_id' FROM match_report_journal"
+                " WHERE room_name = CAST(:room AS varchar) AND game_id = CAST(:g AS uuid)"
+                "   AND state = 'settled' LIMIT 1"), {"room": room, "g": str(game_id)})).scalar()
+            if settled_room:
+                row = (await db.execute(text(
+                    "SELECT " + cols + " FROM " + mtable + " WHERE series_id = :sid"
+                    "   AND photon_room_id = CAST(:room AS varchar) LIMIT 1"),
+                    {"sid": series_id, "room": settled_room[:64]})).mappings().first()
+        if row is None:
+            row = (await db.execute(text(
+                "SELECT " + cols + " FROM " + mtable + " WHERE series_id = :sid"
+                "   AND photon_room_id = CAST(:room AS varchar) LIMIT 1"),
+                {"sid": series_id, "room": (report.photon_room_id or "")[:64]})).mappings().first()
+    if row is None:
+        if game_id is None:
+            raise HTTPException(503, "report_window_retry")
+        return await _journaled_answer(db, room, game_id, report)
+    return await _stored_game_answer(db, mode, report, row)
 
 
 async def _report_window_receive(db, mode, report):
@@ -61276,82 +61699,132 @@ async def _report_window_receive(db, mode, report):
     # settle cores answer (409 series_ended_by_ban), and nothing is journaled.
     # At this point the transaction holds the identity keys only, no row lock.
     await _ban_gate_any_or_raise(db, report.reported_by_steam_id, sorted(keys), None)
-    _refuse_record_ended_by_ban((await db.execute(
-        text("SELECT * FROM " + stable + " WHERE id = :sid"), {"sid": series_id})).mappings().first()
-        or {}, False)
+    series_now = (await db.execute(
+        text("SELECT * FROM " + stable + " WHERE id = :sid"), {"sid": series_id})).mappings().first() or {}
+    _refuse_record_ended_by_ban(series_now, False)
     if (len(by_steam) != len(members) or set(by_steam.values()) != set(members)
             or report.reported_by_steam_id not in by_steam):
         return None
-    recorded = await _recorded_physical_report(db, mode, series_id, report, by_steam)
+    # GAME-IDENTITY: a game on record answers before any G is chosen. A game
+    # id counts there before any clock when it names a game of this series and room.
+    reported, named = await _named_game(db, mode, report)
+    not_stored = {"state": "not_stored", "detail": "No stored game is known to be its own"}
+    me = by_steam[report.reported_by_steam_id]
+    recorded = await _game_identity.recorded_game(db, mode, report, by_steam, game=named, window=True)
     if recorded is not None:
+        if not await _game_identity.shows_its_game(db, report, recorded, named, recorded["received"]):
+            return _not_journaled_answer(not_stored)   # it can be another game's row
+        _game_identity.note_second_account(mode, recorded, report, by_steam)
         return await _report_window_duplicate(db, mode, series_id, report, recorded)
+    now, out = await _match_hold._ctx_now(db), {}
+    if (named is None and _game_identity.receipt_confirms(report, now) is False
+            and await _game_identity.recorded_game(db, mode, report, by_steam, unproven=True) is not None):
+        # Times that its receipt does not confirm put it at a stored game: a late report of that game, or a later one's
+        # from a slow clock. Nothing tells the two apart, so it stores no second row and gets no other game's row.
+        return _not_journaled_answer(not_stored)
     mrw = _mrw_mod()
-    reported = None
-    if report.game_id and mrw.verify_game_id(MATCH_HMAC_SECRET, report.game_id,
-                                             report.reported_by_steam_id, room,
-                                             report.game_id_sig):
-        try:
-            reported = UUID(str(report.game_id))
-        except (ValueError, TypeError):
-            reported = None
-    g = await _report_window_game(db, series_id, room, reported)
+    # Only an active series takes a new game: a report of a finished one is answered from its latest game's window.
+    active = series_now.get("status") == "active"
+    g, sure = await _report_window_game(db, mode, series_id, room, reported, report=report,
+                                        reporter_id=by_steam[report.reported_by_steam_id],
+                                        active=active)
     if g is None:
         return None
-    now = await _match_hold._ctx_now(db)
-    out = {}
+    began, after = (await db.execute(text(
+        "SELECT g.started_at, (SELECT min(n.started_at) FROM match_games n WHERE n.series_id = g.series_id"
+        "   AND n.room_name = g.room_name AND n.mode = g.mode AND n.seq > g.seq)"
+        "  FROM match_games g WHERE g.id = CAST(:g AS uuid)"), {"g": str(g)})).first() or (None, None)
+    ended = mode == "team" and not active   # its core refuses every report: no game is lost
+    # A window of G that ran out with no report left to settle takes one only while the series is active, when it is
+    # shown to be of G, whatever id it names, and its game is not on record under another. (The identity keys held since
+    # above keep a second report of these players, and the janitor, out until this one is done.)
+    own_start = ended or (
+        active and sure and _game_identity.is_shown_of(report, now, began, after)
+        and await _game_identity.recorded_game(db, mode, report, by_steam, unproven=True) is None)
     try:
-        # This owner rolls back a receipt whose physical duplicate became
-        # visible only inside settlement. It must not spend a later G's
-        # immutable (game, reporter) slot, even without terminalizing G.
+        # This owner rolls back a receipt whose physical duplicate became visible only inside settlement. It
+        # must not spend a later G's immutable (game, reporter) slot, even without terminalizing G.
         async with db.begin_nested():
             res = await mrw.receive(
-                db, mode=mode, room=room, game_id=g, reported_game_id=reported,
-                reporter_id=by_steam[report.reported_by_steam_id],
-                reporter_steam=report.reported_by_steam_id, payload=report.model_dump_json(),
-                member_ids=members, now=now, settle=_report_window_settler(mode, out),
-                held=False)
+                db, mode=mode, room=room, game_id=g, reported_game_id=reported, held=False,
+                reporter_id=by_steam[report.reported_by_steam_id], reporter_steam=report.reported_by_steam_id,
+                payload=report.model_dump_json(), member_ids=members, now=now, settle=_report_window_settler(mode, out),
+                own_start=own_start)
     except mrw.ReportAlreadyRecorded:
-        recorded = await _recorded_physical_report(db, mode, series_id, report, by_steam)
+        recorded = await _game_identity.recorded_game(db, mode, report, by_steam, at_key=True, game=named,
+                                                      window=True)
         if recorded is None:
             raise HTTPException(503, "report_window_retry")
+        if not await _game_identity.shows_its_game(db, report, recorded, named, now):
+            return _not_journaled_answer(not_stored)   # two games can have one room string: it keeps the first
         return await _report_window_duplicate(db, mode, series_id, report, recorded)
-    if (mode == "team" and not out.get(str(by_steam[report.reported_by_steam_id]))
+
+    async def _from_record():
+        """G has a result. It answers this report only when the report shows that it is its game: G can have been
+        settled in this call, and a report that merely fell to G gets no other game's row. An id that is not G's was
+        found to be left over above, and is not asked again."""
+        its = named if str(named) == str(g) else None
+        found = await _game_identity.recorded_game(db, mode, report, by_steam, game=its, window=True, received=now)
+        if found is None or not await _game_identity.shows_its_game(db, report, found, its, now):
+            return await _journaled_answer(db, room, g, report, no_row=not_stored)
+        return await _report_window_duplicate(db, mode, series_id, report, found)
+    if (mode == "team" and _own_answer(out, me, report) is None
             and (res["status"] == "duplicate" or res.get("state") == "kept")):
         # A committed refusal is immutable evidence, not a new capture attempt.
         # Re-read the lifecycle state before repeating its original HTTP answer.
-        refused_status = (await db.execute(text(
-            "SELECT s.status FROM team_series s JOIN match_report_journal j"
+        # Only while the window is unsettled (lx6): a report is also kept when
+        # another report settled the game, which may have ended the series, and
+        # that is no refusal; its retry gets the settled game's answer below.
+        refused = (await db.execute(text(
+            "SELECT s.status, j.payload FROM team_series s JOIN match_report_journal j"
             " ON j.room_name = :room AND j.game_id = CAST(:g AS uuid)"
             " AND j.reporter_id = CAST(:pid AS uuid) AND j.state = 'kept'"
+            " JOIN match_report_windows w ON w.room_name = j.room_name"
+            " AND w.game_id = j.game_id AND w.settled_at IS NULL"
             " WHERE s.id = CAST(:sid AS uuid)"),
             {"room": room, "g": str(g), "sid": str(series_id),
-             "pid": str(by_steam[report.reported_by_steam_id])})).scalar()
-        if refused_status is not None and refused_status != "active":
-            out[str(by_steam[report.reported_by_steam_id])] = JSONResponse(
-                status_code=400, content={"detail": f"team_series is {refused_status}"})
+             "pid": str(by_steam[report.reported_by_steam_id])})).first()
+        if refused is not None and refused.status != "active" and _journal_holds_report(refused.payload, report):
+            out[str(me)] = refused.payload, JSONResponse(
+                status_code=400, content={"detail": f"team_series is {refused.status}"})
     if res["status"] == "duplicate":
         win = (await db.execute(text(
-            "SELECT superseded_at FROM match_report_windows"
+            "SELECT settled_at, superseded_at FROM match_report_windows"
             " WHERE room_name = CAST(:room AS varchar) AND game_id = CAST(:g AS uuid)"),
             {"room": room, "g": str(g)})).mappings().first()
+        refusal = _own_answer(out, me, report)
+        closed = refusal is None and win is not None and win["superseded_at"] is not None
+        if closed:
+            # A lapsed hold closed the window with no settlement: a first report that arrives now
+            # is journaled as superseded, under the receipt's window lock, before the answer says so.
+            async with _match_hold.database_deadline(db):
+                await mrw.journal_closed(
+                    db, mode=mode, room=room, game_id=g, reported_game_id=reported,
+                    reporter_id=by_steam[report.reported_by_steam_id], reporter_steam=report.reported_by_steam_id,
+                    payload=report.model_dump_json(), now=now)
         await db.commit()
-        refusal = out.get(str(by_steam[report.reported_by_steam_id]))
         if refusal is not None:
             return refusal
-        if win is not None and win["superseded_at"] is not None:
-            return JSONResponse(status_code=202,
-                                content={"status": "journaled", "state": "superseded"})
-        return await _report_window_duplicate(db, mode, series_id, report)
+        if closed:
+            return await _journaled_answer(db, room, g, report, {"state": "superseded"})
+        if win is not None and win["settled_at"] is None:   # G has no result: this seat's own row answers, if any
+            # Else G's window ran out empty and nothing proves that the report is G's: it is ended, because a report
+            # that is sent again can take the place of the next game's report.
+            return await _journaled_answer(db, room, g, report, no_row=not_stored)
+        return await _from_record()
     await db.commit()
-    mine = out.get(str(by_steam[report.reported_by_steam_id]))
+    mine = _own_answer(out, me, report)
     if mine is not None:
         return mine
-    print(f"[HOLD] report journaled mode={mode} room={room} cls={res.get('cls')} "
-          f"state={res.get('state', res['status'])}")
-    body = {"status": "journaled", "cls": res.get("cls")}
+    if str(me) in out:   # the window settled what this seat had sent before
+        return await _from_record()
+    body = {"cls": res.get("cls")}
     if res.get("state"):
         body["state"] = res["state"]
-    return JSONResponse(status_code=202, content=body)
+    answer = await _journaled_answer(db, room, g, report, body)
+    print(f"[HOLD] report journaled mode={mode} room={room} cls={res.get('cls')} "
+          f"state={res.get('state', res['status'])}")
+    return answer
 
 
 async def _finish_held_reports(db, mode, room, game_id, hold_id):
@@ -61580,7 +62053,7 @@ async def submit_ovt_match(report: OvtMatchReport, request: Request, db: AsyncSe
 
 
 async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
-                             in_window: bool = False, outcome=None):
+                             in_window: bool = False, outcome=None, received=None):
     """The settle body of /ovt/matches after its session and signature
     checks (V3 S5). With in_window it runs inside a report window's
     transaction, which its caller commits: its commits are flushes and its
@@ -61696,71 +62169,50 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # game already on record carries it too, exactly as it always has.
     match_id = uuid.uuid4()
 
-    async def _already_recorded():
+    async def _already_recorded(stored=None):
         """The ONE answer a second report of a game on record gets — from the
-        replay check just below and from a key conflict at the INSERT — so the
-        two can never say different things: 200, "Already recorded", the
-        series as it stands and the score from the reporter's side. Nothing
-        this report did is kept."""
+        replay check just below (`stored`, the row it found) and from a key
+        conflict at the INSERT — so the two can never say different things:
+        200, "Already recorded", the series as it stands and the score from
+        the reporter's side. Nothing this report did is kept."""
         if outcome is not None:
             outcome.update(new_settlement=False,
                            physical_game=("ovt", str(series_uuid), report.photon_room_id))
         await _report_rollback(db, in_window)
-        # Already recorded (replay). Return the current series state idempotently.
-        s2 = (await db.execute(text("SELECT * FROM ovt_series WHERE id = :sid"), {"sid": series_uuid})).mappings().first()
-        if s2 is None:
-            raise HTTPException(404, "Series not found")
-        # Reporter-first score (learning #121) — a duo-member reporter must not
-        # see the solo-first order and read a won series as a loss.
-        rep_side_r = 1 if report.reported_by_steam_id == report.solo.steam_id else 2
-        score_r = (f"{s2['solo_series_wins']}-{s2['duo_series_wins']}" if rep_side_r == 1
-                   else f"{s2['duo_series_wins']}-{s2['solo_series_wins']}")
-        return OvtMatchResponse(
-            match_id=match_id, series_id=series_uuid, series_status=s2["status"],
-            series_score=score_r, winner_side=report.winner_side, message="Already recorded")
+        # lx5 B: the stored game answers: its id, its series and its result, the score from this reporter's
+        # stored side (learning #121) -- never this report's claim or a new id.
+        if stored is None:
+            stored = await _game_identity.recorded_game(db, "ovt", report, id_by_steam, at_key=True, game=_named,
+                                                        window=in_window)
+        if stored is None:
+            raise HTTPException(503, "report_window_retry")
+        _game_identity.note_second_account("ovt", stored, report, id_by_steam)
+        return await _stored_game_answer(db, "ovt", report, stored)
 
     # ── One game, one record, whichever seat each player arrives in (bug 391 r3)
-    # The report room IS the game: it is per-game suffixed ("<room>_<token>_r<n>",
-    # held to the series room above). The set comparison above accepts every
-    # assignment of these three players to the solo seat and the two duo seats,
-    # so "is this game already on record?" must not depend on the assignment
-    # either. It is asked here, before any write, as a SET: a row for this room
-    # naming exactly these three players, in any seats, means the game is on
-    # record, and this report gets the answer a key conflict gets.
+    # The set comparison above accepts every assignment of these three players
+    # to the solo seat and the two duo seats, so "is this game already on
+    # record?" must not depend on the assignment. It is asked here, before any
+    # write, by the game's identity (game_identity): the room, the SET of
+    # players and when the game started. The seats, the round total in the
+    # room string and the series id take no part, and this report gets the
+    # answer a key conflict gets.
     #
     # Under a lock on the ROOM. The series row lock above makes reports of one
     # series take turns, but one room's reports can also arrive under two
     # series ids (a continuation series keeps the sitting's room), and two such
-    # reports would each find nothing committed and both record. The room lock
-    # makes this check and the INSERT below one step for every report of the
-    # room. It is taken after the series row lock, and a report holding it
-    # never waits on another series' row, so it adds no lock cycle.
+    # reports would each find nothing committed and both record.
     #
     # The ordered UNIQUE (photon_room_id, solo_id, duo_a_id, duo_b_id) stays the
     # database's own backstop: the duo pair reaches the INSERT in canonical
     # order, so the key conflicts on either order of the pair, and a report
     # that gets to the INSERT anyway is answered by _already_recorded too.
-    await db.execute(text(
-        "SELECT pg_advisory_xact_lock(CAST(:cls AS integer), hashtext(CAST(:room AS text)))"
-    ), {"cls": OVT_REPORT_ROOM_LOCK_CLASS, "room": (report.photon_room_id or "")[:64]})
-    _on_record = (await db.execute(text("""
-        SELECT id, solo_id FROM ovt_matches
-         WHERE photon_room_id = :room
-           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])
-           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])
-         LIMIT 1
-    """), {"room": (report.photon_room_id or "")[:64],
-           "trio": [solo_id, duo_a_id, duo_b_id]})).mappings().first()
+    await _report_room_lock(db, report.photon_room_id)
+    _named = (await _named_game(db, "ovt", report))[1]
+    _on_record = await _game_identity.recorded_game(db, "ovt", report, id_by_steam, game=_named, window=in_window,
+                                                    stores=True, received=received)
     if _on_record is not None:
-        if str(_on_record["solo_id"]) != str(solo_id):
-            # Not a repeat of the recorded report: the room is on record with
-            # another of these three players in the solo seat. Answered the
-            # same way, and named here, because a second account of one game
-            # is worth being able to find.
-            print(f"[OVT-REPORT] series {series_uuid}: this room is already recorded "
-                  f"as match {_on_record['id']} with a different solo seat; the report "
-                  f"is answered as already recorded and nothing is written")
-        return await _already_recorded()
+        return await _already_recorded(_on_record)
 
     # Slot-identity realign (July 22 forensics): the series row's solo/duo_a/duo_b
     # is a queue-time preference; the report's is the in-game truth (team sizes).
@@ -61819,13 +62271,15 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
             print(f"[OVT] WARNING: series {series_uuid} slot ordering differs from "
                   f"report mid-series (game {prior_games + 1}) — leaving as-is")
 
-    # Insert the match. A game already on record was answered above; the
-    # room+players UNIQUE — duo pair in canonical order — is the backstop.
+    # Insert the match. A game already on record was answered above; the room+players UNIQUE — duo pair in canonical order —
+    # is the backstop, known by its name. Any other conflict is no recorded game: its name is logged and the client sends again.
     _insert_savepoint = await db.begin_nested() if in_window else None
+    _wo = _fit_ovt_match_write(report)   # lx4: the fit at the write only
     try:
         await db.execute(text("""
             INSERT INTO ovt_matches (id, series_id, solo_id, duo_a_id, duo_b_id,
                 solo_rounds_won, duo_rounds_won, solo_points_total, duo_points_total,
+                solo_game_points, duo_game_points,
                 winner_side, solo_fps_avg, duo_a_fps_avg, duo_b_fps_avg, duration_seconds,
                 photon_room_id, game_version, region, hmac_signature, reported_by,
                 is_ranked, started_at, ended_at,
@@ -61833,7 +62287,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
                 solo_damage_timeline, duo_a_damage_timeline, duo_b_damage_timeline,
                 solo_end_stats, duo_a_end_stats, duo_b_end_stats,
                 point_timeline, point_times)
-            VALUES (:id, :sid, :solo, :da, :db, :sr, :dr, :sp, :dp, :ws,
+            VALUES (:id, :sid, :solo, :da, :db, :sr, :dr, :sp, :dp, :sg, :dg, :ws,
                     :sf, :daf, :dbf, :dur, :room, :gv, :reg, :hmac, :rep, false, :started, NOW(),
                     :sra, :dar, :dbr, :sdt, :dadt, :dbdt, :ses, :daes, :dbes,
                     :ptl, :pts)
@@ -61868,20 +62322,24 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
                "dar": _r_by_pid.get(str(duo_a_id), 1500.0),
                "dbr": _r_by_pid.get(str(duo_b_id), 1500.0),
                "sr": report.solo_rounds_won, "dr": report.duo_rounds_won,
-               "sp": report.solo_points_total, "dp": report.duo_points_total, "ws": report.winner_side,
+               "sp": _wo["solo_points_total"], "dp": _wo["duo_points_total"], "ws": report.winner_side,
+               "sg": _game_points_or_none(report.solo_game_points, report.solo_rounds_won,
+                                          report.duo_rounds_won, "1v2 solo"),
+               "dg": _game_points_or_none(report.duo_game_points, report.duo_rounds_won,
+                                          report.solo_rounds_won, "1v2 duo"),
                "sf": report.solo_fps, "daf": report.duo_a_fps, "dbf": report.duo_b_fps,
-               "dur": report.match_duration, "room": (report.photon_room_id or "")[:64] or None,
+               "dur": _wo["match_duration"], "room": (report.photon_room_id or "")[:64] or None,
                "gv": (report.game_version or "")[:32] or None, "reg": (report.region or "")[:8] or None,
                "hmac": (report.hmac_signature or "")[:128] or None, "rep": id_by_steam.get(report.reported_by_steam_id),
                "started": report.started_at})
-    except IntegrityError:
-        # The key conflicted: this game is already on record (the backstop
-        # behind the replay check above).
-        if _insert_savepoint is not None:
-            await _insert_savepoint.rollback()
-        return await _already_recorded()
-    if _insert_savepoint is not None:
-        await _insert_savepoint.commit()
+    except IntegrityError as ie:
+        if _insert_savepoint is not None: await _insert_savepoint.rollback()  # noqa: E701
+        if _violated_unique(ie) == _OVT_MATCH_DUP_CONSTRAINT:
+            return await _already_recorded()
+        print(f"[OVT-REPORT] series {series_uuid}: insert refused, nothing written: constraint={getattr(getattr(ie.orig, '__cause__', None), 'constraint_name', None)} sqlstate={getattr(ie.orig, 'sqlstate', None)}")
+        await _report_rollback(db, in_window)
+        raise HTTPException(503, "report_window_retry")
+    if _insert_savepoint is not None: await _insert_savepoint.commit()  # noqa: E701
 
     # Ask 9 (migration 403): per-seat telemetry rows, the 2v2 shape. Seats whose
     # blob never reached the reporter (old-client peers, old clients) arrive as
@@ -62498,8 +62956,8 @@ async def ovt_recent(
             ):
                 if m[fps_key]:
                     fps_by_steam[m[sid_key]] = int(m[fps_key])
-                if m[dmg_key]:
-                    damage_timeline_by_steam[m[sid_key]] = m[dmg_key]
+                if _sample_out(m[dmg_key], 1):
+                    damage_timeline_by_steam[m[sid_key]] = _sample_out(m[dmg_key], 1)
                 if m[es_key]:
                     end_stats_by_steam[m[sid_key]] = m[es_key]
             matches_by_series.setdefault(str(m["series_id"]), []).append({
@@ -63588,7 +64046,54 @@ def _quarantine_same_payload(stored, incoming: str) -> bool:
         right = _json.loads(incoming)
     except Exception:
         return False
-    return left == right
+    # SR-CEIL7: also equal when today's model stores both the same
+    return (_same_game_points_aside(left, right)
+            or _same_game_points_aside(_report_as_stored(left), _report_as_stored(right)))
+
+
+def _without_game_points(body):
+    """A held body as _quarantine_same_payload compares it: without the six
+    *_game_points keys. _same_game_points_aside then compares each key both
+    sides carry a value for, so a body an older API held (it dropped the
+    unknown key) and the same report retried after the upgrade are one
+    report, and two valued accounts that differ are two."""
+    if not isinstance(body, dict):
+        return body
+    return {k: v for k, v in body.items() if k not in _GAME_POINTS_KEYS}
+
+
+def _game_points_fill(stored, incoming):
+    """lx4 L22: the stored held body with every *_game_points value the
+    incoming body carries and the stored one lacks (absent or None), or None
+    when there is nothing to fill. A row held before 441 then keeps the first
+    valued retry's value, so a later retry with a DIFFERENT value compares as
+    a distinct account instead of matching the unvalued row again."""
+    try:
+        left = _json.loads(stored) if isinstance(stored, (str, bytes)) else stored
+        right = _json.loads(incoming) if isinstance(incoming, (str, bytes)) else incoming
+    except Exception:
+        return None
+    if not (isinstance(left, dict) and isinstance(right, dict)):
+        return None
+    filled = {k: right[k] for k in _GAME_POINTS_KEYS
+              if left.get(k) is None and right.get(k) is not None}
+    return dict(left, **filled) if filled else None
+
+
+def _same_game_points_aside(left, right):
+    """lx3 M15: two held bodies are one account when they agree on every key
+    but the six *_game_points keys, and on each of those keys that BOTH carry
+    a value. A key absent or None on one side is ignored (a body an older API
+    held never has it); two values that differ make two accounts."""
+    if not (isinstance(left, dict) and isinstance(right, dict)):
+        return left == right
+    if _without_game_points(left) != _without_game_points(right):
+        return False
+    for key in _GAME_POINTS_KEYS:
+        a, b = left.get(key), right.get(key)
+        if a is not None and b is not None and a != b:
+            return False
+    return True
 
 
 async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: str | None,
@@ -63633,8 +64138,8 @@ async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: str | None,
     unaffected -- it is the partial unique index on (mode, photon_room_id) and
     the read above it asks nothing about status.
 
-    A payload with no room id has no key of either kind; it is not deduplicated
-    here and the quota is what bounds it, exactly as before."""
+    With no room id the answer is (None, False), before anything is read. A fill
+    never waits (SKIP LOCKED): an admin action locks the row before the identity keys."""
     if room is None:
         return None, False
     stored = (await db.execute(text(
@@ -63644,6 +64149,12 @@ async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: str | None,
     if stored is None:
         return None, False
     if _quarantine_same_payload(stored, body):
+        fill = _game_points_fill(stored, body)
+        if fill is not None:
+            await db.execute(text(
+                "UPDATE match_report_quarantine SET payload = CAST(:pl AS JSONB) WHERE id = ANY(ARRAY(SELECT id FROM match_report_quarantine"
+                " WHERE mode = :m AND photon_room_id = :room AND payload = CAST(:old AS JSONB) FOR NO KEY UPDATE SKIP LOCKED))"
+            ), {"pl": _json.dumps(fill, default=str), "m": mode, "room": room, "old": stored if isinstance(stored, str) else _json.dumps(stored, default=str)})
         return "already", True
     if group_id is not None:
         # The 50 is the per-group pending quota's own number, and it is written
@@ -63660,6 +64171,14 @@ async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: str | None,
             " LIMIT 50"
         ), {"m": mode, "g": group_id})).scalars().all():
             if _quarantine_same_payload(prior, body):
+                fill = _game_points_fill(prior, body)
+                if fill is not None:
+                    await db.execute(text(
+                        "UPDATE match_report_quarantine SET payload = CAST(:pl AS JSONB) WHERE id = ANY(ARRAY(SELECT id FROM match_report_quarantine"
+                        " WHERE mode = :m AND group_id = :g AND photon_room_id IS NULL"
+                        "   AND status IN ('pending', 'filed') AND payload = CAST(:old AS JSONB) FOR NO KEY UPDATE SKIP LOCKED))"
+                    ), {"pl": _json.dumps(fill, default=str), "m": mode, "g": group_id,
+                        "old": prior if isinstance(prior, str) else _json.dumps(prior, default=str)})
                 return "variant", True
     return None, True
 
@@ -69699,6 +70218,8 @@ async def _asm_assembly_work(ctx, pid, req) -> dict:
             await _asm_late_body(ctx)
             await _asm_gone_census(ctx, exclude_pid=pid)
         await _ffa_admission_check(ctx)
+    if state in ("B", "D") and lob["readmit_v1"]:
+        await _rdm_census_close(ctx)
     return await _asm_answer_plan(ctx, pid, vans=vans)
 
 
@@ -70272,7 +70793,7 @@ async def _asm_payload_fields(db, lobby, lobby_id, steam_id) -> dict:
 
 async def _asm_report_rules(db, *, lobby, lobby_uuid, g, report, id_by_steam,
                             unrated, progress, reasons=None, settled_cls=None,
-                            gone_in_game=None):
+                            gone_in_game=None, after_commit=None):
     """Writer 7 in an assembly_v1 lobby, with the ghost exclusions as `unrated`
     (the grace joins the rating/economy set after this writer) and
     before any row is written. First the refusals, each through
@@ -70288,7 +70809,9 @@ async def _asm_report_rules(db, *, lobby, lobby_uuid, g, report, id_by_steam,
     absence set of a readmission lobby's finishing count (every such seat
     did not finish g, rated for it or not).
     If supplied, reasons records the applied assembly reason independently of
-    the seat already belonging to unrated; the exclusion and print stay the same."""
+    the seat already belonging to unrated; the exclusion and print stay the same.
+    If supplied, after_commit (a list) receives the lines of what was closed
+    here, for the caller to print behind its commit."""
     rows = (await db.execute(text(
         "SELECT p.steam_id, s.slot, s.start_roster, s.late_admitted_at, s.late_game,"
         "       s.late_body_game, s.gone_game, s.lag_games"
@@ -70328,20 +70851,23 @@ async def _asm_report_rules(db, *, lobby, lobby_uuid, g, report, id_by_steam,
     # fields decide who played.  Rebuild the starting set from the server rows
     # written under this lobby lock.  A moved gone_game opens an absence
     # interval and an entered receipt closes it; later merely-held rows do not
-    # erase an earlier open interval.
+    # erase an earlier open interval.  What the seats' last censuses close is
+    # closed first (_rdm_report_close).
     historical_gone = {}
     if lobby.get("readmit_v1"):
         unrated = set()
         rdm_rows = (await db.execute(text(
-            "SELECT p.steam_id, r.n, r.gone_game, r.entered_at"
+            "SELECT p.steam_id, r.n, r.gone_game, r.entered_at, r.player_id, r.bound_at,"
+            "       r.refused_at, r.lapsed_at, r.actor_nr, r.game"
             "  FROM ffa_seat_readmissions r JOIN players p ON p.id = r.player_id"
             " WHERE r.lobby_id = :lid ORDER BY p.steam_id, r.n"),
             {"lid": lobby_uuid})).mappings().all()
+        closed = await _rdm_report_close(db, lobby, lobby_uuid, g, rdm_rows, after_commit)
         for rr in rdm_rows:
             sid = rr["steam_id"]
             if rr["gone_game"] is not None:
                 historical_gone[sid] = int(rr["gone_game"])
-            if rr["entered_at"] is not None:
+            if rr["entered_at"] is not None or (sid, rr["n"]) in closed:
                 historical_gone.pop(sid, None)
     out = set(unrated)
     added = []
@@ -70775,12 +71301,12 @@ async def _rdm_row(ctx, pid, n):
         {"lid": ctx.lid, "pid": pid, "n": int(n)})).mappings().first()
 
 
-def _rdm_witness_lists(ctx, me, slot, actor, region, *, kept=False):
-    """Another seat, granted (or admitted late) with no gone record, no live
-    hold and no release, whose census received within ASM_WITNESS_FRESH_S
-    and sent from `region` lists (slot, actor) (kept: and not in its unkept
-    list). The corroboration shape of _asm_claim_seen."""
+def _rdm_witnesses(ctx, me, region) -> list:
+    """The seats that can speak for `me`: another seat, granted (or admitted
+    late) with no gone record, no live hold and no release, whose census was
+    received within ASM_WITNESS_FRESH_S and sent from `region`."""
     horizon = ctx.now - timedelta(seconds=ASM_WITNESS_FRESH_S)
+    out = []
     for q in ctx.seats:
         if q["player_id"] == me["player_id"] or q["verdict"] not in _ASM_GRANTED:
             continue
@@ -70791,9 +71317,114 @@ def _rdm_witness_lists(ctx, me, slot, actor, region, *, kept=False):
             continue
         if region is not None and q["census_region"] != region:
             continue
-        if _asm_lists_kept(q, slot, actor) if kept else _asm_lists(q, slot, actor):
-            return True
-    return False
+        out.append(q)
+    return out
+
+
+def _rdm_witness_lists(ctx, me, slot, actor, region) -> bool:
+    """One of _rdm_witnesses lists (slot, actor). The corroboration shape of
+    _asm_claim_seen."""
+    return any(_asm_lists(q, slot, actor) for q in _rdm_witnesses(ctx, me, region))
+
+
+# The bound readmissions of one lobby that no entered step closed, by the
+# primary key's first column.
+_RDM_BOUND_SQL = (
+    "SELECT player_id, n, bound_at, entered_at, refused_at, lapsed_at, actor_nr, game"
+    "  FROM ffa_seat_readmissions"
+    " WHERE lobby_id = :lid AND bound_at IS NOT NULL AND entered_at IS NULL"
+    " ORDER BY player_id, n")
+
+
+def _rdm_open(row) -> bool:
+    """A readmission that is bound and neither entered, refused nor lapsed:
+    the absence it carries is still open."""
+    return row["bound_at"] is not None and row["entered_at"] is None \
+        and row["refused_at"] is None \
+        and row["lapsed_at"] is None
+
+
+async def _rdm_asked(ctx, row) -> bool:
+    """The seat asked for this readmission's entered step itself and was
+    refused for want of a witness (the attempt row that refusal committed)."""
+    return bool((await ctx.db.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM ffa_readmit_attempts"
+        "                WHERE lobby_id = :lid AND player_id = :pid AND n = CAST(:n AS smallint)"
+        "                  AND kind = 'entered'"
+        "                  AND reason = 'uncorroborated')"),
+        {"lid": ctx.lid, "pid": row["player_id"], "n": int(row["n"])})).scalar())
+
+
+async def _rdm_close_absence(ctx, row, game, way=None) -> bool:
+    """The one place a returned seat's absence is closed, under the lobby row
+    lock its caller holds: from the seat's own entered step (way None), behind
+    a census write (way census) and before a report is judged (way report), so
+    a seat whose entered step never came is not absent for good. The seat
+    still holds the actor it was bound to, is not released, and outside its
+    own step has not left since its own last census. One other seat that can
+    speak for it (_rdm_witnesses) and lists that actor kept is enough behind
+    its own step, now or refused before (_rdm_asked); else two, as in
+    _asm_late_body, or one when nobody else can speak. A census of a later
+    game than the unsettled `game` is not counted, nor outside the step one of
+    no game: a late report of the game it dropped in still finds it absent.
+    Stamps entered_at with its attempt row and its line; True when closed."""
+    me = ctx.seat_of(row["player_id"])
+    if me is None or not _rdm_open(row) or me["actor_nr"] is None \
+            or int(me["actor_nr"]) != int(row["actor_nr"]):
+        return False
+    if me["released_at"] is not None or way is not None and me["left_at"] is not None \
+            and (me["present_at"] is None or me["present_at"] <= me["left_at"]):
+        return False
+    # Only a seat whose census could confirm the return is counted as one that
+    # does not: a seat that names a later game, or none, is not waited for.
+    seen = [q for q in _rdm_witnesses(ctx, me, me["actor_region"])
+            if int(q["census_game"] or 0) <= int(game) and (way is None or q["census_game"])]
+    kept = [q for q in seen if _asm_lists_kept(q, int(me["slot"]), int(row["actor_nr"]))]
+    if not kept:
+        return False
+    if way is not None and len(kept) == 1 and len(seen) > 1 and not await _rdm_asked(ctx, row):
+        return False
+    n = int(row["n"])
+    await ctx.db.execute(text(
+        "UPDATE ffa_seat_readmissions SET entered_at = CAST(:now AS timestamptz)"
+        " WHERE lobby_id = :lid AND player_id = :pid AND n = CAST(:n AS smallint)"
+        "   AND entered_at IS NULL"),
+        {"now": ctx.now, "lid": ctx.lid, "pid": row["player_id"], "n": n})
+    await _rdm_attempt(ctx.db, ctx.lid, row["player_id"], n, "entered", ctx.now, "ok", way)
+    ctx.prints.append(_rdm_line(ctx.lid, f"entered slot={me['slot']} n={n} game={row['game']}"
+                                         + (f" by={way}" if way else "")))
+    return True
+
+
+async def _rdm_census_close(ctx) -> None:
+    """Behind a granted seat's census write in a readmission lobby: every
+    absence its witnesses now close. One read of the lobby's bound rows; the
+    seats are the ones the route has read again behind the write."""
+    for row in (await ctx.db.execute(text(_RDM_BOUND_SQL), {"lid": ctx.lid})).mappings().all():
+        await _rdm_close_absence(ctx, row, ctx.expected_game, "census")
+
+
+async def _rdm_report_close(db, lobby, lobby_uuid, g, rows, lines=None) -> set:
+    """Before the seat rules judge the report of game g: every absence the
+    seats' last censuses close, so a returned seat is rated for the first game
+    behind the one it dropped in although no entered step and no later census
+    came. `rows` are the readmission rows the rules have read; the clock and
+    the seats are read only when one of them is open. Returns the (steam id,
+    n) closed here; `lines`, a list, receives the log lines, which the report
+    route prints behind its commit."""
+    if not any(_rdm_open(r) for r in rows):
+        return set()
+    ctx = _AsmCtx(db, lobby_uuid, route="report", trigger="report")
+    ctx.lobby, ctx.expected_game = lobby, int(g)
+    ctx.now, ctx.mono = await _asm_clock(db)
+    await ctx.reload(lobby=False)
+    closed = set()
+    for r in rows:
+        if await _rdm_close_absence(ctx, r, g, "report"):
+            closed.add((r["steam_id"], r["n"]))
+    if lines is not None:
+        lines.extend(ctx.prints)
+    return closed
 
 
 def _rdm_identity_mismatch(ctx, me, actor) -> bool:
@@ -70989,27 +71620,23 @@ async def _rdm_decline(ctx, pid, me, req) -> dict:
 async def _rdm_entered(ctx, pid, me, req) -> dict:
     """Step entered (P4.3 step 11, RJ2-M8): accepted only for this seat's
     bound readmission n with the bound actor and game, and a fresh census of
-    another granted seat listing that actor kept; stamps entered_at, which
-    spends the claim."""
+    another granted seat listing that actor kept (_rdm_close_absence, which
+    stamps entered_at). A readmission that is entered already, by the server
+    itself or by a step whose answer was lost, is answered entered again and
+    changes nothing; its attempt row counts for the hold's cap."""
     n = int(req.n)
     row = await _rdm_row(ctx, pid, n)
-    if row is None or row["bound_at"] is None or row["entered_at"] is not None \
-            or row["refused_at"] is not None:
+    if row is None or row["bound_at"] is None or row["refused_at"] is not None \
+            or row["lapsed_at"] is not None:
         return await _rdm_refuse(ctx, pid, me, "entered", n, "not_held")
     if req.actor is None or int(req.actor) != int(row["actor_nr"]) \
-            or me["actor_nr"] is None or int(me["actor_nr"]) != int(row["actor_nr"]) \
+            or row["entered_at"] is None and me["actor_nr"] != row["actor_nr"] \
             or req.game is None or int(req.game) != int(row["game"]):
         return await _rdm_refuse(ctx, pid, me, "entered", n, "entered_mismatch")
-    if not _rdm_witness_lists(ctx, me, int(me["slot"]), int(row["actor_nr"]),
-                              me["actor_region"], kept=True):
+    if row["entered_at"] is not None:
+        await _rdm_attempt(ctx.db, ctx.lid, pid, n, "entered", ctx.now, "ok", "again")
+    elif not await _rdm_close_absence(ctx, row, ctx.expected_game):
         return await _rdm_refuse(ctx, pid, me, "entered", n, "uncorroborated")
-    await ctx.db.execute(text(
-        "UPDATE ffa_seat_readmissions SET entered_at = CAST(:now AS timestamptz)"
-        " WHERE lobby_id = :lid AND player_id = :pid AND n = CAST(:n AS smallint)"
-        "   AND entered_at IS NULL"),
-        {"now": ctx.now, "lid": ctx.lid, "pid": pid, "n": n})
-    await _rdm_attempt(ctx.db, ctx.lid, pid, n, "entered", ctx.now, "ok")
-    ctx.prints.append(_rdm_line(ctx.lid, f"entered slot={me['slot']} n={n} game={row['game']}"))
     return {"readmit": {"status": "entered", "n": n, "game": int(row["game"])}}
 
 
@@ -71051,9 +71678,14 @@ async def ffa_lobby_readmit(lobby_id: uuid.UUID, req: _AsmReadmitReq, request: R
     no seat row in that lobby."""
     if req.step not in _RDM_STEPS or not _pg_text_ok(req.steam_id):
         raise HTTPException(422, "invalid readmit field")
-    if req.region is not None and not _REGION_CODE_RE.match(req.region):
+    # The entered step may come without a region: 1.41.0 leaves the field out
+    # when it knows none, and asks once. An empty one reads the same way.
+    region = None if req.step == "entered" and req.region == "" else req.region
+    if region is not None and not _REGION_CODE_RE.fullmatch(region):
         raise HTTPException(422, "invalid readmit field")
-    if req.step in ("bind", "entered") and (req.actor is None or req.region is None):
+    if req.step in ("bind", "entered") and req.actor is None:
+        raise HTTPException(422, "invalid readmit field")
+    if req.step == "bind" and req.region is None:
         raise HTTPException(422, "invalid readmit field")
     if req.step == "entered" and req.game is None:
         raise HTTPException(422, "invalid readmit field")
@@ -71455,14 +72087,16 @@ async def _ffa_report_gate(db, *, lobby, lobby_uuid, g, report, id_by_steam, jou
                            progress) -> dict:
     """P3 in a readmission lobby, after every check of the report and before
     any rating row is read. For a report from the network: class x keeps
-    today's path (refused left_reporter below, kept for review); the class c
-    seat the server elects at this receipt settles now; every other report is
-    journaled (its window opened at its first receipt) and answered 202
-    journaled. For a journaled report the window settles (journal is set):
-    the window row is locked after the lobby row, and the settlement goes
-    ahead only while the window is unsettled and this report is still the one
-    the class order chooses. Returns {"mode": "today"}, {"mode": "settle",
-    "cls": ...} or {"mode": "answer", "answer": ...}."""
+    today's path (refused left_reporter below, kept for review); beside the
+    reporter's own row of another payload (lx6), 503 while the window can
+    still settle that row; else the class c seat the server elects at this
+    receipt settles now, and every other report is journaled (its window
+    opened at its first receipt) and answered 202 journaled, or 202
+    not_journaled beside such another payload. For a journaled report the
+    window settles (journal is set): the window row is locked after the lobby
+    row, and the settlement goes ahead only while the window is unsettled and
+    this report is still the one the class order chooses. Returns {"mode":
+    "today"}, {"mode": "settle", "cls": ...} or {"mode": "answer", "answer": ...}."""
     if journal is not None:
         cls = await _rdm_journal_recheck(db, lobby, lobby_uuid, report, journal)
         return {"mode": "settle", "cls": cls}
@@ -71477,13 +72111,23 @@ async def _ffa_report_gate(db, *, lobby, lobby_uuid, g, report, id_by_steam, jou
     if mine == "x":
         return {"mode": "today"}
     if win is not None and win["settled_at"] is not None:
-        # Settled under this number by a transaction this one waited behind:
-        # the answer of a settled game is the existing replay path's, reached
-        # on the client's retry once the lobby lock shows the next number.
+        # Settled by a transaction this one waited behind: the retry reaches the replay path's answer.
         raise FfaReportRefusal(503, "This game was just settled - retry", progress)
+    own = None if win is None else (await db.execute(text(  # no window, no journal row
+        "SELECT state, cls, payload FROM ffa_report_journal"
+        " WHERE lobby_id = :lid AND game = CAST(:g AS smallint) AND reporter_id = :pid"),
+        {"lid": lobby_uuid, "g": int(g), "pid": id_by_steam[sid]})).mappings().first()
+    other = False
+    if own is not None and not _journal_holds_report(own["payload"], report):
+        if own["state"] == "held" and own["cls"] in _RDM_CLASS_ORDER:
+            raise FfaReportRefusal(503, "Another report of yours is waiting for this game - retry", progress)
+        other = True
     if mine == "c" and int(getattr(report, "self_lag", 0) or 0) == 0 \
             and _rdm_elected(classes, now) == sid:
         return {"mode": "settle", "cls": "c"}
+    if other:
+        await db.commit()
+        return {"mode": "answer", "answer": _not_journaled_answer(_ffa_progress(int(g) - 1))}
     jcls = "g" if (mine == "c" and int(getattr(report, "self_lag", 0) or 0) == 1) else mine
     if win is None:
         await db.execute(text(
@@ -71491,8 +72135,7 @@ async def _ffa_report_gate(db, *, lobby, lobby_uuid, g, report, id_by_steam, jou
             " VALUES (:lid, CAST(:g AS smallint), CAST(:now AS timestamptz),"
             "         CAST(:after AS timestamptz))"
             " ON CONFLICT (lobby_id, game) DO NOTHING"),
-            {"lid": lobby_uuid, "g": int(g), "now": now,
-             "after": now + timedelta(seconds=RDM_REPORT_WINDOW_S)})
+            {"lid": lobby_uuid, "g": int(g), "now": now, "after": now + timedelta(seconds=RDM_REPORT_WINDOW_S)})
     await db.execute(text(
         "INSERT INTO ffa_report_journal (lobby_id, game, reporter_id, cls, received_at, payload)"
         " VALUES (:lid, CAST(:g AS smallint), :pid, CAST(:cls AS varchar),"
@@ -71693,10 +72336,19 @@ async def _ffa_settle_due_windows_for_report(db, report) -> None:
         await _ffa_settle_due_windows(db, lid)
 
 
+# lx3/lx4 SWEEP: a window the chooser cannot settle is left out of the batch:
+# _rdm_choose settles only a held journal row of class c, r, l or g (a NULL
+# class reads as u, which it never chooses), so a window holding only
+# superseded rows or only class u rows has nothing _ffa_settle_window can
+# choose; otherwise fifty such windows filled every batch and a newer window
+# with a choosable report was never reached. A new choosable report for that
+# game makes it due again. The class list is _RDM_CLASS_ORDER's.
 _RDM_DUE_WINDOWS_SQL = (
     "SELECT w.lobby_id, w.game, w.settle_after FROM ffa_report_windows w"
     " WHERE w.settled_at IS NULL AND w.settle_after <= CAST(:now AS timestamptz)"
     "   AND (CAST(:lid AS uuid) IS NULL OR w.lobby_id = CAST(:lid AS uuid))"
+    "   AND EXISTS (SELECT 1 FROM ffa_report_journal j WHERE j.lobby_id = w.lobby_id"
+    "               AND j.game = w.game AND j.state = 'held' AND j.cls IN ('c', 'r', 'l', 'g'))"
     "   AND (CAST(:at AS timestamptz) IS NULL OR (w.settle_after, w.lobby_id, w.game)"
     "        > (CAST(:at AS timestamptz), CAST(:at_lid AS uuid), CAST(:at_game AS smallint)))"
     " ORDER BY w.settle_after, w.lobby_id, w.game LIMIT 50")
@@ -71704,6 +72356,8 @@ _RDM_DUE_WINDOWS_SQL = (
 # it (_rdm_due_behind: the place, in the order above, of the last window looked at; None: in front) and takes
 # only what was due when the first pass began in front (the last part of the place), so what falls due later
 # never keeps it from the front. One process's own memory: a new start begins in front.
+# Both rules are needed: the condition on the journal keeps out a window that holds nothing to choose; one whose
+# chosen report fails again and again (a 5xx, a body that no longer reads) stays in the list, and the place passes it.
 RDM_DUE_PASS_S = 30.0
 _rdm_due_behind = None
 
@@ -73913,7 +74567,7 @@ async def _ffa_record_and_refuse(db: AsyncSession, *, report, lobby_uuid, id_by_
         raise _QapplyRefused(status, _qapply_refusal_text(reason, report, progress), progress)
     _kept = await _quarantine_report(
         db, mode="ffa", reason=reason, status_code=status,
-        payload=report.model_dump(), group_id=lobby_uuid,
+        payload=_held_report_body(report), group_id=lobby_uuid,
         photon_room_id=report.photon_room_id,
         reporter_id=id_by_steam.get(report.reported_by_steam_id),
         player_ids=list(id_by_steam.values()))
@@ -74589,12 +75243,13 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     # and the unrating (a), (b), (d) of an assembly lobby, before the grace
     # joins the rating/economy set. The independent exclusions only grow.
     _rdm_gone: set = set()   # readmission: seats the rows show gone during the game
+    _rdm_said: list = []     # readmission: the lines printed behind the commit
     if lobby.get("assembly_v1"):
         excluded = await _asm_report_rules(
             db, lobby=lobby, lobby_uuid=lobby_uuid, g=_game_number, report=report,
             id_by_steam=id_by_steam, unrated=excluded, progress=_progress,
             reasons=_exclusion_reasons, settled_cls=_rdm_settle,
-            gone_in_game=_rdm_gone)
+            gone_in_game=_rdm_gone, after_commit=_rdm_said)
     unrated = excluded | graced
     # V3 P3: a lone lagged report settles recorded, with rating and gold
     # skipped for every player of the game (Q7, the conservative direction).
@@ -74666,7 +75321,8 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                # the FFA history reads it from here, not from the lobby.
                "sfz": _ffa_settings_to_freeze(lobby),
                "n": n, "win": id_by_steam[report.winner_steam_id],
-               "dur": report.match_duration, "gv": (report.game_version or "")[:32] or None,
+               "dur": _fit_ffa_match_write(report)["match_duration"],   # lx4: the fit at the write only
+               "gv": (report.game_version or "")[:32] or None,
                "reg": (report.region or "")[:8] or None,
                "hmac": (report.hmac_signature or "")[:160] or None,
                "rep": id_by_steam.get(report.reported_by_steam_id),
@@ -74925,6 +75581,10 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     }
 
     # ── Per-player rows + cards. ──
+    _po = _card_positions([getattr(c, "pick_order", i) or i for p in report.players
+                           for i, c in enumerate((p.cards or [])[:128])], "ffa card pick_order")
+    _rn = _card_positions([getattr(c, "round_number", None) for p in report.players
+                           for c in (p.cards or [])[:128]], "ffa card round_number")
     for p in report.players:
         pid = id_by_steam[p.steam_id]
         tel = p.telemetry
@@ -74989,9 +75649,9 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                # V3 P3: a class r or l settlement observed only part of the
                # game, so its damage and timeline fields are stored NULL.
                "dmgtl": (None if _rdm_settle in ("r", "l")
-                         else (getattr(p, "damage_dealt_timeline", None) or None)),
+                         else (_sample_out(getattr(p, "damage_dealt_timeline", None), 1) or None)),
                "killtl": (None if _rdm_settle in ("r", "l")
-                          else (getattr(p, "kill_timeline", None) or None)),
+                          else (_sample_out(getattr(p, "kill_timeline", None), 1) or None)),
                # Ask 9 (migration 403): deaths observed by the reporter, from the
                # entry's telemetry blob (the signed kills stay on the entry); the
                # same partial-observation NULLing as the timelines above.
@@ -75034,8 +75694,8 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
             ), {"m": match_id, "p": pid, "c": _canon_card_name(nm_clean)[:64],
                 "r": (getattr(c, "card_rarity", None) or "")[:16] or None,
                 "rl": bool(getattr(c, "rolled", False)),
-                "o": getattr(c, "pick_order", i) or i,
-                "rn": getattr(c, "round_number", None)})
+                "o": _po[getattr(c, "pick_order", i) or i],
+                "rn": _rn[getattr(c, "round_number", None)]})
         # Offered candidates (§10 baseline; migration 178). Same trust posture
         # as the picks list: outside the canonical, so row-capped and
         # control-stripped. 512 covers the structural max (~90 draws × 5
@@ -75357,6 +76017,8 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     await db.commit()
     for _asm_line in _asm_log_expired(lobby_uuid, _asm_rep_expired):
         print(_asm_line)
+    for _rdm_closed in _rdm_said:
+        print(_rdm_closed)
 
     rep_place = placements.get(report.reported_by_steam_id, 0)
     rep_xp, rep_gold = award_info.get(report.reported_by_steam_id, (0, 0))
@@ -75820,15 +76482,15 @@ async def ffa_recent(page: int = Query(0, ge=0), page_size: int = Query(5, ge=1,
                 "blocks_activated": r["blocks_activated"],
                 "blocks_successful": r["blocks_successful"],
                 "keys_pressed": r["keys_pressed"], "active_seconds": r["active_seconds"],
-                "fps_timeline": r["fps_timeline"], "ping_timeline": r["ping_timeline"],
-                "hit_timeline": r["hit_timeline"], "block_timeline": r["block_timeline"],
+                "fps_timeline": _sample_out(r["fps_timeline"], 1), "ping_timeline": _sample_out(r["ping_timeline"], 1),
+                "hit_timeline": _sample_out(r["hit_timeline"], 2), "block_timeline": _sample_out(r["block_timeline"], 2),
                 # Aug 6 item 1 — damage telemetry, NULL-preserving (#257):
                 # None for every game recorded before v1.35.3 clients, so
                 # consumers can tell "no data" from a real 0.
                 "damage_dealt": (int(r["damage_dealt"])
                                  if r["damage_dealt"] is not None else None),
-                "damage_dealt_timeline": r["damage_dealt_timeline"],
-                "kill_timeline": r["kill_timeline"],
+                "damage_dealt_timeline": _sample_out(r["damage_dealt_timeline"], 1),
+                "kill_timeline": _sample_out(r["kill_timeline"], 1),
                 # Aug 8 (Sid): match-time body-colour stamp for point tinting.
                 # fmp.* carries the columns once migration 206 lands; .get so a
                 # pre-migration row degrades to vanilla, and "" (not null) so
@@ -75856,7 +76518,7 @@ async def ffa_recent(page: int = Query(0, ge=0), page_size: int = Query(5, ge=1,
              "started_at": m["started_at"].isoformat() if m["started_at"] else None,
              "is_ranked": bool(m["is_ranked"]),
              "winner_steam_id": m["winner_steam"],
-             "timeline": m["timeline"] or "",
+             "timeline": _ffa_timeline_out(m["timeline"]) or "",
              # The settings this game was played under, as its own row froze
              # them (migration 360; the lobby's for an older game), null for
              # pre-config-era matches, which the client renders as blank
@@ -77704,7 +78366,7 @@ async def player_ovt_history(steam_id: str, limit: int = Query(10, ge=1, le=30),
             "series_gold_gained": int(r["series_gold_gained"] or 0),
             # NULL, not "", when unrecorded — a row with no timeline must
             # register no hover graph rather than an empty one.
-            "damage_dealt_timeline": r["my_damage_timeline"],
+            "damage_dealt_timeline": _sample_out(r["my_damage_timeline"], 1),
             "rules": _rules_history(r["series_rules"], r["series_extra_pick"]),
         })
     return {"games": games}
@@ -77741,8 +78403,42 @@ async def submit_team_match(report: TeamMatchReport, request: Request, db: Async
     return await _settle_team_report(db, report)
 
 
+# The 2v2 and the 1v2 game key (photon_room_id and the ordered seats). Migrations 053 and 120 left them unnamed, so
+# PostgreSQL named them; the 2v2 one has a second name, in models.py.
+_TEAM_MATCH_DUP_CONSTRAINTS = frozenset({"team_matches_photon_room_id_t1a_id_t1b_id_t2a_id_t2b_id_key", "uq_team_match"})
+_OVT_MATCH_DUP_CONSTRAINT = "ovt_matches_photon_room_id_solo_id_duo_a_id_duo_b_id_key"
+
+
+def _team_sides_swapped(name):
+    """"t1a_fps" for "t2a_fps", "new_t1a_rating" for "new_t2a_rating", and
+    back; any other name unchanged."""
+    head = "new_" if name.startswith("new_") else ""
+    rest = name[len(head):]
+    return head + {"t1": "t2", "t2": "t1"}.get(rest[:2], rest[:2]) + rest[2:]
+
+
+def _team_turned(model):
+    """A copy of a 2v2 report or answer with its two teams listed the other
+    way round: every t1*/t2* field trades places and winner_team turns, and
+    the point events (team 1's total on the left) are written the other way round."""
+    fields = {f: getattr(model, _team_sides_swapped(f)) for f in type(model).model_fields
+              if _team_sides_swapped(f) != f}
+    points = _sample_out(getattr(model, "point_timeline", None), 2)   # a report's; the answer has none
+    if points:
+        fields["point_timeline"] = _viewer_timeline(points, False)
+    return model.model_copy(update={**fields, "winner_team": 3 - model.winner_team})
+
+
+def _team_report_in_series_order(report, series, by_steam):
+    """The report with its team one being the series row's team one: `report`
+    itself when it already is, else a turned copy. `by_steam` gives the four
+    players; the caller has checked that the two partitions agree."""
+    listed = {by_steam[report.t1a.steam_id].id, by_steam[report.t1b.steam_id].id}
+    return report if listed == {series["t1a_id"], series["t1b_id"]} else _team_turned(report)
+
+
 async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
-                              in_window: bool = False, outcome=None):
+                              in_window: bool = False, outcome=None, received=None):
     """The settle body of /team/matches after its session and signature
     checks (V3 S5). With in_window it runs inside a report window's
     transaction, which its caller commits: its commit is a flush and its
@@ -77803,42 +78499,41 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
     # Sept 6 (hotfix review r2 MEDIUM): a report the server has ALREADY applied
     # -- the client's outbox re-sending after a lost 2xx, or the same report
     # resurrected from a crashed queue file -- is answered as the duplicate it
-    # is, BEFORE the status gate below can quarantine it. The identity is
-    # uq_team_match's own: this room, these four members (every 2v2 game has
-    # its own room -- confirmed on production, 3 games = 3 rooms). On the
-    # active path the same duplicate used to fail the unique constraint; here
-    # it returns what the first delivery returned, so the client dequeues it.
-    # HMAC and score sanity have already passed above.
-    _dup = (await db.execute(text(
-        "SELECT tm.id, tm.winner_team FROM team_matches tm"
-        "  JOIN players a ON a.id = tm.t1a_id JOIN players b ON b.id = tm.t1b_id"
-        "  JOIN players c ON c.id = tm.t2a_id JOIN players d ON d.id = tm.t2b_id"
-        " WHERE tm.photon_room_id = :room AND tm.series_id = :sid"
-        "   AND a.steam_id = :t1a AND b.steam_id = :t1b"
-        "   AND c.steam_id = :t2a AND d.steam_id = :t2b"
-        " LIMIT 1"),
-        {"room": report.photon_room_id, "sid": series_uuid,
-         "t1a": report.t1a.steam_id, "t1b": report.t1b.steam_id,
-         "t2a": report.t2a.steam_id, "t2b": report.t2b.steam_id})).first()
-    if _dup is not None:
+    # is, BEFORE the status gate below can quarantine it: it returns what the
+    # first delivery returned, so the client dequeues it. HMAC and score sanity
+    # have already passed above.
+    # GAME-IDENTITY: the game is the room, the SET of four and when it started (game_identity), under the room lock.
+    # The sides, the slots, the round total and the series id take no part: a continuation series keeps the sitting's
+    # room, so the game can be on record under the series before. A report whose four are not this series' own, or
+    # whose reporter is none of the four, gets the refusals further down and never a stored game.
+    _ids_by_steam = {r.steam_id: r.id for r in (await db.execute(
+        text("SELECT id, steam_id FROM players WHERE steam_id = ANY(:sids)"),
+        {"sids": list(steams)})).all()}
+
+    async def _already_recorded(stored):
+        """The answer to a second report of a game on record. Nothing this
+        report did is kept."""
         if outcome is not None:
             outcome.update(new_settlement=False,
                            physical_game=("team", str(series_uuid), report.photon_room_id))
         await _report_rollback(db, in_window)
-        _dup_team = 1 if report.reported_by_steam_id in (
-            report.t1a.steam_id, report.t1b.steam_id) else 2
-        _dup_t1w = int(series["t1_series_wins"] or 0)
-        _dup_t2w = int(series["t2_series_wins"] or 0)
+        if stored is None:
+            stored = await _game_identity.recorded_game(db, "team", _sent, _ids_by_steam, at_key=True, game=_named,
+                                                        window=in_window)
+        if stored is None:
+            raise HTTPException(503, "report_window_retry")
         print(f"[TEAM-MATCH] duplicate report for series={series_uuid} "
-              f"room={report.photon_room_id} -> already recorded as {_dup.id}")
-        return TeamMatchResponse(
-            match_id=_dup.id,
-            series_id=series_uuid,
-            series_status=series["status"],
-            series_score=(f"{_dup_t1w}-{_dup_t2w}" if _dup_team == 1
-                          else f"{_dup_t2w}-{_dup_t1w}"),
-            winner_team=int(_dup.winner_team or report.winner_team),
-            message="Team match already recorded (duplicate report)")
+              f"room={report.photon_room_id} -> already recorded as {stored['id']}")
+        _game_identity.note_second_account("team", stored, _sent, _ids_by_steam)
+        return await _stored_game_answer(db, "team", _sent, stored)
+    _own_four = set(_ids_by_steam.values()) == {series[c] for c in ("t1a_id", "t1b_id", "t2a_id", "t2b_id")}
+    _sent = report   # as signed; the core below may work on a turned copy
+    await _report_room_lock(db, report.photon_room_id)
+    _named = (await _named_game(db, "team", report))[1]
+    _on_record = await _game_identity.recorded_game(db, "team", report, _ids_by_steam, game=_named, window=in_window,
+                                                    stores=True, received=received)
+    if _on_record is not None and _own_four and report.reported_by_steam_id in steams:
+        return await _already_recorded(_on_record)
     if series["status"] != "active":
         # July 30 lifecycle audit item 1: this rejection fires BEFORE the
         # team_matches insert, so without capture the whole GAME is destroyed —
@@ -77865,7 +78560,7 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
         if _bound:
             await _quarantine_report(
                 db, mode="team", reason=f"series_{series['status']}",
-                status_code=400, payload=report.model_dump(),
+                status_code=400, payload=_held_report_body(report),
                 group_id=series_uuid, photon_room_id=report.photon_room_id,
                 reporter_id=_q_by_steam.get(report.reported_by_steam_id),
                 player_ids=list(_q_by_steam.values()), in_window=in_window)
@@ -78027,6 +78722,14 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
         if client_t1_set != server_t1_set and client_t1_set != server_t2_set:
             raise HTTPException(400, "Report team split does not match the series partition")
 
+    # GAME-IDENTITY: from here on team one is the SERIES ROW's team one. The
+    # counters, the series winner, bets, ratings, packs and the sweep below read
+    # by position, and the row's positions are what bets and packs were placed
+    # on. The answer is turned back to the reporter's own labels at the end.
+    report = _team_report_in_series_order(report, series, by_steam)
+    p_t1a, p_t1b = by_steam[report.t1a.steam_id], by_steam[report.t1b.steam_id]
+    p_t2a, p_t2b = by_steam[report.t2a.steam_id], by_steam[report.t2b.steam_id]
+
     # Insert team_matches row. is_ranked is server-authoritative for 2v2 since
     # the team_series row was created by /queue/poll's lock — by definition
     # all 4 players queued through ranked matchmaking. The client's matchIsRanked
@@ -78034,19 +78737,24 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
     # legitimately drop to false in 4-player rooms (only one peer is the "primary
     # opponent" the resolver picks). Forcing true here keeps the leaderboard +
     # series Glicko-update path aligned with the queue-was-ranked invariant.
+    _wt = _fit_team_match_write(report)   # lx4: the fit at the write only
     new_match = TeamMatch(
         series_id=series_uuid,
         t1a_id=p_t1a.id, t1b_id=p_t1b.id, t2a_id=p_t2a.id, t2b_id=p_t2b.id,
         t1_rounds_won=report.t1_rounds_won,
         t2_rounds_won=report.t2_rounds_won,
-        t1_points_total=report.t1_points_total,
-        t2_points_total=report.t2_points_total,
+        t1_points_total=_wt["t1_points_total"],
+        t2_points_total=_wt["t2_points_total"],
+        t1_game_points=_game_points_or_none(report.t1_game_points, report.t1_rounds_won,
+                                            report.t2_rounds_won, "2v2 t1"),
+        t2_game_points=_game_points_or_none(report.t2_game_points, report.t2_rounds_won,
+                                            report.t1_rounds_won, "2v2 t2"),
         winner_team=report.winner_team,
         t1a_fps_avg=(report.t1a_fps if (report.t1a_fps or 0) > 0 else None),
         t1b_fps_avg=(report.t1b_fps if (report.t1b_fps or 0) > 0 else None),
         t2a_fps_avg=(report.t2a_fps if (report.t2a_fps or 0) > 0 else None),
         t2b_fps_avg=(report.t2b_fps if (report.t2b_fps or 0) > 0 else None),
-        duration_seconds=report.match_duration,
+        duration_seconds=_wt["match_duration"],
         photon_room_id=report.photon_room_id,
         game_version=report.game_version,
         region=report.region,
@@ -78066,10 +78774,22 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
         point_timeline=(report.point_timeline or None),
         point_times=(report.point_times or None),
     )
-    db.add(new_match)
-    await db.flush()
+    # A game on record was answered above; the unique key is the backstop, and a
+    # conflict on it is answered as recorded. The savepoint keeps a report
+    # window's transaction usable after the failed INSERT.
+    try:
+        async with db.begin_nested():
+            db.add(new_match)
+            await db.flush()
+    except IntegrityError as ie:
+        if _violated_unique(ie) not in _TEAM_MATCH_DUP_CONSTRAINTS:
+            raise
+        return await _already_recorded(None)
 
     # Card picks (4 lists)
+    _sent_cards = [c for side in (report.t1a, report.t1b, report.t2a, report.t2b) for c in side.cards]
+    _po = _card_positions([c.pick_order for c in _sent_cards], "2v2 card pick_order")
+    _rn = _card_positions([c.round_number for c in _sent_cards], "2v2 card round_number")
     for player_obj, side in (
         (p_t1a, report.t1a), (p_t1b, report.t1b),
         (p_t2a, report.t2a), (p_t2b, report.t2b),
@@ -78080,8 +78800,8 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
                 player_id=player_obj.id,
                 card_name=_canon_card_name(card.card_name),
                 card_rarity=card.card_rarity,
-                pick_order=card.pick_order,
-                round_number=card.round_number,
+                pick_order=_po[card.pick_order],
+                round_number=_rn[card.round_number],
             ))
 
     # July 22 (migration 142): per-player telemetry rows. Slots whose data
@@ -78730,7 +79450,7 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
     if outcome is not None:
         outcome.update(new_settlement=True,
                        physical_game=("team", str(series_uuid), report.photon_room_id))
-    return TeamMatchResponse(
+    answer = TeamMatchResponse(
         match_id=new_match.id,
         series_id=series_uuid,
         series_status=series_status,
@@ -78742,6 +79462,7 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
         new_t2a_rating=new_ratings.get(str(p_t2a.id)),
         new_t2b_rating=new_ratings.get(str(p_t2b.id)),
     )
+    return answer if report is _sent else _team_turned(answer)
 
 
 # -- The title-ladder hook build marker (/health `ladder_hook`) --------------
@@ -79372,20 +80093,20 @@ async def team_all_series_paged(
                 sid_for = pid_to_sid.get(str(t["player_id"]))
                 if not sid_for: continue
                 tele_by_match.setdefault(str(t["match_id"]), {})[sid_for] = {
-                    "fps_timeline": t["fps_timeline"],
-                    "ping_timeline": t["ping_timeline"],
+                    "fps_timeline": _sample_out(t["fps_timeline"], 1),
+                    "ping_timeline": _sample_out(t["ping_timeline"], 1),
                     # Client fold fix 1 (R2-M1) and landing 2 fix R1: a counter
                     # not recorded (NULL, schemas.NotRecordedWhenInvalid) is
                     # null to a caller that reads "not recorded" (the fold
                     # client reads these five as nullable) and main's integer
                     # 0 to every other caller (_history_counter).
                     "ping_avg": _history_counter(t["ping_avg"], reads_null),
-                    "hit_timeline": t["hit_timeline"],
-                    "block_timeline": t["block_timeline"],
+                    "hit_timeline": _sample_out(t["hit_timeline"], 2),
+                    "block_timeline": _sample_out(t["block_timeline"], 2),
                     # Aug-7b item 3 — NULL passes straight through (no `or ""`):
                     # a row with no timeline must register no hover graph at all
                     # rather than an empty one.
-                    "damage_dealt_timeline": t["damage_dealt_timeline"],
+                    "damage_dealt_timeline": _sample_out(t["damage_dealt_timeline"], 1),
                     "bullets_fired": _history_counter(t["bullets_fired"], reads_null),
                     "bullets_hit": _history_counter(t["bullets_hit"], reads_null),
                     "blocks_activated": _history_counter(t["blocks_activated"], reads_null),
@@ -79699,13 +80420,13 @@ def _quarantine_accept_verdict(results: int, players: int) -> tuple:
 # THE LOCK ORDER: the held row (FOR UPDATE), the identity keys of the report's reporter and players (shared, one ordered
 # pass by _ban_lock_and_gate, before any row the ban core locks), the lobby (FOR NO KEY UPDATE), the players rows in str(id)
 # order (FOR NO KEY UPDATE), then, under Accept only, their glicko_ratings_ffa rows in that order (FOR UPDATE). What makes
-# it safe is ONE invariant: NO transaction requests a lock on an EXISTING held row (table match_report_quarantine) while it
+# it safe is ONE invariant: NO transaction WAITS for a lock on an EXISTING held row (table match_report_quarantine) while it
 # holds an identity key or a lock on a row the ban core locks, except the two actions' own finishing UPDATE of the row they
 # already hold (test_seam_f1_no_held_row_lock_after_an_identity_key_or_a_ban_core_row_lock). The paths: the discard route,
 # the janitor's filing (SKIP LOCKED) and the bot's digest acknowledgement lock or write held rows with no key or other row
 # lock before; the list, triage and digest reads lock none; the ban core locks none; the capture (_quarantine_report)
 # INSERTS new rows under the group's advisory lock (outside a journal window after a rollback; inside one holding identity
-# keys, the settle writer's ban read): ON CONFLICT DO NOTHING or no key.
+# keys, the settle writer's ban read): ON CONFLICT DO NOTHING or no key; its fills (_quarantine_on_file) SKIP LOCKED.
 
 # The reason words both actions serve; every other word, a word added later
 # included, is refused and the row stays held.
@@ -82034,7 +82755,6 @@ QDIG_DECODE_BUDGET_BYTES = 8388608
 QDIG_ELIGIBILITY_FAILED = "The server could not check whether these players have played since; try again later."
 QDIG_CENSUS_MAX_ROWS = 200          # pending rows the /health census reads; more reads as -1
 QDIG_JANITOR_PAGE = 20              # candidates per janitor pass
-QDIG_TEAM_POINTS_MAX = 10000        # the 2v2 and 1v2 schemas bound points below only
 # The reader's verdicts other than a readable body. "unread" is not a
 # verdict on the body: the statement's budget stopped before it.
 QDIG_MALFORMED_WORDS = ("oversize", "unreadable", "not_object", "players", "roster_size", "player_shape",
@@ -82240,13 +82960,13 @@ def _qdig_strict_model(model, pl):
     """The settlement's own model over the WHOLE body, in pydantic's strict
     form for JSON input: no field of any level reaches code after the reader
     converted from another JSON type (a numeric string, a float, true/false
-    where an int is wanted, and the like are refused; a whole match_duration
-    outside its bounds, 86401.0 too, is None: schemas._length_or_not_known),
+    where an int is wanted, and the like are refused; a match_duration above
+    one day, sent as an int, is None: schemas._length_or_not_known),
     so a field not checked by hand here, or gained later, is checked by type.
     The body, a decoded object, is validated as JSON text, so a time is read
     from its string form as stored. Any refusal is the word "schema"."""
     try:
-        return model.model_validate_json(_json.dumps(pl), strict=True)
+        return _held_report_strict(model, _json.dumps(pl))   # SR-CEIL7: strict on the fields, then the intake rules
     except Exception:
         raise _QdigMalformed("schema")
 
@@ -82338,7 +83058,9 @@ def _qdig_read_sides(pl, row) -> dict:
         _qdig_need(type(r) is int and type(pts) is int, "field_type")
         _qdig_need(_qdig_int(r, *_qdig_bounds(spec["model"], spec["rounds"][n])), "field_range")
         lo, hi = _qdig_bounds(spec["model"], spec["points"][n])
-        _qdig_need(_qdig_int(pts, lo, hi if hi is not None else QDIG_TEAM_POINTS_MAX), "field_range")
+        # lx4 L24: the same bound as settlement, the model's own (none above): the settle core takes
+        # any total and stores 0 for one over its SMALLINT column, so no ceiling of the digest's own.
+        _qdig_need(_qdig_int(pts, lo, hi), "field_range")
         sides.append({"steams": steams, "names": names, "rounds": r, "points": pts, "won": w == n + 1})
     common = _qdig_common(pl, seen | set(row.get("_qscrub_gone", ())))
     _qdig_need(common["reporter"] in seen, "reporter")
@@ -85700,9 +86422,9 @@ async def set_allow_spectators(req: AllowSpectatorsBody, request: Request,
 #     totals for 2v2 and 1v2 series, the award plus the games' ledger for a
 #     ranked series, the games' ledger and XP records otherwise). `gold`
 #     keeps its old meaning for older clients;
-#   - the envelope is BOUNDED by _report_fit (_REPORT_MAX_BYTES), except that
-#     its last game is never dropped; its sample pairs, picks, deaths and names
-#     are budgeted per report or per game, see the constants.
+#   - the envelope is BOUNDED by _report_fit (_REPORT_MAX_BYTES); one game that
+#     is over the bound by itself is refused (_report_fit_last); its sample pairs,
+#     picks, deaths and names are budgeted per report or per game, see the constants.
 # Read-only: no writes, no session-state mutation. Primary-only until the
 # edge's replica read list names it (deploy note, not code).
 # ══════════════════════════════════════════════════════════════════════════
@@ -85717,13 +86439,13 @@ _REPORT_NOT_FOUND = "not_found"
 
 # ── the byte budget ───────────────────────────────────────────────────────
 # Bound: the answer stays within _REPORT_MAX_BYTES (512 KB of compact JSON, the
-# shape FastAPI emits), except that the LAST game is never dropped. _report_fit
-# measures the assembled envelope exactly as it will be emitted and drops the
-# OLDEST games until it fits or ONE game is left, so one game of extreme samples
-# can exceed the bound (measured below). The caps below only SIZE the envelope:
+# shape FastAPI emits). _report_fit measures the assembled envelope exactly as it
+# will be emitted and drops the OLDEST games until it fits or ONE game is left;
+# one game still over the bound is refused (_report_fit_last: HTTP 404), never
+# sent. The caps below only SIZE the envelope:
 # they count pairs, entries and code points, not bytes (review r2: 40 four-byte
 # code points per card name put the 1v1 worst case past 512 KB; landing 2 fix
-# M3: a sample pair has no byte ceiling at all). The sizing:
+# M3: a budget of pairs is no budget of bytes). The sizing:
 #   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET (13,824; ~235 KB at 17 B a pair)
 #       for every report of at most 96 player-games (one player in one game;
 #       24 games of 2v2 are 96). Per stream per game the cap is
@@ -85735,9 +86457,9 @@ _REPORT_NOT_FOUND = "not_found"
 #       has more player-games; there the floor of 16 binds and the pairs can
 #       pass the budget, up to 16 x 24 x 10 x 9 = 34,560 (~588 KB at 17 B).
 #       17 B is an ordinary pair: a time under 10,000 s, a value of <= 7 digits.
-#       A value is int(float(token)), never cut: "1e20" gives 21 digits, "1e308"
-#       gives 309 (a pair of 318 B). So a number of pairs bounds no bytes: the
-#       byte bound is _report_fit's (above). A stream longer than its
+#       A value is an int of at most ten digits and a sign (schemas.sample_part);
+#       a stream with any other token is not read. So a number of pairs bounds the
+#       bytes only loosely: the byte bound is _report_fit's (above). A stream longer than its
 #       cap is DECIMATED (evenly spaced indices, first and last kept — #318),
 #       never head- or tail-truncated.
 #   picks         <= _REPORT_CARD_BUDGET entries (~100 B each = ~100 KB) plus
@@ -85748,13 +86470,12 @@ _REPORT_NOT_FOUND = "not_found"
 #   deaths        <= _REPORT_DEATHS_MAX per game (24 x 48 x ~38 B = ~44 KB).
 #   end_stats     <= 300 chars each (_END_STATS_MAX_LEN), totals ~170 B each,
 #       display names cut at _REPORT_NAME_MAX.
+#   game_points   <= ~108 B per game (sparse, one entry a player: a 2v2 game's four; 17 B empty).
 # Worst cases measured from the test worlds, whose counters are ordinary ones
-# (compact JSON, 2026-12-19): 24-game 1v1 389,194 B, 24-game 2v2 308,466 B,
-# 10-player FFA 215,947 B, an ordinary BO3 5,869 B. With maximal four-byte card
-# names the same 1v1 world is 612,970 B before the fit step and keeps 20 games
-# (510,867 B) after it, and one maximal FFA game is 269,227 B. Over the bound:
-# one game of "1e308" samples as long as each column takes (512 characters; 1,024
-# for hits, blocks, damage): 933,347 B in 2v2, 2,366,347 B in an FFA of ten.
+# (compact JSON, 2026-12-25): 24-game 1v1 391,138 B, 24-game 2v2 311,610 B,
+# 10-player FFA 216,228 B, an ordinary BO3 6,112 B. With maximal four-byte card
+# names the same 1v1 world is 614,914 B before the fit step and keeps 20 games
+# (512,487 B) after it, and one maximal FFA game is 269,508 B.
 # test_the_stated_worst_sizes_are_the_measured_ones measures each, within two per
 # cent. Change a constant here and the test's literal bound tells you the truth.
 _REPORT_MAX_BYTES = 512 * 1024
@@ -85800,6 +86521,7 @@ _REPORT_1V1_SQL = """
            COALESCE(m.duration_seconds, m.match_duration, 0) AS duration_s,
            m.player1_id, m.player2_id,
            m.p1_rounds_won, m.p2_rounds_won, m.p1_points_total, m.p2_points_total,
+           m.p1_game_points, m.p2_game_points,
            m.point_timeline, m.point_times,
            m.p1_fps_timeline, m.p2_fps_timeline,
            m.p1_ping_timeline, m.p2_ping_timeline,
@@ -85873,6 +86595,7 @@ _REPORT_TEAM_SQL = """
            COALESCE(tm.duration_seconds, 0) AS duration_s,
            tm.t1a_id, tm.t1b_id, tm.t2a_id, tm.t2b_id,
            tm.t1_rounds_won, tm.t2_rounds_won, tm.t1_points_total, tm.t2_points_total,
+           tm.t1_game_points, tm.t2_game_points,
            tm.t1a_end_stats, tm.t1b_end_stats, tm.t2a_end_stats, tm.t2b_end_stats,
            tm.point_timeline, tm.point_times,
            ts.rules AS rules,
@@ -85911,6 +86634,7 @@ _REPORT_OVT_SQL = """
            COALESCE(om.duration_seconds, 0) AS duration_s,
            om.solo_id, om.duo_a_id, om.duo_b_id,
            om.solo_rounds_won, om.duo_rounds_won, om.solo_points_total, om.duo_points_total,
+           om.solo_game_points, om.duo_game_points,
            om.solo_damage_timeline, om.duo_a_damage_timeline, om.duo_b_damage_timeline,
            om.solo_end_stats, om.duo_a_end_stats, om.duo_b_end_stats,
            om.point_timeline, om.point_times,
@@ -86227,17 +86951,17 @@ def _report_samples(csv, duration_s, part=None, cap=_REPORT_SAMPLES_MAX):
     Sample i of n is stamped (i + 1) * duration_s / n (#318: after decimation
     only the SPAN is known, not the stride) BEFORE the envelope's own
     decimation to `cap` samples, so every kept sample keeps its true position.
-    `part` picks one side of a "left:right" pair series; malformed and
-    non-finite tokens are skipped, not zero-filled. A leading "v2|" (the block pairs' form mark) is no part of the first sample."""
+    `part` picks one side of a pair series; the rule for a sample is the
+    SR-CEIL block's at the end of this module (schemas.sample_part)."""
     if not csv or not isinstance(csv, str):
         return None
-    toks = [t for t in csv.removeprefix("v2|").split(",") if t != ""]
+    toks = _report_sample_tokens(csv)
     n = len(toks)
     try:
         dur = float(duration_s or 0)
     except (TypeError, ValueError):
         dur = 0.0
-    if n == 0 or dur <= 0:
+    if n == 0 or dur <= 0 or _report_stream_unread(csv, part):
         return None
     out = []
     for i, tok in enumerate(toks):
@@ -86247,16 +86971,11 @@ def _report_samples(csv, duration_s, part=None, cap=_REPORT_SAMPLES_MAX):
             if len(bits) <= part:
                 continue
             piece = bits[part]
-        try:
-            f = float(piece)
-        except (TypeError, ValueError):
+        v = _report_sample_part(piece)
+        if v is None:
+            # unreachable: _report_stream_unread passed every part
             continue
-        # Landing 2 fix R11: a token that parses to a non-finite float (inf, -inf, nan, 1e999) is
-        # skipped like a malformed one, before int(), which raises OverflowError on an infinity; its
-        # index is kept. A finite one is kept whole: "1e20" gives 21 digits, "1e308" gives 309.
-        if not math.isfinite(f):
-            continue
-        out.append([round((i + 1) * dur / n, 1), int(f)])
+        out.append([round((i + 1) * dur / n, 1), v])
     return _report_decimate(out, cap) or None
 
 
@@ -86267,22 +86986,20 @@ def _report_points(point_times, point_timeline, sid_a, sid_b, cap=_REPORT_SAMPLE
     Score streams are decimated to `cap` pairs; deaths keep the first
     _REPORT_DEATHS_MAX (a game with more points than that is not a game the
     marks could show anyway)."""
-    if not point_times or not point_timeline:
+    if not point_times or not point_timeline or _report_points_over(point_times, point_timeline):
         return None, None, []
-    times = str(point_times).split(",")
-    totals = str(point_timeline).split(",")
+    times = _report_sample_tokens(str(point_times))
+    totals = _report_sample_tokens(str(point_timeline))
     n = min(len(times), len(totals))
     score_a, score_b, deaths = [], [], []
     prev_a = prev_b = 0
     for i in range(n):
-        try:
-            t = round(float(times[i]), 1)
-            a_s, b_s = totals[i].split(":")[:2]
-            a, b = int(a_s), int(b_s)
-        except (TypeError, ValueError):
+        # SR-CEIL: both columns passed the sample rule (_report_points_over),
+        # v2| stripped as on intake; _report_point_event reads one event.
+        ev = _report_point_event(times[i], totals[i])
+        if ev is None:
             continue
-        if not math.isfinite(t):
-            continue   # "nan"/"inf" parse as floats JSON cannot carry (Codex ASK9-R1 M3)
+        t, a, b = ev
         score_a.append([t, a])
         score_b.append([t, b])
         if a > prev_a and len(deaths) < _REPORT_DEATHS_MAX:
@@ -86304,7 +87021,7 @@ def _report_ffa_scores(timeline, slots, duration_s, cap=_REPORT_SAMPLES_MAX):
     event i of n is stamped (i + 1) * duration_s / n like the sample series."""
     if not timeline or not isinstance(timeline, str) or not slots:
         return {}
-    toks = [t.strip() for t in timeline.split(",") if t.strip()]
+    toks = _report_ffa_events(timeline)   # SR-CEIL: whole-token rule; None = the timeline is absent
     try:
         dur = float(duration_s or 0)
     except (TypeError, ValueError):
@@ -86322,19 +87039,19 @@ def _report_ffa_scores(timeline, slots, duration_s, cap=_REPORT_SAMPLES_MAX):
     out = {s: [] for s in known}
     n = len(toks)
     for i, tok in enumerate(toks):
-        digits = ""
-        for ch in tok:
-            if ch.isdigit():
-                digits += ch
-            else:
-                break
-        if not digits:
-            continue
-        slot = int(digits)
+        # SR-CEIL: each token matched "[0-9]{1,10}R?G?" WHOLE
+        # (schemas.ffa_score_events); never a prefix with the rest searched.
+        # (slot, converted) per event, in order.
+        slot, converted = tok
+        # A timeline with any token outside the grammar never reaches this
+        # loop: toks is None and the function has answered {} above. Every
+        # token read here has passed the whole-token rule, and its slot and
+        # its converted mark come from that one parse, never from a second
+        # reading of the text.
         if slot not in known:
             continue
         halves[slot] += 1
-        if "R" in tok[len(digits):]:
+        if converted:
             full[slot] += 1
             for s in halves:
                 halves[s] = 0
@@ -86345,15 +87062,17 @@ def _report_ffa_scores(timeline, slots, duration_s, cap=_REPORT_SAMPLES_MAX):
 
 
 def _report_slot(pid, rounds, points, fps=None, ping=None, hit=None, block=None,
-                 dmg=None, end_stats=None, totals=None, killtl=None, xp=None, death_times=None):
+                 dmg=None, end_stats=None, totals=None, killtl=None, xp=None,
+                 game_points=None, death_times=None):
     """ONE slot shape for every mode (ask 9): a loader that lacks a fact leaves
     its key None, so the per-player keys of the envelope are the same in 1v1,
     2v2, 1v2 and FFA and the client needs no per-mode shape. `death_times` is
     the stored CSV of this player's death seconds (migration 403); the game
     JSON turns it into the `deaths` events."""
     return {"pid": str(pid) if pid is not None else None, "rounds": rounds, "points": points,
-            "fps": fps, "ping": ping, "hit": hit, "block": block, "dmg": dmg, "killtl": killtl,
-            "end_stats": end_stats, "totals": totals or {}, "xp": xp, "death_times": death_times}
+            "fps": fps, "ping": ping, "hit": hit, "block": _report_block_era(block), "block_legacy": _report_block_legacy(block), "dmg": dmg, "killtl": killtl,
+            "end_stats": end_stats, "totals": totals or {}, "xp": xp,
+            "game_points": game_points, "death_times": death_times}
 
 
 def _report_totals(shots=None, hits=None, blocks=None, blocks_ok=None, keys=None,
@@ -86441,8 +87160,9 @@ def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_M
     _report_card_cap) that size the envelope; _report_fit bounds it, down to one game."""
     duration_s = int(game.get("duration_s") or 0)
     slots = game["slots"]
-    scores, points, timelines, end_build, end_stats, totals = {}, {}, {}, {}, {}, {}
+    scores, points, timelines, end_build, end_stats, totals, block_era = {}, {}, {}, {}, {}, {}, {}
     gold, xp = {}, {}
+    game_points = {}
     available = set()
     for s in slots:
         sid = sid_of.get(s["pid"])
@@ -86450,6 +87170,8 @@ def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_M
             continue
         scores[sid] = int(s.get("rounds") or 0)
         points[sid] = int(s.get("points") or 0)
+        if s.get("game_points") is not None:
+            game_points[sid] = int(s["game_points"])
         if s.get("totals"):
             totals[sid] = dict(s["totals"])
         tl = {}
@@ -86458,7 +87180,7 @@ def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_M
             if series:
                 tl[key] = series
                 available.add(key)
-        timelines[sid] = tl
+        timelines[sid] = tl; _report_note_era(block_era, sid, s, tl)   # SR-CEIL6: the block era, named
         end_build[sid] = []
         es = _clean_end_stats(s.get("end_stats"))
         if es:
@@ -86477,8 +87199,8 @@ def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_M
     # teams, 1v2's solo and duo), every player of a side carrying its stream,
     # so the client's race reads the same in every two-sided mode.
     side_a, side_b = _report_sides(slots, sid_of)
-    if game.get("point_times") and side_a and side_b:
-        sa, sb, inferred = _report_points(game.get("point_times"), game.get("point_timeline"),
+    if _sample_out(game.get("point_times"), 1) and side_a and side_b:
+        sa, sb, inferred = _report_points(_sample_out(game.get("point_times"), 1), _sample_out(game.get("point_timeline"), 2),
                                           side_a[0], side_b[0], sample_cap)
         if sa:
             for sid in side_a:
@@ -86539,7 +87261,8 @@ def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_M
         "duration_s": duration_s,
         "scores": scores,
         "points": points,
-        "timelines": timelines,
+        "game_points": game_points,
+        "timelines": timelines, **({"block_era": block_era} if block_era else {}),
         "available": sorted(available),
         "picks": picks,
         "deaths": deaths,
@@ -86593,21 +87316,21 @@ def _report_wire_bytes(payload):
 
 
 def _report_fit(envelope):
-    """Holds _REPORT_MAX_BYTES for an envelope of MORE THAN ONE game: while it
-    is over the bound and more than one game remains, the OLDEST game (games
-    are oldest-first) is dropped and counted in `games_omitted`: at most
-    _REPORT_MAX_GAMES - 1 passes, each one dumps of a shrinking payload. The
-    LAST game is kept whatever it weighs: a maximal ten-player FFA game of
-    ordinary counters is under the bound (the test measures it), one game of
-    samples with large exponents can be over it (the sizing comment above)."""
+    """ENFORCES _REPORT_MAX_BYTES on the assembled envelope: while it is over
+    the bound and more than one game remains, the OLDEST game (games are
+    oldest-first) is dropped and counted in `games_omitted`. Bounded: at most
+    _REPORT_MAX_GAMES - 1 passes, each measuring the envelope as it would be
+    sent, its omitted count included. If the ONE game left is still over the
+    bound the answer is a refusal (_report_fit_last: HTTP 404), never an
+    oversize body (tests/test_report_sample_ceiling.py measures the worst)."""
     games = envelope["games"]
     omitted = int(envelope["games_omitted"])
-    while len(games) > 1 and _report_wire_bytes(envelope) > _REPORT_MAX_BYTES:
+    while len(games) > 1 and _report_wire_bytes(_report_fit_counted(envelope, omitted)) > _REPORT_MAX_BYTES:
         del games[0]
         omitted += 1
     envelope["games_omitted"] = omitted
     envelope["truncated"] = omitted > 0
-    return envelope
+    return _report_fit_last(envelope)
 
 
 async def _report_load_1v1(db, selector, key, cpid):
@@ -86627,28 +87350,28 @@ async def _report_load_1v1(db, selector, key, cpid):
             "id": r["id"], "started_at": r["started_at"], "duration_s": r["duration_s"],
             "is_ranked": bool(r["is_ranked"]), "series_id": r["series_id"],
             "rules": _rules_history(r["rules"]), "seen": _seen_play.seenplay_of_row(r),
-            "point_times": r["point_times"], "point_timeline": r["point_timeline"],
+            "point_times": _sample_out(r["point_times"], 1), "point_timeline": _sample_out(r["point_timeline"], 2),
             "slots": [
                 _report_slot(r["player1_id"], r["p1_rounds_won"], r["p1_points_total"],
-                             r["p1_fps_timeline"], r["p1_ping_timeline"], r["p1_hit_timeline"],
-                             r["p1_block_timeline"], r["p1_damage_timeline"], r["p1_end_stats"],
+                             _sample_out(r["p1_fps_timeline"], 1), _sample_out(r["p1_ping_timeline"], 1), _sample_out(r["p1_hit_timeline"], 2),
+                             _sample_out(r["p1_block_timeline"], 2), _sample_out(r["p1_damage_timeline"], 1), r["p1_end_stats"],
                              _report_totals(r["p1_bullets_fired"], r["p1_bullets_hit"],
                                             r["p1_blocks_activated"], r["p1_blocks_successful"],
                                             r["p1_keys_pressed"], r["p1_active_seconds"],
                                             r["p1_damage_dealt"], r["p1_deaths"],
                                             kills=_report_1v1_kills(r["p2_deaths"], r.get("p2_deaths_boundary"),
                                                                     r.get("p2_deaths_own_bullet"))),
-                             xp=r.get("p1_xp_gained")),
+                             xp=r.get("p1_xp_gained"), game_points=r["p1_game_points"]),
                 _report_slot(r["player2_id"], r["p2_rounds_won"], r["p2_points_total"],
-                             r["p2_fps_timeline"], r["p2_ping_timeline"], r["p2_hit_timeline"],
-                             r["p2_block_timeline"], r["p2_damage_timeline"], r["p2_end_stats"],
+                             _sample_out(r["p2_fps_timeline"], 1), _sample_out(r["p2_ping_timeline"], 1), _sample_out(r["p2_hit_timeline"], 2),
+                             _sample_out(r["p2_block_timeline"], 2), _sample_out(r["p2_damage_timeline"], 1), r["p2_end_stats"],
                              _report_totals(r["p2_bullets_fired"], r["p2_bullets_hit"],
                                             r["p2_blocks_activated"], r["p2_blocks_successful"],
                                             r["p2_keys_pressed"], r["p2_active_seconds"],
                                             r["p2_damage_dealt"], r["p2_deaths"],
                                             kills=_report_1v1_kills(r["p1_deaths"], r.get("p1_deaths_boundary"),
                                                                     r.get("p1_deaths_own_bullet"))),
-                             xp=r.get("p2_xp_gained")),
+                             xp=r.get("p2_xp_gained"), game_points=r["p2_game_points"]),
             ],
         })
     return games, total, all_ranked
@@ -86665,31 +87388,32 @@ async def _report_load_team(db, selector, key, cpid):
         tele_by = {(str(t["match_id"]), str(t["player_id"])): t for t in tele}
     for r in rows:
         slots = []
-        for slot, team, rounds, points in (
-                ("t1a", 1, r["t1_rounds_won"], r["t1_points_total"]),
-                ("t1b", 1, r["t1_rounds_won"], r["t1_points_total"]),
-                ("t2a", 2, r["t2_rounds_won"], r["t2_points_total"]),
-                ("t2b", 2, r["t2_rounds_won"], r["t2_points_total"])):
+        for slot, team, rounds, points, gp in (
+                ("t1a", 1, r["t1_rounds_won"], r["t1_points_total"], r["t1_game_points"]),
+                ("t1b", 1, r["t1_rounds_won"], r["t1_points_total"], r["t1_game_points"]),
+                ("t2a", 2, r["t2_rounds_won"], r["t2_points_total"], r["t2_game_points"]),
+                ("t2b", 2, r["t2_rounds_won"], r["t2_points_total"], r["t2_game_points"])):
             pid = r[f"{slot}_id"]
             if pid is None:
                 continue
             t = tele_by.get((str(r["id"]), str(pid))) or {}
-            s = _report_slot(pid, rounds, points, t.get("fps_timeline"), t.get("ping_timeline"),
-                             t.get("hit_timeline"), t.get("block_timeline"),
-                             t.get("damage_dealt_timeline"), r[f"{slot}_end_stats"],
+            s = _report_slot(pid, rounds, points, _sample_out(t.get("fps_timeline"), 1), _sample_out(t.get("ping_timeline"), 1),
+                             _sample_out(t.get("hit_timeline"), 2), _sample_out(t.get("block_timeline"), 2),
+                             _sample_out(t.get("damage_dealt_timeline"), 1), r[f"{slot}_end_stats"],
                              _report_totals(t.get("bullets_fired"), t.get("bullets_hit"),
                                             t.get("blocks_activated"), t.get("blocks_successful"),
                                             t.get("keys_pressed"), t.get("active_seconds"),
                                             damage=t.get("damage_dealt"), deaths=t.get("deaths"),
                                             kills=t.get("kills")),
-                             killtl=t.get("kill_timeline"), death_times=t.get("death_times"))
+                             killtl=_sample_out(t.get("kill_timeline"), 1), death_times=t.get("death_times"),
+                             game_points=gp)
             s["team"] = team
             slots.append(s)
         games.append({"id": r["id"], "started_at": r["started_at"], "duration_s": r["duration_s"],
                       "series_id": r["series_id"], "rules": _rules_history(r["rules"]),
                       # Ask 9 (migration 403): the point events, team 1 on the left;
                       # None on games reported before the columns existed
-                      "point_times": r.get("point_times"), "point_timeline": r.get("point_timeline"),
+                      "point_times": _sample_out(r.get("point_times"), 1), "point_timeline": _sample_out(r.get("point_timeline"), 2),
                       "slots": slots})
     return games, total
 
@@ -86707,31 +87431,32 @@ async def _report_load_ovt(db, selector, key, cpid):
         tele_by = {(str(t["match_id"]), str(t["player_id"])): t for t in tele}
     for r in rows:
         slots = []
-        for slot, team, rounds, points in (
-                ("solo", 1, r["solo_rounds_won"], r["solo_points_total"]),
-                ("duo_a", 2, r["duo_rounds_won"], r["duo_points_total"]),
-                ("duo_b", 2, r["duo_rounds_won"], r["duo_points_total"])):
+        for slot, team, rounds, points, gp in (
+                ("solo", 1, r["solo_rounds_won"], r["solo_points_total"], r["solo_game_points"]),
+                ("duo_a", 2, r["duo_rounds_won"], r["duo_points_total"], r["duo_game_points"]),
+                ("duo_b", 2, r["duo_rounds_won"], r["duo_points_total"], r["duo_game_points"])):
             pid = r[f"{slot}_id"]
             if pid is None:
                 continue
             t = tele_by.get((str(r["id"]), str(pid))) or {}
-            s = _report_slot(pid, rounds, points, t.get("fps_timeline"), t.get("ping_timeline"),
-                             t.get("hit_timeline"), t.get("block_timeline"),
-                             t.get("damage_dealt_timeline") or r[f"{slot}_damage_timeline"],
+            s = _report_slot(pid, rounds, points, _sample_out(t.get("fps_timeline"), 1), _sample_out(t.get("ping_timeline"), 1),
+                             _sample_out(t.get("hit_timeline"), 2), _sample_out(t.get("block_timeline"), 2),
+                             _sample_out(t.get("damage_dealt_timeline"), 1) or _sample_out(r[f"{slot}_damage_timeline"], 1),
                              r[f"{slot}_end_stats"],
                              _report_totals(t.get("bullets_fired"), t.get("bullets_hit"),
                                             t.get("blocks_activated"), t.get("blocks_successful"),
                                             t.get("keys_pressed"), t.get("active_seconds"),
                                             damage=t.get("damage_dealt"), deaths=t.get("deaths"),
                                             kills=t.get("kills")),
-                             killtl=t.get("kill_timeline"), death_times=t.get("death_times"))
+                             killtl=_sample_out(t.get("kill_timeline"), 1), death_times=t.get("death_times"),
+                             game_points=gp)
             s["team"] = team
             slots.append(s)
         games.append({"id": r["id"], "started_at": r["started_at"], "duration_s": r["duration_s"],
                       "series_id": r["series_id"],
                       "rules": _rules_history(r["rules"], r["solo_extra_pick"]),
                       # Ask 9 (migration 403): the point events, solo on the left
-                      "point_times": r.get("point_times"), "point_timeline": r.get("point_timeline"),
+                      "point_times": _sample_out(r.get("point_times"), 1), "point_timeline": _sample_out(r.get("point_timeline"), 2),
                       "slots": slots})
     return games, total
 
@@ -86750,7 +87475,7 @@ async def _report_ffa_games(db, rows):
     games = []
     for r in rows:
         games.append({"id": r["id"], "started_at": r["started_at"],
-                      "duration_s": r["duration_s"], "ffa_timeline": r["timeline"],
+                      "duration_s": r["duration_s"], "ffa_timeline": _ffa_timeline_out(r["timeline"]),
                       "settings": _ffa_settings_block(r),
                       "slots": [_report_ffa_slot(fp) for fp in by_match.get(str(r["id"]), [])]})
     return games
@@ -86792,14 +87517,14 @@ async def _report_load_ffa_lobby(db, key, cpid):
 def _report_ffa_slot(fp):
     """One PLAYING ffa_match_players row -> a slot."""
     s = _report_slot(fp["player_id"], fp["rounds_won"], fp["points_total"],
-                     fp["fps_timeline"], fp["ping_timeline"], fp["hit_timeline"],
-                     fp["block_timeline"], fp["damage_dealt_timeline"], fp["end_stats"],
+                     _sample_out(fp["fps_timeline"], 1), _sample_out(fp["ping_timeline"], 1), _sample_out(fp["hit_timeline"], 2),
+                     _sample_out(fp["block_timeline"], 2), _sample_out(fp["damage_dealt_timeline"], 1), fp["end_stats"],
                      _report_totals(fp["bullets_fired"], fp["bullets_hit"],
                                     fp["blocks_activated"], fp["blocks_successful"],
                                     fp["keys_pressed"], fp["active_seconds"],
                                     damage=fp["damage_dealt"], kills=fp["kills"],
                                     deaths=fp.get("deaths")),
-                     killtl=fp["kill_timeline"], xp=fp.get("xp_gained"),
+                     killtl=_sample_out(fp["kill_timeline"], 1), xp=fp.get("xp_gained"),
                      death_times=fp.get("death_times"))
     s["slot"] = fp["slot"]
     s["placement"] = fp["placement"]
@@ -93506,7 +94231,7 @@ _QSCRUB_LEAF_CLASS = {
         (("series_id",), "uuid"), (("region",), "region"), (("match_duration",), "d"), (("started_at",), "d"),
         (("hmac_signature",), "sig"), (("is_ranked",), "d"), (("game_id_sig",), "sig"),
         ((frozenset({"t1_rounds_won", "t2_rounds_won", "t1_points_total", "t2_points_total",
-                     "winner_team"}),), "d"),
+                     "t1_game_points", "t2_game_points", "winner_team"}),), "d"),
         ((_QSCRUB_TEAM_FPS,), "d"),
     ] + _qscrub_card_leaves((_QSCRUB_SEAT,)),
 }
@@ -93514,6 +94239,7 @@ _QSCRUB_LEAF_CLASS = {
 _QSCRUB_NUMBER_FLOOR = {   # the number leaves whose model takes a deleted id (no upper bound): (path pattern, the least value the model takes there)
     "ffa": [(("match_duration",), 0), (("players", "*", "cards", "*", frozenset({"pick_order", "round_number"})), 1)],
     "team": [(("match_duration",), 0), ((frozenset({"t1_points_total", "t2_points_total"}),), 0),
+             ((frozenset({"t1_game_points", "t2_game_points"}),), -1),
              ((_QSCRUB_SEAT, "cards", "*", frozenset({"pick_order", "round_number"})), 1)],
 }
 
@@ -95126,6 +95852,131 @@ _CHEAT_TAB_BUILD = 1
 # history says Cache-Control no-store from 2 on, also with the read gate at off or log.
 # At the end of the file, so that no line key of this module moves.
 _PLAYER_REPORTS_BUILD = 2
+
+
+# -- SR-CEIL: the rule for a sample, and the fit's last step -------------------
+# Appended at the end so the rest of this module keeps its line numbers.
+#   - ONE parse rule, schemas.sample_rows (see the block there): the request
+#     models store a stream with ANY failing part as NULL; the report reads a
+#     stored one the same way (_report_samples, _report_points), and every
+#     path that returns a stored stream sends it through _sample_out (match
+#     history, the match card, the 2v2 / 1v2 / FFA history rows). The FFA
+#     scoring timeline: schemas.ffa_score_events, whole tokens, whole timeline.
+#   - _quarantine_same_payload reads both payloads through today's request
+#     model (schemas.report_as_stored) before it compares them.
+#   - _report_fit measures each pass with the omitted count it would send
+#     (_report_fit_counted), so it never stops at a size that the count's own
+#     next digit pushes over the bound while another game could still go.
+#   - _report_fit_last: when the one game _report_fit keeps is still over
+#     _REPORT_MAX_BYTES, the route answers HTTP 404 "report_oversize" and
+#     prints one [REPORT-OVERSIZE] line. 404 is the route's own refusal: the mod
+#     shows "This report is not available" (SessionReportView.ErrorMessage),
+#     the broadcast playback falls back as on any failed fetch, and the answer
+#     neither sets the mod's maintenance flag (503) nor asks it to retry the
+#     same request, which would get the same answer.
+from schemas import sample_part as _report_sample_part
+from schemas import sample_tokens as _report_sample_tokens
+from schemas import sample_arity as _sample_arity
+from schemas import sample_stream_out as _sample_out
+from schemas import sample_rows as _sample_rows
+from schemas import streams_out as _streams_out
+from schemas import SAMPLE_DIALECT as _SAMPLE_DIALECT
+from schemas import ffa_score_events as _report_ffa_events
+from schemas import ffa_timeline_out as _ffa_timeline_out
+from schemas import report_as_stored as _report_as_stored
+from schemas import held_report_strict as _held_report_strict
+from schemas import block_is_v2 as _block_is_v2
+from schemas import sample_values as _sample_values
+
+
+def _report_block_era(block):
+    """A block stream as the report reads it: only the "v2|" dialect is
+    activated:successful. A legacy stream (no marker) carries damage taken on
+    the left, an unrelated quantity, so it is never read as block counts.
+    The marker alone decides the era, through the one rule that the report
+    and the bot share (_block_is_v2)."""
+    if _block_is_v2(block):   # THE era rule, shared with the bot and the mod (SR-CEIL5)
+        return block
+    return None
+
+
+def _report_block_legacy(block):
+    """True when a stored block stream is the legacy era (no marker) and is
+    recorded under the rule as pairs: damage taken and successful blocks. Its
+    samples are never sent as block counts; only its era is named."""
+    return (isinstance(block, str) and not _block_is_v2(block)
+            and _sample_values(block, 2) is not None and not block.startswith(_SAMPLE_DIALECT))
+
+
+def _report_note_era(block_era, sid, slot, tl):
+    """SR-CEIL6: name one player's block era for the client: "v2" when v2
+    block counts were sent, "legacy" when the stored stream is the legacy
+    era. No stream, or one that fails the rule, names nothing: the client
+    reads that as not recorded."""
+    if "blocks" in tl:
+        block_era[sid] = "v2"
+    elif slot.get("block_legacy"):
+        block_era[sid] = "legacy"
+
+
+def _report_stream_unread(csv, part):
+    """True when a stored stream is not read: it fails the rule, or its tokens
+    do not carry exactly the field's part count (a plain stream one part per
+    token, a hit / block pair stream two, read by `part`)."""
+    arity = _sample_arity(csv)
+    if arity is None:
+        return True
+    return arity != (1 if part is None else 2)
+
+
+def _report_points_over(point_times, point_timeline):
+    """True when the 1v1 point columns are not read: either fails the rule,
+    point_times is not one part per token, or point_timeline is not "a:b"."""
+    return _sample_arity(str(point_times)) != 1 or _sample_arity(str(point_timeline)) != 2
+
+
+def _report_point_event(time_tok, total_tok):
+    """One point event (t, a, b) from a point_times token and a
+    point_timeline "a:b" token of two columns that passed the rule."""
+    pair = str(total_tok).split(":")
+    if len(pair) != 2:
+        return None
+    tv, a, b = _report_sample_part(time_tok), _report_sample_part(pair[0]), _report_sample_part(pair[1])
+    if tv is None or a is None or b is None:
+        return None
+    return float(tv), a, b
+
+
+def _report_fit_counted(envelope, omitted):
+    """The envelope carrying the omitted count (and `truncated`) it would be
+    sent with, so that _report_fit measures what it would send."""
+    envelope["games_omitted"] = omitted
+    envelope["truncated"] = omitted > 0
+    return envelope
+
+
+def _report_fit_last(envelope):
+    """The envelope unchanged when it is within _REPORT_MAX_BYTES; otherwise
+    the refusal described above."""
+    size = _report_wire_bytes(envelope)
+    if size > _REPORT_MAX_BYTES:
+        print(f"[REPORT-OVERSIZE] {len(envelope['games'])} game(s) still {size} B; refused", flush=True)
+        raise HTTPException(status_code=404, detail="report_oversize")
+    return envelope
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the report intake batch (one rule for a telemetry sample, each
+# game's own points total, one record a played game). Build identity only. A
+# code constant, equal on both boxes by construction, probed by the release
+# train and read by nothing else (#306). Reported on /health as
+# `report_intake_build`; absent before it. The live signal beside it: POST
+# /api/v1/matches with a served X-Mod-Version and the body
+# {"match_duration": "x"} answers 422 before the route's code on this build and
+# on the one before it; the one before it names match_duration in the detail,
+# this one does not (null_scalars_over_bound).
+# At the end of the file, so that no line key of this module moves.
+_REPORT_INTAKE_BUILD = 1
 
 
 # Release-train verification plumbing, not a design mechanism: the build

@@ -56,6 +56,7 @@ from ban_read_tables import BAN_READ_DROP_ORDER, ban_read_ddl
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAIN_PY = REPO_ROOT / "backend" / "api" / "main.py"
 SCHEMA_120 = REPO_ROOT / "backend" / "sql" / "120_1v2_schema.sql"
+SCHEMA_383 = SCHEMA_120.with_name("383_match_hold_stage2.sql")
 
 # The settlement's reason literal. It exists for no other purpose than to be
 # grepped and asserted on (#306): it is not a product string, it is never
@@ -1768,14 +1769,21 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     assert not any(r["func"] == "_lf_sweep_release" for r in census["waits"]), census["waits"]
     assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
     assert [r["func"] for r in census["declines"]].count("_ban_retention_batch") == 2, census["declines"]
-    assert len(census["declines"]) == 54, census["declines"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
+    # The report intake batch: two declines at two sites, no waiter: the fills of a held report's missing game points
+    # (_quarantine_on_file, each an UPDATE whose row read is FOR NO KEY UPDATE SKIP LOCKED), reached through the
+    # settle bodies' capture. On main with server batch 2, the leave part
+    # and set 5: 54 + 2, 33, 51 + 2, 30, measured by a row on both trees:
+    # _quarantine_on_file +2.
+    assert [r["func"] for r in census["declines"]].count("_quarantine_on_file") == 2, census["declines"]
+    assert not any(r["func"] == "_quarantine_on_file" for r in census["waits"]), census["waits"]
+    assert len(census["declines"]) == 56, census["declines"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
     # The refund of a series' bets locks them in one order before its claim
     # (_refund_series_bets, FOR NO KEY UPDATE; reached from tournament_tick
     # through a forfeit): one waiter at one site. The claim after it waited on
     # the same rows before, and a plain UPDATE is not in this census. 32 + 1, 29 + 1.
     assert [r["func"] for r in census["waits"]].count("_refund_series_bets") == 1, census["waits"]
     assert len(census["waits"]) == 33, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 51, census["decline_sites"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
+    assert len(census["decline_sites"]) == 53, census["decline_sites"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
     assert len(census["wait_sites"]) == 30, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 
@@ -1895,7 +1903,7 @@ def test_the_mutation_runner_certifies_every_file_a_run_used():
     assert isinstance(files, ast.Dict), ast.unparse(files)[:200]
     keys = [k.value for k in files.keys if isinstance(k, ast.Constant)]
     assert len(keys) == len(files.keys), ast.unparse(files)[:200]
-    assert set(keys) == {"main", "tournaments", "suite", "runner"}, keys
+    assert set(keys) == {"main", "tournaments", "identity", "suite", "runner"}, keys
 
     # ...and the receipt must WALK that map. One loop over FILES hashes each
     # file and reports it; a body that named a file instead would print a true
@@ -2335,7 +2343,8 @@ def _sink_schema() -> str:
     """
     schema = SCHEMA_120.read_text(encoding="utf-8")
     stmts = [f"DROP TABLE IF EXISTS {t}" for t in (
-        "ovt_match_cards", "gold_transactions", "glicko_ratings", *BAN_READ_DROP_ORDER,
+        "match_report_journal", "ovt_match_cards", "gold_transactions",
+        "glicko_ratings", *BAN_READ_DROP_ORDER,
         "ovt_matches", "ovt_series", "players")]
     stmts.append(SINK_PLAYERS)
     for table in ("ovt_series", "ovt_matches"):
@@ -2354,6 +2363,15 @@ def _sink_schema() -> str:
     # A count of zero would build the pre-201 table and still pass (#342).
     assert added >= 7, added
     stmts.extend(SINK_EXTRAS)
+    # The replay check reads which started game a settled report named: the
+    # journal comes from its own migration, without its keys to other tables
+    # (the reason SINK_EXTRAS gives).
+    journal = re.search(r"^CREATE TABLE IF NOT EXISTS match_report_journal \(.*?^\);",
+                        SCHEMA_383.read_text(encoding="utf-8"), re.M | re.S)
+    assert journal, "383 no longer creates match_report_journal"
+    block, keys = re.subn(r"\s+REFERENCES\s+\w+\(id\)", "", journal.group(0)[:-1])
+    assert keys == 2 and "REFERENCES" not in block, keys
+    stmts.append(block)
     # the 1v2 report reads every roster member's ban (bans part 2a): the ban
     # read's tables, from the model metadata
     stmts.extend(ban_read_ddl())
@@ -2698,11 +2716,13 @@ def test_the_report_is_canonicalised_before_any_slot_comparison_or_write():
         assert hits, needle
         return hits[0]
 
-    order = [first("FOR NO KEY UPDATE"), first("pg_advisory_xact_lock"),
-             first("CAST(:trio AS uuid[])"), first("INSERT INTO ovt_matches")]
+    order = [first("FOR NO KEY UPDATE"), first("await _report_room_lock("),
+             first("_on_record = await _game_identity.recorded_game("),
+             first("INSERT INTO ovt_matches")]
     assert c < order[0] and order == sorted(set(order)), (c, order)
-    lock = src[order[1]]
-    assert "OVT_REPORT_ROOM_LOCK_CLASS" in lock and "photon_room_id" in lock, lock
+    assert "photon_room_id" in src[order[1]], src[order[1]]
+    lock = ast.unparse(_fn_named("_report_room_lock"))
+    assert "pg_advisory_xact_lock" in lock and "OVT_REPORT_ROOM_LOCK_CLASS" in lock, lock
 
 
 def test_every_slot_pair_comparison_in_the_report_and_void_paths_is_accounted_for():
@@ -2731,8 +2751,9 @@ def test_every_slot_pair_comparison_in_the_report_and_void_paths_is_accounted_fo
         # carries is counted where it now lives. The settlement itself moved
         # into _settle_ovt_report (NX4, the report window), which carries the
         # rest.
-        "_settle_ovt_report": {"set": 1, "ordered": 1, "scalar": 1,
-                               "containment": 2},
+        # GAME-IDENTITY: the replay check's two containments moved to
+        # game_identity, pinned below.
+        "_settle_ovt_report": {"set": 1, "ordered": 1, "scalar": 1},
         "_ovt_tier_ratings": {"in-list": 1},
         "_ovt_canonical_duo": {"scalar": 1},
         "_ovt_award_seats": {"membership": 2},
@@ -2747,7 +2768,13 @@ def test_every_slot_pair_comparison_in_the_report_and_void_paths_is_accounted_fo
                               _slot_pair_comparisons(_fn_named(name))))
            for name in census}
     assert got == census, got
-    assert sum(sum(kinds.values()) for kinds in got.values()) == 9, got
+    assert sum(sum(kinds.values()) for kinds in got.values()) == 7, got
+    # The replay check compares the three as a set: contained both ways.
+    replay = " ".join(main._game_identity._CANDIDATES["ovt"].split())
+    trio = "ARRAY[solo_id, duo_a_id, duo_b_id]"
+    assert replay.count(trio) == 2, replay
+    for op in ("@>", "<@"):
+        assert f"AND {trio} {op} CAST(:who AS uuid[])" in replay, replay
 
     schema = SCHEMA_120.read_text(encoding="utf-8")
     block = re.search(r"^CREATE TABLE IF NOT EXISTS ovt_matches \(.*?^\);",

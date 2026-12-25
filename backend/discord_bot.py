@@ -6964,39 +6964,93 @@ async def cmd_elo_ffa(ctx, p1: discord.Member, p2: discord.Member, p3: discord.M
 # ── /game — one recorded game by its short code (July 22 item 6) ─────────
 
 def _csv_ints(s):
-    out = []
-    for tok in (s or "").split(","):
-        try:
-            v = int(tok)
-            if v >= 0:
-                out.append(v)
-        except ValueError:
-            pass
-    return out
+    """One-value stream -> [v, ...] under THE rule (api/sample_rule.py, copied
+    beside this file by Dockerfile.bot): a stream that fails the rule, or has
+    no samples, plots nothing. The marker is stripped by the rule only."""
+    from sample_rule import sample_values
+    rows = sample_values(s, 1)
+    return [r[0] for r in rows] if rows else []
+
+
+def _sample_times(n, duration_s, step_seconds):
+    """The second of each of a stream's n samples: sample i is taken at the END
+    of its interval, (i + 1) * duration / n, where the session report stamps it
+    (main._report_samples) and the mod draws it
+    (SessionReportRules.SampleFraction). Without a duration the emitter's own
+    step stands for duration / n."""
+    try:
+        dur = float(duration_s or 0)
+    except (TypeError, ValueError):
+        dur = 0.0
+    if dur <= 0:
+        dur = n * step_seconds
+    return [(i + 1) * dur / n for i in range(n)]
 
 
 def _pair_series(s):
-    """'a:b,a:b,...' cumulative pairs → ([a...], [b...]); ([], []) when absent.
-    A "v2|" prefix (bug 181: block pairs became activated:successful instead
-    of damageTaken:successful) is stripped here — use _pair_is_v2 to pick the
-    honest panel labels."""
-    s = s or ""
-    if s.startswith("v2|"):
-        s = s[3:]
-    aa, bb = [], []
-    for tok in s.split(","):
-        if ":" not in tok:
-            continue
-        l, _, r = tok.partition(":")
-        try:
-            aa.append(int(l)); bb.append(int(r))
-        except ValueError:
-            pass
-    return aa, bb
+    """'a:b,a:b,...' cumulative pairs -> ([a...], [b...]) under THE rule;
+    ([], []) when absent or failing (a failing stream is not recorded).
+    The "v2|" marker is stripped by the rule only (one marker; "v2|v2|"
+    fails). Use _pair_is_v2 for the block-stream era."""
+    from sample_rule import sample_values
+    rows = sample_values(s, 2)
+    if not rows:
+        return [], []
+    return [r[0] for r in rows], [r[1] for r in rows]
 
 
 def _pair_is_v2(s):
-    return (s or "").startswith("v2|")
+    """THE block-stream era rule (sample_rule.block_is_v2), shared with the
+    session report: only a "v2|" stream is activated:successful."""
+    from sample_rule import block_is_v2
+    return block_is_v2(s)
+
+
+def _block_panel_series(players, pcolor):
+    """{"v2": (activated, successful), "legacy": (damage_taken, successful)}
+    series of the /game PNG's block panels. THE era rule (_pair_is_v2, shared
+    with the session report's block_era and the mod's BlockIsV2) decides each
+    player's stream on its own: a v2 stream is activated:successful; a legacy
+    stream keeps its legacy meaning, damage taken and successful blocks, and
+    is never read as activations (SR-CEIL6)."""
+    out = {"v2": ([], []), "legacy": ([], [])}
+    for pi, p in enumerate(players):
+        ba, bb = _pair_series(p.get("block_timeline"))
+        if not ba:
+            continue
+        left, right = out["v2" if _pair_is_v2(p.get("block_timeline")) else "legacy"]
+        left.append((p["name"][:14], ba, "-", pcolor(pi, p)))
+        right.append((p["name"][:14], bb, "-", pcolor(pi, p)))
+    return out
+
+
+def _block_panels(players, pcolor, mode):
+    """The block panels of the /game PNG: one per era present, each with its
+    own honest labels (v2 on one shared axis; legacy damage taken against
+    successful blocks on dual axes, as the panel read before the v2 sampler)."""
+    series = _block_panel_series(players, pcolor)
+    panels = []
+    for era, left_title, left_tag, dual_title in (
+            ("v2", "Blocks activated", "act", None),
+            ("legacy", "Damage taken", "dmg", "Damage taken (dashed, left) vs successful blocks (solid, right)")):
+        left, right = series[era]
+        if not left:
+            continue
+        if mode == "ffa":
+            panels.append((left_title, left, None, 3.0, None, "time (M:SS)"))
+            panels.append(("Successful blocks" + ("" if era == "v2" else " (older format)"), right,
+                           None, 3.0, None, "time (M:SS)"))
+            continue
+        blk = []
+        for a, b in zip(left, right):
+            label, vals, _, pi = a
+            blk.append((f"{label[:12]} {left_tag}", vals, "--", pi))
+            blk.append((f"{label[:12]} blocks", b[1], "-", pi))
+        if era == "v2":
+            panels.append(("Blocks activated (dashed) vs successful (solid)", blk, None, 3.0, None, "time (M:SS)"))
+        else:
+            panels.append((dual_title, blk, "dual", 3.0, None, "time (M:SS)"))
+    return panels
 
 
 # Half points per full point. FfaMode.PointsToWinRound (plugin/FfaMode.cs) is
@@ -7053,10 +7107,12 @@ def _ffa_point_series(timeline, players):
     palette index taken from the player's SLOT so the colour matches the
     in-game graph and the score dots.
     """
-    if not timeline or not players:
-        return []
-    tokens = [t for t in str(timeline).split(",") if t.strip()]
-    if not tokens:
+    # SR-CEIL5: the tokens come from THE FFA timeline rule
+    # (sample_rule.ffa_score_events, the mod's FfaScoreEvents): any token
+    # outside the grammar fails the whole timeline, which plots nothing.
+    from sample_rule import ffa_score_events
+    events_in = ffa_score_events(timeline) if players else None
+    if not events_in:
         return []
     n = len(players)
     slot_to_line = {}
@@ -7067,27 +7123,12 @@ def _ffa_point_series(timeline, players):
     live = [0] * n
     values = [[0.0] for _ in range(n)]
     events = 0
-    for tok in tokens:
-        # Match ParseFfaTimeline byte for byte: it skips only SPACE and TAB
-        # (not \n or \r), and it accumulates only ASCII digits. `.strip()` plus
-        # `str.isdigit()` would both be more permissive, so a token like
-        # "\n0R" would score a point here and be discarded in-game — the two
-        # graphs would disagree. Our own writer never emits whitespace, so this
-        # is defensive, but the two parsers must not be allowed to drift.
-        t = tok.lstrip(" \t")
-        digits = ""
-        for ch in t:
-            if "0" <= ch <= "9":
-                digits += ch
-            else:
-                break
-        if not digits:
-            continue
-        line = slot_to_line.get(int(digits))
+    for slot, converted in events_in:
+        line = slot_to_line.get(slot)
         if line is None:
             continue
         live[line] += 1
-        if "R" in t[len(digits):]:
+        if converted:
             full[line] += 1
             live = [0] * n
         events += 1
@@ -7139,9 +7180,8 @@ def _render_game_detail_png_locked(game):
     # Series tuples carry an EXPLICIT palette index (review [11]) — the color
     # is the player's position, never sniffed from the label text (a player
     # literally named "hit" must not recolor the chart).
-    tl = game.get("point_timeline")
-    if tl and mode == "1v1":
-        a, b = _pair_series(tl)
+    a, b = _pair_series(game.get("point_timeline")) if mode == "1v1" else ([], [])
+    if mode == "1v1":
         if len(a) >= 2:
             n1 = players[0]["name"][:14] if players else "P1"
             n2 = players[1]["name"][:14] if len(players) > 1 else "P2"
@@ -7160,8 +7200,8 @@ def _render_game_detail_png_locked(game):
                            [(n1, [v / 2.0 for v in [0] + a], "-", 0),
                             (n2, [v / 2.0 for v in [0] + b], "-", 1)],
                            None, None, point_x, score_xlabel))
-    elif mode == "ffa" and game.get("timeline"):
-        ffa_series = _ffa_point_series(game["timeline"], players)
+    elif mode == "ffa":
+        ffa_series = _ffa_point_series(game.get("timeline"), players)
         if ffa_series:
             panels.append(("Score progression (points)", ffa_series,
                            None, None, None, "events"))
@@ -7202,39 +7242,7 @@ def _render_game_detail_png_locked(game):
             hit_series.append((f"{label[:12]} hit", landed[1], "-", pi))
         panels.append(("Shots fired (dashed) vs hits (solid)", hit_series,
                        None, 3.0, None, "time (M:SS)"))
-    damage_taken_series = []
-    blocks_series = []
-    # Bug 181: v2 block pairs are activated:successful — the honest
-    # block-rate pairing. Legacy rows keep the damage-taken labels; the
-    # format is per-row, so one mixed game labels by majority.
-    _blk_v2_votes = 0
-    _blk_rows = 0
-    for pi, p in enumerate(players):
-        ba, bb = _pair_series(p.get("block_timeline"))
-        if ba:
-            _blk_rows += 1
-            if _pair_is_v2(p.get("block_timeline")):
-                _blk_v2_votes += 1
-            damage_taken_series.append((p["name"][:14], ba, "-", _pcolor(pi, p)))
-            blocks_series.append((p["name"][:14], bb, "-", _pcolor(pi, p)))
-    _blk_v2 = _blk_rows > 0 and _blk_v2_votes * 2 >= _blk_rows
-    if mode == "ffa":
-        if damage_taken_series:
-            panels.append(("Blocks activated" if _blk_v2 else "Damage taken",
-                           damage_taken_series,
-                           None, 3.0, None, "time (M:SS)"))
-            panels.append(("Successful blocks", blocks_series,
-                           None, 3.0, None, "time (M:SS)"))
-    elif damage_taken_series:
-        blk_series = []
-        for damage, blocks in zip(damage_taken_series, blocks_series):
-            label, vals, _, pi = damage
-            blk_series.append((f"{label[:12]} {'act' if _blk_v2 else 'dmg'}", vals, "--", pi))
-            blk_series.append((f"{label[:12]} blocks", blocks[1], "-", pi))
-        panels.append((
-            "Blocks activated (dashed) vs successful (solid)" if _blk_v2
-            else "Damage taken (dashed, left) vs successful blocks (solid, right)",
-            blk_series, None if _blk_v2 else "dual", 3.0, None, "time (M:SS)"))
+    panels.extend(_block_panels(players, _pcolor, mode))   # SR-CEIL6: one panel per block era
 
     if mode == "ffa":
         kill_series = [
@@ -7282,16 +7290,9 @@ def _render_game_detail_png_locked(game):
                         # Codex r3 f7: decimated timelines (bug 181 fix) have a
                         # variable stride — scale each series to the game's real
                         # duration instead of assuming 3s/sample. Legacy capped
-                        # rows stretch slightly (they genuinely ended early);
-                        # matches the in-game renderer's choice.
-                        _dur = 0
-                        try:
-                            _dur = int(game.get("duration_seconds") or 0)
-                        except Exception:
-                            _dur = 0
-                        if _dur > 0 and len(vals) > 1:
-                            return [_dur * i / (len(vals) - 1) for i in range(len(vals))]
-                        return [i * step_seconds for i in range(len(vals))]
+                        # rows stretch slightly (they genuinely ended early).
+                        # _sample_times is the mod's placement (SR-CEIL7).
+                        return _sample_times(len(vals), game.get("duration_seconds"), step_seconds)
                     return range(len(vals))
 
                 if special == "dual":
@@ -7311,9 +7312,11 @@ def _render_game_detail_png_locked(game):
                 else:
                     for label, vals, style, color_idx in series:
                         col = palette[color_idx % len(palette)]
-                        ax.plot(_x_for(vals), vals, style, color=col,
+                        # A 0 frame rate or ping is no reading: left out, as the mod's ParseFpsSeries does.
+                        drawn = [(x, v) for x, v in zip(_x_for(vals), vals) if v > 0 or title not in ("FPS", "Ping (ms)")]
+                        ax.plot([x for x, _v in drawn], [v for _x, v in drawn], style, color=col,
                                 linewidth=1.8, label=label,
-                                marker="o" if len(vals) == 1 else None)
+                                marker="o" if len(drawn) == 1 else None)
                     ax.legend(**legend_kwargs)
                 if step_seconds is not None or explicit_x is not None:
                     ax.set_xlim(left=0)

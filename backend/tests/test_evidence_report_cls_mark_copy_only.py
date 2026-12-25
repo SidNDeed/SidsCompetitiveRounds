@@ -246,6 +246,9 @@ AER_PARAM_CLASS.update({
     ("AerItem", "#3"): DISPLAY, ("AerItem", "text"): DISPLAY,
     ("BotPage", "*"): VALUE, ("AerSchemaError", "*"): VALUE,
     ("urllib.parse.quote", "*"): VALUE,
+    # the api's one parse rule for a stored stream: text in, its parts or nothing out
+    ("schemas.sample_rows", "*"): VALUE, ("schemas.sample_tokens", "*"): VALUE,
+    ("schemas.sample_field_arity", "*"): VALUE, ("schemas.sample_stream_out", "*"): VALUE,
     # the worker: matplotlib, fixed chrome only
     ("matplotlib.use", "#0"): APPEAR,
     ("matplotlib.pyplot.figure", "figsize"): LAYOUT, ("matplotlib.pyplot.figure", "dpi"): LAYOUT,

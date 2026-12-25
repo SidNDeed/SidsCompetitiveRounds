@@ -55,7 +55,7 @@ def hold(anchor, until=None, closed=None):
 
 
 def today(row, now):
-    """The freshness of today (backend/api/main.py:46729-46735 at 9267b1fe)."""
+    """The freshness of today (backend/api/main.py:46977-46983 at 9267b1fe)."""
     return any(row.get(c) is not None and (now - row[c]) < W30
                for c in ("created_at", "room_issued_at", "last_game_at"))
 
@@ -66,7 +66,7 @@ def test_module_census():
     assert got == want, (got, want)
     for fn in (mrw.settle_window, mrw.receive, mrw.release_held, mrw.supersede_held):
         assert "async with database_deadline(db)" in inspect.getsource(fn)
-    assert "await _settle_locked(" in inspect.getsource(mrw._receive)
+    assert "await _settle_expired(" in inspect.getsource(mrw._receive)   # lx5 Q3: each stored attempt in its own savepoint
     for fn in (mrw._settle_locked, mrw._receive, mrw._release_held,
                mrw._supersede_held):
         assert "_window_terminal(" in inspect.getsource(fn)

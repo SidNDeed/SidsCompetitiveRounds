@@ -151,14 +151,23 @@ def test_only_report_rows_runs_a_statement_in_the_report_code():
                 raise AssertionError(f.name + " builds a statement of its own")
 
 
-def test_every_report_constant_is_bound_before_the_derivation_reads_them():
-    tree = _tree()
+def _late_report_constants(tree):
+    """The `_REPORT_*` names bound behind the derivation. A plain whole number is no statement and no table, so the
+    derivation never misses it: a build marker of /health may stand anywhere."""
     at = [n.lineno for n in tree.body if isinstance(n, ast.Assign)
           and any(isinstance(t, ast.Name) and t.id == "_SESSION_REPORT_STATEMENTS" for t in n.targets)]
     assert len(at) == 1, at
-    late = [t.id for n in tree.body if isinstance(n, ast.Assign) and n.lineno > at[0]
+    return [t.id for n in tree.body if isinstance(n, ast.Assign) and n.lineno > at[0]
+            and not (isinstance(n.value, ast.Constant) and type(n.value.value) is int)
             for t in n.targets if isinstance(t, ast.Name) and t.id.startswith("_REPORT_")]
+
+
+def test_every_report_constant_is_bound_before_the_derivation_reads_them():
+    late = _late_report_constants(_tree())
     assert not late, late
+    small = ast.parse('_REPORT_W_SQL = "SELECT 0"\n_SESSION_REPORT_STATEMENTS = ()\n_REPORT_X_BUILD = 1\n'
+                      '_REPORT_X_SQL = "SELECT 1"\n_REPORT_X_WHERE = {"a": "t.a = 1"}\n')
+    assert _late_report_constants(small) == ["_REPORT_X_SQL", "_REPORT_X_WHERE"]
 
 
 def test_the_derivation_rules_on_a_namespace_of_its_own():

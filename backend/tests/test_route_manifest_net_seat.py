@@ -1848,7 +1848,14 @@ def test_the_helper_closure_stays_affordable():
     # The mod's Cheats tab (CHEAT-TAB, 2026-12-20, on main): 253 of 7064 indexed bindings (median 89). The
     # population grows by the tab's six GET /api/v1/admin/cheat-tab/ reads, each reaching main._require_admin and
     # one build function of admin_cheat_page.py. The bound moves to 253, the measured value, for that reason.
+    # The report intake batch (sample ceiling, points total, game identity) on the Cheats tab, 2026-12-22, by this walk
+    # over both trees: 262 of 7322 indexed bindings (253 of 7162 at the tab; median 89 on both), at GET
+    # /api/v1/internal/pc/packs, position 413 of 459, itself 262 on both. The four evidence report reads stood at the
+    # rank at 253 and pass it at 264: +11 code bindings by name, the sample rule they now read a stored stream with
+    # (eight of sample_rule, two of schemas) and, by the shared name, game_identity._clock. The
+    # bound moves to 262, the measured value, for that reason.
     # Set 5 on the landed main (25 Dec 2026), measured at the join: 268 at GET /api/v1/internal/pc/packs.
+    # The two joined: the higher of the two bounds stands until the join's own measurement.
     assert code_p90 <= 268, f"p90 code closure {code_p90} of {total}"
     # Player Cards v4.13 (2026-09-15): measured 20 / 64 / 278 on e894c45 and
     # 20 / 64 / 282 on the v4.13 fold, the worst both times POST
@@ -2293,6 +2300,12 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 767 the client's four session report helpers, main's _CHEAT_TAB_BUILD and landing 2's marker
     # main._PLAYER_REPORTS_BUILD, one code binding each, at GET /api/v1/health: 773.
+    # The report intake batch (sample ceiling, points total, game identity) on the Cheats tab, 2026-12-22, by this walk
+    # over both trees: 776 at GET /api/v1/health (768 at the tab): +8 by name, every one a function of the
+    # sample rule in the session report (main._report_block_era, _report_block_legacy, _report_fit_counted,
+    # _report_fit_last, _report_note_era, _report_point_event, _report_points_over, _report_stream_unread). No binding
+    # of the tab's closure leaves. The bound moves to 776, the measured value, for that reason.
+    # Its build marker, main._REPORT_INTAKE_BUILD, read by health_check's two HealthResponse calls, is one more: 777.
     # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 774.
     # Server batch 2's build marker, main._SERVER_BATCH2_BUILD, is one code binding more at GET /api/v1/health: 775.
     # R-009 (22 Dec 2026), computed, not measured: main._SEEN_PLAY_BUILD and the eight names of seen_play.py.
@@ -2302,7 +2315,11 @@ def test_the_helper_closure_stays_affordable():
     # At the join both sides' growth over the base gives at least 792, computed, not measured: the bound stays the
     # ground's until a run prints the worst.
     # Set 5 on the landed main (25 Dec 2026), measured at the join: 1063 at GET /api/v1/admin/cheat-tab/game.
-    assert code_worst <= 1063, f"worst code closure {code_worst} of {total}"
+    # The report intake batch with main of 27 December, measured by a row on both trees: 1063 on main alone, 1074
+    # here, at GET /api/v1/admin/cheat-tab/game: the batch's eleven are the one rule for stored streams (sample_rule's
+    # sample_part, sample_rows, sample_tokens and sample_values, _sample_out in main, flag_evidence and
+    # admin_cheat_game) and game_identity's room reader.
+    assert code_worst <= 1074, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2421,7 +2438,10 @@ def test_the_helper_closure_stays_affordable():
     # hashlib) are folded in by name wherever a route uses such a name: half of all routes gain eleven or more.
     # With the five names of the code median that is the growth; the new routes do not raise it. The bound moves from
     # 265 to 277, the measured value, with no room above it, for that reason.
-    assert all_median <= 277, f"median closure {all_median} of {total}"
+    # The report intake batch with main of 27 December, measured by a row on both trees: 277 on main alone, 280 here,
+    # at POST /api/v1/admin/alerts: three names at 325 routes, game_identity's text, datetime and timezone, which come
+    # with the module main.py imports.
+    assert all_median <= 280, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
@@ -2713,6 +2733,13 @@ def test_the_helper_closure_stays_affordable():
     # /api/v1/internal/evidence-report/player/{steam_id}, position 413 of 459; 466 there before the merge. +3 by
     # name, all import lines, none executed by the route: rule_cheat's json and text (the declared cheats of a
     # rule set) and seat_evidence's os (the activation stamp). The bound moves to 469, the measured value.
+    # The report intake batch (sample ceiling, points total, game identity) on the Cheats tab, 2026-12-22, by this walk
+    # over both trees: 490 (468 at the tab; median 261 against 259, under its bound), at GET
+    # /api/v1/internal/evidence-report/pair, position 413 of 459: the 11 code bindings at the code p90 above and 11
+    # import lines (seven of schemas, two of game_identity, one each of flag_evidence and build_manifest). The bound moves to 490, the measured
+    # value, for that reason.
+    # At the merge of main 7fdbe8cf, measured: 491, same route, +1 by name: review_calibrate.rm, a function's import line
+    # (main's 738fd7b93 imports two judging modules as such in review_calibrate). The bound moves to 491 for that reason.
     # The Cheats tab's second slice (22 Dec 2026), measured by this walk on the
     # joined tree and on its base 4a73f529's texts of the changed api modules:
     # 489 of 7463 indexed bindings over 466 routes, against 469 of 7321 over
@@ -2724,7 +2751,11 @@ def test_the_helper_closure_stays_affordable():
     # both trees. The bound moves to 489, the measured value, for that reason
     # and no other; the other five tiers measure at or under their bounds.
     # Set 5 on the landed main (25 Dec 2026), measured at the join: 511 at GET /api/v1/internal/evidence-report/pair.
-    assert all_p90 <= 511, f"p90 closure {all_p90} of {total}"
+    # The two joined: the higher of the two bounds stands until the join's own measurement.
+    # The report intake batch with main of 27 December, measured by a row on both trees: 511 on main alone, 536 here,
+    # at GET /api/v1/internal/evidence-report/game/{code}: the evidence reports' routes read stored streams by the one
+    # rule: 25 names of sample_rule, schemas, flag_evidence, build_manifest and game_identity.
+    assert all_p90 <= 536, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write
     # and its blob locks) is ~20 real bindings on top of the face path the
@@ -2981,6 +3012,13 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 1075 the client's five (the four helpers and schemas.functools), main's five (its marker and
     # the four import lines above) and landing 2's marker main._PLAYER_REPORTS_BUILD: 1086.
+    # The report intake batch (sample ceiling, points total, game identity) on the Cheats tab, 2026-12-22, by this walk
+    # over both trees: 1102 at GET /api/v1/health (1078 at the tab): the 8 code bindings at the code bound above and 16
+    # import lines (nine of main, three of game_identity, two of schemas, one each of flag_evidence and sample_rule).
+    # The bound moves to 1102, the measured value, for that reason.
+    # At the merge of main 7fdbe8cf, measured with the batch's build marker: 1105, +3 by name: main._REPORT_INTAKE_BUILD
+    # (the code bound above) and review_calibrate's icm and rm (the import lines of main's 738fd7b93). The bound moves to
+    # 1105, the measured value, for that reason.
     # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 1087.
     # Server batch 2's build marker, main._SERVER_BATCH2_BUILD, is one code binding more at GET /api/v1/health: 1088.
     # R-009 (22 Dec 2026), computed, not measured: main._SEEN_PLAY_BUILD and the eight names of seen_play.py and its import,
@@ -2990,7 +3028,11 @@ def test_the_helper_closure_stays_affordable():
     # At the join both sides' growth over the base gives at least 1106, computed, not measured: the bound stays the
     # ground's until a run prints the worst.
     # Set 5 on the landed main (25 Dec 2026), measured at the join: 1352 at GET /api/v1/admin/cheat-tab/game.
-    assert all_worst <= 1352, f"worst closure {all_worst} of {total}"
+    # The report intake batch with main of 27 December, measured by a row on both trees: 1352 on main alone, 1384
+    # here, at GET /api/v1/admin/cheat-tab/game: the thirty-two are the names of the one rule for stored streams
+    # (sample_rule, and the same names in schemas, flag_evidence and admin_cheat_game), of game_identity's room reader
+    # and of that module's imports.
+    assert all_worst <= 1384, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

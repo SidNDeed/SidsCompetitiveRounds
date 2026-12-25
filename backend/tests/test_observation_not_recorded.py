@@ -6,11 +6,13 @@ that fails its own field's declaration (wrong type, outside its bound, over its
 length, not finite) in any field of a blob, a blob that is not an object, and
 the 2v2 and 1v2 reports' point_timeline and point_times, as "not recorded"
 (None) and validates the report exactly as one without that field. Every
-signed or required field keeps its declaration and its 422.
+signed or required field keeps its declaration and its 422. Numbers stand under
+schemas.null_scalars_over_bound, streams under _sample_stream_ceiling, the rest
+(a blob that is no object, death_times) under NotRecordedWhenInvalid.
 
 The cases are generated from the models' own field lists, so a blob field or a
-seat blob added later without schemas.NotRecordedWhenInvalid turns the census
-red, and its bad-value cases with it. The route half (the game recorded, the
+seat blob added later without a rule turns the census red, and its bad-value
+cases with it. The route half (the game recorded, the
 column NULL) runs on PostgreSQL in test_title_ladder_hooks_live.py (2v2, FFA)
 and test_ovt_abandoned_horizon.py (1v2).
 """
@@ -129,13 +131,17 @@ def _bad_values(info):
     return out
 
 
-def _at_bound_values(info):
+def _at_bound_values(info, name):
     typ, ge, le, ml = _decl(info)
     if typ is int:
         return [v for v in (ge, le) if v is not None] or [0]
     if typ is float:
         return [float(v) for v in (ge, le) if v is not None] or [0.0]
-    return ["1" * ml] if ml is not None else ["x"]
+    # a stream of exactly max_length characters, in the field's own parts per token
+    one, last = ("1:1", "1:11") if schemas.sample_field_arity(name) == 2 else ("1", "11")
+    full = (one + ",") * ((ml - len(last)) // (len(one) + 1)) + last
+    assert len(full) == ml, (name, len(full))
+    return [full]
 
 
 BLOB_CASES = [(kind, path, field, label, value)
@@ -201,10 +207,10 @@ def test_a_bad_point_field_is_not_recorded_and_the_report_validates(case):
     kind, field, _label, value = case
     body = _base(kind)
     body[field] = value
-    other = "point_times" if field == "point_timeline" else "point_timeline"
-    body[other] = "1:0"
+    other, good = ("point_times", "12") if field == "point_timeline" else ("point_timeline", "1:0")
+    body[other] = good
     report = REPORTS[kind].model_validate(body)
-    assert getattr(report, field) is None and getattr(report, other) == "1:0"
+    assert getattr(report, field) is None and getattr(report, other) == good
     assert schemas.not_recorded_fields(report, body) == [field]
 
 
@@ -212,38 +218,43 @@ def test_a_bad_point_field_is_not_recorded_and_the_report_validates(case):
                                                        for k, p in _slots()])
 def test_a_value_at_its_bound_is_kept_as_today(kind, path):
     for field, info in BLOB.model_fields.items():
-        for value in _at_bound_values(info):
+        for value in _at_bound_values(info, field):
             body = _base(kind)
             _put(body, path, {field: value})
             blob = _get(REPORTS[kind].model_validate(body), path)
             assert getattr(blob, field) == value, (field, value)
     for kind2 in ("2v2", "1v2"):
         for field in POINT_FIELDS:
+            [value] = _at_bound_values(REPORTS[kind2].model_fields[field], field)
             body = _base(kind2)
-            body[field] = "1" * 512
-            assert getattr(REPORTS[kind2].model_validate(body), field) == "1" * 512
+            body[field] = value
+            assert getattr(REPORTS[kind2].model_validate(body), field) == value
 
 
-def test_a_value_the_field_coerces_today_is_kept_as_today():
+def test_a_number_sent_as_text_is_not_recorded_and_a_whole_float_is_read():
     body = _base("2v2")
     body["t1a_telemetry"] = {"kills": "7", "active_seconds": 3, "ping_avg": 20.0}
     blob = schemas.TeamMatchReport.model_validate(body).t1a_telemetry
-    assert (blob.kills, blob.active_seconds, blob.ping_avg) == (7, 3.0, 20)
+    assert (blob.kills, blob.active_seconds, blob.ping_avg) == (None, 3.0, 20)
+    assert schemas.not_recorded_fields(schemas.TeamMatchReport.model_validate(body), body) == ["t1a_telemetry.kills"]
 
 
-def test_the_strict_json_reader_keeps_its_types_and_drops_only_the_observation():
-    """main._qdig_strict_model validates a stored body as JSON in strict mode:
-    a time stays readable from its string form beside the rule's wrap."""
+def test_the_strict_json_reader_refuses_a_wrong_observation_in_a_held_body():
+    """main._qdig_strict_model reads a held body through held_report_strict.
+    The body is the server's own dump, so no rule of intake had work left: a
+    value its field refuses there was not written by the server, blob or not.
+    A time stays readable from its string form."""
     body = _base("2v2")
     body["started_at"] = "2026-11-20T00:00:00Z"
-    body["t1a_telemetry"] = {"kills": 2001, "deaths": 3}
-    body["point_times"] = "1" * 513
-    rep = schemas.TeamMatchReport.model_validate_json(json.dumps(body), strict=True)
-    assert rep.started_at is not None and rep.point_times is None
-    assert (rep.t1a_telemetry.kills, rep.t1a_telemetry.deaths) == (None, 3)
-    body["t1_rounds_won"] = "5"
-    with pytest.raises(ValidationError):
-        schemas.TeamMatchReport.model_validate_json(json.dumps(body), strict=True)
+    body["t1a_telemetry"] = {"deaths": 3, "death_times": "12.5,40"}
+    rep = schemas.held_report_strict(schemas.TeamMatchReport, json.dumps(body))
+    assert rep.started_at is not None
+    assert (rep.t1a_telemetry.deaths, rep.t1a_telemetry.death_times) == (3, "12.5,40")
+    for wrong in ({"t1a_telemetry": {"kills": 2001}}, {"t1a_telemetry": {"kills": "7"}},
+                  {"t1a_telemetry": {"death_times": 5}}, {"t1a_telemetry": "blob"},
+                  {"point_times": "1" * 513}, {"t1_rounds_won": "5"}):
+        with pytest.raises(ValidationError):
+            schemas.held_report_strict(schemas.TeamMatchReport, json.dumps(dict(body, **wrong)))
 
 
 # ── controls: every signed or required field keeps its 422 ───────────────────
@@ -306,18 +317,27 @@ def _schema_models():
             if issubclass(c, BaseModel) and c.__module__ == schemas.__name__]
 
 
-def test_census_every_blob_field_carries_the_rule():
-    missing = [n for n, i in BLOB.model_fields.items() if not schemas.carries_not_recorded_rule(i)]
-    assert not missing, missing
+def _rules_of(model, name, streams):
+    """The rules the field stands under, by name."""
+    return [rule for rule, there in (
+        ("number", name in schemas.advisory_numeric_fields(model)), ("stream", name in streams),
+        ("declaration", schemas.carries_not_recorded_rule(model.model_fields[name]))) if there]
+
+
+def test_census_every_blob_field_stands_under_exactly_one_rule():
+    ruled = {n: _rules_of(BLOB, n, schemas.TEAM_SAMPLE_FIELDS) for n in BLOB.model_fields}
+    assert not {n: r for n, r in ruled.items() if len(r) != 1}, ruled
+    for kind in ("2v2", "1v2"):
+        for n in POINT_FIELDS:
+            assert _rules_of(REPORTS[kind], n, schemas.POINT_SAMPLE_FIELDS) == ["stream"], (kind, n)
     assert len(BLOB.model_fields) >= 17, sorted(BLOB.model_fields)
 
 
-def test_census_every_blob_and_point_field_carries_the_rule_and_nothing_else_does():
+def test_census_every_blob_and_death_times_carry_the_declaration_rule_and_nothing_else_does():
     want = {
-        "TeamPlayerTelemetry": set(BLOB.model_fields),
-        "TeamMatchReport": {"t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry",
-                            *POINT_FIELDS},
-        "OvtMatchReport": {"solo_telemetry", "duo_a_telemetry", "duo_b_telemetry", *POINT_FIELDS},
+        "TeamPlayerTelemetry": {"death_times"},
+        "TeamMatchReport": {"t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry"},
+        "OvtMatchReport": {"solo_telemetry", "duo_a_telemetry", "duo_b_telemetry"},
         "FfaPlayerEntry": {"telemetry"},
     }
     got, blob_typed = {}, {}
@@ -395,7 +415,7 @@ def _obs_calls(tree):
 
 def _carries_rule(annotation, seen=None):
     """True when `annotation` is, or holds, a schemas model with a field under
-    schemas.NotRecordedWhenInvalid (a blob field, a seat blob, a point field)."""
+    schemas.NotRecordedWhenInvalid (a seat blob, death_times)."""
     seen = set() if seen is None else seen
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         if annotation in seen:

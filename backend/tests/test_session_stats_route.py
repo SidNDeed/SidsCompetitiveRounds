@@ -1688,9 +1688,9 @@ def test_fg_the_servers_middle_gives_each_shared_vectors_value():
 # -- RULING-16 F-C: today's body against the base commit's own ---------------------------
 
 _BASE_BODIES = Path(__file__).resolve().parent / "report_base_bodies.json"
-# The base is the tree without the lane: since the client fold joined (trial merge 6af1f9e5), the fold's tip
-# 27448294, whose route carries ask 9's telemetry kills key; the file was made again there.
-_LANE_BASE = "274482948440d3e21f5541b5c40a647902a1fa68"
+# The base is the tree the kept answers were made on. Made again at the side batch's own tip of 22 December: a game's
+# answer has two keys more since then, block_era and game_points; no kept value moved.
+_LANE_BASE = "4907e4950a4884ff4f2cfac924255d4cf09066e2"
 
 
 def _check_base_bodies(got, kept):

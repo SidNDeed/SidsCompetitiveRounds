@@ -64,18 +64,26 @@ def test_net_seat_request_cardinality_defaults_and_old_body():
 
 
 @pytest.mark.parametrize("field_name,maximum", REQUEST_NUMERIC_MAX.items())
-def test_net_seat_numeric_bounds_are_422(field_name: str, maximum: int):
+def test_net_seat_numbers_out_of_bounds_are_not_recorded(field_name: str, maximum: int):
+    """A counter over its bound is advisory: it is read as not recorded and
+    never costs the reporter the result (schemas.null_scalars_over_bound)."""
     for valid in (0, maximum):
         body = old_match_body()
         body[field_name] = valid
         response = _client.post("/match-report", json=body)
         assert response.status_code == 200, (field_name, valid, response.text)
+        assert getattr(MatchReport.model_validate(body), field_name) == valid
 
     for invalid in (-1, maximum + 1, 2**31):
         body = old_match_body()
         body[field_name] = invalid
         response = _client.post("/match-report", json=body)
-        assert response.status_code == 422, (field_name, invalid, response.text)
+        assert response.status_code == 200, (field_name, invalid, response.text)
+        report = MatchReport.model_validate(body)
+        assert getattr(report, field_name) is None, (field_name, invalid)
+        # and nothing of it reaches the row: no value is stored for this field
+        stored = main._match_net_seat_values(report, reporter_is_p1=True)
+        assert all(value is None for value in stored.values()), (field_name, invalid)
 
 
 def test_net_seat_tag_length_is_422_at_49():

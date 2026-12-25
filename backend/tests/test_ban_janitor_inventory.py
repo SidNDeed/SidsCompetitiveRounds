@@ -141,6 +141,21 @@ with the stack's tip ff3766cd (421 and 0) on claude/b11-trial-1201 (1 Dec
 _settle_ovt_report) and the stack thirty-nine more, so 382 + 1 + 39 = 422.
 Computed at the merge, not measured: main._janitor_sql_inventory() on the
 merged tree confirms it or names the statement counted by both.
+
+With the report intake batch (points total, sample ceiling, game identity) the
+tree reads 427 and 0, five more than the 422 before it: _stored_game_answer 3,
+_quarantine_on_file 2, _named_game, _report_room_lock and _ffa_report_gate 1
+each, and _settle_ovt_report three fewer (its room lock and its duplicate reads
+moved into the first and the fourth of these and into game_identity, which this
+inventory does not read), as main._janitor_sql_inventory() measures both trees.
+
+In the join of the two (landing 2 at 423, the batch's five more) the tree reads 428
+and 0. Computed at the merge, not measured.
+
+In the join with the main of 27 December the tree reads 440 and 0, 7 more than main's 433, measured by a row on both
+trees: _ffa_report_gate +1, _named_game +1, _quarantine_on_file +2, _rdm_asked +1, _rdm_close_absence +1,
+_report_room_lock +1, _settle_ovt_report -3, _stored_game_answer +3. The hold's two came with the step that closes a
+returned seat's absence before a report is judged.
 """
 import asyncio
 import os
@@ -156,7 +171,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
 import main  # noqa: E402
 import models  # noqa: E402
 
-STATEMENTS, DYNAMIC = 433, 0   # PODIUM-JANITOR + 6: the step that writes the podium titles (_podium_janitor_step: its lock, two limits and three reads); before it 427; before that: THREE-SERVER + 2: the lock on a series' bets before their refund (_refund_series_bets) and the roster read before an FFA report settles its windows (_ffa_settle_due_windows_for_report); before it 425; before that: FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 423; before that: the client fold 7 backend pins (5 Dec 2026), measured on the merged tree b804456f by main._janitor_sql_inventory (423 / 0): main c1a6ba97's 422 (LEAVE-FREE-1's _lf_sweep_release) and the client fold f1a83592's 422 (the trial join's) each stand one over B f6f351f1's 421, two different statements; 422 the trial join of the client fold and the stack (computed at the merge), 421 the stack of item 43 (measured in its closing commit), 383 the client fold alone, 408 item 43 alone (from 395), 405 before ALT-BAN-1's step 5, 400 the stack and the account deletion lane, 400 CHEAT-ALT-1 alone, 395 the stack alone, 387 the account deletion lane alone, 382 before both, 371 before QDIG-1 (see the module docstring)
+STATEMENTS, DYNAMIC = 440, 0   # the report intake batch's 7 more (the last paragraph above) on main's 433, measured by a row on both trees; before that: PODIUM-JANITOR + 6: the step that writes the podium titles (_podium_janitor_step: its lock, two limits and three reads); before it 427; before that: THREE-SERVER + 2: the lock on a series' bets before their refund (_refund_series_bets) and the roster read before an FFA report settles its windows (_ffa_settle_due_windows_for_report); before it 425; before that: FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 423; before that: the client fold 7 backend pins (5 Dec 2026), measured on the merged tree b804456f by main._janitor_sql_inventory (423 / 0): main c1a6ba97's 422 (LEAVE-FREE-1's _lf_sweep_release) and the client fold f1a83592's 422 (the trial join's) each stand one over B f6f351f1's 421, two different statements; 422 the trial join of the client fold and the stack (computed at the merge), 421 the stack of item 43 (measured in its closing commit), 383 the client fold alone, 408 item 43 alone (from 395), 405 before ALT-BAN-1's step 5, 400 the stack and the account deletion lane, 400 CHEAT-ALT-1 alone, 395 the stack alone, 387 the account deletion lane alone, 382 before both, 371 before QDIG-1 (see the module docstring)
 ROOT = (("main", "root"),)
 DEF = re.compile(r"\((\w+)\.unbanned_at IS NULL AND \(\1\.expires_at IS NULL OR \1\.expires_at > NOW\(\)\)\)")
 # the sites that were dynamic on 88a0a2bf, and the alias each one's definition call names

@@ -77,6 +77,9 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # that follows its api) likewise.
 # 502 (three indexes dropped, each CONCURRENTLY in a statement of its own,
 # behind a transaction that only reads the catalog) likewise, as 495.
+# 441 (the game's own points total: two columns on each of the three two-sided
+# match tables, plain IF NOT EXISTS statements in one transaction) guards no
+# DDL on the catalog and is held to the deploy-order line, like 333.
 OWNED = ("331_animal_title_ladders.sql",
          "332_pc_edition_schedule.sql",
          "333_pc_card_themes.sql",
@@ -95,6 +98,7 @@ OWNED = ("331_animal_title_ladders.sql",
          "434_pc_trade_gold.sql",
          "435_admin_roster_grant.sql",
          "440_team_evidence.sql",
+         "441_game_points.sql",
          "448_admin_roster_test_account.sql",
          "449_matches_seen_play.sql",
          "472_cheat_modes.sql",

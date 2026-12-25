@@ -118,7 +118,8 @@ def report(room, rounds, started, ranked=True, bullets=(64, 21), blocks=(9, 5)):
         "opp_bullets_fired": bullets and bullets[0], "opp_bullets_hit": bullets and bullets[1],
         "opp_blocks_activated": blocks[0], "opp_blocks_successful": blocks[1],
         "opp_keys_pressed": 877, "opp_active_seconds": 288.0,
-        "point_timeline": "1,2,1,1", "local_fps_timeline": "140,141,143", "opp_fps_timeline": "60,60,59",
+        # "p1:p2" after each point, one entry for each of point_times (GameStateWatcher.TimelineAppend)
+        "point_timeline": "1:0,2:0,2:1,3:1", "local_fps_timeline": "140,141,143", "opp_fps_timeline": "60,60,59",
         "local_fps_focus_timeline": "1,1,1",
         "local_freeze_count": 1, "local_freeze_focused_count": 0, "local_freeze_total_sec": 1.2,
         "local_ping_avg": 48, "local_ping_max": 97, "local_recv_gap_count": 2, "local_recv_gap_max_ms": 640,

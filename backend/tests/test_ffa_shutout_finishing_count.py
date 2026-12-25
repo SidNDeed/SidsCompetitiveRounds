@@ -320,7 +320,7 @@ LANE_MARKER = re.compile(r"(?:^|_)ffa_trophies(?:_|$)")
 # The ban read's tables (bans part 2a) come first: player_bans references
 # admin_users and nothing here references either.
 HARNESS_TABLES = BAN_READ_DROP_ORDER + (
-                  "ffa_report_windows", "player_achievements", "gold_transactions",
+                  "ffa_report_journal", "ffa_report_windows", "player_achievements", "gold_transactions",
                   "glicko_ratings_ffa",
                   "match_report_quarantine", "ffa_match_players", "ffa_matches",
                   "ffa_lobbies", "players")
@@ -490,20 +490,22 @@ CREATE TABLE @S@.player_achievements (
 HARNESS_DDL = [s.strip().replace("@S@", HARNESS_SCHEMA) for s in _DDL.split(";;") if s.strip()]
 
 # FFA readmission (378): the report path reads ffa_lobbies.readmit_v1 and the
-# ffa_report_windows table on every report, so the harness carries both. They
+# ffa_report_windows and ffa_report_journal tables on every report, so the
+# harness carries all three. They
 # are read from the migration file itself, each definition required to occur
 # exactly once, and every table they name is placed in the harness schema.
 # The harness drops its tables first, so the CREATE runs without IF NOT
 # EXISTS, the plain form test_every_harness_statement_names_its_schema reads.
 READMIT_MIGRATION = SQL_DIR / "378_ffa_readmission.sql"
 _READMIT_DEFINITIONS = (r"ALTER TABLE ffa_lobbies ADD COLUMN IF NOT EXISTS readmit_v1\b[^;]*;",
-                        r"CREATE TABLE IF NOT EXISTS ffa_report_windows \([^;]*\);")
+                        r"CREATE TABLE IF NOT EXISTS ffa_report_windows \([^;]*\);",
+                        r"CREATE TABLE IF NOT EXISTS ffa_report_journal \([^;]*\);")
 
 
 def _readmit_ddl(sql):
     found = [re.findall(p, sql) for p in _READMIT_DEFINITIONS]
-    assert [len(f) for f in found] == [1, 1], [len(f) for f in found]
-    return [re.sub(r"\b(ffa_lobbies|ffa_report_windows|players)\b", HARNESS_SCHEMA + r".\1",
+    assert [len(f) for f in found] == [1, 1, 1], [len(f) for f in found]
+    return [re.sub(r"\b(ffa_lobbies|ffa_report_windows|ffa_report_journal|players)\b", HARNESS_SCHEMA + r".\1",
                    f[0].rstrip(";").replace("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE "))
             for f in found]
 

@@ -3,6 +3,9 @@
 import json
 from sqlalchemy import text
 
+from schemas import sample_rows, sample_stream_out as _sample_out   # SR-CEIL: the one parse rule
+
+
 def _value(v, suffix: str = "") -> str:
     return "not recorded" if v is None else f"{v}{suffix}"
 
@@ -28,33 +31,35 @@ def _final_score(rounds, points) -> str:
 
 
 def _point_progress(timeline, times) -> str:
-    if not timeline:
+    # SR-CEIL: both columns under the one parse rule with their part counts
+    # (totals "a:b", times one value); a column that fails is not recorded.
+    scores = sample_rows(_sample_out(timeline, 2)) if timeline else None
+    if not scores:
         return "Point-by-point progression not recorded by this client version."
-    scores = [x.strip() for x in str(timeline).split(",") if x.strip()]
-    stamps = [x.strip() for x in str(times or "").split(",")]
+    stamps = sample_rows(_sample_out(times, 1)) if times else None
+    stamps = [r[0] for r in stamps] if stamps else []
     out = []
-    for i, score in enumerate(scores[:40]):
-        stamp = stamps[i] if i < len(stamps) and stamps[i] else None
-        try:
-            left, right = score.split(":", 1)
-            shown = f"{_half_score(left)}-{_half_score(right)}"
-        except (TypeError, ValueError):
-            shown = score.replace(":", "-")
-        out.append(f"{stamp}s {shown}" if stamp else shown)
+    for i, (left, right) in enumerate(scores[:40]):
+        stamp = stamps[i] if i < len(stamps) else None
+        shown = f"{_half_score(str(left))}-{_half_score(str(right))}"
+        out.append(f"{stamp}s {shown}" if stamp is not None else shown)
     return " -> ".join(out)
 
 
+_MACRO_NOT_RECORDED = "Per-second KPS/CPS windows were not recorded by this client version."
+
+
 def _macro_windows(raw) -> str:
+    """The second:keys:clicks windows under the one parse rule: a timeline
+    with any failing part is malformed as a whole, never a partial list."""
     if not raw:
-        return "Per-second KPS/CPS windows were not recorded by this client version."
-    windows = []
-    for token in str(raw).split(",")[:48]:
-        try:
-            second, keys, clicks = (int(x) for x in token.split(":", 2))
-            windows.append(f"{second}s: {keys} KPS + {clicks} CPS = {keys + clicks}/s")
-        except (TypeError, ValueError):
-            continue
-    return "; ".join(windows) if windows else "Per-second KPS/CPS windows were malformed."
+        return _MACRO_NOT_RECORDED
+    rows = sample_rows(_sample_out(raw, 3)) if isinstance(raw, str) else None
+    if not rows:
+        return "Per-second KPS/CPS windows were malformed."
+    windows = [f"{second}s: {keys} KPS + {clicks} CPS = {keys + clicks}/s"
+               for second, keys, clicks in rows[:48]]
+    return "; ".join(windows)
 
 
 def _suspects(reason: str, details: dict, row) -> list[str]:
@@ -120,14 +125,14 @@ def flag_payload(row) -> dict:
             f"{_value(row[f'{prefix}_blocks_activated'])} successful/activated; "
             f"gameplay events {_value(keys)} over {_value(active, 's')} ({avg_rate}); "
             f"FPS avg {_value(row[f'{prefix}_fps_avg'])}, timeline "
-            f"{_plain(row[f'{prefix}_fps_timeline'] or 'not recorded', 220)}"
+            f"{_plain(_sample_out(row[f'{prefix}_fps_timeline'], 1) or 'not recorded', 220)}"
         )
 
     def side_connection(prefix, name):
         return (
             f"{_plain(name, 64)}: ping avg/max {_value(row[f'{prefix}_ping_avg'])}/"
             f"{_value(row[f'{prefix}_ping_max'])}ms, timeline "
-            f"{_plain(row[f'{prefix}_ping_timeline'] or 'not recorded', 180)}; "
+            f"{_plain(_sample_out(row[f'{prefix}_ping_timeline'], 1) or 'not recorded', 180)}; "
             f"freezes {_value(row[f'{prefix}_freeze_count'])} "
             f"({_value(row[f'{prefix}_freeze_focused_count'])} focused, "
             f"{_value(row[f'{prefix}_freeze_total_sec'], 's')} total); "
@@ -211,7 +216,19 @@ def flag_payload(row) -> dict:
         peak_cps = details.get("peak_clicks_per_second", local("local_macro_peak_cps"))
         peak_eps = details.get("peak_events_per_second", local("local_macro_peak_eps"))
         seconds = details.get("macro_suspect_seconds", local("local_macro_suspect_seconds"))
-        windows = details.get("suspect_windows") or local("local_macro_timeline")
+        # SR-CEIL6: the flag's own windows and the match's recorded timeline are
+        # two fields, each shown or marked on its own: a malformed one is marked
+        # malformed and never hides the other. The recorded one stands only in a
+        # flag about the account that reported.
+        flagged = details.get("suspect_windows")
+        flagged_text = _macro_windows(flagged)
+        recorded_text = _macro_windows(row["local_macro_timeline"]) if is_reporter else _MACRO_NOT_RECORDED
+        has_recorded = recorded_text != _MACRO_NOT_RECORDED
+        if has_recorded and flagged:
+            windows_text = f"Flagged windows: {flagged_text} Recorded timeline: {recorded_text}"
+        else:
+            windows_text = f"Windows: {recorded_text if has_recorded else flagged_text}"
+        windows = flagged or has_recorded
         legacy_note = ""
         if not windows and details.get("macro_suspect_seconds") and not is_reporter:
             legacy_note = (
@@ -236,7 +253,7 @@ def flag_payload(row) -> dict:
             f"peaks KPS/CPS/total = {_value(peak_kps)}/{_value(peak_cps)}/{_value(peak_eps)}. "
             "A suspect second is one active-combat bucket with at least that many "
             "new WASD/arrow/space/mouse-down presses; holding a key does not repeat-count. "
-            f"Windows: {_macro_windows(windows)}{legacy_note}"
+            f"{windows_text}{legacy_note}"
         )
     elif reason == "fps_dip_pattern":
         evidence = (
@@ -296,7 +313,7 @@ def flag_payload(row) -> dict:
         "game_code": match_id.replace("-", "")[:12].upper(),
         "series_id": str(row["context_series_id"]) if row["context_series_id"] else None,
         "flag_reason": reason,
-        "flag_details": raw_details,
+        "flag_details": _details_out(raw_details),
         "auto_invalidated": bool(row["auto_invalidated"]),
         "match_invalidated": row["invalidated_at"] is not None,
         "match_invalidation_reason": row["invalidation_reason"],
@@ -311,7 +328,7 @@ def flag_payload(row) -> dict:
         "duration_text": _value(row["duration"], "s"),
         "score_summary": score_summary,
         "cards_summary": cards_summary,
-        "point_progress": _point_progress(row["point_timeline"], row["point_times"]),
+        "point_progress": _point_progress(_sample_out(row["point_timeline"], 2), _sample_out(row["point_times"], 1)),
         "evidence_summary": evidence,
         "telemetry_summary": (
             side_telemetry("p1", row["p1_name"]) + "\n"
@@ -491,7 +508,7 @@ def mode_flag_payload(row) -> dict:
         "game_code": game_id.replace("-", "")[:12].upper(),
         "series_id": str(row["series_id"]) if row["series_id"] else None,
         "flag_reason": row["flag_reason"],
-        "flag_details": row["flag_details"],
+        "flag_details": _details_out(row["flag_details"]),
         "auto_invalidated": bool(row["auto_invalidated"]),
         "match_invalidated": row["invalidated_at"] is not None,
         "match_invalidation_reason": row["invalidation_reason"],
@@ -509,3 +526,17 @@ async def mode_flag_payloads(db, limit: int) -> list:
     """The feed's 2v2 and FFA flags not yet posted, oldest first."""
     rows = (await db.execute(MODE_FLAGS_SQL, {"limit": limit})).mappings().all()
     return [mode_flag_payload(r) for r in rows]
+
+
+def _details_out(raw):
+    """A flag's own details as an answer gives them (an object, or JSON text,
+    whichever the driver returned): the macro windows in them under the one
+    parse rule, null when they fail it; everything else as stored."""
+    try:
+        details = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return raw
+    windows = details.get("suspect_windows") if isinstance(details, dict) else None
+    if windows is None or windows == "" or _sample_out(windows, 3):
+        return raw
+    return dict(details, suspect_windows=None)

@@ -2946,6 +2946,9 @@ _F6_DB_CATCHERS = {None, "Exception", "BaseException", "SQLAlchemyError", "DBAPI
 # A swept handler that no statement of Accept or Credit reaches through its
 # try body, with the reason (by function: every handler of that function).
 _F6_NOT_REACHED = {
+    "_fit_log": "prints one line; its try body issues no statement",
+    "_game_points_fill": "parses two bodies; its try body issues no statement",
+    "_journal_holds_report": "parses a journaled body; its try body issues no statement",
     "_asm_rollback": "its try body is a rollback, which issues no statement a lock can hold",
     "_ban_gate_route": "reads the route template from a request's scope; its try body issues no statement",
     "_check_steam_session": "the reporter's session check does not run under the replay",
@@ -3068,7 +3071,8 @@ def test_f6_each_swept_handler_that_a_lock_reaches_ends_the_action(monkeypatch):
     by making its refresh fall due inside the unit (F7's interleaving)."""
     handlers = _f6_handlers()
     # 42 -> 44: client fold 7's fix 1 adds _log_not_recorded (#0 returns, 006100ff) and _report_obs_after_answer (#0 goes on, 1012e9ee).
-    assert len(handlers) == 44 and sum(1 for h in handlers if h[2] == "goes on") == 20, (
+    # 44 -> 47: the report intake batch adds _fit_log, _game_points_fill and _journal_holds_report, one of which goes on (COMPUTED at the merge).
+    assert len(handlers) == 47 and sum(1 for h in handlers if h[2] == "goes on") == 21, (
         "the sweep moved: re-pin with its reason", [(f, i, a) for f, i, a, _ in handlers])
     key = 0x5F6A11
 
@@ -3834,6 +3838,8 @@ _F1_NEW = ("a NEW held row: no existing row is waited on (the plain inserts set 
            "inside a journal window with the settle writer's identity keys held")
 _F1_FINISH = "the action's own finishing UPDATE of the held row it locked first (_qapply_held)"
 F1_HELD_ROW_SITES = {
+    ("_quarantine_on_file", "update", "inline1"): "a retry's fill of the keyed row's missing game points",
+    ("_quarantine_on_file", "update", "inline2"): "a retry's fill of a variant row's missing game points",
     ("_quarantine_report", "insert", "inline1"): _F1_NEW,
     ("_quarantine_report", "insert", "inline2"): _F1_NEW,
     ("_quarantine_report", "insert", "inline3"): _F1_NEW,
@@ -3858,11 +3864,33 @@ F1_FINISHING = frozenset({("_qapply_finish", "update", "_QAPPLY_SQL_ACCEPTED"),
                           ("_qdig_janitor_pass", "update", "_QDIG_SQL_JANITOR_FILE")})
 # Sites whose "before it on the path" syntax cannot decide, each with its reason. Each is pinned by its own check.
 F1_UNDECIDED = {
+    **{("_quarantine_on_file", "update", "inline%d" % i): (
+        "the fills run in a capture, under the identity keys of the report, and so after a taker; each locks its row "
+        "SKIP LOCKED, which waits on no row, so no circle closes with an action that holds the row and waits for a "
+        "key; _f1_fill_failures pins it") for i in (1, 2)},
     ("_qdig_janitor_pass", "lock", "_QDIG_SQL_JANITOR_LOCK"): (
         "item 43: the per-row loop's identity keys (_qscrub_take_keys, try form) stand before the NEXT row's lock "
         "only in the loop's syntax: every iteration ends in commit or rollback, which releases the transaction-scoped "
         "keys, and the lock is SKIP LOCKED, which waits on no row; _f1_janitor_failures pins all three"),
 }
+
+
+def _f1_fill_failures(src=None):
+    """The two undecided fills' own check: the UPDATE takes its rows from a sub-select that locks them
+    SKIP LOCKED, and only while the payload is still the one the capture read."""
+    if src is None:
+        with open(MAIN_SRC, encoding="utf-8") as fh:
+            src = fh.read()
+    sites, out = _f1_sites(*_f1_model(src)), []
+    for label in ("inline1", "inline2"):
+        for node in sites.get(("_quarantine_on_file", "update", label), ()):
+            sql = " ".join(node.value.split())
+            if " WHERE id = ANY(ARRAY(SELECT id FROM match_report_quarantine " not in sql or not sql.endswith(
+                    " FOR NO KEY UPDATE SKIP LOCKED))"):
+                out.append(label + ": the fill can wait on a held row")
+            if " AND payload = CAST(:old AS JSONB) " not in sql:
+                out.append(label + ": the fill does not compare the payload it read")
+    return out
 
 
 def _f1_janitor_failures(src=None):
@@ -4076,7 +4104,10 @@ def test_seam_f1_no_held_row_lock_after_an_identity_key_or_a_ban_core_row_lock()
     invariant for every site that locks or changes existing rows."""
     bad = _f1_failures()
     assert bad == [], ("F1b the held-row census", bad)
-    assert set(F1_UNDECIDED) == {("_qdig_janitor_pass", "lock", "_QDIG_SQL_JANITOR_LOCK")}, sorted(F1_UNDECIDED)
+    assert set(F1_UNDECIDED) == {("_qdig_janitor_pass", "lock", "_QDIG_SQL_JANITOR_LOCK"),
+                                 ("_quarantine_on_file", "update", "inline1"),
+                                 ("_quarantine_on_file", "update", "inline2")}, sorted(F1_UNDECIDED)
+    assert _f1_fill_failures() == [], _f1_fill_failures()
     assert _f1_janitor_failures() == [], _f1_janitor_failures()
     # The census sees what it judges: the identity helpers taint, and the routes' own entry does not.
     with open(MAIN_SRC, encoding="utf-8") as fh:
@@ -4109,6 +4140,53 @@ def test_seam_f1_census_refuses_a_planted_update_and_a_planted_statement_by_name
         in got, got
     # The control: the tree as it stands.
     assert _f1_failures(src) == []
+
+
+def test_seam_f1_a_fill_that_can_wait_is_refused_by_its_own_check():
+    """The two fills' check, with SKIP LOCKED planted away from each and the payload test from the first."""
+    with open(MAIN_SRC, encoding="utf-8") as fh:
+        src = fh.read()
+    tail = "AND payload = CAST(:old AS JSONB) FOR NO KEY UPDATE SKIP LOCKED))"
+    parts = src.split(tail)
+    assert len(parts) == 3, len(parts)
+    waits = "AND payload = CAST(:old AS JSONB) FOR NO KEY UPDATE))"
+    assert _f1_fill_failures(parts[0] + waits + parts[1] + tail + parts[2]) == [
+        "inline1: the fill can wait on a held row"]
+    assert _f1_fill_failures(parts[0] + tail + parts[1] + waits + parts[2]) == [
+        "inline2: the fill can wait on a held row"]
+    assert _f1_fill_failures(parts[0] + "FOR NO KEY UPDATE SKIP LOCKED))" + parts[1] + tail + parts[2]) == [
+        "inline1: the fill does not compare the payload it read"]
+
+
+def test_seam_f1_a_capture_never_waits_for_a_held_row_an_admin_action_holds(monkeypatch):
+    """A retry that carries the game points a held row lacks, while an admin action holds that row: the capture
+    answers at once and leaves the row alone; once the row is free, the same retry fills it. For the keyed row
+    and for a variant row."""
+    async def body(env):
+        gid, room = uuid.uuid4(), "t_fill_%s_123456_r4" % uuid.uuid4().hex[:8]
+
+        async def capture(**kw):
+            async with env.sm() as db:
+                return await asyncio.wait_for(main._quarantine_report(
+                    db, mode="team", reason="fill_test", status_code=409, group_id=gid, photon_room_id=room,
+                    payload=dict({"t1_rounds_won": 3}, **kw)), 20)
+
+        async def points(qid):
+            return await env.conn.fetchval(
+                "SELECT payload ->> 't1_game_points' FROM match_report_quarantine WHERE id = $1", qid)
+        assert await capture(t2_rounds_won=1) == "recorded"
+        assert await capture(t2_rounds_won=2) in ("recorded", "variant")
+        for rounds, where, outcome in ((1, "IS NOT NULL", "already"), (2, "IS NULL", "variant")):
+            qid = await env.conn.fetchval("SELECT id FROM match_report_quarantine WHERE group_id = $1"
+                                          "   AND photon_room_id " + where, gid)
+            assert qid is not None and await points(qid) is None, rounds
+            async with env.conn.transaction():
+                await env.conn.execute("SELECT 1 FROM match_report_quarantine WHERE id = $1 FOR UPDATE", qid)
+                assert await capture(t2_rounds_won=rounds, t1_game_points=6) == outcome, rounds
+                assert await points(qid) is None, ("written under another's lock", rounds)
+            assert await capture(t2_rounds_won=rounds, t1_game_points=6) == outcome, rounds
+            assert await points(qid) == "6", rounds
+    run_env(monkeypatch, body)
 
 
 def test_seam_f1_the_undecided_janitor_site_is_refused_by_its_own_check_in_each_way():

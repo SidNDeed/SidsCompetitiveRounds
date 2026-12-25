@@ -72,6 +72,19 @@ def test_a_ping_of_zero_is_not_recorded_and_the_highest_says_where_it_comes_from
     assert [(p["max_ms"], p["max_from"]) for p in top] == [(112, "counter"), (130, "samples"), (None, None), (None, None)]
 
 
+@pytest.mark.parametrize("line, want", (("50,130,60", (130, "samples")), ("v2|130,50", (130, "samples")),
+                                        ("50,130,2147483648", (None, None))))
+def test_a_line_of_samples_with_one_bad_sample_is_read_as_none_kept(line, want):
+    """The one rule of a stored line of samples (schemas.sample_stream_out): no good part of a bad line is used, and the
+    mark in front of a good one takes no sample away."""
+    g = dict({"%s_%s" % (s, k): v for s in ("p1", "p2") for k, v in (
+        ("bullets_fired", 200), ("bullets_hit", 50), ("active_seconds", 80.0), ("blocks_activated", 4), ("ping_avg", 48),
+        ("ping_max", None), ("ping_timeline", line))}, id="g1", ver="1.39.4")
+    for side in ("p1", "p2"):
+        ping = gm.cgp_player(g, side, [], [], [], [], "no_rules", [], [])["ping"]
+        assert (ping["avg_ms"], ping["max_ms"], ping["max_from"]) == (48,) + want
+
+
 # -- the times of the blocks -------------------------------------------------------------------------------------
 
 def _seat(blocks, purged=False, cut="0"):
@@ -124,6 +137,17 @@ def test_a_round_nobody_saw_is_said_and_a_line_without_its_times_is_no_line():
         out = gm.cgp_rounds(points, times, (2, 0))
         assert (out["rounds_state"], out["rounds_reason"], out["rounds"]) == ("missing", "not_recorded", None), points
     assert gm.cgp_rounds("1:0", "20", (0, 0))["rounds_state"] == "none"        # left before a round ended
+
+
+def test_a_mark_in_front_of_a_line_of_points_or_times_takes_no_round_away():
+    """"v2|" is no part of the first point or time (sample_rule.py): the rounds are the ones of the line without it."""
+    points, times, won = "1:0,2:0,2:1,2:2", "10,20,30,45", (1, 1)
+    plain = gm.cgp_rounds(points, times, won)
+    assert [(r["winner"], r["end_s"]) for r in plain["rounds"]] == [("p1", 20), ("p2", 45)]
+    for marked in (("v2|" + points, times), (points, "v2|" + times), ("v2|" + points, "v2|" + times)):
+        assert gm.cgp_rounds(*marked, won) == plain, marked
+    for bad in (("v2|v2|" + points, times), (points, times + ":1")):       # a line that fails the rule is no line
+        assert gm.cgp_rounds(*bad, won)["rounds_state"] == "missing", bad
 
 
 # -- the range over single games ---------------------------------------------------------------------------------

@@ -967,6 +967,11 @@ def _kind_rows():
     return rows
 
 
+# POINTS-TOTAL-1: the team body's two game-points leaves take any integer (no ge, no le), so the model has no least
+# value there. Their floor row is -1: it validates, and the game-points helper always stores it as NULL.
+GAME_POINTS_LEAVES = ("t1_game_points", "t2_game_points")
+
+
 def number_leaves(mode):
     return [p for p, t, _m in model_leaves(MODELS[mode]) if t in (int, float)]
 
@@ -992,12 +997,19 @@ def _model_stores_number(mode, pat):
 
 
 def number_takes(mode, pat):
-    """Whether a STORED body can hold the deleted id as the number at the leaf. A held row stores the
-    validated model's dump (the captures pass report.model_dump() to _quarantine_report), so the id is taken
-    when today's model stores it (_model_stores_number), or when a report held before the leaf's bound can
-    hold it (HELD_BEFORE). A leaf whose declaration refuses the id does not take it, and neither does a leaf
-    that carries schemas.NotRecordedWhenInvalid: its declaration's refusal is stored as null (JOIN-1)."""
-    return pat in HELD_BEFORE or _model_stores_number(mode, pat)
+    """Whether a STORED body can hold the deleted id as the number at the leaf (in the green control body): the
+    reader of a held body (main._qdig_strict_model: the fields' own types and bounds) takes it there. The intake
+    model says less: it stores a figure outside its bound, or outside a stored integer's range, as null and never
+    refuses the report, but a body held by an api before that rule (match_duration, the game points) can hold the
+    id, and its floor row stays (JOIN-1; the join of landing 2 with the report intake batch). Every leaf of
+    HELD_BEFORE is one of these."""
+    body = green(mode)
+    _put(body, _place(mode, pat, 0), int(IDS[GONE_AT]))
+    try:
+        main._qdig_strict_model(MODELS[mode], body)
+        return True
+    except main._QdigMalformed:
+        return False
 
 
 G2_ROWS = _kind_rows()
@@ -1065,7 +1077,7 @@ def test_a_kinds_value_inside_its_grammar_stays_and_one_outside_it_or_holding_th
 
 
 def test_the_kind_plant_set_is_every_kind_leaf_of_the_models_with_every_owner_and_plant():
-    """The source is model_leaves of FfaMatchReport and TeamMatchReport: the string leaves whose field is in KIND_FIELDS (5 FFA and 12 team, 17 in all: 7 top-level, 10 in a participant's entry, each of those planted under two owners: 27 placings), their display_name leaves (1 FFA, 4 team: G7), their datetime leaves (1 FFA, 1 team: G8) their 8 id paths (3 FFA, 5 team: G9) and their number leaves (22 FFA, 62 team: G10; JOIN-1: the telemetry blob's damage_dealt, kills and deaths, once in the FFA entry and once per team seat, 3 + 12). Rows: 27 in, 27 out, 15 id, 12 refused, 5 another participant's name, 4 datetime (ISO and float form per leaf), 8 whole id, 8 longer id, 14 number whole, 14 number longer (match_duration of both models among them, by HELD_BEFORE), 70 number refused (the 20 leaves whose bound refuses the id and the 50 telemetry leaves that store it as null): 81 + 5 + 4 + 16 + 98 = 204. A new string field without a row turns the census test red; a new kind, name, datetime, id or number leaf turns this count red until it is pinned again with that leaf named here."""
+    """The source is model_leaves of FfaMatchReport and TeamMatchReport: the string leaves whose field is in KIND_FIELDS (5 FFA and 12 team, 17 in all: 7 top-level, 10 in a participant's entry, each of those planted under two owners: 27 placings), their display_name leaves (1 FFA, 4 team: G7), their datetime leaves (1 FFA, 1 team: G8) their 8 id paths (3 FFA, 5 team: G9) and their number leaves (22 FFA, 64 team, t1_game_points and t2_game_points among them: G10; JOIN-1: the telemetry blob's damage_dealt, kills and deaths, once in the FFA entry and once per team seat, 3 + 12). Rows: 27 in, 27 out, 15 id, 12 refused, 5 another participant's name, 4 datetime (ISO and float form per leaf), 8 whole id, 8 longer id, 16 number whole, 16 number longer (match_duration of both models among them, by HELD_BEFORE), 70 number refused (the leaf's bound refuses the id; the intake stores it there as null, or refuses the report): 81 + 5 + 4 + 16 + 102 = 208. A new string field without a row turns the census test red; a new kind, name, datetime, id or number leaf turns this count red until it is pinned again with that leaf named here."""
     want, n = set(), collections.Counter()
     for mode, model in MODELS.items():
         for p, t, mx in model_leaves(model):
@@ -1098,12 +1110,12 @@ def test_the_kind_plant_set_is_every_kind_leaf_of_the_models_with_every_owner_an
            | {("number", m, p, x) for m, p, x in NUMBER_ROWS})
     assert got == want, (sorted(got - want, key=str)[:8], sorted(want - got, key=str)[:8])
     rows = len(G2_ROWS) + len(NAME_ROWS) + len(DATE_ROWS) + len(ID_ROWS) + len(NUMBER_ROWS)
-    assert rows == len(got) == 204, (rows, len(got))
+    assert rows == len(got) == 208, (rows, len(got))
     assert (n["kind ffa"], n["kind team"], n["kind top"], n["kind entry"]) == (5, 12, 7, 10), n
     assert (n["in"], n["out"], n["id"], n["refused"]) == (27, 27, 15, 12), n
     assert (n["name"], n["datetime"], n["id whole"], n["id longer"]) == (5, 4, 8, 8), n
-    assert (n["number ffa"], n["number team"]) == (22, 62), n
-    assert (n["number whole"], n["number longer"], n["number refused"]) == (14, 14, 70), n
+    assert (n["number ffa"], n["number team"]) == (22, 64), n
+    assert (n["number whole"], n["number longer"], n["number refused"]) == (16, 16, 70), n
 
 
 def test_the_short_marker_fits_the_smallest_bound_and_stands_outside_every_grammar():
@@ -1259,7 +1271,7 @@ def test_an_id_leaf_that_holds_the_deleted_id_makes_its_entry_or_reference_delet
 
 @pytest.mark.parametrize("mode,pat,plant", NUMBER_ROWS, ids=["%s-%s-%s" % (m, _label(p), x) for m, p, x in NUMBER_ROWS])
 def test_a_number_leaf_is_refused_the_deleted_id_by_its_bound_or_becomes_its_least_value(mode, pat, plant):
-    """Every number leaf of the two models, from model_leaves: the deleted id as the number is refused by the leaf's bound at that path, or stored as null by the leaf's NotRecordedWhenInvalid (JOIN-1: what a held row stores is the model's dump), or it is taken (match_duration by a report held before its bound: HELD_BEFORE); a taken leaf holding the id, whole or inside a longer number, becomes the least value the model takes there (_QSCRUB_NUMBER_FLOOR) and the row parses as the readers parse it. A refused row accepts exactly those two outcomes: a value the model clamps or changes is red."""
+    """Every number leaf of the two models, from model_leaves: the deleted id as the number is refused by the leaf's bound at that path, or stored as null by the intake's rule for a figure outside its bound (what a held row stores is the model's dump), or it is taken (match_duration by a report held before its bound: HELD_BEFORE); a taken leaf holding the id, whole or inside a longer number, becomes the least value the model takes there (_QSCRUB_NUMBER_FLOOR) and the row parses as the readers parse it. A refused row accepts exactly those two outcomes: a value the model clamps or changes is red."""
     place, body = _place(mode, pat, 0), green(mode)
     orig = _get(body, place)
     if plant == "refused":
@@ -1276,7 +1288,8 @@ def test_a_number_leaf_is_refused_the_deleted_id_by_its_bound_or_becomes_its_lea
     _put(body, place, int(IDS[GONE_AT] if plant == "whole" else IDS[GONE_AT] + "7"))
     f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {IDS[GONE_AT]})
     assert IDS[GONE_AT] not in f["body"], "the stored text still holds the deleted id"
-    assert _get(json.loads(f["body"]), place) == (1 if pat[-1] in ("pick_order", "round_number") else 0)
+    assert _get(json.loads(f["body"]), place) == (1 if pat[-1] in ("pick_order", "round_number")
+                                                  else -1 if pat[-1] in GAME_POINTS_LEAVES else 0)
     b = reads(mode, f, {IDS[GONE_AT]})
     assert b["ok"], b.get("why")
 
@@ -1301,7 +1314,7 @@ def _field_at(model, path):
 
 @pytest.mark.parametrize("mode", ["ffa", "team"])
 def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
-    """From model_leaves (22 FFA and 62 team number leaf paths): a leaf whose model takes the deleted id as its number (number_takes: the stored dump holds it, or a report held before the leaf's bound can: HELD_BEFORE) has exactly one row of _QSCRUB_NUMBER_FLOOR; any other leaf that refuses it, or stores it as null, has none. A new number field without an upper bound fails here until it has its row."""
+    """From model_leaves (22 FFA and 64 team number leaf paths): a leaf whose model takes the deleted id as its number (number_takes: the reader of a held body takes it, a leaf of HELD_BEFORE among them) has exactly one row of _QSCRUB_NUMBER_FLOOR; a leaf that refuses it has none. A new number field without an upper bound fails here until it has its row."""
     taken = refused = 0
     for p in number_leaves(mode):
         place = _concrete(p)
@@ -1313,7 +1326,7 @@ def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
         else:
             refused += 1
             assert rows == [], ("a floor row for a leaf that refuses the deleted id", p)
-    assert (taken, refused) == {"ffa": (3, 19), "team": (11, 51)}[mode], (taken, refused)
+    assert (taken, refused) == {"ffa": (3, 19), "team": (13, 51)}[mode], (taken, refused)
 
 
 @pytest.mark.parametrize("mode", ["ffa", "team"])
@@ -1425,7 +1438,7 @@ def test_join1_each_mutant_turns_its_named_check_red_on_a_copy(mutant, monkeypat
         "m1a": (census, "team", ("model leaves the census does not class", "('t1a_telemetry', 'kills')")),
         "m1b": (census, "team", ("model leaves the census does not class", "('point_timeline',)")),
         "m2": (floors, "ffa", ("needs exactly one floor row", "('players', '*', 'telemetry', 'kills')")),
-        "m3": (floors, "team", ("needs exactly one floor row", "('t1a_telemetry', 'ping_avg')")),
+        "m3": (floors, "team", ("needs exactly one floor row", "('t1a_fps',)")),
         "m4": (strings, "team", ("a model leaf without a row", "('t1a_telemetry', 'death_times')")),
     }[mutant]
     check(mode)                                          # the control: green on the tree
@@ -1451,8 +1464,8 @@ def test_join1_each_mutant_turns_its_named_check_red_on_a_copy(mutant, monkeypat
 
 @pytest.mark.parametrize("mode,pat", _floor_rows(), ids=["%s-%s" % (m, _label(p)) for m, p in _floor_rows()])
 def test_the_model_takes_each_floor_rows_value_at_its_leaves(mode, pat):
-    """For each of the 14 number leaf paths a row of _QSCRUB_NUMBER_FLOOR matches, the body with the row's value at that leaf validates."""
-    assert len(_floor_rows()) == 14
+    """For each of the 16 number leaf paths a row of _QSCRUB_NUMBER_FLOOR matches, the body with the row's value at that leaf validates."""
+    assert len(_floor_rows()) == 16
     body = green(mode)
     _put(body, _place(mode, pat, 0), main._qscrub_number_floor(mode, _concrete(pat)))
     MODELS[mode].model_validate(body)
@@ -1460,10 +1473,15 @@ def test_the_model_takes_each_floor_rows_value_at_its_leaves(mode, pat):
 
 @pytest.mark.parametrize("mode,pat", _floor_rows(), ids=["%s-%s" % (m, _label(p)) for m, p in _floor_rows()])
 def test_each_floor_rows_value_is_its_leafs_lower_bound_read_from_the_model(mode, pat):
-    """For the same 14 paths, the row's value equals the lower bound of the model's field as read from its metadata (ge, or gt plus one), not typed a second time."""
+    """For the same 16 paths, the row's value equals the lower bound of the model's field as read from its metadata (ge, or gt plus one), not typed a second time. The two game-points leaves have no lower bound: their row is -1, which the game-points helper stores as NULL."""
     field = _field_at(MODELS[mode], pat)
     lows = [m.ge for m in field.metadata if getattr(m, "ge", None) is not None]
     lows += [m.gt + 1 for m in field.metadata if getattr(m, "gt", None) is not None]
+    if pat[-1] in GAME_POINTS_LEAVES:
+        assert lows == [] and field.metadata == [], ("a game-points leaf has no bound", mode, pat, field.metadata)
+        assert main._qscrub_number_floor(mode, _concrete(pat)) == -1
+        assert main._game_points_or_none(-1, 0, 0, "floor") is None
+        return
     assert len(lows) == 1, ("the field's lower bound is not read from its metadata", mode, pat, field.metadata)
     assert main._qscrub_number_floor(mode, _concrete(pat)) == lows[0]
 

@@ -227,11 +227,11 @@ FFA_RATING = {"F1": {"A": (1500.0, 1512.0), "B": (1500.0, 1495.0), "C": (1500.0,
 # report tells the two sources apart. The point events of the two-sided modes, the 2v2 row's new columns
 # and the FFA rows' recorded deaths are seeded beside them.
 OVT_TELE = {
-    "A": dict(fps_timeline="57,58", ping_timeline="31,33", hit_timeline="6:3,12:7", block_timeline="2:1,5:3",
+    "A": dict(fps_timeline="57,58", ping_timeline="31,33", hit_timeline="6:3,12:7", block_timeline="v2|2:1,5:3",
               damage_dealt_timeline="0,170", bullets_fired=12, bullets_hit=7, blocks_activated=5,
               blocks_successful=3, keys_pressed=66, active_seconds=201.5, damage_dealt=170, kills=2,
               deaths=1, kill_timeline="1,2", death_times="44.5"),
-    "B": dict(fps_timeline="49,50", ping_timeline="41,44", hit_timeline="3:1,9:4", block_timeline="1:0,4:2",
+    "B": dict(fps_timeline="49,50", ping_timeline="41,44", hit_timeline="3:1,9:4", block_timeline="v2|1:0,4:2",
               damage_dealt_timeline="0,95", bullets_fired=9, bullets_hit=4, blocks_activated=4,
               blocks_successful=2, keys_pressed=51, active_seconds=188.0, damage_dealt=95, kills=1,
               deaths=2, kill_timeline="0,1", death_times="60,150.5"),

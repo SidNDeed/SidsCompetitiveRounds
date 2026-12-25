@@ -371,6 +371,24 @@ async def journal(db, *, mode, room, game_id, reporter_id, reporter_steam, cls, 
         {"room": room, "g": str(game_id), "pid": str(reporter_id)})).mappings().first()
 
 
+async def journal_closed(db, *, mode, room, game_id, reported_game_id, reporter_id,
+                         reporter_steam, payload, now):
+    """Keep a report that reached a window closed without a settlement: its
+    row is journaled as superseded, so it is on file and nothing settles it.
+    The caller holds the window lock (receive took it in this transaction).
+    A reporter who already has a row keeps the first."""
+    cls = await classify(db, room=room, game_id=game_id, reported_game_id=reported_game_id,
+                         reporter_id=reporter_id)
+    await journal(db, mode=mode, room=room, game_id=game_id, reporter_id=reporter_id,
+                  reporter_steam=reporter_steam, cls=cls, payload=payload, now=now)
+    await db.execute(text(
+        "UPDATE match_report_journal SET state = 'superseded',"
+        "       decided_at = CAST(:now AS timestamptz)"
+        " WHERE room_name = CAST(:room AS varchar) AND game_id = CAST(:g AS uuid)"
+        "   AND reporter_id = CAST(:pid AS uuid) AND state = 'journaled'"),
+        {"now": now, "room": room, "g": str(game_id), "pid": str(reporter_id)})
+
+
 async def _journaled(db, room, game_id):
     return (await db.execute(text(
         "SELECT reporter_id, reporter_steam, cls, payload, received_at"
@@ -544,6 +562,33 @@ async def _settle_locked(db, window, *, room, game_id, now, settle):
     return chosen
 
 
+async def _settle_expired(db, window, *, room, game_id, now, settle, own=None):
+    """A receipt's settle of an expired window from its stored rows (lx5 Q3). Each attempt runs in its own
+    savepoint; a stored report the settle refuses for good is KEPT and the next one is tried, so another report's
+    refusal never becomes this receipt's answer. Only the receipt's OWN report (`own`, its reporter id) re-raises
+    its refusal. Returns (the settled entry or None, whether the window closed as refused)."""
+    if _window_terminal(window) or _window_unarmed(window) or window["settle_after"] > now:
+        return None, False
+    rows = await _journaled(db, room, game_id)
+    for _ in range(len(rows) + 1):
+        chosen = pick(rows)
+        if chosen is None:
+            return None, False
+        try:
+            if await _settle_and_mark(db, room, game_id, chosen, now, settle, isolate_permanent=True):
+                return chosen, False
+        except PermanentReportRefusal as exc:
+            if own is not None and str(chosen["reporter_id"]) == str(own):
+                raise
+            if not await _keep_permanently_refused(db, room, game_id, exc.attempted_report):
+                raise
+            if exc.closes_window:
+                await close_refused(db, room, game_id, now)
+                return None, True
+        rows = await _journaled(db, room, game_id)
+    return None, False
+
+
 async def settle_window(db, *, mode, room, game_id, now, settle):
     """Run one settle operation inside the shared match database budget."""
     async with database_deadline(db):
@@ -575,18 +620,18 @@ async def _settle_window(db, *, mode, room, game_id, now, settle):
 
 
 async def receive(db, *, mode, room, game_id, reported_game_id, reporter_id, reporter_steam,
-                  payload, member_ids, now, settle, held=False) -> dict:
+                  payload, member_ids, now, settle, held=False, own_start=None) -> dict:
     """Run one receipt inside the shared match database budget."""
     async with database_deadline(db):
         return await _receive(
             db, mode=mode, room=room, game_id=game_id,
             reported_game_id=reported_game_id, reporter_id=reporter_id,
             reporter_steam=reporter_steam, payload=payload, member_ids=member_ids,
-            now=now, settle=settle, held=held)
+            now=now, settle=settle, held=held, own_start=own_start)
 
 
 async def _receive(db, *, mode, room, game_id, reported_game_id, reporter_id, reporter_steam,
-                   payload, member_ids, now, settle, held=False) -> dict:
+                   payload, member_ids, now, settle, held=False, own_start=None) -> dict:
     """The settle driver for one HMAC-verified report of a flagged room.
 
     Identity guards precede the window row lock of (room, G). A settled window answers
@@ -595,8 +640,11 @@ async def _receive(db, *, mode, room, game_id, reported_game_id, reporter_id, re
     journaled `held` and settles nothing. The report of the class C fighter
     with the lowest Steam id among the class C fighters with a fresh beat
     settles at once through `settle(db, entry)`; any other report answers
-    `journaled` (202), and an expired window settles by `pick`. The caller
-    commits."""
+    `journaled` (202), and an expired window settles by `pick`. An expired
+    window with no report left to settle (none stored, or every one kept) takes
+    one only with `own_start` (it is shown to be of this game, and its game is
+    not on record), else `duplicate`; from a caller that does not say (None) it
+    takes those that name this game. The caller commits."""
     await _guard_window_identities(db, mode=mode, room=room, game_id=game_id,
                                    payload=payload, reporter_id=reporter_id,
                                    reporter_steam=reporter_steam, member_ids=member_ids)
@@ -620,16 +668,35 @@ async def _receive(db, *, mode, room, game_id, reported_game_id, reporter_id, re
         window = await _arm_window(db, window, room=room, game_id=game_id, at=closure[0])
     elif _window_unarmed(window):
         window = await _arm_window(db, window, room=room, game_id=game_id, at=now)
+    spent = False
+    closed = False
     if not held and not _window_unarmed(window) and window["settle_after"] <= now:
-        await _settle_locked(
+        done, closed = await _settle_expired(
             db, window, room=room, game_id=game_id, now=now, settle=settle)
-        return {"status": "duplicate"}
+        if done is not None:
+            return {"status": "duplicate"}
+        # Nothing in the expired window could settle (every stored report kept,
+        # or none journaled): this report is journaled and judged below, never
+        # answered as a duplicate of a game nobody recorded (lx4 L14), and never
+        # with another stored report's refusal (lx5 Q3).
+        spent = not closed and not own_start
     cls = await classify(db, room=room, game_id=game_id, reported_game_id=reported_game_id,
                          reporter_id=reporter_id)
+    if spent and (cls == CLASS_U or own_start is False):
+        # An expired window settles the first report it takes, at once. That one
+        # may tell of the game BEFORE this one, come late, or of the next one
+        # under this one's id: unless it is shown to be of this game it is not
+        # taken as the only word on it.
+        return {"status": "duplicate"}
     entry = await journal(
         db, mode=mode, room=room, game_id=game_id, reporter_id=reporter_id,
         reporter_steam=reporter_steam, cls=cls, payload=payload, now=now, held=held)
     cls = entry["cls"]
+    if closed:
+        # A stored report's refusal closed the window (no report of G gets past
+        # it): this report is journaled above and kept with the others.
+        await close_refused(db, room, game_id, now)
+        return {"status": "journaled", "cls": cls, "state": "kept"}
     if entry["state"] == "kept":
         return {"status": "journaled", "cls": cls, "state": "kept"}
     if held or entry["state"] == "held":
@@ -641,11 +708,13 @@ async def _receive(db, *, mode, room, game_id, reported_game_id, reporter_id, re
             if not await _settle_and_mark(db, room, game_id, entry, now, settle):
                 return {"status": "duplicate"}
             return {"status": "settled", "cls": cls}
-    done = await _settle_locked(
-        db, window, room=room, game_id=game_id, now=now, settle=settle)
+    done, closed = await _settle_expired(
+        db, window, room=room, game_id=game_id, now=now, settle=settle, own=reporter_id)
     if done is not None:
         return {"status": "settled", "cls": done["cls"],
                 "settled_reporter": done["reporter_steam"]}
+    if closed:
+        return {"status": "journaled", "cls": cls, "state": "kept"}
     return {"status": "journaled", "cls": cls}
 
 

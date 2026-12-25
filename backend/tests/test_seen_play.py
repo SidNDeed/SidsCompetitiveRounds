@@ -112,12 +112,17 @@ def test_a_bad_value_is_dropped_and_the_report_is_taken(name, bad):
 
 
 def _without_the_validator():
-    """MatchReport of schemas.py without the five fields' before-validator."""
+    """MatchReport of schemas.py without the five fields' before-validator, and without the report's rule for every
+    number out of its bounds (null_scalars_over_bound), which takes a bad count of these as well."""
     src = (API / "schemas.py").read_text(encoding="utf-8").replace("\r\n", "\n")
     start = src.index('    @field_validator("seen_bullets_fired"')
     last = "        return v if whole and 0 <= v <= 1_000_000 else None\n"
     assert src.count(last) == 1
-    return _schemas_from(src[:start] + src[src.index(last) + len(last):]).MatchReport
+    src = src[:start] + src[src.index(last) + len(last):]
+    rule = '    null_over_bound = model_validator(mode="before")(null_scalars_over_bound)'
+    at = src.index(rule, start)
+    assert "\nclass " not in src[start:at], "the rule found is another model's"
+    return _schemas_from(src[:at] + src[src.index("\n", at) + 1:]).MatchReport
 
 
 def test_mutant_without_the_validator_a_bad_value_costs_the_report():

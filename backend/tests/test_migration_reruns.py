@@ -711,6 +711,21 @@ PREREQ = {
     "440": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
             "CREATE TABLE runtime_settings (key VARCHAR(64) PRIMARY KEY, value TEXT NOT NULL,"
             " updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"),
+    # 441 adds two columns to each of the three two-sided match tables and puts
+    # comments on them and on the old *_points_total columns: the three tables
+    # with those columns, one game each, so that a second run that wrote a row
+    # would move it.
+    "441": """
+        CREATE TABLE matches (id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            p1_points_total SMALLINT NOT NULL, p2_points_total SMALLINT NOT NULL);
+        CREATE TABLE team_matches (id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            t1_points_total SMALLINT NOT NULL, t2_points_total SMALLINT NOT NULL);
+        CREATE TABLE ovt_matches (id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            solo_points_total SMALLINT NOT NULL, duo_points_total SMALLINT NOT NULL);
+        INSERT INTO matches (p1_points_total, p2_points_total) VALUES (2, 1);
+        INSERT INTO team_matches (t1_points_total, t2_points_total) VALUES (2, 0);
+        INSERT INTO ovt_matches (solo_points_total, duo_points_total) VALUES (1, 2);
+    """,
     # 447 creates its own table (rule_cheat) and reads no other.
     "447": "",
     # 449 adds ten columns to `matches`: two games stand, so the second run is
@@ -816,6 +831,7 @@ TABLES = {
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
     "440": ("team_evidence", "team_evidence_others", "runtime_settings"),
+    "441": ("matches", "team_matches", "ovt_matches"),
     "447": ("rule_cheat",),
     "448": ("admin_users", "admin_actions", "players"),
     "449": ("matches",),
@@ -863,6 +879,7 @@ MIGRATION_FILES = {
     "434": "434_pc_trade_gold.sql",
     "435": "435_admin_roster_grant.sql",
     "440": "440_team_evidence.sql",
+    "441": "441_game_points.sql",
     "447": "447_rule_cheat.sql",
     "448": "448_admin_roster_test_account.sql",
     "449": "449_matches_seen_play.sql",
@@ -885,7 +902,7 @@ MIGRATION_FILES = {
 
 # The files from 440 on, for the four second-run cases below. A new file is
 # entered here once; test_migration_headers.py holds the cases against the folder.
-_SINCE_440 = ("440", "447", "448", "449", "472", "473", "475",
+_SINCE_440 = ("440", "441", "447", "448", "449", "472", "473", "475",
               fff.NUMBER, "477", fuf.NUMBER, "479", "485", "489", "491", "492", "501", "507", "533", "534")
 
 
