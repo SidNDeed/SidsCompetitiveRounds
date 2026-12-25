@@ -311,7 +311,7 @@ def _tree():
 def test_every_statement_writes_only_this_table():
     sql = [n.value for n in ast.walk(_tree()) if isinstance(n, ast.Constant)
            and isinstance(n.value, str) and re.match(r"\s*(SELECT|INSERT|UPDATE|DELETE|WITH)\b", n.value)]
-    assert len(sql) == 10, len(sql)
+    assert len(sql) == 11, len(sql)
     named, written = set(), set()
     for s in sql:
         named |= set(re.findall(r"\b(?:FROM|INTO|UPDATE|JOIN)\s+([a-z_]+)", s))

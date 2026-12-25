@@ -2069,7 +2069,7 @@ KEY_CLASSES = {
         card_name cards pending_match pending_match_label reason_text region_breakdown sentence
         top_card top_card_names held mod_version muted recorded""",
     "free": """
-        body comment description description_snippet detail error message subject subject_raw
+        beta_words body comment description description_snippet detail error message subject subject_raw
         cards_summary connection_summary evidence_summary line match_context point_progress
         telemetry_summary""",
     "admin": """
@@ -2327,6 +2327,10 @@ CENSUS_MUTANTS = [
     ("review line, two", '    return line if isinstance(line, str) and line else "review: no line"',
      '    return _escape_text(line) if isinstance(line, str) and line else "review: no line"',
      "'line' reaches a md slot through text + text"),
+    ("flag build, none", 'value=_flag_embed_text(f.get("beta_words"), 300)', 'value=f.get("beta_words")',
+     "'beta_words' reaches a md slot raw"),
+    ("flag build, two", 'value=_flag_embed_text(f.get("beta_words"), 300)',
+     'value=_flag_embed_text(_escape_text(f.get("beta_words")), 300)', "'beta_words' reaches a md slot through text + text"),
     ("flag cards, none", 'value=_flag_embed_text(f.get("cards_summary"), 650)', 'value=f.get("cards_summary")',
      "'cards_summary' reaches a md slot raw"),
     ("flag cards, two", 'value=_flag_embed_text(f.get("cards_summary"), 650)',

@@ -40,6 +40,7 @@ import team_evidence_fixtures as fx  # noqa: E402
 
 M440 = os.path.join(cf_pg.SQL_DIR, "440_team_evidence.sql")
 R440 = os.path.join(cf_pg.SQL_DIR, "rollback_440_team_evidence.sql")
+M475 = os.path.join(cf_pg.SQL_DIR, "475_team_evidence_games.sql")
 TABLES = ("team_evidence", "team_evidence_others")
 SWITCH_SQL = "SELECT value FROM runtime_settings WHERE key = 'team_evidence_accept'"
 
@@ -66,7 +67,7 @@ async def _fingerprint(conn):
 
 async def _build(c):
     saved = cf_pg.HELD_OUT
-    cf_pg.HELD_OUT = frozenset(saved | {os.path.basename(M440)})
+    cf_pg.HELD_OUT = frozenset(saved | {os.path.basename(M440), os.path.basename(M475)})
     try:
         await cf_pg.build(c)
     finally:
@@ -90,6 +91,8 @@ async def _build(c):
         "AND tablename = ANY($1::text[])", list(TABLES))
     await c.conn.execute(_read(M440))
     back = await _fingerprint(c.conn)
+    # 475 stands on 440's table and refuses without it, so it was held out too; the routes meet it here
+    await c.conn.execute(_read(M475))
     # whatever the snapshots say, the route cases need the switch on
     await c.conn.execute("INSERT INTO runtime_settings (key, value) VALUES ('team_evidence_accept', '1') "
                          "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")

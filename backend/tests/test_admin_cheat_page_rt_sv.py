@@ -141,13 +141,14 @@ def test_rt_5_the_release_of_the_last_views_savepoint_is_held_to_the_deadline(mo
     for cost, want in ((14.9, 200), (15.1, 503)):
         t = [100.0]
         monkeypatch.setattr(cp, "_cp_clock", lambda: t[0])
-        released = []
+        released, sent = [], []
 
         class _Slow(fa._Nested):
             async def __aexit__(self, et, ev, tb):
                 released.append(1)
                 if len(released) == len(cp.LANES):           # the last lane's RELEASE SAVEPOINT
                     t[0] += cost
+                    sent.append(db.n)
                 return await super().__aexit__(et, ev, tb)
 
         class _D(_TimedDB):
@@ -162,7 +163,10 @@ def test_rt_5_the_release_of_the_last_views_savepoint_is_held_to_the_deadline(mo
             with pytest.raises(HTTPException) as e:
                 fa._run(build)
             assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
-        assert len(released) == len(cp.LANES) + (want == 200)      # the whole read also asks for the beta versions
+        # the look for the beta versions opens its savepoint, finds its time gone and sends nothing; after it only
+        # the read's own time limit is set again, and past the deadline not even that
+        assert len(released) == len(cp.LANES) + 1
+        assert db.n - sent[0] == (1 if want == 200 else 0)
 
 
 # -- T6: two long names that share their first 64 characters keep both values -------------------------------

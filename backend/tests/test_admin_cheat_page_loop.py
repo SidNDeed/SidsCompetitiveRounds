@@ -29,7 +29,8 @@ class _Noted(_DB):
 
     def __init__(self, clock, rows=(), fail=None):  # noqa: F811
         super().__init__(clock)
-        self.idents, self.rows, self.fail = [], list(rows), fail
+        self.idents, self.fail = [], fail
+        self.rows = rows if isinstance(rows, IteratorResult) else list(rows)      # a result is left unread
 
     async def execute(self, clause, params=None):
         await super().execute(clause, params)

@@ -411,6 +411,7 @@ def test_a_beta_build_is_read_from_the_seat_records_tied_to_a_game(live, monkeyp
             async def run(sql, binds):
                 return await cp._cp_rows(db, sql, binds)
             return await ob.ob_beta(run, [], [g])
+    w.do("DROP TABLE IF EXISTS own_test_builds")                       # 485 made it with the schema
     assert w.run(look()) is None                                       # before the table
     w.do("CREATE TABLE own_test_builds (dll_sha256 VARCHAR(64) PRIMARY KEY)")
     try:
@@ -448,6 +449,7 @@ def test_a_release_is_no_beta_build_in_a_2v2_or_ffa_game(live, monkeypatch, firs
     def register():
         w.do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
              "VALUES ('9.1', 'STANDALONE', 'abc', :s, 'release')", s=shas["B"])
+    w.do("DROP TABLE IF EXISTS own_test_builds")                       # 485 made it with the schema
     w.do("CREATE TABLE own_test_builds (dll_sha256 VARCHAR(64) PRIMARY KEY)")
     try:
         w.do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "

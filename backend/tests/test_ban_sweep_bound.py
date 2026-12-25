@@ -50,12 +50,12 @@ def _sources(*edits, append=""):
 
 
 def _run(srcs, values=None, collect=False, switches=None):
-    saved = mc.Source.text
+    saved = mc.Source.text, mc.Source._module_consts
     try:
         return runpy.run_path(BOUND, init_globals={"_BOUND_IN": {"srcs": srcs, "values": values,
                                                                  "collect": collect, "switches": switches}})
     finally:
-        mc.Source.text = saved
+        mc.Source.text, mc.Source._module_consts = saved
 
 
 def _child(requests, tmp, main_text=None):
@@ -101,6 +101,15 @@ EXTRA_REQUESTS = {
     "review_calibrate|_FAILED.values": ["review_calibrate", "list(_FAILED.values())", True],
     "review_calibrate|_MARKED.values": ["review_calibrate", "list(_MARKED.values())", True],
     "aim_normal|AN_SQL": ["aim_normal", "AN_SQL", True],                # J16: the normal aim band's one statement
+    "report_play|RPLAY_SEATS_SQL": ["report_play", "RPLAY_SEATS_SQL", True],   # J18: the session report's seats statement
+    # J19: the marks of flagged findings and their stored rows (seat_evidence), a room's records and the games with work
+    # (team_attach): each a text() put together at import, whose text alone is read
+    "seat_evidence|_UNFOUND.text": ["seat_evidence", "_UNFOUND.text", True],
+    "seat_evidence|_SITTING_STORED.text": ["seat_evidence", "_SITTING_STORED.text", True],
+    "seat_evidence|_SITTING_UNFOUND.text": ["seat_evidence", "_SITTING_UNFOUND.text", True],
+    "team_attach|ATTACH_CANDIDATES.text": ["team_attach", "ATTACH_CANDIDATES.text", True],
+    "team_attach|RECORDS_2V2.text": ["team_attach", "RECORDS_2V2.text", True],
+    "team_attach|RECORDS_FFA.text": ["team_attach", "RECORDS_FFA.text", True],
 }
 
 
@@ -137,7 +146,7 @@ def _census_line(rows):
 
 # ---- the census line --------------------------------------------------------------------------------
 # At the stack lane's merge of the counting tool (2026-11-23), measured: bounded 25 -> 26 by the helper's SET LOCAL
-# lock_timeout statement, main._player_deletion_key_shared_bounded:91489 (named _identity_key_shared_bounded until
+# lock_timeout statement, main._player_deletion_key_shared_bounded:91492 (named _identity_key_shared_bounded until
 # round mdplg-r2, which measured the line unchanged); "bounded": every text the statement can send is known, a word
 # about its text and nothing about a wait; remaining 8 -> 11 by the counting program's three places (J13 to J15).
 # BAN-RECORD-1 (RULING-BAN-RECORD-R1 7.3, J03), measured by _measure at a9c1ac01 and at the fix tip, 270 rows each:
@@ -157,7 +166,7 @@ def _census_line(rows):
 # main._ban_notice_pair_tx' read of a pair under the other account's key (_BAN_NOTICE_PAIR_FACTS, step 7). The other
 # four counts stay.
 # ALT-BAN-1 fix 3 (2026-11-26, F3-A), measured by _measure at 82b1abfd (30), 776f22af (30), 2c689e49 (31), 3e5d62a7 (31)
-# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:92703, the due read
+# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:92706, the due read
 # text(_BAN_NOTICE_DUE_SQL.format(active=player_ban_active_sql("pb"))). Fix 1's M1 (2c689e49) ranks due pairs by their
 # qualifying shared codes alone, so the read joins player_bans through player_ban_active_sql formatted from literals;
 # before it the statement was text(_BAN_NOTICE_DUE_SQL), read whole. The other four counts stay.
@@ -219,7 +228,7 @@ def _census_line(rows):
 # The marks of flagged findings (migration 478) stand above it in the module: the same statement, at :813.
 # Two lines for the bounded values then put the five places at items :1042, total :987, _card :1078, sittings :1010 and
 # read_cohort :1865, and the sitting statement stands at seat_evidence.sitting_pass:837 (counted in the file).
-# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1073
+# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1477
 # (counted in the file). Its text is the same one; the numbers of the line below are to be measured again.
 # The Cheats tab's play view (22 Dec 2026) brings one place, aim_normal._an_rows:163, the default runner of the normal
 # aim band: remaining 14 -> 15 (J16 below judges it). The other four counts stay, as measured on a tree that holds it.
@@ -234,7 +243,13 @@ def _census_line(rows):
 # read has one arm a channel now, joined from a generator, which the resolver does not read exactly; its place is judged below.
 # Server batch 2 (24 Dec 2026), measured by _measure on the joined tree: read 131 -> 132. The card pages, the
 # record boards and the podium step ask by texts put together from closed parts; the old single texts are gone.
-CENSUS_LINE = {"bounded": 32, "expanded": 123, "judged": 4, "read": 132, "remaining": 16}
+# Set 5 on batch 2 and the leave part (24 Dec 2026), measured by _measure on the trial join: remaining 16 -> 24 and
+# judged 4 -> 5, nine places, each new and each in the table below: mode_evidence._day_rows (J17) and
+# report_play.rplay_rows (J18); three statements of seat_evidence that hold the text of a mark, and three of team_attach
+# that hold a room's index expression (J19); and, judged, seat_evidence.stored_findings (J19). expanded and read grow by
+# one each; those are closed readings, and the run's text names open places alone. _report_rows' reach moved with
+# ten columns of matches in the 1v1 report's statement (the seen counters): the tables are the same.
+CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 5, "read": 133, "remaining": 24}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -250,14 +265,14 @@ JUDGED = {
     "admin_evidence._aer_rows:1588": {
         "reading": "VALUE", "values": {"admin_evidence|GAME_ROWS_SQL": "e0db82c239a691c3"},
         "reason": "the place runs the statement its caller passes; GAME_ROWS_SQL is built at import"},
-    "main._discord_fix_probe:37594": {
+    "main._discord_fix_probe:37597": {
         "reading": "VALUE", "values": {"main|_DISCORD_FIX_PROBE": "5fdd7743d8c5d886"},
         "reason": "the probe is taken at import from the constants of the function whose statement it probes"},
-    "main._ffa_finishing_count_probe:75591": {
+    "main._ffa_finishing_count_probe:75594": {
         "reading": "VALUE", "values": {"main|_FFA_FINISHING_COUNT_LOBBY_COLUMNS": "bba789f6bf1d525a",
                                        "main|_FFA_FINISHING_COUNT_PLAYER_COLUMNS": "0f0ed910ba151a80"},
         "reason": "each probe selects harvested column names"},
-    "main._team_dc_fallback_probe:59309": {
+    "main._team_dc_fallback_probe:59312": {
         "reading": "VALUE", "values": {"main|_TEAM_DC_FALLBACK_COLUMNS": "b672923b95330f4b"},
         "reason": "as J3: the harvested value is (dc_fallback_at, dc_fallback_player_id)"},
     "main._janitor_check_statement:3776": {
@@ -276,24 +291,24 @@ JUDGED = {
     "admin_evidence._section_rows:2127": {
         "reading": "WIDEST", "reach": "e4a6001b33b5087e", "tables": ['card_contrib', 'card_evidence', 'card_games', 'card_player_daily', 'combat_contrib', 'combat_evidence', 'combat_games', 'combat_player_daily', 'identity_clock_evidence', 'identity_clock_games', 'runtime_settings'],
         "reason": "the place runs what a caller passes; the widest reading is the union of what any call can run"},
-    "main._report_rows:86569": {
-        "reading": "WIDEST", "reach": "6879371ed6051bd9", "tables": ['ffa_lobbies', 'ffa_match_cards', 'ffa_match_players', 'ffa_matches', 'gold_transactions', 'match_cards', 'matches', 'ovt_match_cards', 'ovt_match_telemetry', 'ovt_matches', 'ovt_series', 'players', 'ranked_series', 'rating_history', 'spectate_games', 'spectate_watch_grants', 'team_match_cards', 'team_match_telemetry', 'team_matches', 'team_series', 'tournament_matches'],
+    "main._report_rows:86572": {
+        "reading": "WIDEST", "reach": "50df967d9776d042", "tables": ['ffa_lobbies', 'ffa_match_cards', 'ffa_match_players', 'ffa_matches', 'gold_transactions', 'match_cards', 'matches', 'ovt_match_cards', 'ovt_match_telemetry', 'ovt_matches', 'ovt_series', 'players', 'ranked_series', 'rating_history', 'spectate_games', 'spectate_watch_grants', 'team_match_cards', 'team_match_telemetry', 'team_matches', 'team_series', 'tournament_matches'],
         "reason": "as J8"},
     # get_recent_chat's statement: a literal, the arms joined by UNION ALL, a literal. The arms are one f-string over
     # range(len(channels)); its one hole is the arm's number, in the bind's name :c<number>. The channel itself is bound.
-    "main.get_recent_chat:26601": {
+    "main.get_recent_chat:26604": {
         "reading": "WIDEST", "reach": "502d7e0122989168", "tables": ["chat_messages", "glicko_ratings", "players", "shop_items"],
         "reason": "each arm is the same literal but for its number in a bind's name; no part holds a lock word"},
     # expanded at main 98926126; remaining here, because card_evidence and combat_evidence pass a list named
     # `checks` whole to stored_fault and the analyzer reads that name as changed in every module. Pinned WIDEST.
-    "main._run_service_policy_audit:83396": {
+    "main._run_service_policy_audit:83399": {
         "reading": "WIDEST", "reach": "1bbd7c291d6acb2d",
         "tables": ["bets", "ffa_bets", "ffa_lobbies", "ffa_match_players", "ffa_matches", "glicko_ratings",
                    "glicko_ratings_1v2", "glicko_ratings_2v2", "glicko_ratings_ffa", "gold_transactions", "lobby_bets",
                    "matches", "ovt_matches", "ovt_series", "players", "ranked_series", "rating_history", "team_bets",
                    "team_matches", "team_series", "tournament_signups"],
         "reason": "each audit body is a literal of the checks table: COUNT(*) reads under a CTE of players"},
-    "main.read:81079": {
+    "main.read:81082": {
         "reading": "CALLERS", "reason": "judged by its callers: the union of the 25 handle calls' statements"},
     "admin_evidence.read_baseline:748": {
         "reading": "VALUE", "requested": True,
@@ -302,7 +317,7 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence._sitting_rows:1073": {
+    "seat_evidence._sitting_rows:1477": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
@@ -352,12 +367,57 @@ JUDGED = {
                    "identity_clock_games", "matches"],
         "reason": "the place runs cohort_sql(domain): _COHORT_SQL with its four fields filled from four "
                   "per-domain mappings of the module"},
+    # J18: the text is a parameter; j18_failures holds that it is RPLAY_SEATS_SQL alone where the place sends it.
+    "report_play.rplay_rows:281": {
+        "reading": "VALUE", "requested": True,
+        "values": {"report_play|RPLAY_SEATS_SQL": "c612dc79416eaa28"},
+        "tables": ["combat_evidence", "matches", "players", "seat_evidence"],
+        "reason": "the place runs RPLAY_SEATS_SQL alone, a literal: one read of the stored records of the shown games, "
+                  "bounded by LIMIT CAST(:rp_n AS integer); a call with limited=True sends its text elsewhere"},
     # J16: the runner takes its text as a parameter; j16_failures holds that this parameter is AN_SQL alone.
     "aim_normal._an_rows:163": {
         "reading": "VALUE", "requested": True,
         "values": {"aim_normal|AN_SQL": "03617d743fb290e8"}, "tables": ["combat_player_daily"],
         "reason": "the place runs AN_SQL alone, built at import from literals and the bin numbers: one grouped read "
                   "of combat_player_daily that takes no lock, bounded by LIMIT CAST(:an_lim AS int)"},
+    # J19: each text is one literal but for a part made at import: _own_missed's or _mark's CASE over columns of the
+    # same row (seat_evidence), or the index expression ROOM with its number (team_attach).
+    # j19_failures scans them whole.
+    # The worker alone runs them, never a route; no table of theirs is one that a ban changes (ban_sweep_tables).
+    "seat_evidence.stored_findings:756": {
+        "reading": "VALUE", "values": {"seat_evidence|_MISSED": "ccbb6e3294f9a395"},
+        "tables": ["seat_evidence_findings"],
+        "reason": "a plain read of one game key's findings; every lane sets the limits of a judging before it"},
+    "seat_evidence.settle_unfound:911": {
+        "reading": "VALUE", "requested": True, "writes": True,
+        "values": {"seat_evidence|_UNFOUND.text": "3a8b105189ac995e"}, "tables": ["seat_evidence_findings"],
+        "reason": "marks the flagged findings of the judged keys that were not found again: it locks those rows and no "
+                  "other, and waits for one at most as long as judging_limits says"},
+    "seat_evidence._sitting_details:1506": {
+        "reading": "VALUE", "requested": True,
+        "values": {"seat_evidence|_SITTING_STORED.text": "016a74375baa6eb2"}, "tables": ["seat_evidence_findings"],
+        "reason": "a plain read of one rule's findings under the keys its run produced; it takes no row lock and runs "
+                  "behind judging_limits and before the first write"},
+    "seat_evidence.sitting_pass:1679": {
+        "reading": "VALUE", "requested": True, "writes": True,
+        "values": {"seat_evidence|_SITTING_UNFOUND.text": "39bfbbb75b6c5db4"}, "tables": ["seat_evidence_findings"],
+        "reason": "marks one rule's flagged findings on the days its run judged that it did not find: the rows of that "
+                  "rule alone, behind judging_limits, the last statement before the commit"},
+    "team_attach.attach_game:381": {
+        "reading": "VALUE", "requested": True,
+        "values": {"team_attach|RECORDS_2V2.text": "c01c394413fb35e6"}, "tables": ["team_evidence"],
+        "reason": "a plain read of one room's records by the expression of ix_team_evidence_room; the visit has "
+                  "VISIT_S"},
+    "team_attach.attach_game:383": {
+        "reading": "VALUE", "requested": True,
+        "values": {"team_attach|RECORDS_FFA.text": "ef218e80474ab748"}, "tables": ["team_evidence"],
+        "reason": "as the 2v2 read, for one record key of the room"},
+    "team_attach.attach_pass:646": {
+        "reading": "VALUE", "requested": True,
+        "values": {"team_attach|ATTACH_CANDIDATES.text": "f584e268654e3fcf"},
+        "tables": ["team_evidence", "team_evidence_games"],
+        "reason": "a plain read of the games with work, bounded by LIMIT CAST(:lim AS int) and by the time of the "
+                  "attaching"},
 }
 
 
@@ -399,7 +459,8 @@ def judged_table_failures(rows, vals):
 
 def test_every_open_place_is_judged_with_its_pin_holding(base):
     ns, vals, _rows = base
-    assert judged_table_failures(ns["rows"], vals) == []
+    bad = judged_table_failures(ns["rows"], vals)
+    assert bad == [], "\n".join(bad)          # every place by name: the short summary cuts a list
 
 
 # ---- J10: main.read, the triage handle's method, judged by its callers --------------------------------
@@ -486,8 +547,10 @@ def test_j10_the_handle_read_is_judged_by_its_callers(base):
 
 
 # ---- J11: seat_evidence.sitting_pass, judged by its templates ------------------------------------------
+# Set 5 (24 Dec 2026) moved the digest and nothing else of the reading: sit_binomial_vs_own takes a player's other days
+# as a sum less the day's own (CTEs of its own rows), and _scope has one word for the days.
 SITTING_READING = {"lock_words": [], "tables": ["matches", "ranked_series"],
-                   "digest": "8e84ef65b8c9525f"}
+                   "digest": "2b079e3ade2bb59f"}
 
 
 def _operator_defs(src, names):
@@ -714,7 +777,7 @@ MODE_FIELDS = {"operator": ["SCOPE_DAYS_BACK", "rows"], "helper": ["DAY", "games
 MODE_READING = {"lock_words": [],
                 "tables": ["ffa_lobbies", "ffa_match_players", "ffa_matches", "players", "team_match_telemetry",
                            "team_matches", "team_series"],
-                "digest": "@@MODE-DIGEST@@"}
+                "digest": "a00040ff3758183d"}
 # the kinds of the registry: those J11 and J17 read, and those whose entries hold no statement text
 SQL_KINDS = {"sitting", "side", "row", "reporter", "population", "mode_sitting", "mode", "counter"}
 NO_SQL_KINDS = {"measure", "operator", "params", "core"}
@@ -848,19 +911,19 @@ def test_every_kind_of_the_registry_is_read_or_holds_no_statement_text(base):
 
 
 # ---- one mutant per form, and a control per family ----------------------------------------------------
-_BAN_LOCK = ["main._ban_void_lock:53951", "main._ban_void_lock:53955", "main._ban_void_lock:53958",
-             "main._ban_void_lock:53961"]
+_BAN_LOCK = ["main._ban_void_lock:53954", "main._ban_void_lock:53958", "main._ban_void_lock:53961",
+             "main._ban_void_lock:53964"]
 _RANKED = '"ranked_series": {"active": "live", "completed": "terminal", "abandoned": "terminal"},'
 _CHECKS = '    checks = {\n'
 _OWN_CHECKS = '    o3_audit_checks = {\n'
 _OWN_LOOP = ('        for label, body in checks.items():\n', '        for label, body in o3_audit_checks.items():\n')
 _SETS = '        sets.append("present_at = CAST(:now AS timestamptz)")\n'
 _PC_RETURN = '    return _PC_PRINT_FACE_SELECT.replace(frag, cols, 1) + _pc_motion_servable_joins("s")\n'
-_PC_PLACES = ["main._pc_bot_face_row:38078", "main._pc_motion_atlas_job:40048", "main.pc_face_motion_atlas:40126",
-              "main.pc_face_motion_read:40092"]
+_PC_PLACES = ["main._pc_bot_face_row:38081", "main._pc_motion_atlas_job:40051", "main.pc_face_motion_atlas:40129",
+              "main.pc_face_motion_read:40095"]
 _FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:346"
-_ASM_PLACE = "main._asm_census_write:69647"
-_AUDIT_PLACE = "main._run_service_policy_audit:83396"
+_ASM_PLACE = "main._asm_census_write:69650"
+_AUDIT_PLACE = "main._run_service_policy_audit:83399"
 
 
 FORMS = ("DICT_PARTS", "EXPANSION", "PARAM", "MUTATION", "VALUE")
@@ -1041,7 +1104,7 @@ def test_value_control_a_name_with_a_second_binding_is_not_read_and_its_place_fa
     ns0, vals, _rows = base
     ns = _run(_sources(append="\n\n_PC_PRINT_MOTION_SELECT = _PC_PRINT_MOTION_SELECT\n"), values=vals)
     a, b = _rows_by_key(ns0["rows"]), _rows_by_key(ns["rows"])
-    readers = [k for k in _PC_PLACES if k != "main._pc_motion_atlas_job:40048"]   # the three that name it
+    readers = [k for k in _PC_PLACES if k != "main._pc_motion_atlas_job:40051"]   # the three that name it
     assert all(a[k]["verdict"] in ("read", "expanded") for k in readers), {k: a[k]["verdict"] for k in readers}
     assert all(b[k]["verdict"] not in ("read", "expanded") for k in readers), {k: b[k]["verdict"] for k in readers}
 
@@ -1054,10 +1117,10 @@ def test_value_a_name_the_closure_reads_changed_after_import_is_not_read_and_the
     module can change the text the place runs, so VALUE does not read it, the DICT_PARTS split ends, and the
     stored key's lock word reaches the place (MUTATION)."""
     ns0, vals, _rows = base
-    a = _rows_by_key(ns0["rows"])["main._ban_void_lock:53955"]
+    a = _rows_by_key(ns0["rows"])["main._ban_void_lock:53958"]
     assert a["verdict"] == "read" and not _locked(a), a
     ns = _run(_sources(append=_LOCK_KEY_STORE), values=vals)
-    b = _rows_by_key(ns["rows"])["main._ban_void_lock:53955"]
+    b = _rows_by_key(ns["rows"])["main._ban_void_lock:53958"]
     assert b["verdict"] != "read" and _locked(b), b
     why = [w for k, w in ns["VALUE_WHY"].items() if "BAN_RECORD_STATUSES" in str(w)]
     assert why and all("changed after import" in str(w) for w in why), why
@@ -1113,6 +1176,15 @@ def test_one_parse_every_hole_and_def_is_a_node_of_the_resolvers_tree(base):
     ns, _vals, _rows = base
     bad, checked = one_parse_failures(ns)
     assert bad == [] and checked > 0, (bad[:5], checked)
+
+
+def test_one_parse_a_hole_of_a_constant_of_an_unwalked_module_is_no_defs(base):
+    """own_builds sends nothing itself, so the reader does not walk it and takes its constants where a function of
+    admin_cheat_page first names one. Two of them end in a call of _ob_is_beta: those holes are the module's."""
+    ns, _vals, _rows = base
+    assert "own_builds" not in ns["src"].trees
+    got = [(fn, ast.unparse(hn).split("(")[0]) for hn, fn, m in ns["HOLES"].values() if m == "own_builds"]
+    assert got == [(None, "_ob_is_beta")] * 2, got
 
 
 def test_one_parse_control_a_def_from_another_parse_finds_no_caller_and_is_reported(base):
@@ -1293,7 +1365,8 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
     """VALUE, BLANK and WIDEST read nothing new at the place: their pins are the reading, and each refuses
     the empty input (the control: the base passes)."""
     ns, vals, _rows = base
-    assert judged_table_failures(ns["rows"], vals) == []
+    bad = judged_table_failures(ns["rows"], vals)
+    assert bad == [], "\n".join(bad)          # every place by name: the short summary cuts a list
     v2 = json.loads(json.dumps(vals))
     v2["admin_evidence|GAME_ROWS_SQL"]["value"] = ""
     v2["main|_JANITOR_EXPLAIN_WORDS"]["value"] = []
@@ -1331,13 +1404,14 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
 
 
 # The places whose every verdict holds no table, by name, each a true answer by the code. "read": the text is
-# exact and names no table (main:1584 and main:24489, advisory key statements over _DC_PAIR_LOCK_KEY_SQL).
-# "bounded": every text the statement can send is known and none names a table (main:19859, main:19867 and
-# main:91489, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
+# exact and names no table (main:1584 and main:24492, advisory key statements over _DC_PAIR_LOCK_KEY_SQL;
+# report_play:285, the page's time limit put back by set_config).
+# "bounded": every text the statement can send is known and none names a table (main:19862, main:19870 and
+# main:91492, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
 # the text, not a wait.
-NO_TABLE_PLACES = {"main._identity_lock_many:19859": "bounded", "main._identity_lock_many:19867": "bounded",
-                   "main._publish_pair_sitting:1584": "read", "main._report_disconnect_once:24489": "read",
-                   "main._player_deletion_key_shared_bounded:91489": "bounded"}
+NO_TABLE_PLACES = {"main._identity_lock_many:19862": "bounded", "main._identity_lock_many:19870": "bounded",
+                   "main._publish_pair_sitting:1584": "read", "main._report_disconnect_once:24492": "read",
+                   "main._player_deletion_key_shared_bounded:91492": "bounded", "report_play.rplay_rows:285": "read"}
 
 
 def test_the_places_whose_verdicts_hold_no_table_are_the_named(base):
@@ -1526,6 +1600,93 @@ def test_j16_the_normal_band_runs_one_text_with_no_lock_word_on_one_table(base):
         assert any(b.startswith(words) for b in bad), (words, bad)
 
 
+# ---- J18: report_play's seats statement, the one text that rplay_rows sends itself, scanned whole ------------
+def j18_failures(srcs, verdicts, vals):
+    """rplay_rows is called without limited=True once, with RPLAY_SEATS_SQL, is named only where it is called, and by
+    no other module; that text holds no lock word and names exactly the pinned tables."""
+    out = []
+    tree = ast.parse(srcs["report_play"])
+    calls = [c for c in ast.walk(tree) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+             and c.func.id == "rplay_rows"]
+    texts = [ast.unparse(c.args[1]) for c in calls if [ast.unparse(k) for k in c.keywords] != ["limited=True"]]
+    if texts != ["RPLAY_SEATS_SQL"]:
+        out.append("rplay_rows sends %s" % texts)
+    named = sum(isinstance(n, ast.Name) and n.id == "rplay_rows" for n in ast.walk(tree))
+    if named != len(calls):
+        out.append("rplay_rows is named %d times and called %d times" % (named, len(calls)))
+    out += ["%s names rplay_rows" % m for m, s in sorted(srcs.items()) if m != "report_play" and "rplay_rows" in s]
+    v = verdicts((vals.get("report_play|RPLAY_SEATS_SQL") or {}).get("value") or "")
+    if any(v[:-1]):
+        out.append("a lock word %s" % (v[:-1],))
+    if sorted(v[-1]) != JUDGED["report_play.rplay_rows:281"]["tables"]:
+        out.append("the tables %s" % sorted(v[-1]))
+    return out
+
+
+def test_j18_the_reports_seats_statement_is_one_text_with_no_lock_word(base):
+    ns, vals, _rows = base
+    srcs = _api_sources()
+    assert j18_failures(srcs, ns["verdicts"], vals) == []
+    # one planted defect per clause
+    rp = srcs["report_play"]
+    for old, new, words in (("rplay_rows(db, RPLAY_SEATS_SQL, {", "rplay_rows(db, RPLAY_SEATS_SQL + mode, {",
+                             "rplay_rows sends"),
+                            ("rplay_rows(session, sql, params, limited=True)", "rplay_rows(session, sql, params)",
+                             "rplay_rows sends")):
+        assert rp.count(old) == 1, old
+        bad = j18_failures(dict(srcs, report_play=rp.replace(old, new)), ns["verdicts"], vals)
+        assert any(b.startswith(words) for b in bad), (words, bad)
+    bad = j18_failures(dict(srcs, report_play=rp + "\n_other = rplay_rows\n"), ns["verdicts"], vals)
+    assert bad == ["rplay_rows is named 3 times and called 2 times"]
+    bad = j18_failures(dict(srcs, other="import report_play\nreport_play.rplay_rows\n"), ns["verdicts"], vals)
+    assert bad == ["other names rplay_rows"]
+    for add, words in ((" FOR UPDATE", "a lock word"), (" UNION ALL SELECT 1 FROM bets", "the tables")):
+        v2 = json.loads(json.dumps(vals))
+        v2["report_play|RPLAY_SEATS_SQL"]["value"] += add
+        bad = j18_failures(srcs, ns["verdicts"], v2)
+        assert any(b.startswith(words) for b in bad), (words, bad)
+
+
+# ---- J19: the texts that hold a finding's mark or a room's index expression, scanned whole --------------------
+J19_PLACES = ("seat_evidence.stored_findings:756", "seat_evidence.settle_unfound:911",
+              "seat_evidence._sitting_details:1506", "seat_evidence.sitting_pass:1679", "team_attach.attach_game:381",
+              "team_attach.attach_game:383", "team_attach.attach_pass:646")
+
+
+def j19_failures(ns, vals):
+    """Each text names exactly its row's pinned tables and holds no lock word; a row with `writes` holds a writing
+    statement and no row lock or advisory key. stored_findings' text is the one the resolver itself read."""
+    names = [n for n, _rx in ns["VERDICT_RX"]]
+    by, out = _rows_by_key(ns["rows"]), []
+    for place in J19_PLACES:
+        j = JUDGED[place]
+        if j.get("requested"):
+            (key,) = j["values"]
+            got = [ns["_vkey"](ns["verdicts"]((vals.get(key) or {}).get("value") or ""))]
+        else:
+            got = by[place].get("verdict_set")
+        want = tuple(bool(j.get("writes")) and n == "_write_call" for n in names)
+        if got != [ns["_vkey"](want + (j["tables"],))]:
+            out.append("%s: the verdicts are %s" % (place, got))
+    return out
+
+
+def test_j19_the_texts_of_the_marks_and_of_the_rooms_lock_nothing_but_the_marked_rows(base):
+    ns, vals, _rows = base
+    assert j19_failures(ns, vals) == []
+    for place in J19_PLACES:
+        (key,) = JUDGED[place]["values"]
+        # one planted defect per clause; the pin of the text names the place as well
+        for add in (" FOR UPDATE", " UNION ALL SELECT 1 FROM bets", ""):
+            v2 = json.loads(json.dumps(vals))
+            v2[key]["value"] = v2[key]["value"] + add if add else ""
+            if JUDGED[place].get("requested"):
+                bad = j19_failures(ns, v2)
+                assert [b.split(": ")[0] for b in bad] == [place], (place, add, bad)
+            bad = judged_table_failures(ns["rows"], v2)
+            assert [b.split(": ")[0] for b in bad] == [place], (place, add, bad)
+
+
 # ---- RULING-CENSUS-9 section 3 (d): the registry strings J6 and J7 write are read by J12's scan ----------
 def registry_failures(reg, seat_text):
     """(1) the strings c.format(s=s) over REPORT_REGISTRY are among MATCH_COLUMNS; (2) m.<name> of every
@@ -1561,8 +1722,8 @@ def test_j6_j7_the_registry_check_refuses_a_string_outside_and_a_column_unscanne
 
 
 # ---- RULING-CENSUS-9 section 2: R1 POSITIONAL RETURN, R2 STAR ARGUMENT ------------------------------------
-_MODLOG = "main._modlog_answer:28721"
-_PROBE = "main._session_report_probe:87436"
+_MODLOG = "main._modlog_answer:28724"
+_PROBE = "main._session_report_probe:87439"
 _R1_WHERE = '    return (" AND ".join(where) or "TRUE"), params\n'
 _R1_AFTER = '    if not f.get("after"):\n        return "TRUE", {}\n'
 _R1_BIND = '        params["msince"] = f["since"]\n'

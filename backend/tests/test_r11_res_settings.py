@@ -16,7 +16,7 @@ sweep of every production statement that sets a setting, and, on the
 cluster CF_TEST_PG_DSN names (never skipped), the pg_settings answer itself,
 the GREEN control (a transaction-local set_config inside an ended
 transaction leaves nothing) and its session-scope counterpart. The driver
-controls (the report's case at main.py:19338 and one control per route) are
+controls (the report's case at main.py:19341 and one control per route) are
 in test_r8_ro_covered_pg.py.
 """
 
@@ -320,7 +320,7 @@ def test_r11_res_sweep_production_settings_statements():
     # savepoint of one look (_fn_look), which is always rolled back, so the limit
     # ends with it. The name is literal and already measured, so `names` does not
     # move. The count moves from 44 to 45 for this one and no other reason.
-    # Judged, +4 (server batch 2, read in main.py at the join with set 5): four literal
+    # Judged, +4 (server batch 2, read in main.py beside set 5's own): four literal
     # texts, no part of any a request input, each on a session its function
     # opens for itself with database.async_session. In _sync_podium_holders,
     # SET LOCAL lock_timeout = '2s' (:602) is the first statement on the

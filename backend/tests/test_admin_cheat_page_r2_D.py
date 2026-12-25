@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import admin_cheat_game as gm  # noqa: E402
 import test_admin_cheat_page_fix_b as fb  # noqa: E402
 
 ROOT = fb.ROOT
@@ -73,13 +74,21 @@ def test_z_a_read_of_one_target_still_reaches_the_audit_write_control(read):
                                         ("findings", "player=" + STEAM2)])
 def test_z_a_read_of_one_target_commits_its_row_before_the_snapshot_and_the_read(monkeypatch, name, query):
     fb._stub_builders(monkeypatch)
+
+    async def with_play(d, body):                        # how the game was played: the game read's own second step
+        d.log.append(("play", body["read"]))
+        return dict(body, play="made up")
+    monkeypatch.setattr(gm, "cgp_with_play", with_play)
     db = fb._admin_db()
-    assert fb._handle(name, fb._req(ROOT + name, query=query.encode()), db) == {"read": name}
+    game = name == "game"
+    assert fb._handle(name, fb._req(ROOT + name, query=query.encode()), db) == dict(
+        {"read": name}, **({"play": "made up"} if game else {}))
     ins = db.index(fb._is_sql("INSERT INTO admin_actions"))
     com = db.index(lambda e: e[0] == "commit")
     snap = db.index(fb._is_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
     read = db.index(lambda e: e == ("read", name))
     assert None not in (ins, com, snap, read) and ins < com < snap < read, db.log
+    assert [i for i, e in enumerate(db.log) if e[0] == "play"] == ([read + 1] if game else []), db.log
     assert len(db.audit_rows) == 1
 
 

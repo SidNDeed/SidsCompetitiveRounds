@@ -1382,7 +1382,13 @@ def test_the_helper_closure_stays_affordable():
     # that reason and no other; the medians and p90s measure at or under their
     # bounds and stand. No count is added up from the sides' numbers. The
     # route counts are 459 rows and 454 static.
-    assert code_median <= 93, f"median code closure {code_median} of {total}"
+    # Set 5 (25 Dec 2026), the median: 95 of 8401 indexed bindings, measured on the joined tree. Every GET route
+    # reaches read_gate.read_gate, and the walk folds in every module's binding of a name the gate uses. Set 5
+    # brings five of them: identity_clock_measures._census with icm_named and ICM_FIELDS, team_attach._SEEN and
+    # team_pairs.MODES. Each GET grows by these five at the least, and the median stands on the GET side: that is the
+    # whole of its growth. The six new routes, all POST, do not move it. The gate runs none of the five: they are in
+    # the surface by name alone. The bound moves from 93 to 95, the measured value, with no room above it, for that reason.
+    assert code_median <= 95, f"median code closure {code_median} of {total}"
     # Discord collection landing (2026-09-26): the p90 moved for measured
     # growth. The same walk with the same route seeds over each tree:
     #
@@ -1842,7 +1848,8 @@ def test_the_helper_closure_stays_affordable():
     # The mod's Cheats tab (CHEAT-TAB, 2026-12-20, on main): 253 of 7064 indexed bindings (median 89). The
     # population grows by the tab's six GET /api/v1/admin/cheat-tab/ reads, each reaching main._require_admin and
     # one build function of admin_cheat_page.py. The bound moves to 253, the measured value, for that reason.
-    assert code_p90 <= 253, f"p90 code closure {code_p90} of {total}"
+    # Set 5 on the landed main (25 Dec 2026), measured at the join: 268 at GET /api/v1/internal/pc/packs.
+    assert code_p90 <= 268, f"p90 code closure {code_p90} of {total}"
     # Player Cards v4.13 (2026-09-15): measured 20 / 64 / 278 on e894c45 and
     # 20 / 64 / 282 on the v4.13 fold, the worst both times POST
     # /api/v1/pc/packs/open. What it gained are bindings that route runs: the
@@ -2294,7 +2301,8 @@ def test_the_helper_closure_stays_affordable():
     # health_check's two HealthResponse calls, one more: 783.
     # At the join both sides' growth over the base gives at least 792, computed, not measured: the bound stays the
     # ground's until a run prints the worst.
-    assert code_worst <= 775, f"worst code closure {code_worst} of {total}"
+    # Set 5 on the landed main (25 Dec 2026), measured at the join: 1063 at GET /api/v1/admin/cheat-tab/game.
+    assert code_worst <= 1063, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2409,7 +2417,11 @@ def test_the_helper_closure_stays_affordable():
     # The batch adds bindings that routes run: the kept answers of the card pages
     # and the record boards, and the janitor's podium step, which the start of the app and what reaches it hold. The bound
     # moves from 262 to 265, the measured value, for that reason and no other.
-    assert all_median <= 265, f"median closure {all_median} of {total}"
+    # Set 5 (25 Dec 2026), the median: 277 measured on the joined tree. Set 5's new import lines (json, text, time,
+    # hashlib) are folded in by name wherever a route uses such a name: half of all routes gain eleven or more.
+    # With the five names of the code median that is the growth; the new routes do not raise it. The bound moves from
+    # 265 to 277, the measured value, with no room above it, for that reason.
+    assert all_median <= 277, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
@@ -2711,7 +2723,8 @@ def test_the_helper_closure_stays_affordable():
     # The route at the rank is GET /api/v1/internal/pc/collection, at 489 on
     # both trees. The bound moves to 489, the measured value, for that reason
     # and no other; the other five tiers measure at or under their bounds.
-    assert all_p90 <= 489, f"p90 closure {all_p90} of {total}"
+    # Set 5 on the landed main (25 Dec 2026), measured at the join: 511 at GET /api/v1/internal/evidence-report/pair.
+    assert all_p90 <= 511, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write
     # and its blob locks) is ~20 real bindings on top of the face path the
@@ -2976,7 +2989,8 @@ def test_the_helper_closure_stays_affordable():
     # health_check's two HealthResponse calls, one more: 1097.
     # At the join both sides' growth over the base gives at least 1106, computed, not measured: the bound stays the
     # ground's until a run prints the worst.
-    assert all_worst <= 1088, f"worst closure {all_worst} of {total}"
+    # Set 5 on the landed main (25 Dec 2026), measured at the join: 1352 at GET /api/v1/admin/cheat-tab/game.
+    assert all_worst <= 1352, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

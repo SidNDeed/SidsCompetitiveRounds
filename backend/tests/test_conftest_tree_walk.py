@@ -202,6 +202,17 @@ def test_one_pass_stays_affordable():
     unchanged, backend/api 7.63 across 54, backend/sql 5.89 across 449, tools
     3.28 across 89. The ceiling moves from 72 to 80 MiB, about 7.6 MiB of
     headroom.
+
+    Measured at set 5's trial join, 24 Dec 2026, in front of its
+    last register commits: 78.89 MiB across 1793 files (82721894 bytes). From
+    here on no CR byte is counted, so the number is the same on every checkout;
+    the sizes on disk are 78.92 MiB with LF line ends and 80.16 MiB, over the
+    ceiling, with CRLF. By the new measure the last note's tree is 71.30 MiB
+    across 1504 files. Since then backend/tests grew by 4.89 MiB and 186 files,
+    plugin by 1.71 and 44, backend/api by 0.73 and 17, backend/sql by 0.20 and
+    42, tools by 0.07; the Player Cards art is unchanged. The ceiling stays 80
+    MiB: the measured number and one more join of the side batch's size (0.58
+    MiB, 14 files), up to the next whole MiB. That leaves 1.11 MiB of room.
     """
     # Ceiling from the measured budget (fix pass 4, logs d4-fix4-walk-measure.log
     # and d4-fix4-walk-commit.log): the fix-pass-4 working tree on 9b8e3cb0 reads
@@ -218,10 +229,12 @@ def test_one_pass_stays_affordable():
     # main ca00e375) measured 42.74 MiB over 788. The trunk's 46 MiB ceiling holds
     # it with about 3 MiB of headroom and stands; the lane's 44 MiB is not carried.
     stamps = ct._source_stamps()
-    total = sum(size for size, _digest in stamps.values())
+    # No CR byte is counted: a checkout with CRLF line ends gives the same number.
+    total = sum(size - Path(path).read_bytes().count(b"\r")
+                for path, (size, _digest) in stamps.items())
     assert total < 80 * 1024 * 1024, (
-        "one tree-movement pass now reads %.1f MiB across %d files, and it runs "
-        "twice per session" % (total / 1048576.0, len(stamps)))
+        "one tree-movement pass now reads %.1f MiB across %d files, CR bytes not "
+        "counted, and it runs twice per session" % (total / 1048576.0, len(stamps)))
 
 
 def test_font_binaries_are_out_of_the_walk():

@@ -44,11 +44,26 @@ trees = {m: ast.parse(s) for m, s in srcs.items()}
 HOLES = {}                      # n -> (expr node, function name or None, module)
 MK = re.compile(r"\{\?\}\x01(\d+)\x02")
 _orig = mc.Source.text
+_orig_consts = mc.Source._module_consts
+_CONSTS_OF = []                 # (module, depth of _fn_stack) while the reader takes the constants of a module it does not walk
+
+
+def _module_consts(self, mod):
+    """The constants of a module the reader does not walk are read where a function first names one of them, so that
+    function stands on _fn_stack meanwhile. A hole in such a line is the module's and no def's (_mark)."""
+    _CONSTS_OF.append((mod, len(self._fn_stack)))
+    try:
+        return _orig_consts(self, mod)
+    finally:
+        _CONSTS_OF.pop()
 
 
 def _mark(self, node):
     n = len(HOLES)
-    HOLES[n] = (node, self._fn_stack[-1] if self._fn_stack else None, self._cur)
+    if _CONSTS_OF and _CONSTS_OF[-1][1] == len(self._fn_stack):
+        HOLES[n] = (node, None, _CONSTS_OF[-1][0])
+    else:
+        HOLES[n] = (node, self._fn_stack[-1] if self._fn_stack else None, self._cur)
     return "{?}\x01%d\x02" % n
 
 
@@ -82,6 +97,7 @@ def text(self, x, local, plain=False):
 
 REC = defaultdict(list)
 mc.Source.text = text
+mc.Source._module_consts = _module_consts
 src = mc.Source(main_text=srcs["main"])
 # RULING-CENSUS-8 (a): one parse. The reader parsed these modules itself; the resolver takes the reader's
 # trees, so a node or def the reader hands over is the node the resolver's indexes are keyed by.
@@ -1844,7 +1860,7 @@ for f in fails:
         rec.update(verdict="judged", judged_values=sorted(set(_JUDGED_USE)))
     rows.append(rec)
 
-mc.Source.text = _orig          # the reader's patch ends with the run
+mc.Source.text, mc.Source._module_consts = _orig, _orig_consts          # the reader's patch ends with the run
 
 # The limits of this resolver, each a sentence that can be shown false (RULING-CENSUS-3 (f), RULING-CENSUS-4
 # sections 5 and 7, RULING-CENSUS-5 section 6, RULING-CENSUS-6 section 2 (d)).

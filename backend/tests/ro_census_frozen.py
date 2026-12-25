@@ -2193,7 +2193,7 @@ R10_FROZEN = {'api/admin_evidence.py#complete': [],
  'api/auto_logs.py#complete': [],
  'api/build_manifest.py#complete': [],
  'api/card_evidence.py#complete': [],
- 'api/card_measures.py#complete': [('constructed', '_FIELD[key](rec[key])')],
+ 'api/card_measures.py#complete': [('constructed', 'checks[key](rec[key])')],
  'api/combat_evidence.py#complete': [],
  'api/combat_measures.py#complete': [('constructed',
                                       'cmeasure(name, subject, consts=consts, field=[sub, key, '
@@ -2426,19 +2426,19 @@ R10_FROZEN = {'api/admin_evidence.py#complete': [],
  'api/region_pick.py#complete': [],
  'api/review_boot.py#complete': [('alias', 'str exec')],
  'api/review_measures.py#complete': [],
- 'api/review_rules.py#complete': [('constructed', 'core.impl[0](self, records, budget)'),
-                                  ('constructed', 'core.impl[0](self, records, regs, budget)'),
+ 'api/review_rules.py#complete': [('constructed', 'core.impl[0](self, records, budget, tally)'),
+                                  ('constructed', 'core.impl[0](self, records, regs, budget, tally)'),
                                   ('constructed', 'entry.impl[-1](self, case, budget)'),
                                   ('constructed', 'entry.impl[0](*vals)'),
                                   ('constructed', 'entry.impl[0](args, _bound_lookup(refs), mode)'),
-                                  ('constructed', 'entry.impl[0](out, _bound_lookup(refs), mode)'),
-                                  ('constructed', 'entry.impl[0](self, subjects, budget)'),
+                                  ('constructed', "entry.impl[0](out, _bound_lookup(refs), 'days_back')"),
+                                  ('constructed', 'entry.impl[0](self, subjects, budget, tally)'),
                                   ('constructed', 'm.impl[0](ctx, fam)'),
                                   ('constructed',
                                    "self.core['core.game'].impl[-1](self, cases, deadline)"),
                                   ('constructed',
                                    "self.core['core.game'].impl[0](self, records, match, registry, "
-                                   'budget)'),
+                                   'budget, tally)'),
                                   ('constructed', "self.core['core.render'].impl[0](rule, items)"),
                                   ('constructed', "self.core['core.sitting'].impl[-1](self)"),
                                   ('constructed', "self.core['core.sitting'].impl[0](rule, rows)"),
@@ -3943,7 +3943,7 @@ FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
 # re-derivation; FROZEN_COUNT is 898 after the stack's block above (890 on the lane alone).
 MDPL_FROZEN = {
     'api/main.py': [
-        # main.py:49335, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
+        # main.py:49338, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
         #  it holds no DSN
         ('dsntext', ('MDPL r1, the hold-time figure; r2 HIGH 1, one armed path. For the\n'
                      "    length of one attempt, every statement the attempt's connection sends\n"
@@ -3984,7 +3984,7 @@ MDPL_FROZEN = {
                      '    most until its deadline (at most _DELETION_BUDGET_S after arrival)\n'
                      "    plus one arming's round trip, then its rollback. Returns the undo,\n"
                      '    which the bound runs when the attempt ends.')),
-        # main.py:49620, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
+        # main.py:49623, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
         #  DSN
         ('dsntext', ("The account deletion's bound (MDPL R6). The whole transaction runs\n"
                      '    again from fresh reads when PostgreSQL ends it as a deadlock victim or\n'
@@ -4001,7 +4001,7 @@ MDPL_FROZEN = {
                      '    round trip. Used up: 503 account_cleanup_contended with nothing written;\n'
                      '    the client\'s line reads "Deletion failed", which is true, and a second\n'
                      "    click starts afresh. FastAPI reads the wrapped function's signature.")),
-        # main.py:49301, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
+        # main.py:49304, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
         #  no DSN
         ('dsntext', ("The deletion's signal for a PostgreSQL error inside an attempt, or\n"
                      '    None when the error is not one of its two timeouts: a 57014\n'
@@ -4009,20 +4009,20 @@ MDPL_FROZEN = {
                      '    deadline has passed, is _DeletionPastDeadline; a 55P03 before it is a\n'
                      '    lock wait that reached _DELETION_WAIT_CAP_S, a held row or key\n'
                      '    (_DeletionRowHeld).')),
-        # main.py:49325, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
+        # main.py:49328, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
         #  listener that arms one attempt's statements on that attempt's own connection
         ('import', 'from sqlalchemy import event'),
-        # main.py:49330, _deletion_unlisten: the same module, to remove that listener
+        # main.py:49333, _deletion_unlisten: the same module, to remove that listener
         ('import', 'from sqlalchemy import event'),
     ],
     'api/main.py#complete': [
-        # main.py:49498, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
+        # main.py:49501, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
         #  attributes, so that only the methods the attempt set are taken back
         ('alias', 'str __dict__'),
-        # main.py:49501, the undo removes a method the attempt set, only while the session still holds that
+        # main.py:49504, the undo removes a method the attempt set, only while the session still holds that
         #  same function
         ('dynamic', 'delattr(db, name)'),
-        # main.py:49495, puts the attempt's armed flush, commit and begin_nested on the session
+        # main.py:49498, puts the attempt's armed flush, commit and begin_nested on the session
         ('dynamic', 'setattr(db, name, fn)'),
     ],
     'tests/closed_walk.py#complete': [
@@ -4067,17 +4067,17 @@ MDPL_FROZEN = {
         ('dynamic', 'vars(obj)'),
     ],
     'tests/test_a1_identity_formation.py#complete': [
-        # test_a1_identity_formation.py:4232, `made = getattr(main, cls)` in the test of a third class
+        # test_a1_identity_formation.py:4172, `made = getattr(main, cls)` in the test of a third class
         #  constructed in the walked span: the class named by that test's parametrize list (_NotOwnSeat,
         #  _DeletionRowHeld), checked to be a plain Exception subclass; it is not constructed
         ('dynamic', 'getattr(main, cls)'),
-        # test_a1_identity_formation.py:4231, in the same test: the source text of the functions named in
-        #  the fixed tuple _RELOCK_NAMES. One of two MORE such reads, at 4231 and 4259, beside the two this
-        #  key already holds from earlier blocks (lines 4189 and 4876); not a repeat of those
+        # test_a1_identity_formation.py:4171, in the same test: the source text of the functions named in
+        #  the fixed tuple _RELOCK_NAMES. One of two MORE such reads, at 4171 and 4199, beside the two this
+        #  key already holds from earlier blocks (lines 4129 and 4816); not a repeat of those
         ('dynamic', 'getattr(main, n)'),
-        # test_a1_identity_formation.py:4259, in the test that a changed signal row refuses: the source text
+        # test_a1_identity_formation.py:4199, in the test that a changed signal row refuses: the source text
         #  of the functions named in the fixed tuple _RELOCK_NAMES. The second of the two MORE such reads
-        #  (4231 and 4259), not a repeat of the two from earlier blocks (lines 4189 and 4876)
+        #  (4171 and 4199), not a repeat of the two from earlier blocks (lines 4129 and 4816)
         ('dynamic', 'getattr(main, n)'),
     ],
 }
@@ -4191,7 +4191,7 @@ FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
 # FROZEN_COUNT is 911 after this block (908 before it).
 REPORT_OBS_FROZEN = {
     'api/main.py': [
-        # main.py:61505, the docstring of _report_obs_after_answer (def at 60287): prose on when the REPORT-OBS
+        # main.py:61508, the docstring of _report_obs_after_answer (def at 60290): prose on when the REPORT-OBS
         #  line is written; it holds no DSN
         ('dsntext', ('The decorator each report route that takes an observation blob carries,\n'
                      '    directly under its @app.post. The REPORT-OBS line is written after the\n'
@@ -4205,7 +4205,7 @@ REPORT_OBS_FROZEN = {
                      '    registers is this wrapper; _keep_route_body, above @app.post, leaves the\n'
                      '    module name bound to the route function itself. The line is written by\n'
                      '    the total helper inside its own guard, so it never changes the answer.')),
-        # main.py:61538, the docstring of _keep_route_body (def at 60320): prose on which function the module
+        # main.py:61541, the docstring of _keep_route_body (def at 60323): prose on which function the module
         #  name stays bound to; it holds no DSN
         ('dsntext', ('Stands ABOVE @app.post on each route that carries\n'
                      '    _report_obs_after_answer: FastAPI has registered the wrapper, and the\n'
@@ -4216,7 +4216,7 @@ REPORT_OBS_FROZEN = {
                      '    writes no REPORT-OBS line, as before the wrapper.')),
     ],
     'api/main.py#complete': [
-        # main.py:61545, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
+        # main.py:61548, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
         #  functools.wraps sets on the wrapper, read to reach the route function itself
         ('alias', 'str __wrapped__'),
     ],
@@ -4234,19 +4234,19 @@ FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
 # statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
 OBS_NOT_RECORDED_FROZEN = {
     'api/schemas.py#complete': [
-        # schemas.py:2217, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        # schemas.py:2254, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
         #  validated report model; the name comes from the model's own model_fields, never from the request body
         ('dynamic', 'getattr(model, name, None)'),
     ],
     'tests/test_title_ladder_hooks_live.py': [
-        # test_title_ladder_hooks_live.py:2402, the sixth call of the harness's bound opener, in the 2v2/1v2
+        # test_title_ladder_hooks_live.py:2408, the sixth call of the harness's bound opener, in the 2v2/1v2
         #  REPORT-OBS live case: the attribute load (the five other calls are frozen above)
         ('opener', 'Load harness.connect_bound'),
     ],
     'tests/test_title_ladder_hooks_live.py#complete': [
-        # test_title_ladder_hooks_live.py:2402, the same call: the file's own DSN variable and the case's schema
+        # test_title_ladder_hooks_live.py:2408, the same call: the file's own DSN variable and the case's schema
         ('call', 'harness.connect_bound(DSN, schema)'),
-        # test_title_ladder_hooks_live.py:2377, the new case's inner coroutine around the :2402 call, as each
+        # test_title_ladder_hooks_live.py:2383, the new case's inner coroutine around the :2408 call, as each
         #  of the file's 21 other cases has one
         ('wrapper', ('async def _go():\n'
                      '    async with _case() as (schema, sm):\n'
@@ -4326,14 +4326,14 @@ R10_FROZEN.setdefault('api/storable_text.py#complete', [])
 # added them froze none. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 925 after this block (915 before it, on the client joined with main).
 CHEAT_TAB_FROZEN = {
     'api/card_evidence.py#complete': [
-        # card_record_fault: one stored card field's check from card_measures' own table, bound to the field's key
-        ('constructed', "(lambda f, k: lambda v: f(in_order(v) if k == 'omit' else v))(cm._FIELD[k], k)"),
+        # card_record_fault: one stored card field's check from card_measures' own table for the record's schema, bound to the field's key
+        ('constructed', "(lambda f, k: lambda v: f(in_order(v) if k == 'omit' else v))(fields[k], k)"),
     ],
     'api/combat_evidence.py#complete': [
         # combat_record_fault: one field's check of an amended record (cm.check_amended_field), bound to its key
         ('constructed', '(lambda k: lambda v: cm.check_amended_field(k, v))(k)'),
         # the same function: one stored combat field's check (cm.check_field), bound to its key
-        ('constructed', '(lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k)'),
+        ('constructed', '(lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend, health))(k)'),
     ],
     'api/identity_clock_evidence.py#complete': [
         # ice_record_fault: one stored identity field's check (seat_evidence.stored_spec_ok), bound to its rule
@@ -4403,3 +4403,25 @@ RANKED_ORDER_COUNT = 1
 for _k, _v in RANKED_ORDER_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + RANKED_ORDER_COUNT
+# Rule set 5 (24 Dec 2026): four constructed forms, admitted by name; eight older ones of the same calls stand reworded in
+# their own blocks above, one for one (a count that the evaluator fills, `tally`, came to four of them; a check table chosen
+# by the record's schema to two; a health argument to one; the one mode a statement has to one). Each form calls a function
+# that the loaded rule set bound by name when it was read, or a check of a stored field from card_measures' own table. None
+# names a database address, a user or a role, none opens a connection and none reads a setting. Frozen by hand, not by a
+# re-derivation; FROZEN_COUNT goes up by four.
+SET5_CALLS_FROZEN = {
+    'api/card_measures.py#complete': [
+        # _longer_rows: the first schema's check of a list, asked about the second schema's rows without their added value
+        ('constructed', '_FIELD[key]([e[:n] for e in v])'),
+    ],
+    'api/review_rules.py#complete': [
+        # run_mode_selftest, mode_items, mode_statement: the mode core's three entries, as the sitting core's above
+        ('constructed', 'self.core[MODE_CORE].impl[-1](self)'),
+        ('constructed', 'self.core[MODE_CORE].impl[0](rule, rows)'),
+        ('constructed', "self.core[MODE_CORE].impl[1](rule, 'days_back')"),
+    ],
+}
+SET5_CALLS_COUNT = 4
+for _k, _v in SET5_CALLS_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + SET5_CALLS_COUNT

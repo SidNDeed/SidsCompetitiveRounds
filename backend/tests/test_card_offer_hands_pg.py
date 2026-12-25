@@ -32,6 +32,7 @@ import contextlib
 import inspect
 import os
 import random
+import re
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -41,6 +42,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import pytest  # noqa: E402
+from sqlalchemy.dialects import postgresql  # noqa: E402
+from sqlalchemy.schema import CreateColumn  # noqa: E402
 
 import cf_pg  # noqa: E402
 import database  # noqa: E402
@@ -303,6 +306,37 @@ def test_pg_the_ranked_filter_still_splits_the_offers():
                              D: (1, 0.0), E: (1, 1.0)}
 
 
+@contextlib.asynccontextmanager
+async def _is_ranked_of_the_model(conn):
+    """matches.is_ranked as the model makes it, until the block ends.
+
+    No migration makes this column, so the replayed schema has it from the
+    ladder suite's _widen, which adds every such column without its NOT NULL.
+    Here it is made again from models.Match, and every migration statement that
+    names matches runs once more on top, so one that loosens the column shows.
+    All of it stands in one transaction that is rolled back."""
+    whole = conn.transaction()
+    await whole.start()
+    try:
+        await conn.execute("ALTER TABLE matches DROP COLUMN is_ranked")
+        await conn.execute("ALTER TABLE matches ADD COLUMN %s" % CreateColumn(
+            cf_pg.models.Match.__table__.c.is_ranked).compile(dialect=postgresql.dialect()))
+        for name, statement in cf_pg.ddl_statements():
+            if not re.search(r"\bmatches\b", statement):
+                continue
+            try:
+                async with conn.transaction():
+                    await conn.execute(statement)
+            except cf_pg._asyncpg.PostgresError as e:
+                # What the build's own second pass admits, and nothing else.
+                if (e.sqlstate not in cf_pg.lh._ALREADY
+                        and (name, e.sqlstate) not in cf_pg.lh.REPLAY_KNOWN):
+                    raise
+        yield
+    finally:
+        await whole.rollback()
+
+
 def test_pg_the_columns_everyones_read_relies_on_are_never_null():
     """A row with a null match_id, or of a match with a null is_ranked, would count
     for everyone and in neither the ranked nor the casual figures. The schema allows neither."""
@@ -310,14 +344,15 @@ def test_pg_the_columns_everyones_read_relies_on_are_never_null():
 
     async def go():
         async with _case() as (c, _sm):
-            rows = await c.conn.fetch(
-                "SELECT c.relname, a.attname, a.attnotnull FROM pg_attribute a"
-                " JOIN pg_class c ON c.oid = a.attrelid"
-                " WHERE a.attrelid IN (to_regclass('card_offers'), to_regclass('matches'))"
-                " AND (c.relname, a.attname) IN (('card_offers', 'match_id'),"
-                " ('card_offers', 'player_id'), ('card_offers', 'round_number'),"
-                " ('card_offers', 'card_name'), ('card_offers', 'was_picked'),"
-                " ('matches', 'is_ranked'))")
+            async with _is_ranked_of_the_model(c.conn):
+                rows = await c.conn.fetch(
+                    "SELECT c.relname, a.attname, a.attnotnull FROM pg_attribute a"
+                    " JOIN pg_class c ON c.oid = a.attrelid"
+                    " WHERE a.attrelid IN (to_regclass('card_offers'), to_regclass('matches'))"
+                    " AND (c.relname, a.attname) IN (('card_offers', 'match_id'),"
+                    " ('card_offers', 'player_id'), ('card_offers', 'round_number'),"
+                    " ('card_offers', 'card_name'), ('card_offers', 'was_picked'),"
+                    " ('matches', 'is_ranked'))")
             assert len(rows) == 6
             assert all(r["attnotnull"] for r in rows), rows
             linked = await c.conn.fetchval(

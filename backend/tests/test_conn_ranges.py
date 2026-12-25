@@ -269,7 +269,8 @@ def _no_time(m):
 def _no_folder(m):
     def broken(_path):
         raise PermissionError("made up")
-    m.setattr(cr.os, "scandir", broken)
+    # conn_ranges' own view of os: a replaced os.scandir is a trip of review_tripwire for the rest of the process
+    m.setattr(cr, "os", types.SimpleNamespace(**dict(vars(os), scandir=broken)))
 
 
 def _no_file(m):

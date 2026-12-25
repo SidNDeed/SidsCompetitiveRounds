@@ -719,6 +719,13 @@ COMPOSED = {
         'an admin, portal or evidence surface, not a player label',
     ('identity_clock_evidence.py', 'k', 'identity clock'):
         'an internal cache, limit or room key, never shown',
+    # movement_evidence.py, rule_pair.py, team_evidence.py: the bind value of pg_advisory_xact_lock, sent to the database only.
+    ('movement_evidence.py', 'k', 'movement evidence'):
+        'an internal cache, limit or room key, never shown',
+    ('rule_pair.py', 'k', 'rule pair'):
+        'an internal cache, limit or room key, never shown',
+    ('team_evidence.py', 'k', 'team evidence'):
+        'an internal cache, limit or room key, never shown',
     ('main.py', 'Content-Disposition', 'attachment filename bug log'):
         'a download header',
     ('main.py', 'assumption', 'each delta fixes one player place the others finish in rating order no'):

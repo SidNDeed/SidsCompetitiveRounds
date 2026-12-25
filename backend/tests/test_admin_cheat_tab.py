@@ -109,6 +109,8 @@ def door(monkeypatch):
     async def with_play(d, body):               # the made-up body names no game to add the play of
         return body
 
+    # each test's own count: every request of the process comes from one address
+    monkeypatch.setattr(main, "_RL_BUCKETS", main._rl_defaultdict(main._rl_deque))
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", SECRET)
     monkeypatch.setattr(main, "_is_admin_roster", roster)
     monkeypatch.setattr(main, "_is_banned", banned)

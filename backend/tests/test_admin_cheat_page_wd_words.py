@@ -399,10 +399,10 @@ WORDS = (
     ("b5.pair.d_len", "the length of a block, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.d_pred_lo",
      "a block's start minus the expected start, "
-     "less the blocking player's longest pictures in the points of press and sending", "ms"),
+     "less the blocking player's longest recorded pictures at press and sending", "ms"),
     ("b5.pair.d_pred_hi",
      "a block's start minus the expected start, "
-     "plus the blocking player's longest pictures in the points of press and sending", "ms"),
+     "plus the blocking player's longest recorded pictures at press and sending", "ms"),
     ("b5.contact.since_c", "the time from a block to the shot that reached the blocking player", "ms"),
     ("b5.contact.since_ms",
      "the time from a block to the hit decision, as the shooter's game saw the block", "ms"),
@@ -468,7 +468,7 @@ WORDS = (
      "the length of a block on the game clock, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.frame_bound",
      "how far apart two games can show one block: "
-     "the longest pictures in the points of its press, sending and arrival, added", "ms"),
+     "the longest recorded pictures at its press, sending and arrival, added", "ms"),
     ("b5.contact.pred_since",
      "the time from a block to the hit decision, corrected for the network delay", "ms"),
     ("b5.contact.contact_to_decision", "the time from the shot reaching the player to the hit decision", "ms"),
@@ -803,7 +803,7 @@ WORDS = (
     ("rec.a3_tot.a1n_short", "shots of the other player whose closest approach the kept positions do not cover",
      "count"),
     ("rec.a3_tot.plain", "changes to the flight of the recording player's bullets by their own drop alone", "count"),
-    ("rec.a3_tot.plain_turn", "the largest turn of one of the recording player's bullets by its own drop alone",
+    ("rec.a3_tot.plain_turn", "the largest recorded turn of one of the recording player's bullets by its own drop alone",
      "milliradians"),
     ("rec.vchg.caused", "changes to the flight of the recording player's bullets by more than their own drop", "count"),
     ("rec.listed", "the entries in each list of the combat record", "count"),

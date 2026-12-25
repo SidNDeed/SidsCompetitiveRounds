@@ -38,7 +38,7 @@ from database import RELEASE_POOL_OVERFLOW, RELEASE_POOL_SIZE, get_db, get_relea
 from database import get_asm_db
 from identity_order import identity_lock_key
 from flag_evidence import fetch_flag_context_rows, flag_payload; import flag_now as _fnow  # noqa: E702 (one line: main.py's line keys stay put)
-import review_boot, seat_evidence as _sev   # review_boot FIRST: the review closure executes from source only
+import review_boot, seat_evidence as _sev   # flag_now above loads both already; seat_evidence imports review_boot FIRST: the review closure executes from source only
 import card_evidence as _cev, movement_evidence as _mev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
@@ -5291,7 +5291,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:61834 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:61837 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5357,7 +5357,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:61632 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:61635 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5427,7 +5427,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:60837 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:60840 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -13732,7 +13732,7 @@ async def get_player_stats(
         avg_cards_per_game = 0.0
 
     # worst_cards: lowest win-rate cards this player has picked at least 4 times
-    # (min sample so a 1-pick fluke doesn't dominate). Mirror of top_cards shape.
+    # (min sample so a 1-pick fluke doesn't dominate). Shaped like top_cards, without its two offer figures.
     worst_cards: list[dict] = []
     try:
         async with db.begin_nested():   # savepoint (#235), as above
@@ -16270,8 +16270,8 @@ _RECORDS_LENGTH_BOARDS = ("longest_game", "shortest_game")
 async def _records_rows(db, board: str) -> tuple:
     """(value, game, player, opponent, cards, the opponent's cards) of the first
     _RECORDS_KEPT ranks of `board`, a name of one of the two tables above. The
-    opponent's cards are None but on the two game-length boards. Equal values
-    stand by the end of the game, the earlier first, then by its id."""
+    opponent's cards are None but on the two game-length boards. Equal values of the
+    board's whole order stand by the game's end, the earlier first, then its id."""
     is_seat = board in _RECORDS_SEAT_BOARDS
     params: dict = {"lim": _RECORDS_KEPT, "board": board}
     if is_seat:
@@ -16392,7 +16392,7 @@ async def _records_rows(db, board: str) -> tuple:
         # and hiding their extra rows would hide exactly that signal.
         # Rarity of an offered card comes from the mode-elected canonical
         # rarity over recorded picks (#316 family) — card_offers rows carry no
-        # rarity of their own. One vote per (match, player, card) and
+        # rarity of their own. One vote per (match, player, card, rarity) and
         # invalidated matches excluded (r1 finding 4: raw-row votes let one
         # modified reporter stuff unlimited duplicate rarity claims into a
         # single report, and an invalidated match kept voting forever).
