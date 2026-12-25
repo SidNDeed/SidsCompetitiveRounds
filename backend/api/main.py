@@ -17536,64 +17536,15 @@ async def get_player_build_type(
     )
 
 
-@app.get("/api/v1/players/{steam_id}/similar", response_model=SimilarPlayersResponse, tags=["Players"])
-async def get_similar_players(
-    steam_id: str,
-    limit: int = Query(5, ge=1, le=10),
-    db: AsyncSession = Depends(get_db),
-):
-    """Aug 6 item 1 — most similar players by profile vector: lifetime hit%,
-    block success %, ranked DPS, avg keys/sec, and build-type bucket shares.
+# What GET /api/v1/players/{id}/similar keeps (_shared_answer): who is in the
+# pool and what is worked out from their ranked games. Names and the lifetime
+# counters of the players row are read for each answer.
+_SIMILAR_POOL = 200   # how many are compared with the asked player
+_SIMILAR_KEPT = 220   # those, the asked player, and 19 to spare for players deleted since
 
-    Candidate pool: the 200 most-active players by non-invalidated RANKED
-    match count, floor 10 ranked matches (the >=10-completed-series bar
-    excluded too many real profiles). The pool bound keeps this a three-query
-    endpoint: one pool select, one batched DPS aggregate, one batched card
-    aggregate — scoring happens in Python over <=201 vectors.
 
-    The answer does not depend on whether any player carries a review flag
-    (small docket item c): the pool reads no flagged_matches row, so a
-    flagged player is pooled, scored and listed exactly as an unflagged one
-    with the same record. The pool used to leave out every player with an
-    undismissed suspected_macro flag, which made this public list change
-    with a flag that is reviewed in private. A review outcome reaches the
-    answer only through what it changes in the record itself: an
-    invalidated match leaves the ranked match count, DPS and card
-    aggregates this route reads."""
-    player = (await db.execute(
-        select(Player).where(Player.steam_id == steam_id)
-    )).scalar_one_or_none()
-    if not player:
-        raise HTTPException(status_code=404, detail="Player not found")
-
-    pool = (await db.execute(text("""
-        WITH rm AS (
-            SELECT m.player1_id AS pid FROM matches m
-             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
-            UNION ALL
-            SELECT m.player2_id FROM matches m
-             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
-        ),
-        counts AS (
-            SELECT rm.pid, COUNT(*) AS ranked_matches FROM rm GROUP BY rm.pid
-        )
-        SELECT p.id, p.steam_id, p.display_name,
-               p.bullets_fired, p.bullets_hit,
-               p.blocks_activated, p.blocks_successful,
-               p.keys_pressed_total, p.active_seconds_total,
-               c.ranked_matches
-          FROM counts c
-          JOIN players p ON p.id = c.pid
-         WHERE p.deleted_at IS NULL
-           AND p.id != :pid
-           AND c.ranked_matches >= 10
-         ORDER BY c.ranked_matches DESC
-         LIMIT 200
-    """), {"pid": player.id})).mappings().all()
-    if not pool:
-        return SimilarPlayersResponse()
-
-    all_ids = [r["id"] for r in pool] + [player.id]
+async def _similar_figures(db, pids: list) -> dict:
+    """{player id: (ranked DPS or None, build-type shares)} for each of `pids`."""
     # Batched ranked DPS per player — numerator and denominator share ONE
     # filter (#257: only rows carrying damage telemetry count, in both).
     dps_rows = (await db.execute(text("""
@@ -17616,7 +17567,7 @@ async def get_similar_players(
                AND COALESCE(m.duration_seconds, m.match_duration, 0) > 0
           ) s
          GROUP BY s.pid
-    """), {"pids": all_ids})).mappings().all()
+    """), {"pids": pids})).mappings().all()
     dps_by_pid = {}
     for r in dps_rows:
         dur = float(r["dur"] or 0)
@@ -17624,7 +17575,7 @@ async def get_similar_players(
             dps_by_pid[r["pid"]] = float(r["dmg"] or 0) / dur
 
     # Batched ranked card picks -> build-type shares per player. Bounded:
-    # <=201 players x <=~70 distinct cards.
+    # <=_SIMILAR_KEPT players x <=~70 distinct cards.
     card_rows = (await db.execute(text("""
         SELECT mc.player_id, mc.card_name, COUNT(*) AS picks
           FROM match_cards mc
@@ -17633,7 +17584,7 @@ async def get_similar_players(
            AND COALESCE(m.is_ranked, false)
            AND m.invalidated_at IS NULL
          GROUP BY mc.player_id, mc.card_name
-    """), {"pids": all_ids})).mappings().all()
+    """), {"pids": pids})).mappings().all()
     picks_by_pid: dict = {}
     for r in card_rows:
         picks_by_pid.setdefault(r["player_id"], {})[r["card_name"]] = int(r["picks"] or 0)
@@ -17644,6 +17595,89 @@ async def get_similar_players(
         if tot <= 0:
             return {b: 0.0 for b in BUILD_TYPE_BUCKETS}
         return {b: counts[b] / tot for b in BUILD_TYPE_BUCKETS}
+
+    return {pid: (dps_by_pid.get(pid), _shares(pid)) for pid in pids}
+
+
+async def _similar_pool(db) -> tuple:
+    """((player id, ranked DPS or None, build-type shares), ...) of the players
+    with 10 ranked games or more, most games first, equal counts by id. The
+    same for everybody: the asked player is left out by the route."""
+    pids = list((await db.execute(text("""
+        WITH rm AS (
+            SELECT m.player1_id AS pid FROM matches m
+             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
+            UNION ALL
+            SELECT m.player2_id FROM matches m
+             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
+        ),
+        counts AS (
+            SELECT rm.pid, COUNT(*) AS ranked_matches FROM rm GROUP BY rm.pid
+        )
+        SELECT p.id
+          FROM counts c
+          JOIN players p ON p.id = c.pid
+         WHERE p.deleted_at IS NULL
+           AND c.ranked_matches >= 10
+         ORDER BY c.ranked_matches DESC, p.id
+         LIMIT :kept
+    """), {"kept": _SIMILAR_KEPT})).scalars().all())
+    figures = await _similar_figures(db, pids)
+    return tuple((pid, *figures[pid]) for pid in pids)
+
+
+@app.get("/api/v1/players/{steam_id}/similar", response_model=SimilarPlayersResponse, tags=["Players"])
+async def get_similar_players(
+    steam_id: str,
+    limit: int = Query(5, ge=1, le=10),
+    db: AsyncSession = Depends(get_db),
+):
+    """Aug 6 item 1 — most similar players by profile vector: lifetime hit%,
+    block success %, ranked DPS, avg keys/sec, and build-type bucket shares.
+
+    Candidate pool: the 200 most-active players by non-invalidated RANKED
+    match count, floor 10 ranked matches (the >=10-completed-series bar
+    excluded too many real profiles). Who is in it, their DPS and their
+    build shares are the same for every caller and are kept
+    (_similar_pool through _shared_answer): ten minutes old, or up to 24
+    hours when nobody asked in between. Read for each answer: the names and
+    lifetime counters of the pool, so that a deleted player is out and a new
+    name shows at once, and all figures of the asked player. Scoring happens
+    in Python over <=201 vectors.
+
+    The answer does not depend on whether any player carries a review flag
+    (small docket item c): the pool reads no flagged_matches row, so a
+    flagged player is pooled, scored and listed exactly as an unflagged one
+    with the same record. The pool used to leave out every player with an
+    undismissed suspected_macro flag, which made this public list change
+    with a flag that is reviewed in private. A review outcome reaches the
+    answer only through what it changes in the record itself: an
+    invalidated match leaves the ranked match count, DPS and card
+    aggregates this route reads."""
+    # Before the first read: who waits here holds no connection, and the work needs one.
+    kept = await _shared_answer("similar pool", _similar_pool)
+    player = (await db.execute(
+        select(Player).where(Player.steam_id == steam_id)
+    )).scalar_one_or_none()
+    if not player:
+        raise HTTPException(status_code=404, detail="Player not found")
+
+    living = {r["id"]: r for r in (await db.execute(text("""
+        SELECT p.id, p.steam_id, p.display_name,
+               p.bullets_fired, p.bullets_hit,
+               p.blocks_activated, p.blocks_successful,
+               p.keys_pressed_total, p.active_seconds_total
+          FROM players p
+         WHERE p.id = ANY(CAST(:pids AS uuid[]))
+           AND p.deleted_at IS NULL
+    """), {"pids": [row[0] for row in kept if row[0] != player.id]})).mappings().all()}
+    pool = [living[row[0]] for row in kept if row[0] in living][:_SIMILAR_POOL]
+    if not pool:
+        return SimilarPlayersResponse()
+
+    figures = {pid: (dps, shares) for pid, dps, shares in kept}
+    figures.update(await _similar_figures(db, [player.id]))
+    dps_by_pid = {pid: dps for pid, (dps, _s) in figures.items() if dps is not None}
 
     def _scalars(row_like) -> tuple:
         fired = int(row_like["bullets_fired"] or 0)
@@ -17668,7 +17702,7 @@ async def get_similar_players(
     }
     t_hit, t_block, t_kps = _scalars(target_row)
     t_dps = dps_by_pid.get(player.id, 0.0)
-    t_shares = _shares(player.id)
+    t_shares = figures[player.id][1]
 
     # Min-max style normalization for the unbounded dims (DPS, keys/sec) so
     # neither dominates the 0..1 hit/block/share dims. Pool max includes the
@@ -17690,7 +17724,7 @@ async def get_similar_players(
     scored = []
     for r in pool:
         c_hit, c_block, c_kps = _scalars(r)
-        c_shares = _shares(r["id"])
+        c_shares = figures[r["id"]][1]
         d2 = (t_hit - c_hit) ** 2 + (t_block - c_block) ** 2
         dims = 2
         if t_has_dps and r["id"] in dps_by_pid:

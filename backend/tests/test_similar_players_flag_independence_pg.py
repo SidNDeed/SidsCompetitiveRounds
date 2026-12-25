@@ -12,7 +12,8 @@ Live PostgreSQL. players, matches, match_cards and flagged_matches are built
 from the models (columns and types, no foreign keys) in one throwaway schema
 for the module, seeded once; every test starts with no flag row. The route
 function itself, main.get_similar_players, runs on a session whose
-search_path is that schema.
+search_path is that schema; so do the sessions of the kept pool
+(main._similar_pool), which is worked out anew for every look.
 
 Seed: the requested player TARGET; twins ALPHA and BRAVO with the same record
 (the same players-row counters, twelve ranked games each against TARGET with
@@ -26,7 +27,7 @@ flag exists, files the case's flag rows, and reads it again:
   dismissed    a flag naming ALPHA reviewed as false_positive
   everyone     a pending flag naming each of the four, TARGET included
 
-Mutation controls (#391): the shipped function with the old exclusion put
+Mutation controls (#391): the shipped pool with the old exclusion put
 back at its old site (compiled from the shipped source, only that clause
 added) must turn every case the old rule acted on red, dropping exactly the
 players it named, and an inert twin of the clause at the same site must keep
@@ -54,6 +55,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "api"))
 sys.path.insert(0, str(HERE))
 
+import database  # noqa: E402
 import main  # noqa: E402
 import models  # noqa: E402
 from test_admin_evidence_cells_pg import _required_defaults  # noqa: E402
@@ -130,17 +132,17 @@ OLD_EXCLUSION = """
                   AND fm.review_action IS DISTINCT FROM 'false_positive'%s)"""
 
 
-def _route_def():
-    src = textwrap.dedent(inspect.getsource(main.get_similar_players))
+def _def_of(shipped):
+    src = textwrap.dedent(inspect.getsource(shipped))
     fn = ast.parse(src).body[0]
-    assert isinstance(fn, ast.AsyncFunctionDef) and fn.name == "get_similar_players"
+    assert isinstance(fn, ast.AsyncFunctionDef) and fn.name == shipped.__name__
     return fn
 
 
 def variant(tail):
-    """The shipped route function with the old exclusion (ending in `tail`)
-    added after SITE; nothing else differs."""
-    fn = _route_def()
+    """The shipped pool with the old exclusion (ending in `tail`) added after
+    SITE; nothing else differs."""
+    fn = _def_of(main._similar_pool)
     fn.decorator_list = []
     sites = [n for n in ast.walk(fn) if isinstance(n, ast.Constant)
              and isinstance(n.value, str) and SITE in n.value]
@@ -148,7 +150,7 @@ def variant(tail):
     sites[0].value = sites[0].value.replace(SITE, SITE + OLD_EXCLUSION % tail)
     ns = dict(vars(main))
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "<similar variant>", "exec"), ns)
-    return ns["get_similar_players"]
+    return ns["_similar_pool"]
 
 
 def _require_live_pg():
@@ -260,11 +262,18 @@ class Rig:
         await self.conn.execute(text("DELETE FROM flagged_matches"))
         await self.conn.commit()
 
-    async def answer(self, fn, limit):
-        """The route's whole answer as (steam id, name, score) rows."""
-        from sqlalchemy.ext.asyncio import AsyncSession
-        async with AsyncSession(self.reader) as db:
-            got = await fn(TARGET, limit=limit, db=db)
+    async def answer(self, pool, limit):
+        """The route's whole answer as (steam id, name, score) rows, with
+        `pool` in the place of main._similar_pool and nothing kept before it."""
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+        with pytest.MonkeyPatch.context() as mp:
+            for name in ("_shared_kept", "_shared_failed", "_shared_tasks"):
+                mp.setattr(main, name, {})
+            mp.setattr(main, "_shared_turn", asyncio.Lock())
+            mp.setattr(main, "_similar_pool", pool)
+            mp.setattr(database, "async_session", async_sessionmaker(self.reader, expire_on_commit=False))
+            async with AsyncSession(self.reader) as db:
+                got = await main.get_similar_players(TARGET, limit=limit, db=db)
         return tuple(zip(got.steam_ids, got.display_names, got.similarity_scores))
 
 
@@ -291,7 +300,7 @@ def rig(seeded):
 
 
 async def _before_and_after(rig, case, fns):
-    """Each function's answer at every limit, before and after the case's flags."""
+    """The answer from each pool at every limit, before and after the case's flags."""
     async def read():
         return {name: {lim: await rig.answer(fn, lim) for lim in LIMITS}
                 for name, fn in fns.items()}
@@ -316,21 +325,21 @@ def _as_designed(answer):
 
 
 def test_the_route_reads_no_flag_table():
-    fn = _route_def()
-    sql = [n.args[0].value for n in ast.walk(fn)
+    parts = [_def_of(f) for f in (main.get_similar_players, main._similar_pool, main._similar_figures)]
+    sql = [n.args[0].value for fn in parts for n in ast.walk(fn)
            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "text"
            and n.args and isinstance(n.args[0], ast.Constant)
            and isinstance(n.args[0].value, str)]
-    # the pool, the DPS aggregate and the card aggregate (the docstring's
-    # three-query design); a fourth read is a new place a flag could enter
-    assert len(sql) == 3, len(sql)
+    # the pool, the DPS aggregate, the card aggregate and the players' rows
+    # read for each answer; a fifth read is a new place a flag could enter
+    assert len(sql) == 4, len(sql)
     assert [s for s in sql if "flagged_matches" in s.lower()] == []
-    assert "FlaggedMatch" not in {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+    assert "FlaggedMatch" not in {n.id for fn in parts for n in ast.walk(fn) if isinstance(n, ast.Name)}
 
 
 @pytest.mark.parametrize("case", list(CASES))
 def test_a_flag_changes_nothing_in_the_answer(rig, case):
-    before, after = rig.run(_before_and_after(rig, case, {"shipped": main.get_similar_players}))
+    before, after = rig.run(_before_and_after(rig, case, {"shipped": main._similar_pool}))
     _as_designed(before["shipped"])
     assert _differences(before["shipped"], after["shipped"]) == []
     # so a flagged twin is still listed exactly as the unflagged one
@@ -339,7 +348,7 @@ def test_a_flag_changes_nothing_in_the_answer(rig, case):
 
 @pytest.mark.parametrize("case", list(CASES))
 def test_the_old_exclusion_turns_the_check_red_and_its_inert_twin_does_not(rig, case):
-    fns = {"shipped": main.get_similar_players,
+    fns = {"shipped": main._similar_pool,
            "old exclusion": variant(""),
            "inert twin": variant(" AND false")}
     before, after = rig.run(_before_and_after(rig, case, fns))
