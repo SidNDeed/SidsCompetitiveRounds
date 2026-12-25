@@ -1496,6 +1496,8 @@ LEASE_READERS = frozenset({
     "main.py:=_HELD_SEAT_LEASE_SQL",
     # behind its committed DELETE, for one word of its log line; the answer does not use it
     "main.py:queues_escape",
+    # the minute sweep: which holds of a finished series it may delete; no admission reads it
+    "main.py:queue_cleanup_loop",
 })
 
 

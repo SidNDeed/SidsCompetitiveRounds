@@ -96,15 +96,15 @@ STX_MENDED = frozenset({
 # declare of their path and query is checked as everywhere.
 STX_OWN_BODY = {
     ("POST", "/api/v1/internal/chat/bridge"):
-        "main.py:26738 _storable_body_or_422(payload), before the replay entry (26754) and every bind",
+        "main.py:26781 _storable_body_or_422(payload), before the replay entry (26797) and every bind",
     ("POST", "/api/v1/logs/auto"):
         "auto_logs.py:1069 AutoLogRequest._clamp_short and _clamp_log clean (stx_clean, stx_clean_kept); "
-        "steam_id is compared with the session row's id (auto_logs.py:2212, main.py:18744) before any bind",
+        "steam_id is compared with the session row's id (auto_logs.py:2212, main.py:18787) before any bind",
     ("POST", "/api/v1/bug-reports"):
         "schemas.py BugReportRequest._clamp_short, _clamp_text and _clamp_log clean (stx_clean, "
-        "stx_clean_kept); steam_id is refused at main.py:52021 before the first bind",
+        "stx_clean_kept); steam_id is refused at main.py:52064 before the first bind",
     ("POST", "/api/v1/pc/prints/discard-batch"):
-        "main.py:35181 the key by its pattern, 35190 each print id as a UUID, both before any bind",
+        "main.py:35224 the key by its pattern, 35233 each print id as a UUID, both before any bind",
     ("POST", "/api/v1/admin/card-pool-census"):
         "main.py:10770 _storable_body_or_422(doc), after the admin check and before the insert",
     ("POST", "/api/v1/client/compat-outcome"):
@@ -127,15 +127,15 @@ STX_OWN_BODY = {
         "each before its first bind",
     # The five team kinds (slice A1): one reader and one intake, lines at batch 2's join.
     ("POST", "/api/v1/matches/team-evidence/seat"):
-        "main.py:96291 _tev_claimed_seat (team_evidence.read_body: the byte cap, one strict decode, the "
-        "seat's spelling), then main.py:96306 _team_evidence_intake: the session check (96330), "
-        "team_evidence.parse_team_envelope (96335) and parse_team_record (96338), before any bind",
-    ("POST", "/api/v1/matches/team-evidence/card"): "main.py:96291 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:96291 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:96291 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/movement"): "main.py:96291 as team-evidence/seat",
+        "main.py:96334 _tev_claimed_seat (team_evidence.read_body: the byte cap, one strict decode, the "
+        "seat's spelling), then main.py:96349 _team_evidence_intake: the session check (96373), "
+        "team_evidence.parse_team_envelope (96378) and parse_team_record (96381), before any bind",
+    ("POST", "/api/v1/matches/team-evidence/card"): "main.py:96334 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:96334 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:96334 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/movement"): "main.py:96334 as team-evidence/seat",
     ("POST", "/api/v1/matches/movement-evidence"):
-        "main.py:96425 as seat-evidence, by movement_evidence.mve_parse_envelope and team_evidence.parse_team_record",
+        "main.py:96468 as seat-evidence, by movement_evidence.mve_parse_envelope and team_evidence.parse_team_record",
 }
 
 # The fields that clean such text on purpose, by (method, route template, field); each is a name of the root
@@ -143,11 +143,11 @@ STX_OWN_BODY = {
 # its text is cleaned (lines at batch 2's join); test_storable_text_gate.py holds each against that cleaning.
 STX_EXEMPT = (
     ("POST", "/api/v1/admin/ban", "reason",
-     "main.py:54754 _ban_nul_and_lone_surrogates_out for the ban row; its records by _modlog_text 27361"),
+     "main.py:54797 _ban_nul_and_lone_surrogates_out for the ban row; its records by _modlog_text 27404"),
     ("POST", "/api/v1/admin/ban/details", "details",
-     "main.py:92433 the model's validator, _ban_nul_and_lone_surrogates_out"),
+     "main.py:92476 the model's validator, _ban_nul_and_lone_surrogates_out"),
     ("POST", "/api/v1/admin/ban/details", "name",
-     "main.py:92433 the model's validator, _ban_nul_and_lone_surrogates_out"),
+     "main.py:92476 the model's validator, _ban_nul_and_lone_surrogates_out"),
     ("POST", "/api/v1/tournaments/{tournament_id}/signup", "region",
      "tournaments.py:4708 _signup_region, which drops both at 5864"),
 )

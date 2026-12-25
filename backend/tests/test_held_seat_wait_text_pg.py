@@ -1844,7 +1844,7 @@ TRIPWIRE_LEASE = {
     # and a DELETE of the caller's own row) and two words in queues_escape: the
     # grant function named in its docstring, and the SELECT behind its log line.
     # No lease is taken or renewed by any of the four.
-    'main.py': 98,
+    'main.py': 99,  # 98 and the minute sweep's DELETE, which names the table twice now; it takes no lease
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
