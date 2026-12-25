@@ -65914,16 +65914,16 @@ async def _lobby_browser_impl(mode: str, db: AsyncSession, viewer_steam_id: str 
          WHERE l.status = 'open'
          GROUP BY l.id, l.host_player_id, l.created_at, l.password_hash
         HAVING COUNT(q.player_id) FILTER (WHERE {LOBBY_MEMBER_FRESH_SQL}) > 0
-         ORDER BY l.created_at DESC
+         ORDER BY l.created_at DESC, l.id DESC
          LIMIT 20
     """))).mappings().all()
     now = datetime.now(timezone.utc)
+    members_of = await _lobby_members_for_page(db, mode, [l["id"] for l in lobbies])
     lobby_live = []
     for l in lobbies:
-        live = await _lobby_live_members(db, mode, l["id"])
-        if not live:
-            continue   # started/emptied between the two reads
-        lobby_live.append((l, live))
+        live = members_of.get(l["id"])
+        if live:   # none: started/emptied between the two reads
+            lobby_live.append((l, live))
     titles = await _lobby_browser_titles(
         db, [m["steam_id"] for _, live in lobby_live for m in live])
     # One batched lookup for the whole page (never per-lobby).
@@ -67773,16 +67773,16 @@ async def ffa_lobby_browser(steam_id: str | None = Query(None),
          WHERE l.status = 'open'
          GROUP BY l.id, l.host_player_id, l.created_at, l.is_ranked, l.password_hash
         HAVING COUNT(q.player_id) FILTER (WHERE {FFA_LOBBY_MEMBER_FRESH_SQL}) > 0
-         ORDER BY l.created_at DESC
+         ORDER BY l.created_at DESC, l.id DESC
          LIMIT 20
     """))).mappings().all()
     now = datetime.now(timezone.utc)
+    members_of = await _lobby_members_for_page(db, "ffa", [l["id"] for l in lobbies])
     lobby_live = []
     for l in lobbies:
-        live = await _ffa_live_lobby_members(db, l["id"])
-        if not live:
-            continue   # started/emptied between the two reads — skip, not "?"
-        lobby_live.append((l, live))
+        live = members_of.get(l["id"])
+        if live:   # none: started/emptied between the two reads — skip, not "?"
+            lobby_live.append((l, live))
     titles = await _lobby_browser_titles(
         db, [m["steam_id"] for _, live in lobby_live for m in live])
     # One batched lookup for the whole page (never per-lobby).
@@ -96451,3 +96451,26 @@ async def submit_movement_evidence(request: Request, db: AsyncSession = Depends(
         # an unexpected error: the field `internal` left for the gate's 500
         _evc_leave(request, field="internal")
         raise
+
+
+async def _lobby_members_for_page(db: AsyncSession, mode: str, lobby_ids) -> dict:
+    """{lobby id: its fresh 'lobby' members} for the lobbies of one browser
+    page, in one question: the rows and the order _lobby_live_members (2v2,
+    1v2) and _ffa_live_lobby_members (FFA) give for one lobby, with the columns the
+    browsers show, and rating_deviation. A lobby without a fresh member is not in the answer."""
+    if not lobby_ids:
+        return {}
+    # Both names are of closed sets, never from a request (learning #188).
+    queue, played = (("ffa_queue", "games_played") if mode == "ffa"
+                     else (_lobby_cfg(mode)["queue"], "completed_series"))
+    out: dict = {}
+    for m in (await db.execute(text(f"""
+        SELECT series_id, player_id, steam_id, display_name, rating, rating_deviation,
+               {played}, fallback_rating
+          FROM {queue}
+         WHERE series_id = ANY(CAST(:lids AS uuid[])) AND status = 'lobby'
+           AND {LOBBY_MEMBER_FRESH_SQL}
+         ORDER BY series_id, joined_at, player_id::text
+    """), {"lids": [str(x) for x in lobby_ids]})).mappings().all():
+        out.setdefault(m["series_id"], []).append(m)
+    return out
