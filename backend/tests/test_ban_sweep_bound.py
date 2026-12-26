@@ -255,7 +255,12 @@ def _census_line(rows):
 # older ones of _report_window_duplicate). main._report_rows: the reach moved with the two game-point columns in the
 # session report's 1v1, 2v2 and 1v2 statements; they are plain columns of rows the statements read already, so the
 # tables are the same and no lock word comes in.
-CENSUS_LINE = {"bounded": 32, "expanded": 125, "judged": 5, "read": 133, "remaining": 24}
+# Server batch 3 (28 Dec 2026), measured by _measure on the batch's tree: expanded 125 -> 126 and remaining 24 -> 25.
+# expanded: seat_evidence.register_digest:1873, the INSERT of a release's row, is one of two literal texts now, with
+# or without the file's module id and length. remaining: main._lobby_members_for_page:96510, judged below. Five places
+# of seat_evidence stand five lines lower, their statements as they were: stored_findings 756 -> 761, settle_unfound
+# 911 -> 916, _sitting_rows 1477 -> 1482, _sitting_details 1506 -> 1511 and sitting_pass 1679 -> 1684.
+CENSUS_LINE = {"bounded": 32, "expanded": 126, "judged": 5, "read": 133, "remaining": 25}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -305,6 +310,16 @@ JUDGED = {
     "main.get_recent_chat:26896": {
         "reading": "WIDEST", "reach": "502d7e0122989168", "tables": ["chat_messages", "glicko_ratings", "players", "shop_items"],
         "reason": "each arm is the same literal but for its number in a bind's name; no part holds a lock word"},
+    # The fresh members of a browser page's lobbies in one question, where _lobby_live_members and _ffa_live_lobby_members
+    # ask for one lobby each. Three names go into the text: the queue table and its count column, chosen by the mode
+    # (ffa_queue and games_played, else the "queue" of _LOBBY_MODE_CFG and completed_series), and the constant
+    # LOBBY_MEMBER_FRESH_SQL. The lobby ids are bound. The reach is every string of _LOBBY_MODE_CFG, its keys too, so the
+    # widest reading also names the two lobby tables and players; the statement reads one of the three queues alone.
+    "main._lobby_members_for_page:96510": {
+        "reading": "WIDEST", "reach": "9b1395758c4a4ff7",
+        "tables": ["ffa_queue", "ovt_lobbies", "ovt_queue", "players", "team_lobbies", "team_queue"],
+        "reason": "a plain read of one queue table that takes no lock; the table and the column are of closed sets, never "
+                  "from a request, and no string of the reach is a lock word"},
     # expanded at main 98926126; remaining here, because card_evidence and combat_evidence pass a list named
     # `checks` whole to stored_fault and the analyzer reads that name as changed in every module. Pinned WIDEST.
     "main._run_service_policy_audit:84164": {
@@ -323,7 +338,7 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence._sitting_rows:1477": {
+    "seat_evidence._sitting_rows:1482": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
@@ -390,21 +405,21 @@ JUDGED = {
     # same row (seat_evidence), or the index expression ROOM with its number (team_attach).
     # j19_failures scans them whole.
     # The worker alone runs them, never a route; no table of theirs is one that a ban changes (ban_sweep_tables).
-    "seat_evidence.stored_findings:756": {
+    "seat_evidence.stored_findings:761": {
         "reading": "VALUE", "values": {"seat_evidence|_MISSED": "ccbb6e3294f9a395"},
         "tables": ["seat_evidence_findings"],
         "reason": "a plain read of one game key's findings; every lane sets the limits of a judging before it"},
-    "seat_evidence.settle_unfound:911": {
+    "seat_evidence.settle_unfound:916": {
         "reading": "VALUE", "requested": True, "writes": True,
         "values": {"seat_evidence|_UNFOUND.text": "3a8b105189ac995e"}, "tables": ["seat_evidence_findings"],
         "reason": "marks the flagged findings of the judged keys that were not found again: it locks those rows and no "
                   "other, and waits for one at most as long as judging_limits says"},
-    "seat_evidence._sitting_details:1506": {
+    "seat_evidence._sitting_details:1511": {
         "reading": "VALUE", "requested": True,
         "values": {"seat_evidence|_SITTING_STORED.text": "016a74375baa6eb2"}, "tables": ["seat_evidence_findings"],
         "reason": "a plain read of one rule's findings under the keys its run produced; it takes no row lock and runs "
                   "behind judging_limits and before the first write"},
-    "seat_evidence.sitting_pass:1679": {
+    "seat_evidence.sitting_pass:1684": {
         "reading": "VALUE", "requested": True, "writes": True,
         "values": {"seat_evidence|_SITTING_UNFOUND.text": "39bfbbb75b6c5db4"}, "tables": ["seat_evidence_findings"],
         "reason": "marks one rule's flagged findings on the days its run judged that it did not find: the rows of that "
@@ -1654,8 +1669,8 @@ def test_j18_the_reports_seats_statement_is_one_text_with_no_lock_word(base):
 
 
 # ---- J19: the texts that hold a finding's mark or a room's index expression, scanned whole --------------------
-J19_PLACES = ("seat_evidence.stored_findings:756", "seat_evidence.settle_unfound:911",
-              "seat_evidence._sitting_details:1506", "seat_evidence.sitting_pass:1679", "team_attach.attach_game:381",
+J19_PLACES = ("seat_evidence.stored_findings:761", "seat_evidence.settle_unfound:916",
+              "seat_evidence._sitting_details:1511", "seat_evidence.sitting_pass:1684", "team_attach.attach_game:381",
               "team_attach.attach_game:383", "team_attach.attach_pass:646")
 
 
