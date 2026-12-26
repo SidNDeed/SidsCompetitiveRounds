@@ -138,10 +138,12 @@ class Spy:
             while f is not None and ("importlib" in f.f_code.co_filename or f.f_code.co_filename.startswith("<")):
                 f = f.f_back
             SNAP["by"] = os.path.basename(f.f_code.co_filename)
-        elif "first" in SNAP and name == "seat_evidence":
+        elif "first" in SNAP and name == "storable_text":   # seat_evidence's import after the closure's own
             rb = sys.modules["review_boot"]
             print("prior", ",".join(sorted(rb.PRIOR)) or "none")
             print("finder_first", sys.meta_path[0] is rb.FINDER)
+            print("executed", ",".join(sorted(rb.LOADED)))
+            print("elsewhere", ",".join(sorted(rb.executed_elsewhere())) or "none")
             raise Stop()
         return None
 sys.meta_path.insert(0, Spy())
@@ -165,18 +167,26 @@ print("closure", ",".join(sorted(n for n, m in mods.items() if n in CLOSURE
 def test_m2_the_api_entry_point_runs_no_closure_module_before_review_boot():
     """The api process (uvicorn main:app imports the app module by name with
     the app directory on sys.path) in a fresh interpreter: at the FIRST lookup
-    of review_boot, asked for by main.py, the repository modules already run
-    are exactly main, database, flag_evidence and identity_order (one pure
-    function, no repository import, no closure module), and no module in the
-    table is a closure module by name or by file; install() then recorded nothing
-    and put the source-only finder first. The modules uvicorn itself imports
-    before the app are third-party and are not in this measurement."""
+    of review_boot, asked for by seat_evidence.py (main.py imports flag_now
+    one line before its own import of review_boot, and flag_now imports
+    seat_evidence, whose first repository import is review_boot), the
+    repository modules already run are exactly main, database, flag_evidence,
+    flag_now, identity_order, own_builds and the head of seat_evidence, and no
+    module in the table is a closure module by name or by file; install() then
+    recorded nothing and put the source-only finder first, and every closure
+    module seat_evidence then imports was executed by that finder. The modules
+    uvicorn itself imports before the app are third-party and are not in this
+    measurement."""
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     out = subprocess.run([sys.executable, "-B", "-c", ENTRY, API], cwd=API, capture_output=True, text=True,
                          timeout=300, env=env)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.splitlines() == ["prior none", "finder_first True", "by main.py",
-                                       "repository database,flag_evidence,identity_order,main",
+    assert out.stdout.splitlines() == ["prior none", "finder_first True",
+                                       "executed card_measures,combat_measures,identity_clock_measures,"
+                                       "review_measures,review_rules",
+                                       "elsewhere none", "by seat_evidence.py",
+                                       "repository database,flag_evidence,flag_now,identity_order,main,own_builds,"
+                                       "seat_evidence",
                                        "closure none"]
 
 

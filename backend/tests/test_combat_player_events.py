@@ -142,6 +142,19 @@ def test_reaction_rows_say_not_reached_as_none():
     assert rows == [{"aim_on": None, "first": 250, "err": 7}]
 
 
+def test_a_cycle_whose_gun_state_is_not_known_has_no_magazine():
+    """Behind a list with entries left out, and at the number that ends the count of a room's points."""
+    for pt, left_out, mag in ((0, 1, 3), (1, 0, 3), (1, 1, None), (98, 0, 3), (99, 0, None)):
+        r = rec_with(gun_s=left_out)
+        r["gun_s"], r["sh_s"] = [cfx.gun(pt=0)], [cfx.cycle_group(0, 1, 4)]
+        r["sh_s"][0][0][cm.HDR["pt"]] = pt
+        (cycle,) = cpe.player_block_aim(records(r), P)["cycles"]
+        assert (cycle["mag"], cycle["units"], cycle["vol"], cycle["complete"]) == (mag, 4, 4, True)
+        r["sh_s"][0][1].pop()                                # one shot of the group is no longer listed
+        (cycle,) = cpe.player_block_aim(records(r), P)["cycles"]
+        assert (cycle["mag"], cycle["units"], cycle["vol"], cycle["complete"]) == (mag, 4, None, False)
+
+
 def test_the_volley_histogram_has_sixteen_bins():
     got = cpe.player_block_aim(records(rec_with()), P)["aim"]["volley"]
     assert len(got["hist"]) == cpe.HIST_BINS == 16

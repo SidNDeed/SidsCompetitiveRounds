@@ -128,14 +128,14 @@ class Player(Base):
     mail_discord_relay = Column(Boolean, nullable=False,
                                 server_default=FetchedValue())
     # Lifetime gun accuracy + block success counters (migration 038).
-    # Accumulated from each submitted non-invalidated match's local_* fields on the reporter.
+    # Accumulated from each accepted 1v1 report, both seats (the reporter alone before 479).
     bullets_fired = Column(BigInteger, nullable=False, default=0)
     bullets_hit = Column(BigInteger, nullable=False, default=0)
     blocks_activated = Column(BigInteger, nullable=False, default=0)
     blocks_successful = Column(BigInteger, nullable=False, default=0)
     # Lifetime input-rate counters (migration 102, v1.29 Compare tab).
     # Accumulated from the reporter's per-match local_keys_pressed /
-    # local_active_seconds — same one-sided pattern as bullets_fired.
+    # local_active_seconds: the reporter's seat only.
     keys_pressed_total = Column(BigInteger, nullable=False, default=0)
     active_seconds_total = Column(Double, nullable=False, default=0)
     # Win-streak achievement counters (migration 112, v1.30 item 2). Updated on
@@ -309,6 +309,20 @@ class Match(Base):
     p2_blocks_successful = Column(Integer, nullable=True)
     p2_keys_pressed = Column(Integer, nullable=True)
     p2_active_seconds = Column(Double, nullable=True)
+    # What the OTHER player's game counted about this side's player (migration
+    # 449, seen_play.py). Only the side that did not report has values; NULL =
+    # nobody counted, never 0. `about` = the block count can hold blocks the
+    # player did not press. Read by the session report and by nothing else.
+    p1_seen_bullets_fired = Column(Integer, nullable=True)
+    p1_seen_bullets_hit = Column(Integer, nullable=True)
+    p1_seen_blocks_activated = Column(Integer, nullable=True)
+    p1_seen_blocks_successful = Column(Integer, nullable=True)
+    p1_seen_blocks_about = Column(Boolean, nullable=True)
+    p2_seen_bullets_fired = Column(Integer, nullable=True)
+    p2_seen_bullets_hit = Column(Integer, nullable=True)
+    p2_seen_blocks_activated = Column(Integer, nullable=True)
+    p2_seen_blocks_successful = Column(Integer, nullable=True)
+    p2_seen_blocks_about = Column(Boolean, nullable=True)
     # Cumulative scoring timeline "p1Total:p2Total,..." (total = rounds*2+points)
     # in match-row p1/p2 orientation — drives the history score-hover graph.
     point_timeline = Column(String(512), nullable=True)
@@ -833,11 +847,27 @@ class BugReportEvent(Base):
 # ── Anti-cheat & admin (v1.21.0) ──────────────────────────────
 
 class FlaggedMatch(Base):
-    """Append-only audit log of suspicious matches. Multiple flags may attach to one match."""
+    """Append-only audit log of suspicious matches. Multiple flags may attach to one match.
+
+    Migration 472: a flag names ONE game, a 1v1 match (match_id), a 2v2 match
+    (team_match_id) or an FFA match (ffa_match_id)."""
     __tablename__ = "flagged_matches"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(match_id, team_match_id, ffa_match_id) = 1",
+                        name="flagged_matches_one_game"),
+        Index("ix_flagged_matches_team_match", "team_match_id",
+              postgresql_where=text("team_match_id IS NOT NULL")),
+        Index("ix_flagged_matches_ffa_match", "ffa_match_id",
+              postgresql_where=text("ffa_match_id IS NOT NULL")),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    match_id = Column(UUID(as_uuid=True), ForeignKey("matches.id", ondelete="CASCADE"), nullable=False)
+    match_id = Column(UUID(as_uuid=True), ForeignKey("matches.id", ondelete="CASCADE"), nullable=True)
+    team_match_id = Column(UUID(as_uuid=True), ForeignKey("team_matches.id", ondelete="CASCADE"),
+                           nullable=True)
+    # ffa_matches has no class here, so its foreign key (472's
+    # flagged_matches_ffa_match_id_fkey) is the migration's alone.
+    ffa_match_id = Column(UUID(as_uuid=True), nullable=True)
     series_id = Column(UUID(as_uuid=True), ForeignKey("ranked_series.id", ondelete="SET NULL"), nullable=True)
     player_steam_ids = Column(ARRAY(String), nullable=False)
     flag_reason = Column(String(64), nullable=False)
@@ -1864,18 +1894,39 @@ class SeatEvidenceFinding(Base):
     __table_args__ = (
         UniqueConstraint("scope", "dedup_key", "rule_id", name="seat_evidence_findings_once"),
         CheckConstraint("scope IN ('game', 'sitting')", name="seat_evidence_findings_scope"),
+        # 370, 390, 472
+        CheckConstraint("domain IN ('seat', 'card', 'combat', 'mode')", name="seat_evidence_findings_domain"),
+        # 472: a 1v1 row names no game_id; a row of a mode names its game there and has no match_id
+        CheckConstraint("(mode = '1v1' AND game_id IS NULL AND domain <> 'mode') "
+                        "OR (mode IN ('2v2', 'ffa') AND game_id IS NOT NULL AND match_id IS NULL "
+                        "AND domain = 'mode' AND ((scope = 'sitting' AND dedup_key LIKE 'mode %') "
+                        "OR (scope = 'game' AND dedup_key LIKE 'pair %')))", name="seat_evidence_findings_mode"),
+        Index("ux_seat_evidence_findings_domain", "domain", "scope", "dedup_key", "rule_id", unique=True),
     )
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     scope = Column(String(8), nullable=False, default="game", server_default="game")
+    domain = Column(String(8), nullable=False, default="seat", server_default="seat")
+    mode = Column(String(8), nullable=False, default="1v1", server_default="1v1")
+    game_id = Column(UUID(as_uuid=True), nullable=True)
     dedup_key = Column(String(160), nullable=False)
     rule_id = Column(String(16), nullable=False)
     rules_rev = Column(String(16), nullable=False)
     match_id = Column(UUID(as_uuid=True), nullable=True)
     details = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # Migration 476: when the row was first written. The database's default writes it; no statement of the api
+    # names it in an INSERT or an UPDATE, so no later pass moves it. computed_at is the last pass that produced
+    # the finding, changed_at the last one whose details differed.
+    first_found_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     computed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     changed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     flag_id = Column(UUID(as_uuid=True), nullable=True)
+    # Migration 478, written for a row with a flag only (seat_evidence.settle_unfound, sitting_pass; mode_evidence):
+    # when it was last judged again and not found, and the rule set of that judging, where it answered for this
+    # check. Behind that name, or alone, can stand ~, ~lo or ~hi: whom the rule set that wrote the row has judged
+    # since and not found (seat_evidence, UNFOUND_OWN). seat_evidence.unfound_under reads the name alone.
+    unfound_rev = Column(String(16), nullable=True)
+    unfound_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class ModReleaseDigest(Base):

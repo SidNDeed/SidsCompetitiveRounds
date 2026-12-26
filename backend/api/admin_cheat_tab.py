@@ -1,7 +1,9 @@
 """The server door of the mod's in-game Cheats tab (Admin group of the mod's
 menu): seven admin GET reads under /api/v1/admin/cheat-tab/, each answering
 the body the matching build function of admin_cheat_page.py (the play read's:
-admin_cheat_play.py) builds, unchanged.
+admin_cheat_play.py) builds, unchanged. The game read's body gets one key more
+there, `play` (admin_cheat_game.py). Its `match_id` may also name a ranked 2v2
+or FFA game; the body is then admin_cheat_team.tm_game's, without `play`.
 
 What each read requires, in this order:
   1. admin_cheat_page's statement and lock time limits for the open
@@ -32,7 +34,9 @@ build of one finding on the list of our own test builds, or takes it off
 (own_builds.py). It requires steps 1 and 2, its signature's target being the
 finding's number and `own` as sent, `{finding_id}:{own}`. A change and its one
 row in the moderator log are one transaction; a call that changes nothing
-writes nothing. The answer and the log hold neither a build id nor the note.
+writes nothing. The note is the reason in that row, and the row's details name
+the build ids that the call put on the list or took off (`digests`); the answer
+repeats neither (of a build id it has the first digits, own_builds.ob_id_words).
 """
 
 from __future__ import annotations
@@ -52,6 +56,7 @@ from fastapi.exceptions import RequestValidationError as _CtValidationError
 from fastapi.responses import JSONResponse as _CtJSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession as _CtAsyncSession
 
+import admin_cheat_game as _ct_gm
 import admin_cheat_page as _ct_cp
 import admin_cheat_play as _ct_pl
 import own_builds as _ct_ob
@@ -183,9 +188,10 @@ async def cheat_tab_overview(request: _CtRequest, admin_steam_id: str = _CtQuery
     actor = await _ct_door(request, db, "overview", admin_steam_id, hmac_signature)
     # the page's overview takes no window (its windows are fixed); `days` is
     # held to the page's bounds all the same, so a bad one is 400
-    _ct_cp._days(_ct_page_view(request, "overview"), 7)
+    view = _ct_page_view(request, "overview")
+    _ct_cp._days(view, 7)
     await _ct_cp.page_read(request, db, "overview", actor)
-    return await _ct_answer(db, await _ct_cp.build_overview(db))
+    return await _ct_answer(db, await _ct_cp.build_overview(db, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/cheats", tags=["Admin"])
@@ -193,7 +199,8 @@ async def cheat_tab_cheats(request: _CtRequest, admin_steam_id: str = _CtQuery(.
                            hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "cheats", admin_steam_id, hmac_signature)
     await _ct_cp.page_read(request, db, "cheats", actor)
-    return await _ct_answer(db, await _ct_cp.build_cheats(db, _ct_cp._days(_ct_page_view(request, "cheats"), 30)))
+    view = _ct_page_view(request, "cheats")
+    return await _ct_answer(db, await _ct_cp.build_cheats(db, _ct_cp._days(view, 30), **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/findings", tags=["Admin"])
@@ -202,7 +209,7 @@ async def cheat_tab_findings(request: _CtRequest, admin_steam_id: str = _CtQuery
     actor = await _ct_door(request, db, "findings", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "findings")
     args = await _ct_audited(view, db, "findings", actor)
-    return await _ct_answer(db, await _ct_cp.build_findings(db, view, args=args))
+    return await _ct_answer(db, await _ct_cp.build_findings(db, view, args=args, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/players", tags=["Admin"])
@@ -210,7 +217,8 @@ async def cheat_tab_players(request: _CtRequest, admin_steam_id: str = _CtQuery(
                             hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "players", admin_steam_id, hmac_signature)
     await _ct_cp.page_read(request, db, "players", actor)
-    return await _ct_answer(db, await _ct_cp.build_players(db, _ct_page_view(request, "players")))
+    view = _ct_page_view(request, "players")
+    return await _ct_answer(db, await _ct_cp.build_players(db, view, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/player", tags=["Admin"])
@@ -219,7 +227,7 @@ async def cheat_tab_player(request: _CtRequest, admin_steam_id: str = _CtQuery(.
     actor = await _ct_door(request, db, "player", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "player")
     args = await _ct_audited(view, db, "player", actor)
-    return await _ct_answer(db, await _ct_cp.build_player(db, view, actor, args=args))
+    return await _ct_answer(db, await _ct_cp.build_player(db, view, actor, args=args, **_ct_cp.cp_clock(view)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/game", tags=["Admin"])
@@ -228,15 +236,19 @@ async def cheat_tab_game(request: _CtRequest, admin_steam_id: str = _CtQuery(...
     actor = await _ct_door(request, db, "game", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "game")
     args = await _ct_audited(view, db, "game", actor)
-    return await _ct_answer(db, await _ct_cp.build_game(db, view, actor, args=args))
+    body = await _ct_cp.build_game(db, view, actor, args=args)
+    if "team_game" not in body:              # the body about a 2v2 or FFA game goes out as it came, without `play`
+        body = await _ct_gm.cgp_with_play(db, body)
+    return await _ct_answer(db, body)
 
 
 @cheat_tab_router.get(CT_ROOT + "/play", tags=["Admin"])
 async def cheat_tab_play(request: _CtRequest, admin_steam_id: str = _CtQuery(...),
                          hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "play", admin_steam_id, hmac_signature)
-    args = await _ct_audited(_ct_page_view(request, "play"), db, "play", actor)
-    return await _ct_answer(db, await _ct_pl.build_play(db, args))
+    view = _ct_page_view(request, "play")
+    args = await _ct_audited(view, db, "play", actor)
+    return await _ct_answer(db, await _ct_pl.build_play(db, args, **_ct_cp.cp_clock(view)))
 
 
 def _ct_own_args(finding_id, own, note):
@@ -254,7 +266,7 @@ def _ct_own_args(finding_id, own, note):
 
 
 async def _ct_own_change(db, finding_id, add, note, actor):
-    """(status, builds changed, the finding's new block) of the own-build
+    """(status, the ids of the builds changed, the finding's new block) of the own-build
     action on one finding of the loaded rule set, in the open transaction.
     The builds are read from the finding's own game (own_builds.ob_read), never
     taken from the request."""
@@ -274,12 +286,14 @@ async def _ct_own_change(db, finding_id, add, note, actor):
         shas = _ct_ob.ob_markable(recs)
         if not shas:
             raise _CtHTTPException(409, "no_admin_build")
-        n = await _ct_ob.ob_add(run, shas, note, actor)
-        listed, status = listed | set(shas), "listed" if n else "already_listed"
+        moved = await _ct_ob.ob_add(run, shas, note, actor)
+        listed, status = listed | set(shas), "listed" if moved else "already_listed"
     else:
-        n = await _ct_ob.ob_remove(run, sorted(listed)) if listed else 0
-        listed, status = set(), "removed" if n else "not_listed"
-    return status, n, _ct_ob.ob_blocks(recs, listed, True).get(finding_id, _ct_ob.ob_block(_ct_ob.OB_UNKNOWN))
+        # every build of the game, so that the row of one registered as a release since then goes too
+        shas = sorted({r["sha"] for r in recs if r.get("sha")})
+        moved = await _ct_ob.ob_remove(run, shas) if shas else []
+        listed, status = set(), "removed" if moved else "not_listed"
+    return status, moved, _ct_ob.ob_blocks(recs, listed, True).get(finding_id, _ct_ob.ob_block(_ct_ob.OB_UNKNOWN))
 
 
 @cheat_tab_router.post(CT_OWN_BUILD, tags=["Admin"])
@@ -293,7 +307,8 @@ async def cheat_tab_own_build(finding_id: str = _CtQuery(...), own: str = _CtQue
     status, changed, block = await _ct_own_change(db, fid, add, why, admin_steam_id)
     if changed:
         await _modlog_write(db, actor=admin_steam_id, action="own_test_build", reason=why,
-                            details={"op": "add" if add else "remove", "finding": fid, "builds": changed})
+                            details={"op": "add" if add else "remove", "finding": fid, "builds": len(changed),
+                                     "digests": changed})
         await db.commit()
     else:
         await db.rollback()

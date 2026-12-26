@@ -25,7 +25,7 @@ def test_every_table_prefix_names_a_registered_measure():
     import card_measures  # noqa: F401  (registers its measures)
     import combat_measures  # noqa: F401
     import identity_clock_measures  # noqa: F401
-    names = [n for n, e in rm.REGISTRY.items() if e.kind == "measure"]
+    names = [n for n, e in rm.REGISTRY.items() if e.kind in ("measure", "mode", "counter", "mode_sitting")]
     assert len(names) > 100
     dead = [p for p, _w, _u in cp.MEASURES if not any(n.startswith(p) for n in names)]
     assert dead == []
@@ -78,9 +78,11 @@ def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness()
     assert marked == {PB} and witness == {PA}
     line = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    # round rz: the players, the day and what was counted; no number and no direction
+    # the players, the day, what was counted and against what, why PlayerB is named; no number, and no direction
+    # the item does not show
     assert line == ("PlayerA: right-click blocks that stopped a shot out of their right-click blocks against PlayerB "
-                    "on 2026-12-01.")
+                    "on 2026-12-01, compared with their usual rate. PlayerB is named as the opponent in those games; "
+                    "PlayerA playing badly or a poor connection can give the same numbers.")
 
 
 def test_rate_sitting_marks_the_subject_control():
@@ -90,7 +92,8 @@ def test_rate_sitting_marks_the_subject_control():
     assert marked == {PB} and witness == set()
     line = cp.sitting_sentence(rule, {"subject_is_lo": False, "r": 0.54, "o": 0.31},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    assert line == ("PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01.")
+    assert line == ("PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01, tested against all "
+                    "players' games and above their own usual.")
 
 
 def test_a_card_window_finding_names_no_player():
@@ -155,7 +158,7 @@ def test_player_view_puts_the_plugin_finding_first_with_games_and_days():
 def test_every_finding_read_is_of_the_loaded_rule_set_only():
     for name in ("FINDINGS_SQL", "GAME_FINDINGS_SQL", "PLAYERS_SQL", "RULE_STATS_SQL", "RULE_DAILY_SQL",
                  "CHEATS_NAMED_SQL", "GAME_FINDINGS_TOTAL_SQL", "PLAYER_FINDINGS_SQL",
-                 "PLAYER_FINDINGS_TOTAL_SQL", "DAYS_SQL", "PLUGIN_FINDINGS_SQL"):
+                 "PLAYER_FINDINGS_TOTAL_SQL", "DAYS_SQL", "PLUGIN_FINDINGS_SQL", "MODE_FINDINGS_SQL"):
         sql = getattr(cp, name)
         assert sql.count("seat_evidence_findings") == 1, name
         assert sql.count("f.rules_rev = CAST(:rev AS varchar)") == 1, name
@@ -348,7 +351,7 @@ def _row(rule, items, scope="game", dk=None):
     return {"id": 501, "rule_id": rule.id, "scope": scope, "domain": "seat",
             "dedup_key": dk or "identity key1|%s|%s" % (PA, PB), "rules_rev": "rev1",
             "match_id": "1b2c3d4e-0000-4000-8000-000000000001", "details": {"items": items},
-            "computed_at": None, "changed_at": None, "flag_id": None, "ended_at": None,
+            "first_found_at": None, "computed_at": None, "changed_at": None, "flag_id": None, "ended_at": None,
             "is_ranked": True, "series_id": None, "player1_id": PA, "player2_id": PB, "room": "room-x",
             "s1": STEAM_A, "n1": "PlayerA", "s2": STEAM_B, "n2": "PlayerB"}
 

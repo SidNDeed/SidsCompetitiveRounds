@@ -116,17 +116,20 @@ def test_more_players_than_the_band_counts_are_said(monkeypatch, stored, players
     assert (b["reason"], b["players"], b["players_capped"]) == ("few_players", players, capped)
 
 
-@pytest.mark.parametrize("n, capped", [(2, False), (3, True)])
-def test_more_players_than_the_usual_share_counts_are_said(monkeypatch, n, capped):
-    monkeypatch.setattr(an, "AN_PLAYERS_MAX", 2)
+@pytest.mark.parametrize("found, capped", [(2, False), (3, True)])
+def test_older_games_that_the_usual_share_leaves_out_are_said(monkeypatch, found, capped):
+    # the reading takes two games; its row without a player says how many it found
+    monkeypatch.setattr(pl, "PL_ONE_GAMES_MAX", 2)
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
     monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 4)
-    rows = _faced((1, 4), (1, 4), (4, 4))[:n]
-    u = pl.pl_usual(rows)
+    rows = [{"p": None, "faced": found, "absorbed": 0}] + _faced((1, 4), (1, 4))
+    u = pl._pl_usual_both(rows)[0]
     assert (u["state"], u["players"], u["players_capped"], u["p90_share"]) == ("ok", 2, capped, 0.25)
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 9)
-    u = pl.pl_usual(rows)
+    u = pl._pl_usual_both(rows)[0]
     assert (u["reason"], u["players"], u["players_capped"]) == ("few_players", 2, capped)
+    # nobody was read, so nothing is said about a cut
+    assert pl.pl_usual_answer("missing", "not_read", None)["players_capped"] is None
 
 
 def test_the_band_is_read_once_per_version_until_its_time_is_up(monkeypatch):
@@ -175,8 +178,8 @@ def _faced(*pairs):
 def test_the_usual_share_of_blocks_counts_each_player_once_and_is_missing_below_the_fixed_number(monkeypatch):
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
     monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 10)
-    # shares 0.1, 0.25 (of 400 shots: one player still) and 0.6; the fourth faced 9 shots, the fifth none
-    rows = _faced((1, 10), (100, 400), (6, 10), (9, 9), (0, 0))
+    # shares 0.1 (over two games), 0.25 (of 400 shots: one player still) and 0.6; the fourth faced 9 shots, the fifth none
+    rows = _faced((0, 4), (100, 400), (6, 10), (9, 9), (0, 0)) + [{"p": "0", "absorbed": 1, "faced": 6}]
     u = pl.pl_usual(rows)
     # places 0.2, 1 and 1.8 of the three: 0.1 + 0.2 * 0.15; 0.25; 0.25 + 0.8 * 0.35
     assert (u["state"], u["reason"], u["p10_share"], u["p50_share"], u["p90_share"]) == ("ok", None, 0.13, 0.25, 0.53)
@@ -220,8 +223,7 @@ def test_the_usual_share_is_read_once_until_its_time_is_up_and_a_failed_read_is_
     first = read()                                              # the failed read is not held
     assert (first["p50_share"], len(asked)) == (0.25, 2)
     # sixty UTC days with today: 30 of January from the 2nd on, 28 of February, 2 of March
-    assert asked[1] == (pl.PL_USUAL_SQL, {"since": datetime(2026, 1, 2, tzinfo=timezone.utc), "now": now, "least": 1,
-                                          "lim": 5001})
+    assert asked[1] == (pl.PL_USUAL_SQL, {"since": datetime(2026, 1, 2, tzinfo=timezone.utc), "now": now, "lim": 5001})
     first["p50_share"] = "changed by its reader"
     assert read()["p50_share"] == 0.25 and len(asked) == 2      # held: no second read
     # held beside the aim band's, under a name no measurement version has
@@ -234,7 +236,7 @@ def test_the_usual_share_is_read_once_until_its_time_is_up_and_a_failed_read_is_
 def _aim_row(rec, cv=1):
     return {"cv": cv, "caps": json.dumps(rec["caps"]), "lost": json.dumps(rec.get("drop")),
             "hist": json.dumps(rec["a1s"]), "summed": json.dumps(rec["a1sum"][0]),
-            "guns": json.dumps(rec["gun_s"])}
+            "guns": json.dumps(rec["gun_s"]), "guns_cut": json.dumps(rec["omit"]["gun_s"])}
 
 
 def _volleys(n_bin3, no_sight=0, spr=()):
@@ -364,15 +366,35 @@ def test_the_guns_spread_of_a_part_of_a_game_is_not_said_to_be_unrecorded():
     assert (a["state"], a["gun_state"], a["gun_reason"]) == ("ok", "missing", "not_recorded")
 
 
+@pytest.mark.parametrize("left_out", (1, None))
+def test_the_guns_spread_of_a_cut_list_is_not_known(left_out):
+    """The list keeps a game's first states. The spread stands beside the aim of all the games added, so one cut list,
+    or a count that cannot be read, takes it from all of them."""
+    whole, part = _volleys(8, 0, (10, 30)), _volleys(6, 0, (50,))
+    part["omit"]["gun_s"] = left_out
+    a = pl.pl_aim(2, [_aim_row(whole), _aim_row(part)])
+    assert (a["state"], a["volleys"], a["games_partial"]) == ("ok", 14, 0)               # the aim's own figures stay
+    assert (a["gun_state"], a["gun_reason"], a["gun_spread_mrad"], a["gun_points"]) == (
+        "missing", "record_partial", None, 0)
+    part["omit"]["gun_s"] = 0
+    a = pl.pl_aim(2, [_aim_row(whole), _aim_row(part)])                                   # control: both are whole
+    assert (a["gun_state"], a["gun_reason"], a["gun_spread_mrad"], a["gun_points"]) == ("ok", None, 30, 3)
+    whole["gun_s"], whole["omit"]["gun_s"] = [], 4                                        # a list that was removed by age
+    a = pl.pl_aim(1, [_aim_row(whole)], {"gun": {1: "gone"}})
+    assert (a["gun_state"], a["gun_reason"], a["gun_why"]) == ("missing", "not_recorded", "gone")
+
+
 def test_hands_that_entered_no_sum_are_not_said_to_be_unrecorded():
     assert [pl.pl_luck_seat(None, listed)["reason"] for listed in (True, False)] == ["not_weighed", "not_recorded"]
 
 
-def _hand_row(omit=None, inc=0, own=True, slots=(0, 1), n=2, match_id=1, role=None):
+def _hand_row(omit=None, inc=0, own=True, slots=(0, 1), n=2, match_id=1, role=None, **places):
     hand = [0] * 18
     f = card_measures._hand_fields(list(range(18)))         # name -> its place in a hand's row
     role = role if role is not None else 0 if own else 1
     hand[f["w"]], hand[f["n"]], hand[f["sl"]], hand[f["sp"]] = role, n, list(slots), []
+    for name, value in places.items():
+        hand[f[name]] = value
     return {"match_id": match_id, "own": own, "hands": json.dumps([hand]), "cards": json.dumps([[0, "Aa", 0], [1, "Bb", 2]]),
             "omitted": json.dumps(dict({"hd": 0, "sl": 0}, **(omit or {}))), "inc": json.dumps(inc)}
 
@@ -425,6 +447,15 @@ def test_a_hand_of_unknown_role_beside_the_players_makes_the_record_a_part():
     row = _hand_row()
     row["hands"] = json.dumps(json.loads(row["hands"]) + json.loads(_hand_row(role=-1)["hands"]))
     assert _shown(row) == ("ok", None, 2, [1, 0, 1, 0], 1, 1, 1)
+
+
+@pytest.mark.parametrize("ds, pk, partial", [
+    (0, -2, 1),         # no end pick came, and another actor's spawn was not kept
+    (-1, -2, 0),        # no end pick came, and every spawn was kept
+    (0, 1, 0)])         # the end pick came: its own list is whole, whoever sent the spawns
+def test_a_hand_whose_spawns_were_not_all_kept_is_a_part(ds, pk, partial):
+    assert card_measures.W["pk_none"] == -2
+    assert _shown(_hand_row(ds=ds, pk=pk)) == ("ok", None, 2, [1, 0, 1, 0], 1, partial, 1)
 
 
 def test_a_hand_with_fewer_cards_listed_than_it_had_is_a_part():

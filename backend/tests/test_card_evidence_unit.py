@@ -30,6 +30,7 @@ import card_read_dispositions as crdisp  # noqa: E402
 import card_read_dynamic as crd  # noqa: E402
 import card_read_sets as crs  # noqa: E402
 import card_revision_kit as k  # noqa: E402
+import finding_first_found as fff  # noqa: E402
 import review_rules as rr  # noqa: E402
 import seat_evidence as se  # noqa: E402
 
@@ -569,6 +570,23 @@ def test_same_cards_rule_measures():
     assert k.view([("a", "b", full)], [], "off")["game"]["b4.sc.norule"] == 0
 
 
+@pytest.mark.parametrize("side", (0, 1))
+def test_same_cards_compares_nothing_where_a_record_states_an_own_hand_twice(side):
+    """Which of the two was dealt cannot be told. A hand of the other player is not read here: stated twice it changes
+    nothing."""
+    c = k.fixture_census("game2_held_samecards")
+    rec = k.on_census(k.fixture_record("game2_held_samecards"), c)
+
+    def figures(*twice):
+        recs = [copy.deepcopy(rec), copy.deepcopy(rec)]
+        for j in twice:
+            recs[side]["hd"].insert(j, copy.deepcopy(rec["hd"][j]))
+        game = k.view([("a", "b", recs[0]), ("b", "a", recs[1])], [c], "on")["game"]
+        return game["b4.sc.norule"], game["b4.sc.open"], game["b4.sc.k"]
+    assert [e[2] for e in rec["hd"]] == [1, 0, 0] and figures() == (0, 0, 0)
+    assert [figures(j) for j in range(3)] == [(0, 0, 0), (0, None, None), (0, None, None)]
+
+
 
 
 def test_two_records_pair_by_dealer_phase_deal_and_view():
@@ -583,6 +601,18 @@ def test_two_records_pair_by_dealer_phase_deal_and_view():
     other["hd"][1][14] = 9999                                    # another pick view: not a pair
     v = k.view([("a", "b", full), ("b", "a", other)])
     assert v["game"]["b4.pair.n"] == 3 and v["game"]["b4.pair.unpair"] == 1
+
+
+@pytest.mark.parametrize("side", (0, 1))
+def test_a_hand_one_record_states_twice_is_no_pair(side):
+    """Which of the two hands the other record holds cannot be told."""
+    full = k.fixture_record("full_game")
+    recs = [full, k.mirror(full)]
+    recs[side]["hd"].insert(1, copy.deepcopy(recs[side]["hd"][1]))
+    v = k.view([("a", "b", recs[0]), ("b", "a", recs[1])])
+    twice = tuple(full["hd"][1][:2])
+    assert v["game"]["b4.pair.n"] == 3 and v["game"]["b4.pair.unpair"] == 1
+    assert twice not in {(m["o"], m["k"]) for _r, m in v["pairs"]}
 
 
 def test_coverage_is_paired_only_when_both_records_name_each_other():
@@ -1025,8 +1055,14 @@ _DOMAIN_PREDICATES = (
     ("api/card_evidence.py", "DELETE", "domain = 'card'"),
     ("api/seat_evidence.py", "INSERT", "INSERT INTO seat_evidence_findings (scope, dedup_key"),   # default 'seat'
     ("api/seat_evidence.py", "UPDATE", "WHERE id = :i"),
+    # the marks of flagged findings: by scope and by whole keys, and a lane's keys are its own
+    ("api/seat_evidence.py", "UPDATE", "scope = :s AND flag_id IS NOT NULL AND unfound_at IS NOT NULL"),
+    ("api/seat_evidence.py", "UPDATE", "scope = :s AND dedup_key = ANY(CAST(:keys AS varchar[])) AND flag_id IS NOT NULL"),
     ("api/seat_evidence.py", "DELETE", "scope = 'game' AND dedup_key = :k"),
     ("api/seat_evidence.py", "DELETE", "dedup_key NOT LIKE 'card %'"),
+    ("api/seat_evidence.py", "DELETE", "scope = 'sitting' AND rule_id = :rid AND flag_id IS NULL "
+                                       "AND dedup_key NOT LIKE '% %'"),
+    ("api/seat_evidence.py", "UPDATE", "scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL"),
     ("sql/370_card_evidence.sql", "UPDATE", "dedup_key LIKE 'card %'"),
     ("sql/rollback_370_card_evidence.sql", "DELETE", "domain = 'card'"),
     # the combat lane (its migration 390 adds the domain value; its rollback
@@ -1036,6 +1072,8 @@ _DOMAIN_PREDICATES = (
     ("api/combat_evidence.py", "DELETE", "domain = 'combat'"),
     ("sql/rollback_390_combat_evidence.sql", "DELETE", "domain = 'combat'"),
     ("sql/rollback_390_combat_evidence.sql", "DELETE", "left(dedup_key, 7) = 'combat '"),
+    # the first-found column's fill: every domain alike, on purpose, and only its own column
+    ("sql/" + fff.NAME, "UPDATE", "SET first_found_at = LEAST(computed_at, changed_at)"),
 )
 
 
@@ -1068,7 +1106,7 @@ def test_every_write_on_the_shared_findings_table_is_kept_to_one_domain():
     rows = _domain_table()
     assert None not in [p for _f, _k, p in rows], rows
     assert rows == sorted(_DOMAIN_PREDICATES, key=lambda r: (r[0], r[1], r[2]))   # the count is checkable
-    assert len(rows) == 14
+    assert len(rows) == 19
     # the seat purge names the card key form; control: without it the row is unclassified
     purge = [s for kk, s in _finding_writes("api/seat_evidence.py") if "changed_at <" in s]
     assert len(purge) == 1 and "dedup_key NOT LIKE 'card %'" in purge[0]
@@ -1158,7 +1196,10 @@ def test_m1_the_analysis_sees_a_new_read_the_catalog_lacks():
     edits = (('"b4.hand.phase": f["o"]', '"b4.hand.phase": len(sl)', "b4.hand.phase", "sl"),
              ('_bits(f["src"], len(f["sl"]))', '_bits(f["src"], len(f["sp"]))', "b4.sc.norule", "sp"),
              ('"b4.rec.index": rf.i', '"b4.rec.index": len(rec["ap"])', "b4.rec.index", "ap"),
-             ('"b4.ph.role": w', '"b4.ph.role": w if not rf.first_lost else -1', "b4.ph.role", "first"),
+             ('"b4.ph.role": None if w < 0 else w', '"b4.ph.role": None if w < 0 or rf.first_lost else w',
+              "b4.ph.role", "first"),
+             # a slice of a hand entry that is not one from its front: positions no longer hold
+             ('hn = e[:WIDTH["hd"]]', 'hn = e[0:WIDTH["hd"]]', "b4.hand.phase", "sl"),
              # a control decision over a stated omission count
              ('    if series_sc is None or rule < 0:', '    if series_sc is None or rule < 0 or not rf.ph_ok:',
               "b4.sc.rule", "ph"))

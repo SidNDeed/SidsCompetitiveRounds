@@ -259,6 +259,7 @@ def weighed(held, monkeypatch):
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
     monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
     monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 1)
+    monkeypatch.setattr(pl, "PL_ONE_LEAST", dict.fromkeys(pl.PL_ONE_LEAST, 1))
     monkeypatch.setattr(an, "_AN_CACHE", {})
     return held
 
@@ -304,7 +305,13 @@ def _usual_rows(live, now):
 def test_the_usual_share_of_blocks_over_the_players(weighed, live, play):
     now = pl._pl_cp._cp_now()
     rows = _usual_rows(live, now)
-    seen = {r["p"]: (int(r["faced"]), int(r["absorbed"])) for r in rows}
+    (found,) = [r for r in rows if r["p"] is None]              # how many games the reading found
+    rows = [r for r in rows if r["p"] is not None]
+    assert int(found["faced"]) >= len({r["p"] for r in rows}) / 2
+    seen = {}                                   # one row per player and game
+    for r in rows:
+        n = seen.get(r["p"], (0, 0))
+        seen[r["p"]] = (n[0] + int(r["faced"]), n[1] + int(r["absorbed"]))
     # P: G1's newest record 11 / 3 (its older one, 600, is not read) and G2 5 / 0; the records of another room
     # (900), against a player who was not in G2 (800), of G4 and G5 (500 each) and of G0, sixty days ago (400),
     # are not read. O: what reached O in G1. One game each for the player of `told` and for S_LOST.
@@ -341,7 +348,7 @@ def _same_players(rows_of, count, monkeypatch, module, name):
     return go
 
 
-def test_the_statement_of_the_usual_share_keeps_the_players_its_test_keeps(weighed, live, play, monkeypatch):
+def test_the_usual_share_asks_for_the_least_shots_after_all_games_are_added(weighed, live, play, monkeypatch):
     import test_title_ladder_hooks_live as lh
     now, want = pl._pl_cp._cp_now(), {S_OLD: 99, S_GONE: 100, S_LOST: 199, S_SEEN: 200}     # S_LOST: 198 and its seed's 1
 
@@ -366,9 +373,13 @@ def test_the_statement_of_the_usual_share_keeps_the_players_its_test_keeps(weigh
         await game(db, "plleast1", ((S_OLD, 99), (S_GONE, 60)))
         await game(db, "plleast2", ((S_SEEN, 200), (S_LOST, 198)))
         await game(db, "plleast3", ((S_GONE, 40), (S_BAND[1], 0)))
-        every = await _same_players(lambda d: pl._pl_usual_rows(d, now), lambda r: int(r["faced"]), monkeypatch, pl,
-                                    "PL_USUAL_MIN_FACED")(db)
-        assert {s: every[str(play.ids[s])] for s in want} == want and str(play.ids[S_BAND[1]]) not in every
+        rows, every = [r for r in await pl._pl_usual_rows(db, now) if r["p"] is not None], {}
+        for r in rows:                                          # one row per player and game: S_GONE has two
+            every[r["p"]] = every.get(r["p"], 0) + int(r["faced"])
+        assert {s: every[str(play.ids[s])] for s in want} == want and every[str(play.ids[S_BAND[1]])] == 0
+        for least in LEASTS:
+            monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", least)
+            assert pl.pl_usual(rows)["players"] == sum(1 for n in every.values() if n >= least), least
     _in_a_transaction(live, go)
 
 
@@ -415,6 +426,12 @@ def test_the_work_over_the_records_leaves_the_loop_free(weighed, play, monkeypat
             seen[_name] = threading.get_ident()
             return _real(*a, **k)
         monkeypatch.setattr(pl, name, noted)
+    counts, real_counts = {}, pl._pl_counts
+
+    def counted(raw, width):
+        counts.setdefault(width, set()).add(threading.get_ident())
+        return real_counts(raw, width)
+    monkeypatch.setattr(pl, "_pl_counts", counted)
     real_luck = pl._pl_luck
 
     async def luck(*a):
@@ -424,12 +441,20 @@ def test_the_work_over_the_records_leaves_the_loop_free(weighed, play, monkeypat
     _play(weighed)
     assert sorted(seen) == ["pl_aim", "pl_blocking", "pl_causes", "pl_offers"] and len(loop) == 1
     assert loop[0] not in seen.values()
+    # the two decodings that have no function of their own: the shots (three counts) and the refused presses
+    assert {3, pl.PL_B5_WIDTH} <= set(counts) and loop[0] not in set().union(*counts.values())
 
 
-def test_a_player_no_shot_is_recorded_for_starts_no_read_of_the_range(weighed, play):
-    n = len(weighed.stmts)
-    u = _play(weighed, steam=S_BARE)["blocking"]["usual"]
+def test_a_player_no_shot_is_recorded_for_is_held_against_no_range(weighed, play):
+    b = _play(weighed, steam=S_BARE)
+    u = b["blocking"]["usual"]
     assert (u["state"], u["reason"], u["players"], u["p50_share"]) == ("missing", "not_recorded", None, None)
+    # the ranges over single games are read for the list of games, and for a player without a game not at all
+    assert b["games_usual"]["block_share"]["state"] == "ok"
+    n = len(weighed.stmts)
+    pl._pl_an._AN_CACHE.clear()
+    b = _play(weighed, steam=S_NONE)
+    assert (b["games"], b["games_cut"], b["games_usual"]) == ([], False, None)
     assert _norm_src(pl.PL_USUAL_SQL) not in {_norm_run(s) for s in weighed.stmts[n:]}
 
 
@@ -518,14 +543,17 @@ def test_build_counts_the_window_and_all_time(weighed, play):
     assert (b["all_time"]["state"], b["all_time"]["total_picks"], b["all_time"]["counts"]) == ("ok", 4, want)
 
 
-@pytest.mark.parametrize("cap, partial, all_time", [(2, True, 3), (3, False, 4)])
-def test_a_cut_of_the_card_names_takes_older_cards_and_is_said(weighed, play, monkeypatch, cap, partial, all_time):
+@pytest.mark.parametrize("cap, window, all_time", [
+    (1, (2, True), (2, True)),              # Huge alone: Teleport of the window is left out
+    (2, (3, False), (3, True)),             # Mayhem is left out: the window is whole, the older games are not
+    (3, (3, False), (4, False))])
+def test_a_cut_of_the_card_names_takes_older_cards_and_is_said(weighed, play, monkeypatch, cap, window, all_time):
     # three names: Huge and Teleport of the window, and G0's Mayhem, sixty days ago, which stands before Teleport
     # in the alphabet and has as many picks
     monkeypatch.setattr(pl, "PL_CARD_NAMES_MAX", cap)
     b = _play(weighed)["build"]
-    assert (b["window"]["total_picks"], b["window"]["partial"]) == (3, partial)
-    assert (b["all_time"]["total_picks"], b["all_time"]["partial"]) == (all_time, partial)
+    assert (b["window"]["total_picks"], b["window"]["partial"]) == window
+    assert (b["all_time"]["total_picks"], b["all_time"]["partial"]) == all_time
 
 
 def test_findings_per_day_leave_out_what_names_the_other_player(weighed, play):
@@ -671,5 +699,5 @@ def test_every_statement_of_the_two_modules_was_executed(weighed, play):
     _play(weighed)
     ran = {_norm_run(s) for s in weighed.stmts}
     mine = {n: v for m in (pl, an) for n, v in vars(m).items() if n.endswith("_SQL")}
-    assert len(mine) == 10, sorted(mine)
+    assert len(mine) == 14, sorted(mine)
     assert [n for n, s in mine.items() if _norm_src(s) not in ran] == []

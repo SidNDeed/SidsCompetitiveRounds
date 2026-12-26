@@ -1555,7 +1555,7 @@ ban hmac_signature nonascii | 500 Internal Server Error | 403 Bad admin signatur
 ban hmac_signature long | 403 Bad admin signature | 403 Bad admin signature | the constant-time compare
 ban reason nul | 500 Internal Server Error | 200 banned | the reason helper takes NUL out
 ban reason lone | 200 banned | 200 banned | the reason helper takes it out (Q5 point 2)
-ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:54369)
+ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:54372)
 ban target_steam_id nul | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id lone | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id long | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
@@ -1657,10 +1657,10 @@ checkin steam_id long | 200 match_closed | 200 match_closed | no player has it (
 """
 # OTHER 5XX, held under their own heading (RULING-BAN-RECORD-R1 section 2's last point; the integrator's entry of
 # 02:14:42Z, point 2 (a)): the session check every write route calls answers 503 when its ban read of the claimed
-# id does not complete (M:18767). No statement of the route's own handler binds the id, in either mode of the
+# id does not complete (M:18770). No statement of the route's own handler binds the id, in either mode of the
 # check (test_n3_the_eight_held_rows_...). Not repaired here: they join the filed class item.
 SWEEP_HELD = ("signup", "unsignup", "force_vote", "forfeit")
-SWEEP_5XX = {(label, "steam_id", probe): "main.py:18767 session_check_unavailable"
+SWEEP_5XX = {(label, "steam_id", probe): "main.py:18770 session_check_unavailable"
              for label in SWEEP_HELD for probe in ("nul", "lone")}
 
 
@@ -1946,12 +1946,12 @@ def test_n3_the_eight_held_rows_bind_the_id_in_no_statement_of_the_route_in_eith
     of each request and whether it ran inside the session check. In either mode of the check (log-only, as the
     case runs; enforcing: STEAM_AUTH_ENFORCE on, the key set, the client's version past STEAM_AUTH_MIN_VERSION)
     no statement outside the check binds the id, so the answer is the check's own, given before the handler's
-    code: log-only, 503 from the check's ban read (M:18767); enforcing, 401 session_required (M:18752) with no
+    code: log-only, 503 from the check's ban read (M:18770); enforcing, 401 session_required (M:18755) with no
     statement that binds the id."""
     with open(os.path.join(API, "main.py"), encoding="utf-8") as fh:
         lines = fh.read().splitlines()
-    assert 'raise HTTPException(status_code=503, detail="session_check_unavailable")' in lines[18767 - 1]
-    assert 'raise HTTPException(status_code=401, detail="session_required")' in lines[18752 - 1]
+    assert 'raise HTTPException(status_code=503, detail="session_check_unavailable")' in lines[18770 - 1]
+    assert 'raise HTTPException(status_code=401, detail="session_required")' in lines[18755 - 1]
     keys = {label: key for key, label in SWEEP_TOURNAMENT.items()}
     rows = []
 
@@ -2070,7 +2070,7 @@ def test_fx1_an_id_outside_the_domain_answers_as_one_with_no_session_and_sends_n
 
 def test_fx1_unarmed_a_deleted_accounts_row_key_answers_not_found(monkeypatch):
     """FX1's declared point (the integrator's entry of 01:24:29Z, point 1): unarmed, a deleted account's row key
-    (deleted_<hex>, outside the domain) answers 200 not_found where it answered already_deleted (M:49800); armed,
+    (deleted_<hex>, outside the domain) answers 200 not_found where it answered already_deleted (M:49803); armed,
     401 session_required_update_mod, before the change and after it."""
     out = {}
 

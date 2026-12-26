@@ -253,7 +253,7 @@ def test_r2_12_each_lanes_finding_key_is_the_lanes_own(lane, dedup):
 # -- 22 (i), lane G2: every statement of a read goes through the deadline -------------------------
 
 LAST_PASS_TEXT = "max(processed_at) at FROM"                       # written out: LAST_PASS_SQL's text
-FIRST_FINDING_TEXT = "SELECT min(computed_at) FROM seat_evidence_findings"   # FIRST_FINDING_SQL's text
+FIRST_FINDING_TEXT = "SELECT min(first_found_at) FROM seat_evidence_findings"   # FIRST_FINDING_SQL's text
 
 
 class _LoadedNoRules:
@@ -322,5 +322,7 @@ def test_r2_22_g2_no_read_sends_a_statement_except_by_the_deadlines_routes():
     # The written-out list: the two deadline routes, the snapshot's own SET
     # statements (before the deadline starts), and the steps outside a read's
     # snapshot (the reads' limits that the audit row runs under, the audit row).
-    assert _direct_senders() == {"_cp_rows", "_CpDeadlineDb.execute", "begin_snapshot",
+    # _cp_stepped sends a lane view's statements through _CpDeadlineDb.execute, never past it
+    # (test_admin_cheat_page_loop.py).
+    assert _direct_senders() == {"_cp_rows", "_CpDeadlineDb.execute", "_cp_stepped", "begin_snapshot",
                                  "cp_limits", "audit_write"}

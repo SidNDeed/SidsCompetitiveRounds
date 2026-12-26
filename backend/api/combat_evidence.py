@@ -82,6 +82,8 @@ def parse_envelope(payload) -> dict:
     afterwards (verify_sig), so a 403 never depends on which field broke."""
     if not isinstance(payload, dict):
         raise EvidenceRefused(400, "body")
+    if isinstance(payload, _sev.SevTwice):
+        raise EvidenceRefused(400, "body_dup")
     if set(payload.keys()) != set(ENVELOPE_KEYS):
         raise EvidenceRefused(400, "envelope_keys")
     if not _sev._is_int(payload["contract"]) or payload["contract"] != CONTRACT:
@@ -116,15 +118,13 @@ _ATTACH_MAX = 64
 
 
 def parse_record(env: dict) -> dict:
-    """Parse and check the record of an envelope parse_envelope accepted."""
+    """Parse and check the record of an envelope parse_envelope accepted. Each
+    refusal is a 422: `record_json` from seat_evidence.record_storable; then
+    `record_dup`, `record_number` or `record_json` from the one strict decode,
+    seat_evidence.sev_loads; then the field that combat_measures.check_record
+    names. The dict returned is the one that check_record read."""
     _sev.record_storable(env["record_text"])
-    try:
-        rec = json.loads(env["record_text"], parse_float=_sev._refuse_float,
-                         parse_constant=_sev._refuse_float)
-    except EvidenceRefused:
-        raise
-    except ValueError:
-        raise EvidenceRefused(422, "record_json")
+    rec = _sev.sev_loads(env["record_text"])
     try:
         cm.check_record(rec)
     except cm.Refusal as r:
@@ -253,11 +253,16 @@ def dedup_key(key: str, lo, hi) -> str:
 # finalized: the game is derived again and its contributions replaced).
 _CANDIDATES = text(
     "SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
-    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx "
+    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
+    "       GREATEST(g.processed_at, min(u.t)) seen "
     "  FROM combat_evidence e "
     "  LEFT JOIN combat_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
     "   AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id) "
+    "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+    "    ON u.k = CAST(e.stable_game_key AS text) "
+    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
+    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id), g.finalized_at, g.match_id, "
     "          g.evaluated_rev, g.records_n, g.processed_at "
@@ -267,7 +272,7 @@ _CANDIDATES = text(
     "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
     "            AND bool_or(e.lists_purged_at IS NULL)) "
     "        OR count(*) > g.records_n)) "
-    " ORDER BY g.processed_at NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY seen NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 async def _readiness(db, key, lo, hi, rows, match):
@@ -291,6 +296,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     revision loaded, re-derives when the readiness signature or the revision
     changed. A derivation that raises is stored as a fault of the game and
     leaves every record in place. Returns (state, fired, errors, evaluated)."""
+    await _sev.judging_limits(db)
     await db.execute(text(
         "INSERT INTO combat_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
@@ -330,12 +336,16 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
         # other) are kept with the record count and readiness this pass saw,
         # so a record that arrives later selects the game again; nothing is
         # derived (no measure, fault, contribution, daily row or finding).
+        # The readiness of a game that a revision has judged stays that
+        # judging's: it says which records were judged, and a record that came
+        # while no revision was loaded is new to the next one.
         exact = [r for r in rows if match is not None and r["attach_key"] == attach]
         seats = {r["seat_player_id"] for r in exact}
         exact_paired = len(exact) == cm.SEATS and all(r["other_player_id"] in seats for r in exact)
         await db.execute(text(
             "UPDATE combat_games SET match_id = :m, attach_key = :a, coverage = :cov, "
-            "  records_n = CAST(:n AS int), readiness_sig = :sig, processed_at = now() "
+            "  records_n = CAST(:n AS int), processed_at = now(), "
+            "  readiness_sig = CASE WHEN evaluated_rev IS NULL THEN CAST(:sig AS text) ELSE readiness_sig END "
             "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
             {"m": match["id"] if match else None, "a": attach,
              "cov": "paired" if exact_paired else "one", "n": len(rows),
@@ -364,6 +374,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     evaluated = None
     findings = None
     faults = {}
+    tally = {}
     other_keys = [r["id"] for r in rows if match is not None and r["attach_key"] != attach]
     if other_keys:
         faults["other_attach_key"] = other_keys
@@ -373,7 +384,8 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                 faults[str(r["seat"])] = {"own_gun": cm.rebuild_faults(r["rec"], "s"),
                                           "other_gun": cm.rebuild_faults(r["rec"], "o"),
                                           "sections": cm.section_faults(r["rec"])}
-            findings, _fired, errors = rs.evaluate_combat(records)
+            findings, _fired, raised = rs.evaluate_combat(records, None, tally)
+            errors = raised
         except Exception as exc:              # noqa: BLE001 -- stored; the records stay
             faults["derive"] = type(exc).__name__
             findings = None
@@ -385,16 +397,28 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
             sig = None
         else:
             dedup = dedup_key(key, lo, hi)
+            stored = await _sev.stored_findings(db, dedup)
+            same = _sev.same_records(g["evaluated_rev"], rev, g["readiness_sig"], sig)
+            rows_of = _sev.row_reader(rs, lambda: cm.combat_subjects(cm.pair_view(records)))
             produced = set()
             for rule, det in findings:
+                det = _sev.with_unanswered_rows(stored, rule, det, rows_of, rev)
                 fid = await _upsert_combat_finding(db, "game", dedup, rule.id, rev, match["id"], det)
                 produced.add(rule.id)
-                await _sev.post_finding(db, fid, rs)
+                await _sev.post_finding(db, fid, rs, same)
             fired = len(findings)
-            await db.execute(text(
-                "DELETE FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
-                "AND dedup_key = :k AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
-                {"k": dedup, "ids": sorted(produced) or [""]})
+            # A rule that raised gave no answer: then no finding of the game
+            # is removed (seat_evidence.evaluate_one).
+            if not raised:
+                await db.execute(text(
+                    "DELETE FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
+                    "AND dedup_key = :k AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
+                    {"k": dedup, "ids": sorted(produced) or [""]})
+            ids = _sev.flag_rule_ids(rs, "combat")
+            judged = () if raised else _sev.judged_rules(rs, ids, tally, stored, produced, rows_of)
+            sides = {} if raised else _sev.judged_sides(rs, ids, stored, produced, judged, rows_of)
+            await _sev.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
+                                      judged, sides, errors)
             await _write_contributions(db, key, lo, hi, records, match, paired)
             evaluated = rev
     # Final once the match is known and either a record has lost its lists
@@ -486,20 +510,24 @@ async def _reroll_daily(db, subject, day):
 async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -> dict:
     """Combat games waiting for work, each in its own transaction so one bad
     game cannot hold back the rest. `state` is review_rules' published state;
-    its ruleset is None unless a revision is loaded."""
+    its ruleset is None unless a revision is loaded. A visit that failed sends its
+    game to the end of the queue like any other (seat_evidence.failed_games)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "combat_evidence_worker") != "1":
             return {"off": 1}
-        cands = (await db.execute(_CANDIDATES, {"lim": limit,
-                                                "rev": rs.rev if rs else None})).all()
-    for key, lo, hi, _rx in cands:
+        cands = (await db.execute(_CANDIDATES, dict(_sev.failed_games("combat"), lim=limit,
+                                                    rev=rs.rev if rs else None))).all()
+    _sev.say_new_alone("combat", cands, limit)
+    for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
                 st, fired, errors, done = await evaluate_game(db, key, lo, hi, rs)
                 await db.commit()
+                _sev.visit_ended("combat", key, lo, hi)
             except Exception as exc:          # noqa: BLE001 -- counted, next game
+                _sev.visit_failed("combat", key, lo, hi)
                 await db.rollback()
                 st, fired, errors, done = "error:" + type(exc).__name__, 0, 0, False
         stats[st] = stats.get(st, 0) + 1
@@ -519,7 +547,8 @@ async def purge_pass(session_factory) -> dict:
     and daily rows after AGG_RETENTION_DAYS, and so do this lane's unposted
     findings (domain 'combat'; the seat purge leaves them to this lane)."""
     out = {}
-    async with session_factory() as db:
+    async with _sev.purge_errors(out), session_factory() as db:
+        await _sev.purge_limits(db)
         if await setting(db, "combat_evidence_purge") != "1":
             return {"off": 1}
         out["lists"] = (await db.execute(text(
@@ -608,14 +637,14 @@ def _decoded_once(row):
 
 def combat_record_fault(rec):
     """Combat: the first fault of a stored combat record, or None: _sev.stored_fault over the layout's
-    field checks (an object's keys compared as a set; the amendment's keys exactly when its caps bit is
+    field checks (an object's keys compared as a set; each amendment's keys exactly when its caps bit is
     set), PURGED_LISTS purged together, check_record's cross-field
     rule (a section claimed without the push section). Asked by admin_view, the cheat page's full view and
     the calibration count."""
     if not isinstance(rec, dict):
         return "record"
     try:
-        amend = bool(cm.amended(rec))
+        amend, health = bool(cm.amended(rec)), cm.health_rows(rec)
     except Exception:                         # noqa: BLE001 -- the key the amendment reads
         return "caps"
     omits = {k for k in cm.KEYS if k in cm.SPEC and cm.SPEC[k][0] == "omit"}
@@ -623,10 +652,12 @@ def combat_record_fault(rec):
     def in_order(v):
         order = list(cm.OMIT_KEYS)
         return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
-    checks = [(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
+    checks = [(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend, health))(k))
               for k in cm.KEYS]
     if amend:
-        checks += [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in cm.A1_KEYS]
+        checks += [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in cm.added_keys(rec)]
+    if cm.aim_source(rec):
+        checks = [(k, (lambda v: cm.aim_caps_ok(v)) if k == "caps" else check) for k, check in checks]
 
     def rules(full):
         if amend:

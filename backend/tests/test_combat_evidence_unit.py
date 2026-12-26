@@ -85,7 +85,7 @@ def test_m3_the_envelope_takes_exactly_the_bound_and_refuses_one_byte_over():
 def test_m3_a_budgeted_record_near_the_bound_parses_whole():
     owner, _meas = fx.over_cap_pair()
     text = cm.budget_record(owner)
-    proof = cm.byte_proof(False)
+    proof = cm.byte_proof(False, False)
     # removal is whole entries: the budgeter stops at most one removed protected
     # group (with its point) under the bound
     assert cm.RECORD_MAX_BYTES - proof["group_max"] - proof["point_max"] - 2 < len(text)
@@ -158,8 +158,8 @@ def test_signing_is_its_own_canonical_and_needs_the_key():
 # -- the budgeter, the byte proof and the canonical fixture set (M6, A16, A25) ----------
 
 def test_a25_the_byte_proof_is_exact_for_the_widest_never_trimmed_part():
-    proof = cm.byte_proof(False)
-    widest = cm.max_width_record(False)
+    proof = cm.byte_proof(False, False)
+    widest = cm.max_width_record(False, False)
     cm.check_record(widest)
     assert len(cm.dumps(widest)) == proof["never_trimmed_max"] <= cm.RECORD_MAX_BYTES
     assert proof["protected_floor"] >= 1
@@ -184,7 +184,7 @@ def test_a25_a_record_far_over_the_bound_keeps_the_never_trimmed_part_and_the_fl
         if s[0] not in ("list", "groups") or s[2] == 0:
             if k != "omit":
                 assert out[k] == rec[k], k
-    assert _kept_protected(out) >= cm.byte_proof(False)["protected_floor"]
+    assert _kept_protected(out) >= cm.byte_proof(False, False)["protected_floor"]
     removed = sum(out["omit"][k] - rec["omit"][k] for k in cm.OMIT_KEYS)
     kept = len(out["sh_s"]) + len(out["sh_o"])
     assert removed == len(rec["sh_s"]) + len(rec["sh_o"]) - kept
@@ -501,7 +501,11 @@ def test_m2_every_combat_measure_declares_its_version_dependence():
         "b1.hist.compatible", "b1.hist.meas_volleys", "b1.hist.self_volleys", "b3.top.d_perp",
         "b2.shot.owner_gate_flags", "b2.shot.owner_since", "b1.react.err", "b3.tb.gap",
         "b3.tb.ang_to_me", "b3.hm.ratio_pm", "b3.top.d_along", "b3.top.ang", "rec.a1sum",
-        "b3.tb.min_gap", "b3.hm.max_ratio_pm", "b3.hm.hist", "b3.bounce.meas_gap"}
+        "b3.tb.min_gap", "b3.hm.max_ratio_pm", "b3.hm.hist", "b3.bounce.meas_gap"} | {
+        "rec.a1sum.%s.%s" % (s, f) for s in ("a1s", "a1p", "a1m", "a1n")
+        for f in ("n", "no_sight", "mean", "sd", "size")} | {
+        "rec.a2sum.%s.%s" % (s, f) for s in ("a2s", "a2p", "a2m", "a2n")
+        for f in ("n", "mean", "sd", "up_mean", "up_sd", "skip")}
 
 
 def test_m2_a_mixed_version_pair_is_stored_but_every_cross_record_measure_is_not_run():
@@ -635,32 +639,39 @@ def test_m10_a_duplicated_or_gapped_contact_key_is_ambiguous_and_not_run():
     assert cm.contacts(victim, shooter)[0]["not_run"] == "trimmed"
 
 
-def _block_pair(open_s, open_c, fr_s=17, fr_o=16, o_pred=None):
+def _block_pair(open_s, open_c, fr_s=17, fr_o=16):
+    """A block without a wait whose message is sent at 7000: pressed at `open_s` and started by the
+    other seat at `open_c`, both against that stamp."""
     victim, shooter = fx.empty_record(), fx.empty_record()
-    victim["b5_s"] = [fx.named_row("b5_s", tb=7000, kind=1, ord=0, press=open_s - 5, open=open_s,
+    victim["b5_s"] = [fx.named_row("b5_s", tb=7000, kind=1, ord=0, press=open_s, open=open_s,
                                    len=300, len_g=300, cd=1000, gap_prev=-1, fr=fr_s)]
     shooter["b5_o"] = [fx.named_row("b5_o", tb=7000, kind=1, ord=0, ta=60, open_c=open_c, started=1,
-                                    len_c=300, len_cg=300, o_pred=open_s if o_pred is None else o_pred,
+                                    len_c=300, len_cg=300, o_pred=0,
                                     cd_c=1000, gap_prev_s=-1, fr=fr_o)]
+    victim["caps"] = cm.W["caps"]["death"]                    # the deaths were collected, and there were none
+    for rec in (victim, shooter):                             # the point the block lies in
+        rec["tb"] = [fx.point(dt_max_us=16667)]
+        rec["tb_tot"] = fx.tb_tot_of(rec["tb"])
     return victim, shooter
 
 
 def test_l1_a9_a_paired_block_carries_its_frame_bound():
-    (row,) = cm.blocks(*_block_pair(7200, 7260, o_pred=7190))
-    assert (row["d_open"], row["d_len"], row["d_pred"]) == (60, 0, 10)
-    assert row["frame_bound"] == 33 and (row["d_pred_lo"], row["d_pred_hi"]) == (-23, 43)
+    (row,) = cm.blocks(*_block_pair(-10, 50))
+    assert (row["d_open"], row["d_len"], row["d_pred"]) == (60, 0, -10)
+    # sent within the call of its press, one frame for both; the bound has the copy's start too
+    assert row["frame_bound"] == 34 and (row["d_pred_lo"], row["d_pred_hi"]) == (-27, 7)
     assert row["d_pred_lo"] <= 0 <= row["d_pred_hi"]          # one frame late is inside the bound
 
 
 def test_l1_a10_a_delay_is_measured_against_its_control():
     """L-2: the injected delay lies inside the control-relative interval the
-    two records' frame bounds give (each seat may see the open up to one of
-    its frames late), never asserted as an exact difference; a zero delay
+    two records' frame bounds give (each moment of the block may be up to its
+    seat's longest frame late), never asserted as an exact difference; a zero delay
     lies outside the delayed interval and inside the control's own."""
     delay = 125
-    (control,) = cm.blocks(*_block_pair(7200, 7260, fr_s=17, fr_o=16))
+    (control,) = cm.blocks(*_block_pair(0, 60, fr_s=17, fr_o=16))
     for jitter, fr_s, fr_o in ((0, 17, 16), (14, 17, 16), (-9, 20, 12)):
-        (delayed,) = cm.blocks(*_block_pair(7200, 7260 + delay + jitter, fr_s=fr_s, fr_o=fr_o))
+        (delayed,) = cm.blocks(*_block_pair(0, 60 + delay + jitter, fr_s=fr_s, fr_o=fr_o))
         bound = control["frame_bound"] + delayed["frame_bound"]
         rel = delayed["d_open"] - control["d_open"]
         assert rel - bound <= delay <= rel + bound
@@ -1564,7 +1575,7 @@ def test_f2_m8_a_list_without_a_counter_never_proves_absence():
     assert cm.contacts(victim, shooter)[0]["not_run"] == "uncounted"
     shooter["omit"]["b5_h"] = 1
     assert cm.contacts(victim, shooter)[0]["not_run"] == "trimmed"
-    victim, shooter = _block_pair(7010, 7030)
+    victim, shooter = _block_pair(-10, 10)
     assert cm.blocks(victim, shooter)[0]["not_run"] is None              # control: paired
     shooter["b5_o"] = []
     assert cm.blocks(victim, shooter)[0]["not_run"] == "uncounted"
@@ -2411,7 +2422,7 @@ def full_pair():
     iv = fx.named_row("ivl_s", pt=0, gmin=180, cexp_min=300, vmax=4, vexp=3, refreshes=1)
     victim["ivl_s"], victim["ivl_o"] = [iv], [list(iv)]
     victim["b5_r"] = [fx.named_row("b5_r", rel=7000, since_prev=400, cd=1000)]
-    bv, bs = _block_pair(7200, 7260)
+    bv, bs = _block_pair(0, 60)
     victim["b5_s"], shooter["b5_o"] = bv["b5_s"], bs["b5_o"]
     cv, cs = _contact_pair([(9, 100, 0, 1500)], [(9, 100, 0, 1530)])
     victim["b5_c"], shooter["b5_h"] = cv["b5_c"], cs["b5_h"]
@@ -2420,8 +2431,9 @@ def full_pair():
     victim["p3top"] = [fx.named_row("p3top", pid=3, s_rel=0, d_perp=5, d_along=2, ang=1, dt=117,
                                     speed=8000, mask=0)]
     # The reaction lists are read only under the reaction bit, which travels
-    # only in an amended record: the victim is one (the shooter is not).
-    fx.amend(victim)
+    # only in an amended record: the victim is one (the shooter is not). Their
+    # values need the one pace of the third amendment, which it carries too.
+    fx.third(fx.amend(victim))
     return victim, shooter
 
 
@@ -2460,8 +2472,8 @@ def test_m4_the_clock_inputs_answer_none_never_minus_one():
     own_iv = [c for c in subs["combat.interval"] if c.row["account"] == "self"]
     assert [m("b2.ivl.gmin")(c, None) for c in own_iv] == [None]
     assert [m("b5.refused.since_prev")(c, None) for c in subs["combat.refused"]] == [None]
-    copy_rx = [c for c in subs["combat.react"] if c.row["account"] == "meas"]
-    assert [m("b1.react.first")(c, None) for c in copy_rx] == [260]       # control
+    whole = cm.combat_subjects(cm.pair_view(fx.records(*full_pair())))["combat.react"]
+    assert [m("b1.react.first")(c, None) for c in whole if c.row["account"] == "self"] == [260]    # control
 
 
 def test_m4_a_trimmed_list_has_no_listed_count():
@@ -2841,7 +2853,7 @@ def test_a1_a_record_without_the_bit_is_the_current_layout():
     assert guard.PINNED_SHA[("combat_measures", "COMBAT_WIRE")] == (
         "cf51bb58df95b57e062ad4dcbfc90c6d34b57469d58012e85108c308561b295f")
     with open(os.path.join(fx.FIXTURE_DIR, "byte_proof.json"), encoding="ascii") as f:
-        assert json.load(f) == cm.byte_proof(False)
+        assert json.load(f) == cm.byte_proof(False, False)
     n = 0
     for name in LEGACY_FIXTURES:
         with open(os.path.join(fx.FIXTURE_DIR, name), encoding="ascii") as f:
@@ -2899,8 +2911,8 @@ def test_a1_the_widened_bounds_hold_only_under_the_bit():
     assert e.value.field == "p3top"
     legacy["p3top"][0][mask] = 0
     cm.check_record(legacy)                                     # control
-    proof = cm.byte_proof(True)
-    widest = cm.max_width_record(True)
+    proof = cm.byte_proof(True, False)
+    widest = cm.max_width_record(True, False)
     cm.check_record(widest)
     assert cm.budget_record(widest) == cm.dumps(widest)
     assert proof["never_trimmed_max"] == len(cm.dumps(widest)) and proof["protected_floor"] >= 1
@@ -2974,12 +2986,14 @@ def test_a1_mutant_the_marks_reach_the_measures():
     (vel0,) = [x for x in view0["velocity"] if x["owner"] == B]
     assert vel0["bounces"][0]["los_self"] == 1
     victim, shooter = full_pair()
+
+    def own_times():
+        subs = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))
+        return [[m("b1.react." + f)(c, None) for f in ("first", "aim_on")]
+                for c in subs["combat.react"] if c.row["account"] == "self"]
+    assert own_times() == [[260, 120]]                                                # control
     victim[cm.DROP_KEY][cm.DROP_FIELDS.index("vol_s")] = 1
-    subs = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))
-    own = [c for c in subs["combat.react"] if c.row["account"] == "self"]
-    copy = [c for c in subs["combat.react"] if c.row["account"] == "meas"]
-    assert [m("b1.react.first")(c, None) for c in own] == [None]
-    assert [m("b1.react.first")(c, None) for c in copy] == [260]                      # control
+    assert own_times() == [[None, 120]]
     victim[cm.DROP_KEY][cm.DROP_FIELDS.index("ray_full")] = 1
     subs = cm.combat_subjects(cm.pair_view(fx.records(victim, shooter)))
     assert [m("b1.react.aim_on")(c, None) for c in subs["combat.react"]] == [None, None]
@@ -2992,7 +3006,7 @@ def test_a1_mutant_the_marks_reach_the_measures():
     assert m("rec.%s.aim" % cm.DROP_KEY)(rec, None) == 1
     (c,) = [c for c in cm.contributions(fx.records(victim, shooter)) if c["subject"] == A
             and c["source"] == "self"]
-    assert c["sums"] == {} and c["withheld"] == {"a1p": ["aim"], "a1s": ["aim"]}
+    assert c["sums"] == {} and c["withheld"] == {k: ["aim"] for k in ("a1p", "a1s", "a2p", "a2s")}
 
 
 def test_a1_the_never_scanned_mask_joins_no_steering_class_and_marks_are_counted():
@@ -3000,8 +3014,10 @@ def test_a1_the_never_scanned_mask_joins_no_steering_class_and_marks_are_counted
     marks = cm.a1_marks(rec)
     assert marks == {k: ["res_incomparable"] for k in ("p3an0", "p3an1", "p3dp0", "p3dp1", "p3top")}
     (meas,) = [c for c in cm.contributions(fx.records(rec, None)) if c["source"] == "meas"]
-    assert set(meas["sums"]) == {"a1m", "a1n"} and set(meas["withheld"]) == {
-        "p3dp0", "p3an0", "p3dp1", "p3an1"}
+    # and it counted no sample of the two aim sets as short, so they join none either
+    assert meas["sums"] == {} and meas["withheld"] == dict(
+        {k: ["res_incomparable"] for k in ("p3dp0", "p3an0", "p3dp1", "p3an1")},
+        a1m=["a1m_short"], a1n=["a1n_short"])
     (b3,) = cm.pair_view(fx.records(rec, None))["b3"]
     assert b3["incomplete"] == marks
     mask = cm.IX["p3top"]["mask"]
@@ -3016,6 +3032,122 @@ def test_a1_the_never_scanned_mask_joins_no_steering_class_and_marks_are_counted
     s1[cm.TOTAL_KEY][cm.TOTAL_FIELDS.index("rx_on_s")] += 1
     assert cm.list_gap(s1, "rx_s") == "incomplete" and cm.list_gap(s1, "rx_o") is None
     assert cm.list_gap(fx.empty_record(), "b5_h") == "uncounted"                     # legacy
+
+
+def _homing_answers(rec):
+    """Every answer read from the homing inputs of a record with one homing bullet."""
+    subs = cm.combat_subjects(cm.pair_view(fx.records(None, rec)))
+    (row,), (b3,), (whole,) = subs["combat.homing"], subs["combat.b3"], subs["combat.record"]
+    m = _measure_fn
+    return {"ratio": m("b3.hm.ratio_pm")(row, None), "packages": m("b3.hm.packages")(row, None),
+            "largest": m("b3.hm.max_ratio_pm")(b3, None), "hist": m("b3.hm.hist")(b3, None),
+            "listed": m("rec.listed")(whole, None)["p3ht"]}
+
+
+def _homing_record(omit_ht=0, **drop):
+    rec = fx.amend(_steer_record(omit_ht=omit_ht)[0], **drop)
+    cm.check_record(rec)
+    return rec
+
+
+def _homing_as_stored():
+    _pid, _s_rel, ratio, n = fx.steering_set()["homing"][0]["entry"]
+    return {"ratio": ratio, "packages": n, "largest": ratio, "hist": [0, 0, 1, 0, 0, 0, 0, 0, 0, 0], "listed": 1}
+
+
+NO_HOMING = dict.fromkeys(("ratio", "packages", "largest", "hist", "listed"))
+
+
+def test_a1_no_lost_package_leaves_the_homing_answers_as_they_were():
+    rec, pinned = _steer_record()
+    want = {"measuring_seat": B, "subject": A, "label": cm.LABEL_MEAS,
+            "counts": {f[0]: 0 for f in cm.SPEC["p3n"][1]}, "top": [],
+            "target_bounces": [cm._named(rec["p3tb"][0], cm.SPEC["p3tb"][3])],
+            "homing_top": [cm._named(rec["p3ht"][0], cm.SPEC["p3ht"][3])],
+            "homing_hist": [0, 0, 1, 0, 0, 0, 0, 0, 0, 0], "tb_not_run": None, "hm_not_run": None,
+            "omitted": {"p3top": 0, "p3tb": 0, "p3ht": 0}}
+    (b3,) = cm.pair_view(fx.records(None, _homing_record()))["b3"]
+    assert json.dumps(b3) == json.dumps(want)
+    assert _homing_answers(_homing_record()) == _homing_as_stored()
+    # another counter of the row takes nothing from the homing figures
+    assert _homing_answers(_homing_record(res=1)) == _homing_as_stored()
+
+
+def test_a1_a_record_without_the_drop_row_answers_as_every_other_figure_of_it_does():
+    rec, _pinned = _steer_record()
+    assert not cm.amended(rec) and cm.DROP_KEY not in rec
+    (b3,) = cm.pair_view(fx.records(None, rec))["b3"]
+    assert b3["hm_not_run"] is None and "incomplete" not in b3
+    assert _homing_answers(rec) == _homing_as_stored()
+
+
+def test_a1_a_lost_package_leaves_the_homing_row_without_a_figure():
+    assert _homing_answers(_homing_record(pack=1)) == NO_HOMING
+    assert _homing_answers(_homing_record(pack=9999999)) == NO_HOMING
+
+
+def test_a1_a_lost_package_in_a_trimmed_record_leaves_no_histogram_either():
+    trimmed = _homing_answers(_homing_record(omit_ht=1))
+    assert trimmed == dict(_homing_as_stored(), largest=None, listed=None)           # control: as before
+    assert _homing_answers(_homing_record(omit_ht=1, pack=1)) == NO_HOMING
+
+
+def test_a1_a_lost_package_is_the_reason_the_view_shows():
+    (b3,) = cm.pair_view(fx.records(None, _homing_record(pack=2)))["b3"]
+    assert b3["hm_not_run"] == "incomplete"
+    assert b3["incomplete"] == {"p3hm": ["pack"], "p3ht": ["pack"]}
+    (both,) = cm.pair_view(fx.records(None, _homing_record(pack=2, mask_unscanned=1)))["b3"]
+    assert both["incomplete"] == {"p3top.mask": ["mask_unscanned"], "p3hm": ["pack"], "p3ht": ["pack"]}
+
+
+def test_a1_a_lost_package_takes_nothing_from_the_residual_lists():
+    residual = ("p3dp0", "p3an0", "p3dp1", "p3an1")
+
+    def meas(**drop):
+        rec = _homing_record(**drop)
+        for i, k in enumerate(residual):
+            rec[k][i] = i + 1
+        (c,) = [c for c in cm.contributions(fx.records(None, rec)) if c["source"] == "meas"]
+        return ({k: c["sums"][k] for k in residual if k in c["sums"]},
+                {k: c["withheld"][k] for k in residual if k in c["withheld"]})
+    whole = meas()
+    assert set(whole[0]) == set(residual) and whole[1] == {}
+    assert meas(pack=3) == whole
+    assert meas(res=1) == ({}, {k: ["res"] for k in residual})                       # control
+    # the pinned table itself is as it was
+    assert dict(cm.WA["marks"])["pack"] == residual
+    assert {k: v for k, v in cm.A1_MARKS.items() if k != "pack"} == {
+        k: v for k, v in cm.WA["marks"] if k != "pack"}
+
+
+ID_TURN, ID_STILL = "r0000c0a1", "r0000c0a2"
+
+
+def test_a1_a_lost_package_is_no_finding_and_no_clean_answer(tmp_path):
+    """Two made-up checks that are each other's opposite: with a package lost
+    neither fires and neither counts as answered."""
+    doc = tk.synthetic_doc()
+    for rid, op in ((ID_TURN, "gt"), (ID_STILL, "le")):
+        doc["rules"].append({"id": rid, "scope": "combat", "subject": "combat.homing", "effect": "flag",
+                             "post": False, "post_since": None,
+                             "when": tk.cmp(tk.M("b3.hm.ratio_pm"), op, tk.V(777)),
+                             "show": [["n", "b3.hm.packages"]], "line": "synthetic {n}"})
+
+    def game(ratio, **drop):
+        rec = _homing_record(**drop)
+        rec["p3ht"][0][cm.IX["p3ht"]["ratio_pm"]] = ratio
+        return fx.records(None, rec)
+    whole, still, lost = game(900), game(20), game(900, pack=1)
+    store, rev = tk.build_revision(tmp_path, doc, tk.quiet_cases() + [
+        {"combat": whole, "fire": [ID_TURN]}, {"combat": still, "fire": [ID_STILL]},
+        {"combat": lost, "fire": []}], name="homing")
+    rs = rr.load_dir(os.path.join(store, "rules-" + rev))
+    tally = {}
+    assert rs.evaluate_combat(whole, None, tally)[1:] == ([ID_TURN], 0)
+    assert {t["answered"] for t in tally.values()} == {1}                            # control
+    tally = {}
+    assert rs.evaluate_combat(lost, None, tally) == ([], [], 0)
+    assert tally == {rid: {"rows": 1, "answered": 0, "broken": 0} for rid in (ID_TURN, ID_STILL)}
 
 
 def test_a1_a_chain_operand_of_minus_one_is_not_run():
@@ -3037,6 +3169,12 @@ def test_the_bounce_wait_pin_is_the_wire_wait_in_single_precision():
     """BOUNCE_WAIT_S is the wire's bounce wait rounded as the game rounds it
     (the guard pins it by value; this holds the pin to the wire)."""
     assert cm.BOUNCE_WAIT_S == cm.f32(cm.W["bounce"]["wait_s"])
+
+
+def test_the_word_for_a_block_that_never_opened_is_the_layouts():
+    """OPEN_NEVER is the highest value that the layout lets an opening hold, on
+    the sending side and on the receiving one."""
+    assert cm.OPEN_NEVER == cm._top("b5_s", "open") == cm._top("b5_o", "open_c")
 
 
 def test_the_seat_purge_leaves_the_combat_findings_to_this_lane():

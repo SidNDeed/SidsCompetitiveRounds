@@ -356,16 +356,67 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # d2_seed prerequisite or a resume file. So _connect 1261 -> 1267, record 465 -> 467,
 # run 416 -> 418, test_zz 56 -> 57; every other count is unchanged, and the newest pair
 # stays 507's. Computed from the cost rule, not measured on a seat.
+# Then 479_lifetime_other_seat_from.sql and its rollback file, neither with a
+# d2_seed prerequisite and neither with a resume file: a pair at 447's cost (one
+# run, one record and one test_zz start, four _connect opens). So _connect
+# 1267 -> 1271, record 467 -> 468, run 418 -> 419, test_zz 57 -> 58; every other
+# count is unchanged. Computed from the cost rule, not measured on a seat.
+# Then 449_matches_seen_play.sql and its rollback file (R-009), neither with a
+# d2_seed prerequisite and neither with a resume file: a pair at 447's cost (one
+# run, one record and one test_zz start, four _connect opens). So _connect
+# 1271 -> 1275, record 468 -> 469, run 419 -> 420, test_zz 58 -> 59; every other
+# count is unchanged. Computed from the cost rule, not measured on a seat.
+# Then 440_team_evidence.sql and its rollback file (A1-LAND, the store of the
+# 2v2 and FFA evidence records), neither with a d2_seed prerequisite (SEEDS
+# names no 440 file) and neither with a resume file: the numbered file at
+# 401's cost (one run start, one record start, two _connect opens) and the
+# rollback file at rollback_401's (one test_zz start, two _connect opens). So
+# _connect 1275 -> 1279, record 469 -> 470, run 420 -> 421, test_zz 59 -> 60;
+# every other count is unchanged. Computed from the cost rule at the join of the
+# server lanes, not measured on a seat.
+# Then 472_cheat_modes.sql and its rollback file (2v2 and FFA findings),
+# neither with a d2_seed prerequisite (SEEDS names no 472 file) and neither
+# with a resume file: the numbered file at 401's cost (one run start, one
+# record start, two _connect opens) and the rollback file at rollback_401's
+# (one test_zz start, two _connect opens). So _connect 1279 -> 1283, record
+# 470 -> 471, run 421 -> 422, test_zz 60 -> 61; every other count is
+# unchanged. Computed from the cost rule, not measured on a seat yet.
+# Then 476_finding_first_found.sql and its rollback file, neither with a
+# d2_seed prerequisite and neither with a resume file: a pair at 447's cost. So
+# _connect 1283 -> 1287, record 471 -> 472, run 422 -> 423, test_zz 61 -> 62;
+# every other count is unchanged. Computed from the cost rule; a whole run on a
+# seat is what proves it.
+# Then 475_team_evidence_games.sql and its rollback file (which game a stored
+# team record belongs to, and the list of the rules that may judge it), neither
+# with a d2_seed prerequisite (SEEDS names no 475 file) and neither with a
+# resume file: a pair at 447's cost. So _connect 1287 -> 1291, record 472 ->
+# 473, run 423 -> 424, test_zz 62 -> 63; every other count is unchanged.
+# Computed from the cost rule at the join of the server lanes, not measured on
+# a seat.
+# Then 478_flag_unfound.sql and its rollback file, neither with a
+# d2_seed prerequisite and neither with a resume file: a pair at 447's cost (one
+# run, one record and one test_zz start, four _connect opens). So _connect
+# 1291 -> 1295, record 473 -> 474, run 424 -> 425, test_zz 63 -> 64; every other
+# count is unchanged. Computed from the cost rule, not measured on a seat.
+# Then 477_movement_evidence.sql and its rollback file, a pair at the same cost:
+# _connect 1295 -> 1299, record 474 -> 475, run 425 -> 426, test_zz 64 -> 65.
+# Computed, not measured on a seat.
+# Then 533_release_digests_v1411.sql and 534_release_digests_v1411_ts.sql, each with its
+# rollback file, none with a d2_seed prerequisite and none with a resume file: two pairs
+# at 447's cost each (one run, one record and one test_zz start, four _connect opens). So
+# _connect 1299 -> 1307, record 475 -> 477, run 426 -> 428, test_zz 65 -> 67; every other
+# count is unchanged, and the newest pair is 534's. Computed from the cost rule, not
+# measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1267, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1307, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 467,
-    "_build.<locals>.run": 418, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 477,
+    "_build.<locals>.run": 428, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 57}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 67}
 # What the two tables were counted over: the .sql files of backend/sql at the
 # run's revision (the harness's _files: the checkout's HEAD, or D2_SQL_REV), by
 # how many there are, by the newest numbered file with the files of its number,
@@ -374,9 +425,9 @@ START_COUNTS = {
 # 447's). A batch that adds a file writes this beside its counts; the refusal
 # prints the run's own.
 COUNTED_OVER = {
-    "files": 475,
-    "newest": ["507_min_version_hold.sql", "rollback_507_min_version_hold.sql"],
-    "names_sha256": "d4d7c5f238200001bbc103df91af50657664259170a25c3a750b229c43a700ec"}
+    "files": 495,
+    "newest": ["534_release_digests_v1411_ts.sql", "rollback_534_release_digests_v1411_ts.sql"],
+    "names_sha256": "31f147dfb38f94832908cb9c2f26ed060c7477fb0fd3dba832078a3fc876e047"}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

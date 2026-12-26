@@ -1292,6 +1292,7 @@ STATUS_409 = {
     'main.py:_roster_row_kept_or_409': 1,
     'main.py:_rules_admit': 1,
     'main.py:_sev_refusal': 1,
+    'main.py:_team_evidence_intake': 1,
     'main.py:acknowledge_recent_flag': 1,
     'main.py:admin_accept_quarantine': 1,
     'main.py:admin_discard_quarantine': 1,
@@ -1346,6 +1347,7 @@ STATUS_409 = {
     # of a 2v2 or 1v2 sitting of both players. None is raised because the
     # caller's lease or row holds a seat.
     'main.py:submit_match': 5,
+    'main.py:submit_movement_evidence': 1,
     'main.py:submit_seat_evidence': 1,
     'main.py:team_lobby_start': 2,
     'main.py:team_queue_join': 3,
@@ -1360,12 +1362,65 @@ STATUS_409 = {
     # refusal and none owes the wait text (STATUS_409_HELP).
     'player_report_rules.py:<module>': 2,
     'player_reports.py:admin_close_player_report': 1,
+    'movement_evidence.py:mve_store_record': 1,
     'seat_evidence.py:store_record': 1,
+    'team_evidence.py:store_team_record': 1,
     'tournaments.py:force_vote': 1,
     'tournaments.py:forfeit_match': 4,
     'tournaments.py:signup': 1,
     'tournaments.py:unsignup': 2,
 }
+
+# The team routes' 409 answers, each with its refusal field: the store's conflict and the intake's seat that
+# names no player. STATUS_409 and TRIPWIRE_409 count; this map names what each 409 says, so the store's 409
+# moved onto another refusal (its 409 and 429 swapped) keeps both counts and is red here.
+TEAM_409_FIELDS = {
+    'team_evidence.py:store_team_record': [(409, 'team.conflict')],
+    'main.py:_team_evidence_intake': [(409, 'not_ready')],
+}
+
+
+def team_409_fields(sources):
+    """{"file:function": [(409, field), ...]} for the functions of TEAM_409_FIELDS, read in the syntax tree:
+    a `TeamRefused(409, "<field>", ...)` and a `JSONResponse(status_code=409, content={"status": "<field>"})`."""
+    out = {}
+    for key in TEAM_409_FIELDS:
+        rel, fn = key.split(":")
+        tops = [n for n in ast.parse(sources[rel]).body
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == fn]
+        assert len(tops) == 1, (key, len(tops))
+        got = []
+        for n in ast.walk(tops[0]):
+            if not isinstance(n, ast.Call):
+                continue
+            name = getattr(n.func, "id", None) or getattr(n.func, "attr", None)
+            if name == "TeamRefused" and len(n.args) >= 2 and all(isinstance(a, ast.Constant) for a in n.args[:2]):
+                got.append((n.args[0].value, n.args[1].value))
+            elif name == "JSONResponse":
+                kw = {k.arg: k.value for k in n.keywords}
+                code, body = kw.get("status_code"), kw.get("content")
+                if isinstance(code, ast.Constant) and isinstance(body, ast.Dict):
+                    for k, v in zip(body.keys, body.values):
+                        if isinstance(k, ast.Constant) and k.value in ("status", "detail") and isinstance(v, ast.Constant):
+                            got.append((code.value, v.value))
+        out[key] = sorted(p for p in got if p[0] == 409)
+    return out
+
+
+def test_b5_each_team_409_is_pinned_with_its_refusal_field():
+    assert team_409_fields(api_sources()) == TEAM_409_FIELDS
+
+
+def test_b5_the_team_409_pin_turns_red_on_a_swapped_status():
+    """Control: the store's 409 and 429 swapped keeps STATUS_409 and TRIPWIRE_409 and is red here."""
+    base = api_sources()
+    src = base["team_evidence.py"]
+    a, b = 'raise TeamRefused(409, "team.conflict", conflict)', 'raise TeamRefused(429, "team.rate")'
+    assert src.count(a) == 1 and src.count(b) == 1
+    swapped = dict(base, **{"team_evidence.py": src.replace(a, a.replace("409", "429")).replace(
+        b, b.replace("429", "409"))})
+    assert team_409_fields(swapped)["team_evidence.py:store_team_record"] == [(409, "team.rate")]
+    assert _moved(tripwire_maps(swapped)[1], TRIPWIRE_409) == []
 
 # The positions of the status parameter as the pinned framework's signatures
 # give them (generated; test_b5_status_positions_come_from_the_pinned_framework).
@@ -1398,7 +1453,10 @@ WORDS_409 = {
     'main.py:_pc_trade_gold_move': 1,
     'main.py:_pc_trade_propose_gold_gate': 1,
     'main.py:_qapply_gate': 3,
-    'main.py:_sev_refusal': 8,
+    # Two of the ten are submit_movement_evidence's: the refusal of the shared record check, which is never a
+    # 409, and the route's own refusals, whose one 409 is the store's `conflict` (another record is stored for
+    # this seat and game). Neither is a lease refusal, so neither goes into CENSUS.
+    'main.py:_sev_refusal': 10,
     'main.py:ffa_queue_join': 0,
     'main.py:ovt_queue_join': 0,
     'main.py:place_ffa_bet': 1,
@@ -1799,10 +1857,14 @@ TRIPWIRE_409 = {
     # 279 = 276 and three refusals of submit_match that hold no seat, each in
     # its row of STATUS_409: two for a room of others, one for a banned sitting.
     # 280 = 279 and the odds a player saw and that fell before the bet (_refuse_lower_odds): no held seat.
-    'main.py': 280,
+    # 282 = 280 and two of set 5, neither a held seat: _team_evidence_intake (a seat that names no
+    # player) and submit_movement_evidence (another record is stored for this seat and game).
+    'main.py': 282,
+    'movement_evidence.py': 1,
     'player_report_rules.py': 2,
     'player_reports.py': 1,
     'seat_evidence.py': 1,
+    'team_evidence.py': 2,
     'tournaments.py': 8,
 }
 

@@ -682,6 +682,11 @@ COMPOSED = {
     ('admin_cheat_page.py', 'sql', 'sitting'): 'an internal cache, limit or room key, never shown',
     # admin_cheat_page.py head_windows: the overview's one line per window, sent to a signed admin only
     ('admin_cheat_page.py', 'line', 'checked'): 'an admin, portal or evidence surface, not a player label',
+    # own_builds.py ob_beta_block: who ran a beta version, on a finding of the Cheats tab and in the moderators' feed
+    ('own_builds.py', 'words', 'beta version run by'): 'an admin, portal or evidence surface, not a player label',
+    # card_evidence.py _CANDIDATES: 'card ' || the game key || both players is the finding's dedup key, compared
+    # with the stored one inside the statement; no select list returns it.
+    ('card_evidence.py', 'sql', 'card'): 'an internal cache, limit or room key, never shown',
     ('main.py', 'sql', 'Edition'):
         'pc_editions.name, which no route selects; never sent to the client',
     ('main.py', 'sql', 'begins Edition'): 'a Discord message or admin alert, not a client surface',
@@ -713,6 +718,13 @@ COMPOSED = {
     ('flag_evidence.py', 'suspect_steam_text', 'not attributable'):
         'an admin, portal or evidence surface, not a player label',
     ('identity_clock_evidence.py', 'k', 'identity clock'):
+        'an internal cache, limit or room key, never shown',
+    # movement_evidence.py, rule_pair.py, team_evidence.py: the bind value of pg_advisory_xact_lock, sent to the database only.
+    ('movement_evidence.py', 'k', 'movement evidence'):
+        'an internal cache, limit or room key, never shown',
+    ('rule_pair.py', 'k', 'rule pair'):
+        'an internal cache, limit or room key, never shown',
+    ('team_evidence.py', 'k', 'team evidence'):
         'an internal cache, limit or room key, never shown',
     ('main.py', 'Content-Disposition', 'attachment filename bug log'):
         'a download header',

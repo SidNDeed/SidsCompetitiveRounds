@@ -17,6 +17,7 @@ import ast
 import os
 import pathlib
 import re
+import sys
 
 import pytest
 
@@ -55,6 +56,17 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # 491 (one value of runtime_settings, a data migration with no code
 # change) likewise.
 # 492 (the same value, set back) likewise.
+# 440 (team evidence: two tables and the switch's row outside its guards, the
+# two keys to players inside them) likewise. 449 (ten columns on matches; its
+# guard counts the names, a spelling the omission arm does not read) likewise.
+# 472 (the columns, checks and indexes of the two modes, every step inside a
+# guard) likewise. 473 (four indexes, each behind its own mark, a spelling the
+# omission arm does not read) likewise. 475 (two tables outside its guards, a
+# column and three indexes inside them) likewise. 476 (one column and its
+# fill, inside one guard) likewise. 477 (movement evidence: a table and its
+# indexes outside its guards, the two keys to players inside them) likewise.
+# 479 (one row of stats_epoch_resets) and 485 (one table) guard no DDL on the
+# catalog and are held to the deploy-order line, like 333.
 # 507 (one row of runtime_settings, a data migration with no code change)
 # likewise.
 # 495 (eight indexes, each built CONCURRENTLY in a statement of its own, and a
@@ -82,7 +94,17 @@ OWNED = ("331_animal_title_ladders.sql",
          "432_activity_hourly.sql",
          "434_pc_trade_gold.sql",
          "435_admin_roster_grant.sql",
+         "440_team_evidence.sql",
          "448_admin_roster_test_account.sql",
+         "449_matches_seen_play.sql",
+         "472_cheat_modes.sql",
+         "473_cheat_read_indexes.sql",
+         "475_team_evidence_games.sql",
+         "476_finding_first_found.sql",
+         "477_movement_evidence.sql",
+         "478_flag_unfound.sql",
+         "479_lifetime_other_seat_from.sql",
+         "485_own_test_builds.sql",
          "489_matches_ranked_no_series_index.sql",
          "491_player_reports_closed.sql",
          "492_player_reports_open.sql",
@@ -125,6 +147,80 @@ def test_every_migration_states_its_deploy_order(filename):
     assert text.upper().find("DEPLOY ORDER") < first_statement, (
         "%s's deploy-order line sits after BEGIN;, below the header a reader "
         "actually reads" % filename)
+
+
+# From this number on every numbered file of backend/sql stands in OWNED above
+# and in the four second-run cases of test_migration_reruns.py, or is named
+# here with the reason. A new file is entered in both; to leave one out, say why.
+_LISTED_FROM = 440
+_LEFT_OUT_OF_OWNED = {
+    "444_async_lb_concede_repair.sql":
+        "a repair of two named rows of one tournament, with no deploy-order "
+        "line; it came with an earlier landing and its text stays as laid",
+    "447_rule_cheat.sql":
+        "states its order on a line that starts `ORDER:`; it came with an "
+        "earlier landing and its text stays as laid",
+    "533_release_digests_v1411.sql":
+        "one row of the register of released builds, with no deploy-order "
+        "line; it came with an earlier landing and its text stays as laid",
+    "534_release_digests_v1411_ts.sql":
+        "one row of the register of released builds, with no deploy-order "
+        "line; it came with an earlier landing and its text stays as laid",
+}
+_LEFT_OUT_OF_RERUNS = {
+    "444_async_lb_concede_repair.sql":
+        "in a database without that one tournament its first run writes "
+        "nothing, so a second run would show nothing",
+    "495_player_and_feed_indexes.sql":
+        "test_migration_495_pg.py runs it twice and compares every index",
+    "502_indexes_once.sql":
+        "test_migration_502_pg.py runs it twice and compares every index",
+}
+
+
+def _list_faults(folder, listed, left_out):
+    """What a list and its exceptions get wrong about the files of the folder."""
+    return (["%s is neither in the list nor among the exceptions" % name
+             for name in sorted(folder - listed - set(left_out))]
+            + ["%s is an exception and is not in backend/sql" % name
+               for name in sorted(set(left_out) - folder)]
+            + ["%s is an exception and stands in the list" % name
+               for name in sorted(set(left_out) & listed)])
+
+
+def test_every_migration_from_440_on_stands_in_both_lists():
+    """A migration that nobody entered is checked by neither module, and
+    nothing says so. The second-run half reads the numbers the four cases are
+    really run with, not the table of file names beside them. Needs no database."""
+    here = str(pathlib.Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import test_migration_reruns as reruns
+
+    folder = set()
+    for path in SQL_DIR.iterdir():
+        numbered = re.match(r"(\d+)_.+\.sql$", path.name)
+        if numbered and int(numbered.group(1)) >= _LISTED_FROM:
+            folder.add(path.name)
+    assert "440_team_evidence.sql" in folder, "the folder was not read: %r" % sorted(folder)
+
+    lists = {"OWNED": (set(OWNED), _LEFT_OUT_OF_OWNED)}
+    for case in (reruns.test_a_second_run_writes_no_row,
+                 reruns.test_a_second_run_leaves_every_row_byte_identical,
+                 reruns.test_a_second_run_replaces_no_constraint_or_index,
+                 reruns.test_a_second_run_removes_no_relation_from_the_database):
+        (mark,) = [m for m in case.pytestmark if m.name == "parametrize"]
+        lists[case.__name__] = ({reruns.MIGRATION_FILES[number] for number in mark.args[1]},
+                                _LEFT_OUT_OF_RERUNS)
+    faults = {where: _list_faults(folder, listed, left_out)
+              for where, (listed, left_out) in lists.items()}
+    assert not any(faults.values()), {where: found for where, found in faults.items() if found}
+
+    # Each of the three answers can be given.
+    assert len(_list_faults({"900_new.sql"}, set(), {})) == 1
+    assert len(_list_faults(set(), set(), {"900_gone.sql": "why"})) == 1
+    assert len(_list_faults({"900_both.sql"}, {"900_both.sql"}, {"900_both.sql": "why"})) == 1
+    assert not _list_faults({"900_a.sql", "901_b.sql"}, {"900_a.sql"}, {"901_b.sql": "why"})
 
 
 def test_the_deploy_order_check_fails_415_without_its_line(tmp_path, monkeypatch):
@@ -885,6 +981,12 @@ _EVERY_STATEMENT_GUARDED = {
         "three marks, "
         "between BEGIN, the four SET LOCAL settings and COMMIT; a re-run "
         "issues no DDL and writes no row",
+    "472_cheat_modes.sql":
+        "one block: every ADD COLUMN, check, foreign key and index of "
+        "seat_evidence_findings and flagged_matches, and the dropped NOT NULL "
+        "of match_id, stands behind its own look at the catalog, then a "
+        "read-only post-check of the columns, between BEGIN, the four SET "
+        "LOCAL settings and COMMIT; a re-run issues no DDL",
 }
 _EVERY_STATEMENT_GUARDED_KINDS = {"BEGIN", "COMMIT", "SET LOCAL", "DO"}
 

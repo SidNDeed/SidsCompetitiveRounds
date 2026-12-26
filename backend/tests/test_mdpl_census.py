@@ -162,6 +162,28 @@ def test_every_read_site_and_unread_statement_carries_its_judgement(frozen):
                 assert name in frozen["scenes"], (k, name)
 
 
+def _api_tree(mod):
+    with open(os.path.join(mc.API, mod + ".py"), encoding="utf-8") as fh:
+        return ast.parse(fh.read())
+
+
+def _put_together(tree, node):
+    """The text of an expression of a backend/api module: its literals, `a + b`, and the constants it names, in its
+    own module or as `alias.NAME`. A part that is worked out (a join over a range) gives its literal words alone."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _put_together(tree, node.left) + _put_together(tree, node.right)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        alias = {a.asname or a.name: a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+        tree, node = _api_tree(alias[node.value.id]), ast.Name(id=node.attr)
+    if isinstance(node, ast.Name):
+        (value,) = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                    and [getattr(t, "id", "") for t in n.targets] == [node.id]]
+        return _put_together(tree, value)
+    return " ".join(n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str))
+
+
 def test_the_unread_judgements_premises_hold(src):
     # _report_rows: every caller passes a _REPORT_* statement; none locks or writes.
     rx = re.compile(r"\bFOR\s+(?:NO\s+KEY\s+UPDATE|UPDATE|SHARE|KEY\s+SHARE)\b|\bINSERT\s+INTO\b|"
@@ -241,12 +263,19 @@ def test_the_unread_judgements_premises_hold(src):
     for fn in callers:
         used = {c.args[1].value.id for c in calls if c in list(mc.ast.walk(fn))}
         assert used and used <= from_table(fn), (fn.name, used, from_table(fn))
-    # seat_evidence:sitting_pass: its statement is rs.sitting_statement(rule),
+    # seat_evidence:_sitting_rows: its statement is rs.sitting_statement(rule, "days_back"),
     # which runs a sitting operator; operators are registered only in
     # review_measures (sitting_operator), a module that imports nothing and whose
-    # source neither locks nor writes.
+    # source neither locks nor writes. mode_evidence:_day_rows, the 2v2 and FFA
+    # twin, runs rs.mode_statement(rule) over that module's mode operators, and
+    # its `sql` is bound by that line alone.
     se = open(os.path.join(mc.API, "seat_evidence.py"), encoding="utf-8").read()
-    assert re.search(r"sql, binds = rs\.sitting_statement\(rule\)", se)
+    assert re.search(r'sql, binds = rs\.sitting_statement\(rule, "days_back"\)', se)
+    me = open(os.path.join(mc.API, "mode_evidence.py"), encoding="utf-8").read()
+    assert re.search(r"sql, binds = rs\.mode_statement\(rule\)", me)
+    (day,) = [n for n in ast.parse(me).body if getattr(n, "name", "") == "_day_rows"]
+    assert [ast.dump(n) for n in ast.walk(day) if isinstance(n, (ast.Assign, ast.AugAssign, ast.NamedExpr))] == [
+        ast.dump(ast.parse("sql, binds = rs.mode_statement(rule)").body[0])], ast.unparse(day)
     rm_src = open(os.path.join(mc.API, "review_measures.py"), encoding="utf-8").read()
     rm_tree = mc.ast.parse(rm_src)
     imports = [n for n in mc.ast.walk(rm_tree) if isinstance(n, (mc.ast.Import, mc.ast.ImportFrom))]
@@ -255,7 +284,32 @@ def test_the_unread_judgements_premises_hold(src):
     for name in sorted(os.listdir(mc.API)):
         if name.endswith(".py") and name != "review_measures.py":
             body = open(os.path.join(mc.API, name), encoding="utf-8").read()
-            assert not re.search(r"Entry\(\s*[\"']sitting[\"']|sitting_operator\(", body), name
+            assert not re.search(r"Entry\(\s*[\"'](?:mode_)?sitting[\"']|(?:sitting|mode)_operator\(", body), name
+    # report_play:rplay_rows: every caller passes one of RPLAY_STATEMENTS, the seats
+    # statement itself or, through aim_normal's `rows`, that module's AN_SQL; none of the
+    # five locks or writes.
+    rp = _api_tree("report_play")
+    (table,) = [n.value for n in rp.body if isinstance(n, ast.Assign)
+                and [getattr(t, "id", "") for t in n.targets] == ["RPLAY_STATEMENTS"]]
+    sent = {k.value: _put_together(rp, v) for k, v in zip(table.keys, table.values, strict=True)}
+    assert sorted(sent) == ["band", "seats", "usual_aims", "usual_blocks", "usual_games"], sorted(sent)
+    for name, sql in sent.items():
+        assert re.match(r"\s*(?:SELECT|WITH)\b", sql) and " FROM " in " ".join(sql.split()), (name, sql[:200])
+        assert not rx.search(sql), (name, rx.search(sql).group(0))
+    named = {ast.unparse(v) for v in table.values}
+
+    def second_words(tree, called):
+        return sorted(ast.unparse(n.args[1]) for n in ast.walk(tree)
+                      if isinstance(n, ast.Call) and getattr(n.func, "id", "") == called)
+    assert second_words(rp, "rplay_rows") == ["RPLAY_SEATS_SQL", "sql"]
+    assert second_words(_api_tree("aim_normal"), "rows") == ["AN_SQL"]
+    assert {"RPLAY_SEATS_SQL", "_rplay_an.AN_SQL"} <= named, named
+    (band,) = [n for n in rp.body if getattr(n, "name", "") == "rplay_band"]
+    assert second_words(band, "rplay_rows") == ["sql"] and "_rplay_an.aim_normal(" in ast.unparse(band)
+    for name in sorted(os.listdir(mc.API)):
+        if name.endswith(".py") and name != "report_play.py":
+            with open(os.path.join(mc.API, name), encoding="utf-8") as fh:
+                assert "rplay_rows" not in fh.read(), name
     # alt_relations: both statements are text(_alt_relation_sql(<literal>)); the
     # helper refuses any column but addr_mark and block_mark and returns
     # _ALT_RELATION_SQL with {mark} replaced; neither text locks or writes.

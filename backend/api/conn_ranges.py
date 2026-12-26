@@ -36,6 +36,10 @@ Loader outcome (the health word `conn_ranges`): the rev12 when loaded,
 `refused` when the staged revision fails any check. The refusal class is
 printed once per change as `[RANGES] refused (<class>)`; it never reaches the
 health word. While absent or refused every address classifies `unknown`.
+A load that ran out of time, or whose file could not be read, is tried again as
+a rule set's is (review_rules._Again: so many tries, each pause longer than the
+one before); the printed class then names the try. Any other refusal stands
+until the pointer or its target changes.
 
 Bounds (CR_BOUNDS) are checked BEFORE parsing where they can be (inventory,
 bytes) and during parsing for the rest (lines, entries, intervals after the
@@ -110,6 +114,11 @@ class RangesRefused(Exception):
         self.cls = cls
 
 
+class RangesForNow(RangesRefused):
+    """A refusal that says nothing about the list: the time ran out, or a file
+    could not be read. refresh_ranges asks the same load again later."""
+
+
 def ranges_digest(files: dict) -> str:
     """sha256 over a framed manifest of the three data files: a domain tag, the
     count, then per file (name-sorted) the name length, the name, the content
@@ -130,7 +139,7 @@ def ranges_digest(files: dict) -> str:
 
 def _cr_check_time(deadline):
     if time.monotonic() > deadline:
-        raise RangesRefused("deadline")
+        raise RangesForNow("deadline")
 
 
 def _cr_caps():
@@ -147,7 +156,7 @@ def _cr_inventory(rdir: str, deadline: float) -> dict:
     try:
         st = os.lstat(rdir)
     except OSError:
-        raise RangesRefused("unreadable")
+        raise RangesForNow("unreadable")
     if stat.S_ISLNK(st.st_mode) or _cr_rr._reparse(st) or not stat.S_ISDIR(st.st_mode):
         raise RangesRefused("inventory")
     plan = []
@@ -166,7 +175,7 @@ def _cr_inventory(rdir: str, deadline: float) -> dict:
                     raise RangesRefused("bytes")
                 plan.append((ent.name, path, s.st_size, (s.st_dev, s.st_ino)))
     except OSError:
-        raise RangesRefused("unreadable")
+        raise RangesForNow("unreadable")
     if sorted(p[0] for p in plan) != sorted(CR_FILES):
         raise RangesRefused("inventory")
     files = {}
@@ -174,6 +183,8 @@ def _cr_inventory(rdir: str, deadline: float) -> dict:
         _cr_check_time(deadline)
         try:
             files[name] = _cr_rr._read_verified(path, ident, size, caps[name])
+        except _cr_rr.RefusedForNow:
+            raise RangesForNow("unreadable")
         except _cr_rr.Refused:
             raise RangesRefused("unreadable")
     return files
@@ -340,6 +351,7 @@ class RangesState:
 
 _CR_STATE = RangesState("absent")
 _CR_KEY = None
+_CR_AGAIN = _cr_rr._Again()
 _CR_LOCK = threading.Lock()
 _CR_LOGGED = None
 
@@ -389,8 +401,10 @@ def refresh_ranges() -> RangesState:
     """Re-read the pointer; when it or its target changed, validate and compile
     the new target completely and publish the outcome in one assignment.
     Called only from the background refresh loop (off the request path); a
-    load in progress elsewhere answers the state already published."""
-    global _CR_STATE, _CR_KEY
+    load in progress elsewhere answers the state already published. A target
+    refused for now is loaded again, by the same checks, when its next try is
+    due."""
+    global _CR_STATE, _CR_KEY, _CR_AGAIN
     if not _CR_LOCK.acquire(blocking=False):
         return _CR_STATE
     try:
@@ -406,7 +420,9 @@ def refresh_ranges() -> RangesState:
             key, target = ("missing",), ""
         except (RangesRefused, OSError) as e:
             key, target = ("pointer", type(e).__name__), ""
-        if key == _CR_KEY:
+        if key != _CR_KEY:
+            _CR_AGAIN = _cr_rr._Again()
+        elif not _CR_AGAIN.try_again():
             return _CR_STATE
         if key == ("absent",):
             new = RangesState("absent")
@@ -416,6 +432,8 @@ def refresh_ranges() -> RangesState:
             try:
                 table = load_ranges_dir(os.path.join(base, target))
                 new = RangesState(table.rev, table)
+            except RangesForNow as e:
+                new = RangesState("refused", reason=_CR_AGAIN.refused(e.cls))
             except RangesRefused as e:
                 new = RangesState("refused", reason=e.cls)
             except Exception as e:            # noqa: BLE001 -- any other failure refuses

@@ -45,7 +45,7 @@ def test_rm_14_a_name_one_alternative_test_allows_is_still_found_when_the_other_
     assert cp.rule_allowed_by_measure(rule) == {PLUG: set()}
     assert cp.item_names(rule, [{"plugins": [X]}]) == [X]
     assert cp.item_names(rule, [{"plugins": [Y]}]) == [Y]
-    block = cp.plugin_block(rule, [{"seat": 0, "plugins": [X]}], order=["pid-a"])
+    block = cp.plugin_block(rule, [{"seat": 0, "plugins": [X]}], holders=["pid-a"])
     assert block["names"] == [X] and block["by_player"] == {"pid-a": [X]}
 
 
@@ -75,7 +75,7 @@ def test_rm_35_one_recorders_names_cost_comparisons_in_proportion_to_their_numbe
     names = [_Counted("com.example.madeup.n%04d" % i) for i in range(n)]
     rule = rs._plug_rule(rid="r0d4d4d4d")
     _Counted.eq[0] = 0
-    block = cp.plugin_block(rule, [{"seat": 0, "plugins": names}], order=["pid-a"])
+    block = cp.plugin_block(rule, [{"seat": 0, "plugins": names}], holders=["pid-a"])
     assert block["by_player"]["pid-a"] == names and len(block["names"]) == n
     assert _Counted.eq[0] <= 10 * n, _Counted.eq[0]              # the scan of the list made n(n-1)/2 = 44850
 
@@ -83,7 +83,7 @@ def test_rm_35_one_recorders_names_cost_comparisons_in_proportion_to_their_numbe
 def test_rm_35_repeated_names_are_still_listed_once_control():
     rule = rs._plug_rule(rid="r0d5d5d5d")
     block = cp.plugin_block(rule, [{"seat": 0, "plugins": [X, Y, X]}, {"seat": 0, "plugins": [Y]}],
-                            order=["pid-a"])
+                            holders=["pid-a", "pid-a"])
     assert block["by_player"] == {"pid-a": [X, Y]}
 
 

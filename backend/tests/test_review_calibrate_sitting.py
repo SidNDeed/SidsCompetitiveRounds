@@ -269,7 +269,7 @@ def test_r1_47_a_sitting_statement_that_still_reads_a_clock_is_not_sent(rs, monk
     world = pages.World()
     real = rs.sitting_statement
 
-    def planted(rule, mode="dirty"):
+    def planted(rule, mode="days_back"):
         if rule.id == ID_STEP2:
             return planted_text, {}
         return real(rule, mode)

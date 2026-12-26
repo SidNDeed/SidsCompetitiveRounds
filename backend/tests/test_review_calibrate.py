@@ -169,7 +169,8 @@ DAY0 = date(2026, 3, 5)
 
 def hand(dup=0, heldrej=0, spx=0, *, recorder=SEAT_P, dealer=SEAT_Q, w=0,
          obs=(3, 1, 0), exp=(2.5, 1.25, 0.25), var=(1.5, 0.75, 0.125), n=5):
-    row = {"b4.hand.dup": dup, "b4.hand.heldrej": heldrej, "b4.hand.spx": spx}
+    # ds0 None: not known whose game dealt it, so the hand names nobody (card_measures.card_subjects)
+    row = {"b4.hand.dup": dup, "b4.hand.heldrej": heldrej, "b4.hand.spx": spx, "b4.hand.ds0": None}
     meta = {"recorder": recorder, "dealer": dealer, "w": w, "profile": PROFILE, "weighed": True,
             "exp": (list(obs), list(exp), list(var)), "n": n}
     return row, meta
@@ -387,9 +388,9 @@ def test_skipped_games_are_counted_by_word_and_never_as_walked(planted):
     assert "rules not counted: 0" in lines
 
 
-# summary, snapshots, fired line, domains, ambiguous, sitting rules read, not counted,
+# summary, snapshots, fired line, domains, voided, ambiguous, sitting rules read, not counted,
 # the measures head, end
-REPORT_FIXED = 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1      # four domains: card, identity, combat, seat
+REPORT_FIXED = 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1 + 1      # four domains: card, identity, combat, seat
 
 
 def test_the_report_ends_with_its_end_line_once_and_the_count_lines_are_unchanged(planted):
@@ -978,7 +979,7 @@ class RecordingSession:
             assert set(b) == {"t0", "cut", "lag", "n"} and b["t0"] == self.now and b["n"] >= 1
             if key is None:
                 return []
-            return [{"k": key, "lo": LO, "hi": HI, "mid": mid, "recent": True, "tied": False}]
+            return [{"k": key, "lo": LO, "hi": HI, "mid": mid, "recent": True, "tied": False, "voided": False}]
         if "FROM card_evidence WHERE" in sql:
             assert b["k"] == KEY_C
             return [{"id": 1, "seat_player_id": LO, "other_player_id": HI, "attach_key": ROOM_C,
@@ -1175,7 +1176,7 @@ def test_a_combat_game_whose_fault_rebuild_raises_is_not_evaluated_as_the_pass_d
         planted, monkeypatch, fn):
     """The combat pass rebuilds every record's fault rows before it
     evaluates, in one try, and evaluates nothing when a rebuild raises
-    (combat_evidence.py:369-376). The tool counts that game under its own
+    (combat_evidence.py:380-387). The tool counts that game under its own
     word and evaluates no rule on it; the other domains are unaffected."""
     _path, rs = planted
     assert rc.cev.cm is rc.cbm               # the tool calls the pass's own rebuild functions
@@ -1514,7 +1515,7 @@ CUT_HEAD = ("run cut (deadline): games read 4 (card 4, identity 0, combat 0, sea
 
 def _reads_as_whole(line):
     return line.startswith(("run whole", "rule ", "domain ", "rules not counted", "fired ",
-                            "ambiguous ", "snapshots", "sitting rules read", "measure"))
+                            "voided ", "ambiguous ", "snapshots", "sitting rules read", "measure"))
 
 
 def test_a_run_its_deadline_ends_says_it_was_cut_and_no_count_reads_as_whole(planted):

@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import sys
+import types
 
 import pytest
 
@@ -28,6 +29,7 @@ def fresh(monkeypatch, tmp_path):
     """A clean loader state and an empty review root."""
     monkeypatch.setattr(rr, "_STATE", rr.State("absent"))
     monkeypatch.setattr(rr, "_KEY", None)
+    monkeypatch.setattr(rr, "_AGAIN", rr._Again())
     monkeypatch.setattr(rr, "_LOGGED", None)
     root = tmp_path / "root"
     root.mkdir()
@@ -196,6 +198,84 @@ def test_the_deadline_refuses(tmp_path, monkeypatch):
     assert e.value.cls == "work"
 
 
+# -- a load refused for time or for an unreadable file is tried again ------------------
+
+def _loads(fresh, tmp_path, monkeypatch):
+    """A pointed revision whose loads run on a clock of this test's own.
+    Returns (rev, the clock, the times of the loads)."""
+    rdir, rev = _built(tmp_path)
+    _into_root(fresh, rdir)
+    tk.point(fresh, "rules-" + rev)
+    now, asked, real = [0], [], rr.load_dir
+
+    def load_dir(path):
+        asked.append(now[0])
+        return real(path)
+    monkeypatch.setattr(rr, "load_dir", load_dir)
+    monkeypatch.setattr(rr, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+    return rev, now, asked
+
+
+def _no_time(monkeypatch):
+    monkeypatch.setitem(rr._BOUNDS, "deadline_s", -1)
+
+
+def _no_file(monkeypatch):
+    def entries(*_a):
+        raise PermissionError("made up")
+    monkeypatch.setattr(rr, "_entries", entries)
+
+
+@pytest.mark.parametrize("cls,cause", [("work", _no_time), ("unreadable", _no_file)])
+def test_a_load_refused_for_time_or_a_file_is_tried_again_a_bounded_number_of_times(
+        fresh, tmp_path, capsys, monkeypatch, cls, cause):
+    _rev, now, asked = _loads(fresh, tmp_path, monkeypatch)
+    most, pause = rr._BOUNDS["tries_max"], rr._BOUNDS["retry_pause_s"]
+    cause(monkeypatch)
+    capsys.readouterr()
+    for _ in range(most * most):
+        assert rr.refresh_rules().word == rr.health_word() == "refused"
+        now[0] += pause // 2
+    assert [b - a for a, b in zip(asked, asked[1:])] == [pause * n for n in range(1, most)]
+    last = ", no further try until the api starts again or the pointer or its target changes"
+    said = ["%s: try %d of %d%s" % (cls, n, most, ", tries again" if n < most else last)
+            for n in range(1, most + 1)]
+    assert rr.current_rules().reason == said[-1]
+    log = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[REVIEW] rules")]
+    assert log == ["[REVIEW] rules: refused (%s)" % s for s in said]
+
+
+@pytest.mark.parametrize("cause", [_no_time, _no_file])
+def test_the_next_try_loads_a_revision_that_was_refused_for_now(fresh, tmp_path, monkeypatch, cause):
+    rev, now, asked = _loads(fresh, tmp_path, monkeypatch)
+    with monkeypatch.context() as m:
+        cause(m)
+        assert rr.refresh_rules().word == "refused"
+    assert rr.refresh_rules().word == "refused" and len(asked) == 1       # not before its pause is over
+    now[0] += rr._BOUNDS["retry_pause_s"]
+    st = rr.refresh_rules()
+    assert (st.word, st.reason) == (rev, None)
+    now[0] += rr._BOUNDS["retry_pause_s"] * rr._BOUNDS["tries_max"]
+    assert rr.refresh_rules() is st and len(asked) == 2                   # loaded: never asked again
+
+
+@pytest.mark.parametrize("cls,detail", [("malformed", "x"), ("digest", "x"), ("stale", "x"),
+                                        ("selftest", "x"), ("work", "selftest work")])
+def test_any_other_refusal_is_loaded_once(fresh, tmp_path, monkeypatch, cls, detail):
+    _rev, now, _asked = _loads(fresh, tmp_path, monkeypatch)
+    loads = []
+
+    def load_dir(path):
+        loads.append(path)
+        raise rr.Refused(cls, detail)
+    monkeypatch.setattr(rr, "load_dir", load_dir)
+    for _ in range(3):
+        st = rr.refresh_rules()
+        assert (st.word, st.reason) == ("refused", cls)
+        now[0] += rr._BOUNDS["retry_pause_s"] * rr._BOUNDS["tries_max"]
+    assert len(loads) == 1
+
+
 def test_the_digest_is_framed_and_injective():
     a = rr.revision_digest({"rules.json": b"ab", "selftest.json": b"c"})
     b = rr.revision_digest({"rules.json": b"a", "selftest.json": b"bc"})
@@ -282,7 +362,8 @@ M2_CLOSURE_CHANGES = [
      '        return [r for r in self.rules if r.scope == "game"][::-1]\n'),
     ("budget_tick", "review_rules.py", "        self.left -= 1\n", "        self.left -= 0\n"),
     ("module_constant", "review_measures.py", "WINDOW_KINDS = (0, 2, 3)\n", "WINDOW_KINDS = (0, 2)\n"),
-    ("sql_template", "review_measures.py", "review_sitting_dirty", "review_sitting_dirty "),
+    ("sql_template", "review_measures.py", "d >= (now() AT TIME ZONE 'UTC')::date",
+     "d >=  (now() AT TIME ZONE 'UTC')::date"),
     ("unreferenced_code", "review_measures.py", "SEATS = 2      # the two seats of a game\n",
      "SEATS = 2      # the two seats of a game\n\n\ndef _never_called():\n    return None\n"),
     ("comment_only", "review_measures.py", "# -- registration helpers",
@@ -429,6 +510,10 @@ def test_rendering_places_none_lists_and_the_item_bound(tmp_path):
     parts = rr._compile_template("a {x} b {y:1} c {z|none} d {w}", {"x", "y", "z", "w"})
     assert rr.render_item(parts, {"x": 7, "y": 0.25, "z": None, "w": [3, 4]}) == "a 7 b 0.2 c none d 3/4"
     assert rr.render_item(parts, {"x": True, "y": 2.0, "z": 0.5, "w": "t"}) == "a 1 b 2.0 c 0.500 d t"
+    # a value that is not known is said to be so; a lower bound says "at least" before the same digits
+    low = {"x": rm.at_least(7, True), "y": rm.at_least(0.25, True), "z": None, "w": [rm.at_least(3, True), 4, None]}
+    assert rr.render_item(parts, low) == "a at least 7 b at least 0.2 c none d at least 3/4/not known"
+    assert rr.render_item(parts, dict(low, x=None, y=None)) == "a not known b not known c none d at least 3/4/not known"
 
     class R:
         line = rr._compile_template("{x}", {"x"})
@@ -470,7 +555,8 @@ def test_the_sitting_statement_has_typed_binds_and_no_lateral(tmp_path):
     rule = rs.rule(tk.ID_STEP)
     sql, binds = rs.sitting_statement(rule)
     assert "LATERAL" not in sql.upper()
-    assert ":snap" in sql and "review_sitting_dirty" in sql
+    assert ":days_back" in sql and ":snap" not in sql and "review_sitting_dirty" not in sql
+    assert (sql, binds) == rs.sitting_statement(rule, "days_back")
     assert binds["window_days"] == 9 and binds["post_follow"] == 1
     assert binds["lag_s"] == rm.CONTRACT_BOUNDS["ready_lag_s"]
 
@@ -639,9 +725,20 @@ def test_l3_a_file_changed_between_admission_and_read_is_refused(tmp_path, monke
                     f.write(b" ")
         return real(path, ident, size, cap)
     monkeypatch.setattr(rr, "_read_verified", swap)
-    with pytest.raises(rr.Refused) as e:
+    with pytest.raises(rr.RefusedForNow) as e:                    # and so it is loaded again later
         rr.load_dir(rdir)
     assert e.value.cls == "inventory" and "changed" in str(e.value)
+
+
+def test_l3_a_file_cut_short_while_it_is_read_is_refused_for_now(tmp_path, monkeypatch):
+    p = tmp_path / "plain.txt"
+    p.write_bytes(b"abc")
+    ident, size = _planned(str(p))
+    with monkeypatch.context() as m:
+        m.setattr(rr.os, "read", lambda _fd, _n: b"")
+        with pytest.raises(rr.RefusedForNow) as e:
+            rr._read_verified(str(p), ident, size, 64)
+    assert str(e.value) == "inventory: file changed while read"
 
 
 # -- round 2 L3: every platform reads through a NON-FOLLOWING handle ---------------
@@ -789,6 +886,17 @@ def test_l5_after_the_purge_aggregates_and_availability_are_always_rendered():
     assert v["unavailable"] == list(rm.UNAVAILABLE_PURGED)
     full = rm.game_view(tk.game(), tk.MATCH, tk.registry_of(tk.game()), None)   # control
     assert full["lists"] == "present" and full["unavailable"] == []
+
+
+def test_a_drift_of_fewer_than_two_points_reads_none_in_the_admin_view():
+    g = tk.game()
+    rate = g[1]["rec"]["drift"][0]
+    keys = ("a_sees_b_cppm", "b_sees_a_cppm", "sum_cppm")
+    v = rm.game_view(g, tk.MATCH, tk.registry_of(g), None)["drift"]
+    assert [v[x] for x in keys] == [rate, rate, rate + rate]       # control: both lines were measured
+    g[0]["rec"]["drift"] = [0, 1, 0]
+    v = rm.game_view(g, tk.MATCH, tk.registry_of(g), None)["drift"]
+    assert [v[x] for x in keys] == [None, rate, None]
 
 
 def test_l6_a_one_sided_game_states_the_old_seat_build_as_unknown():

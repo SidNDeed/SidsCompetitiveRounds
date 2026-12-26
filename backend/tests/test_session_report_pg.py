@@ -34,7 +34,9 @@ team_series.first_game_nonce), with varchar/text and double/real differences
 on four matches/ranked_series columns the report does not read
 (invalidation_reason, p1/p2_freeze_total_sec). The ORM's early tables have no SQL default on a column a
 later migration added with one (the ORM already made it), so _ins applies the
-ORM's scalar default the way an ORM insert does.
+ORM's scalar default the way an ORM insert does. A column whose default the
+models leave to SQL (FetchedValue: players.mail_discord_relay, 330) is taken
+off the early table again, so that its migration makes it with that default.
 
 The lab is the `public` schema of a database of its own, as in production:
 migrations post-check information_schema both ways - 167 counts its new
@@ -44,8 +46,8 @@ only (a lab in any other schema fails it) - so the lab refuses to build while
 any other schema holds tables, and every file that does not apply is kept with
 its error for the replay test to print. The build costs one btree fsync per
 index, which on a busy seat is minutes, so it is done ONCE per migration set:
-public.sr_lab_ready records the hash of the migration files and models.py it
-was built from, and a build of any other hash (or an interrupted one, which
+public.sr_lab_ready records the hash of the migration files, models.py and this
+file's own seed, and a build of any other hash (or an interrupted one, which
 has no mark) is dropped with the schema and rebuilt.
 Every run seeds its own players (fresh steam ids)
 and games (fresh uuids), and every report statement is scoped by the caller's
@@ -253,7 +255,7 @@ def _migration_files():
     return sorted(files, key=lambda p: (int(p.name[:3]), p.name))
 
 
-_BUILD_VERSION = "public; orm 001-tables (held-back fks), 002+, orm rest, fks, one retry pass, errors kept, v5"
+_BUILD_VERSION = "public; orm 001-tables (held-back fks), 002+, orm rest, fks, one retry pass, errors kept, v6"
 LAB_SCHEMA = "public"
 
 _FK_DEFS_SQL = """
@@ -277,8 +279,17 @@ _STRAY_SQL = """
 """
 
 
+def _seed_text():
+    """This file's text that says what a run puts into the lab: all above the schema's part, then the seed with
+    the insert it uses."""
+    whole = Path(__file__).read_text(encoding="utf-8")
+    return whole[:whole.index("\n# -- the schema -")] + whole[
+        whole.index("\nasync def _ins("):whole.index("\n_LAB = {}")]
+
+
 def _build_hash():
     h = hashlib.sha1(_BUILD_VERSION.encode())
+    h.update(_seed_text().encode())
     for p in _migration_files():
         h.update(p.name.encode())
         h.update(p.read_bytes())
@@ -336,7 +347,7 @@ async def _build_schema(schema):
         await conn.execute('CREATE SCHEMA "%s"' % schema)
     finally:
         await conn.close()
-    from sqlalchemy.schema import CreateIndex, CreateTable
+    from sqlalchemy.schema import CreateIndex, CreateTable, FetchedValue
     md = models.Base.metadata
     early_names = set(_tables_001_creates()) & set(md.tables)
     early = [t for t in md.sorted_tables if t.name in early_names]
@@ -350,6 +361,9 @@ async def _build_schema(schema):
             sc.execute(CreateTable(t, include_foreign_key_constraints=inline))
             for ix in t.indexes:
                 sc.execute(CreateIndex(ix))
+            for c in t.columns:
+                if type(c.server_default) is FetchedValue:      # its migration makes it, with the default
+                    sc.exec_driver_sql('ALTER TABLE "%s" DROP COLUMN "%s"' % (t.name, c.name))
 
     async def _orm(fn):
         engine = create_async_engine(ASYNC_DSN, poolclass=NullPool,
@@ -481,8 +495,16 @@ async def _ins(conn, table, **vals):
 
 
 async def _seed(schema):
+    """The world, whole or not at all, and once in a run: a file that takes
+    this file's lab as its own (test_seen_play_pg.py) asks for it a second
+    time, with the same ids, in whichever order the two files run."""
     conn = await asyncpg.connect(PLAIN_DSN, server_settings={"search_path": schema})
     try:
+        if await conn.fetchval("SELECT count(*) FROM players WHERE id = ANY($1::uuid[])",
+                               [uuid.UUID(p) for p in PID.values()]):
+            return
+        whole = conn.transaction()
+        await whole.start()
         for k in STEAM:
             await _ins(conn, "players", id=PID[k], steam_id=STEAM[k], display_name=NAME[k])
         # ranked 1v1 series A-B (player order B, A: the series row's own order)
@@ -600,6 +622,7 @@ async def _seed(schema):
             for who in absent:
                 await _ins(conn, "ffa_match_players", match_id=ID[key], player_id=PID[who],
                            slot=9, placement=9, rounds_won=0, points_total=0, absent=True)
+        await whole.commit()
     finally:
         await conn.close()
 
@@ -669,6 +692,18 @@ def _ids(*keys):
 
 
 # -- the tests ----------------------------------------------------------------
+
+def test_another_seed_is_another_lab(monkeypatch):
+    """Rows an earlier form of the seed left behind are never read by this one."""
+    seed = _seed_text()
+    for piece in ("\nV1_GAMES = {", "\nasync def _ins(", "\nasync def _seed(", "await whole.commit()"):
+        assert piece in seed, piece
+    assert "\ndef test_" not in seed
+    before = _build_hash()
+    assert _build_hash() == before
+    monkeypatch.setitem(globals(), "_seed_text", lambda: seed + "# another row\n")
+    assert _build_hash() != before, "the lab of another seed was taken for this one's"
+
 
 def test_the_schema_replay_is_named(lab):
     """Not an assertion about the report: the files the replay could not apply

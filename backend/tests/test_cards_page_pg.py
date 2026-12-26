@@ -3,9 +3,13 @@ statement and the kept rarity give what the statement before them gave.
 
 OLD_CARDS is that statement as it stood at de6d1398, its comments taken out and
 the card name added as the second sort key: it left the order of equal figures
-to the database. The data hold what the two forms could disagree about: cards
-taken twice in one game, voided games, games without a winner, 5-0 wins, a
-rarity that varies, a card row of a player of neither seat, equal counts.
+to the database. Its part on the offers is not of that commit: it is the hand
+rule (a card once a game, player and round, picked if any row of it is, and
+only in a round of three cards or more), written in another form than main's.
+The data hold what the two forms could disagree about: cards taken twice in one
+game, voided games, games without a winner, 5-0 wins, a rarity that varies, a
+card row of a player of neither seat, equal counts, offers stored twice, rounds
+that are no hand.
 
 One case schema for the module, built by the ladder harness's procedure:
     LADDER_TEST_PG_DSN=postgresql+asyncpg://user@host:port/<lane database>
@@ -43,10 +47,19 @@ RARITIES = ["Common", "Uncommon", "Rare", "Unknown", None]
 RANKED = (None, "true", "false")
 
 OLD_CARDS = """
-WITH offers AS (
-    SELECT co.card_name, COUNT(*) AS times_offered,
-           ROUND((1.0 - SUM(CASE WHEN co.was_picked THEN 1 ELSE 0 END)::numeric / NULLIF(COUNT(*), 0)), 4) AS pass_rate
-    FROM card_offers co {offer_join} {offer_filter} GROUP BY co.card_name),
+WITH stored AS (
+    SELECT co.match_id, co.player_id, co.round_number, co.card_name, CASE WHEN co.was_picked THEN 1 ELSE 0 END AS taken
+    FROM card_offers co {offer_join} {offer_filter}),
+hands AS (
+    SELECT match_id, player_id, round_number FROM stored
+    GROUP BY match_id, player_id, round_number HAVING COUNT(DISTINCT card_name) >= 3),
+shown AS (
+    SELECT match_id, player_id, round_number, card_name, MAX(taken) AS taken FROM stored
+    WHERE (match_id, player_id, round_number) IN (SELECT match_id, player_id, round_number FROM hands)
+    GROUP BY match_id, player_id, round_number, card_name),
+offers AS (
+    SELECT card_name, COUNT(*) AS times_offered, ROUND(1.0 - SUM(taken)::numeric / COUNT(*), 4) AS pass_rate
+    FROM shown GROUP BY card_name),
 rarity_votes AS (SELECT card_name, card_rarity, COUNT(*) AS votes FROM match_cards GROUP BY card_name, card_rarity),
 rarity AS (
     SELECT DISTINCT ON (card_name) card_name, card_rarity FROM rarity_votes
@@ -113,6 +126,7 @@ async def ask_cards(db, steam_id=None, is_ranked=None, sort_by="times_picked", o
 async def _seed(schema):
     """Fixed data: the same rows in every run."""
     rnd = random.Random(1222)
+    more = random.Random(28402)         # of its own, so that the draws of `rnd` give the games and picks they gave
     engine = harness.bound_engine(lh.DSN, schema)
     t0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
     try:
@@ -125,12 +139,22 @@ async def _seed(schema):
             picks, offers = [], []
 
             def take(match, player, card, order, rarity="Rare"):
+                """One pick and the stored offers of its round. In three games of four the round holds three cards
+                or four, and one of them stands twice in three rounds of four. In every fourth game (the ids are
+                5000 + n) it holds two cards at most, in three rows, and is no hand: test_records_shared_pg.py
+                counts on those games."""
                 picks.append(models.MatchCard(match_id=match.id, player_id=player.id, card_name=card,
                                               card_rarity=rarity, pick_order=order, round_number=order))
-                offers.append(models.CardOffer(match_id=match.id, player_id=player.id, round_number=order,
-                                               card_name=card, was_picked=True))
-                offers.append(models.CardOffer(match_id=match.id, player_id=player.id, round_number=order,
-                                               card_name=rnd.choice(CARDS), was_picked=False))
+                other = rnd.choice(CARDS)
+                rows = [(card, True), (other, False)]
+                if match.id.int % 4 == 3:
+                    rows.append((card, True))
+                else:
+                    left = more.sample([c for c in CARDS if c not in (card, other)], 2)
+                    rows += [(c, False) for c in left]
+                    rows += [[(card, True)], [(card, False)], [(left[0], False)], []][len(picks) % 4]
+                offers.extend(models.CardOffer(match_id=match.id, player_id=player.id, round_number=order,
+                                               card_name=c, was_picked=p) for c, p in rows)
 
             games = []
             for n in range(260):
@@ -225,6 +249,34 @@ def test_the_data_hold_what_the_two_forms_could_disagree_about(live):
                 " WHERE m.invalidated_at IS NOT NULL AND m.winner_id = mc.player_id"
                 "   AND LEAST(m.p1_rounds_won, m.p2_rounds_won) = 0"))).scalar_one()
             assert voided > 0, "no 5-0 win among the voided games"
+    live(body)
+
+
+@pytest.mark.parametrize("is_ranked", RANKED)
+def test_the_offers_hold_what_the_hand_rule_and_a_plain_count_disagree_about(live, is_ranked):
+    """The control of the comparisons below: in each scope no figure of an offer is 0 for want of data, and
+    each differs from the count of the stored rows, for everybody and for one player."""
+    async def body(sm):
+        async with sm() as db:
+            for steam in (None, PLAYERS[0]):
+                rows = {r["card_name"]: r for r in await old_cards(db, steam_id=steam, is_ranked=is_ranked)}
+                raw = dict((await db.execute(text(
+                    "SELECT co.card_name, COUNT(*) FROM card_offers co JOIN matches m ON m.id = co.match_id"
+                    " JOIN players p ON p.id = co.player_id"
+                    " WHERE (CAST(:s AS text) IS NULL OR p.steam_id = CAST(:s AS text))"
+                    "   AND (CAST(:r AS text) IS NULL OR m.is_ranked = (CAST(:r AS text) = 'true'))"
+                    " GROUP BY co.card_name"), {"s": steam, "r": is_ranked})).all())
+                offered = {c: r["times_offered"] for c, r in rows.items() if c in CARDS}
+                assert sum(offered.values()) < sum(raw[c] for c in offered), (steam, "nothing stands twice")
+                assert any(0 < r["pass_rate"] < 1 for r in rows.values()), steam
+                if steam is None:
+                    assert sorted(offered) == sorted(CARDS)
+                    assert all(0 < offered[c] < raw[c] for c in CARDS), (offered, raw)
+            sizes = {tuple(r) for r in (await db.execute(text(
+                "SELECT LEAST(COUNT(DISTINCT card_name), 3), COUNT(*) > COUNT(DISTINCT card_name) FROM card_offers"
+                " GROUP BY match_id, player_id, round_number"))).all()}
+            # a hand with and without a card stored twice; two cards in three rows, one card in three rows
+            assert sizes == {(3, True), (3, False), (2, True), (1, True)}, sizes
     live(body)
 
 

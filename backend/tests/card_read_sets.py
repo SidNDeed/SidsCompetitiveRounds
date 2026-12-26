@@ -72,7 +72,9 @@ Every merge is a union, so imprecision only ever adds facts.
 Why it is complete (the proof refuses rather than under-reads):
   - every function reachable from the entries (card_view, contributions,
     window_row) is analysed, to a fixpoint over all of them; a function that
-    writes a measure key and is not reachable fails the analysis;
+    writes a measure key and is not reachable fails the analysis, and so does
+    one that reads a measure key and is not shown to change no row
+    (_changes_no_row);
   - every statement and expression form has an explicit rule; any other form
     raises Unsupported;
   - every record key, omission key, field key and attribute read must have a
@@ -82,8 +84,10 @@ Why it is complete (the proof refuses rather than under-reads):
     measure name pattern;
   - variables are tracked per definition with reaching definitions
     (structural dominance kills only), parameters per function over every
-    call site, dict fields per key over the whole module: each merge is a
-    union, so imprecision only ever adds facts.
+    call site (a function that is one return statement: per call, so that a
+    helper two measures share does not give one of them the other's facts),
+    dict fields per key over the whole module: each merge is a union, so
+    imprecision only ever adds facts.
 Excluded by construction, and only these: the gate itself (_gate and
 covered, which enforce NEEDS); the record's coverage statement (the ok
 dict, which only the gate and the coverage counters read, and the incident
@@ -111,6 +115,7 @@ ENTRIES = ("card_view", "contributions", "window_row")
 GATE = ("_gate", "covered")
 COVERAGE_ATTR = ("RecFacts", "ok")
 MODULES = ("math", "hashlib", "json", "re")
+READING_METHODS = {"get", "items", "values", "keys"}
 
 # -- the modeled callables, each with its read semantics -----------------------------
 # a count, a truth value or a type test: the facts a test of the value reads
@@ -530,6 +535,11 @@ class Analysis:
                             if (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)
                                     and isinstance(n.value, ast.Name) and n.value.id == "self"):
                                 self.cls_attrs[node.name].add(n.attr)
+        # the values of each module name that is one tuple display and is bound once
+        stored = [n.id for n in ast.walk(self.tree) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)]
+        self.words = {st.targets[0].id: [_const(e) for e in st.value.elts] for st in self.tree.body
+                      if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)
+                      and isinstance(st.value, ast.Tuple) and stored.count(st.targets[0].id) == 1}
         self.built = {}
         self.defl, self.ret, self.attr, self.field = {}, {}, {}, {}
         self.defs, self.sites, self.pieces = {}, {}, set()
@@ -564,6 +574,19 @@ class Analysis:
                 raise Unsupported("no function " + key)
             self.built[key] = Fn(key, v[1], v[0]) if isinstance(v, tuple) else Fn(key, v)
         return self.built[key]
+
+    def _call_key(self, name, call, fn):
+        """The key a called function is followed under: its own name, or, when its
+        body is one return statement, a name of this call alone (its caller's key
+        and the place), which keeps the labels of one caller from another."""
+        node = self.fns[name]
+        body = [st for st in node.body if not (isinstance(st, ast.Expr) and isinstance(_const(st.value), str))]
+        if len(body) != 1 or not isinstance(body[0], ast.Return) or name + "@" in fn.key or name in GATE:
+            return name
+        key = "%s@%s:%d:%d" % (name, fn.key, call.lineno, call.col_offset)
+        if key not in self.built:
+            self.built[key] = Fn(key, node)
+        return key
 
     def _add(self, d, key, labels):
         cur = d.setdefault(key, set())
@@ -1496,7 +1519,13 @@ class Analysis:
             out = set()
             for x in self.ev(base, fn, site, scopes):
                 if x.startswith("E:"):
-                    out |= self._entry_whole(x[2:])     # a slice of an entry moves its positions
+                    # e[:WIDTH["hd"]] of a hand is its known fields, every position where it was, counted from
+                    # either end; any other slice moves a position
+                    up = sl.upper
+                    known = (sl.lower is None and sl.step is None and isinstance(up, ast.Subscript)
+                             and isinstance(up.value, ast.Name) and up.value.id == "WIDTH"
+                             and _const(up.slice) == x[2:])
+                    out |= {x} if known else self._entry_whole(x[2:])
                 elif x in (REC, OMIT, AGG, SELF) or x in KEYED or x == DD:
                     raise Unsupported("slice of a record-derived structure (%s) at line %d" % (x, node.lineno))
                 else:
@@ -1566,8 +1595,9 @@ class Analysis:
                                    "the gate applied to what is not a measure row", ln)
                 return set()
             if n in self.fns and not isinstance(self.fns[n], tuple):
-                self._bind(n, node, fn, site, scopes)
-                return set(self.ret.get(n, set()))
+                key = self._call_key(n, node, fn)
+                self._bind(key, node, fn, site, scopes)
+                return set(self.ret.get(key, set()))
             if n in self.classes:
                 self._bind(n + ".__init__", node, fn, site, scopes)
                 return set()
@@ -1706,14 +1736,112 @@ class Analysis:
 
     # -- results ----------------------------------------------------------------
 
+    def _changes_no_row(self, key, top=True, seen=None):
+        """Whether the function `key` is shown to change no row it is given and
+        to make none: every subscript it stores into or deletes has a constant
+        key, but for a container it made itself and only fills and returns
+        (`top` alone: of a function it calls, what is returned may be a row);
+        every key of a dict display is a constant; no constant key it writes is
+        a measure's name, which holds for a function the analysis follows
+        elsewhere too; nothing is merged or unpacked into a dict; a dict
+        comprehension takes its keys from a tuple of constants of the module
+        that holds no measure's name (_words_alone), or is held by a name that
+        is only read by key or by a reading method, so that it is never handed
+        on; and every call is a builtin that only reads, a reading
+        method, or a function, class or method of the module for which the same
+        is shown. Any other form: not shown."""
+        seen = set() if seen is None else seen
+        if key in seen:
+            return True
+        seen.add(key)
+        v = self.fns[key]
+        node = v[1] if isinstance(v, tuple) else v
+        nodes = [n for st in node.body for n in ast.walk(st)]
+        a = node.args
+        params = {p.arg for p in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if p is not None}
+        bound = [n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+        made = [st.targets[0].id for st in nodes
+                if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)
+                and isinstance(st.value, (ast.Dict, ast.DictComp))]
+        filled = {id(n.value) for n in nodes if isinstance(n, (ast.Subscript, ast.Return))}
+        used = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in filled}
+        own = {x for x in made if top and bound.count(x) == 1 and x not in params and x not in used}
+
+        asked = {id(n.value) for n in nodes if isinstance(n, ast.Subscript)
+                 or (isinstance(n, ast.Attribute) and n.attr in READING_METHODS)}
+        handed = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in asked}
+        inner = {id(st.value) for st in nodes
+                 if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)
+                 and bound.count(st.targets[0].id) == 1 and st.targets[0].id not in params | handed}
+
+        def local(name):
+            return name in params or name in bound
+
+        for n in nodes:
+            if isinstance(n, ast.Subscript) and not isinstance(n.ctx, ast.Load):
+                if _const(n.slice) in MEAS:
+                    return False
+                if _const(n.slice) is None and not (isinstance(n.value, ast.Name) and n.value.id in own):
+                    return False
+            elif isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load):
+                if not (isinstance(n.value, ast.Name) and n.value.id == "self"):
+                    return False
+            elif isinstance(n, ast.Dict) and any(_const(k) is None or _const(k) in MEAS for k in n.keys):
+                return False
+            elif isinstance(n, (ast.BinOp, ast.AugAssign)) and isinstance(n.op, ast.BitOr):
+                return False
+            elif isinstance(n, ast.DictComp):
+                if id(n) not in inner and not self._words_alone(n, local):
+                    return False
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global,
+                                ast.Nonlocal)):
+                return False
+            elif isinstance(n, ast.Call):
+                f = n.func
+                if isinstance(f, ast.Name) and not local(f.id):
+                    if f.id in self.fns:
+                        called = [f.id]
+                    elif f.id in self.classes:
+                        called = [k for k in (f.id + ".__init__",) if k in self.fns]
+                    elif f.id in TRUTH_BUILTINS | CONTENT_BUILTINS | PICK_BUILTINS | KEEP_BUILTINS | PAIR_BUILTINS:
+                        called = []
+                    else:
+                        return False
+                elif isinstance(f, ast.Attribute) and (f.attr in self.methods or f.attr in READING_METHODS):
+                    called = self.methods.get(f.attr, [])
+                else:
+                    return False
+                if not all(self._changes_no_row(k, False, seen) for k in called):
+                    return False
+        return True
+
+    def _words_alone(self, comp, local):
+        """Whether a dict comprehension's keys are the values of one of the
+        module's names, each a constant and none of them a measure's name."""
+        g = comp.generators[0]
+        if len(comp.generators) != 1 or not (isinstance(comp.key, ast.Name) and isinstance(g.target, ast.Name)
+                                             and comp.key.id == g.target.id):
+            return False
+        words = self.words.get(g.iter.id) if isinstance(g.iter, ast.Name) and not local(g.iter.id) else None
+        return words is not None and None not in words and not MEAS & set(words)
+
     def _check(self):
         missing = sorted(MEAS - set(self.sites))
         if missing:
             raise Unsupported("measures with no definition: %s" % missing)
+        followed = {key.split("@")[0] for key in self.reach}
         for key, v in self.fns.items():
             node = v[1] if isinstance(v, tuple) else v
-            writes = any(isinstance(_const(n), str) and _const(n) in MEAS for n in ast.walk(node))
-            if writes and key not in self.reach and key not in GATE:
+            # row["b4..."] read as a value gives no measure its value, in a function that is shown to
+            # change no row; every other mention may, also one whose value is changed in place
+            # (row["b4..."][0] = v, row["b4..."].append(v))
+            held = {id(n.value) for n in ast.walk(node) if isinstance(n, (ast.Subscript, ast.Attribute))}
+            read = {id(n.slice) for n in ast.walk(node)
+                    if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load) and id(n) not in held}
+            named = [n for n in ast.walk(node) if isinstance(_const(n), str) and _const(n) in MEAS]
+            if not named or key in followed or key in GATE:
+                continue
+            if any(id(n) not in read for n in named) or not self._changes_no_row(key):
                 raise Unsupported("%s names a measure and is not reachable" % key)
         for key in self.reach:
             for n in ast.walk(self._fn(key).node):

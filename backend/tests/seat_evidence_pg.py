@@ -31,6 +31,8 @@ import pytest  # noqa: E402
 from sqlalchemy.ext.asyncio import async_sessionmaker  # noqa: E402
 
 import cf_pg  # noqa: E402
+import finding_first_found as fff  # noqa: E402
+import flag_unfound_pg as fuf  # noqa: E402
 import ladder_pg_harness as harness  # noqa: E402
 import models  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
@@ -56,6 +58,13 @@ M401_NAME = "401_contrib_match_provenance.sql"
 # 473 indexes tables of 368 and 372, so it cannot replay before 368 has run;
 # held out with them, and applied whole by the combat evidence build, last.
 M473_NAME = "473_cheat_read_indexes.sql"
+# 472 alters 368's findings table (and needs 370's domain column), so it is held
+# out too; the combat evidence build applies it whole, last.
+M472_NAME = "472_cheat_modes.sql"
+# fff.NAME adds a column to 368's findings table, so it cannot replay before
+# 368 has run either; `build` applies it whole after 368.
+# fuf.NAME adds two columns to 368's findings table: held out of the replay as
+# 370 is, and applied whole by `build` after 368.
 SEV_TABLES = frozenset({"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
                         "mod_release_digests", "client_compat_events",
                         "review_sitting_dirty", "review_cursor", "review_seen",
@@ -86,9 +95,12 @@ def ddl_statements():
     370 changes 368's findings table (its evidence domain) and 390 changes
     370's domain CHECK, so neither can replay before 368 has run. The card
     evidence build applies 370 itself, after; the combat evidence build
-    applies 370 and then 390, and 473, which indexes 368's tables, last."""
+    applies 370 and then 390, and 472 and 473 last. The first-found column's
+    migration and the flag columns' (fuf.NAME) wait for 368 as well: `build` applies
+    them."""
     saved = cf_pg.HELD_OUT
-    cf_pg.HELD_OUT = frozenset(saved | {M368_NAME, M370_NAME, M390_NAME, M401_NAME, M473_NAME})
+    cf_pg.HELD_OUT = frozenset(saved | {M368_NAME, M370_NAME, M390_NAME, M401_NAME,
+                                          M472_NAME, M473_NAME, fff.NAME, fuf.NAME})
     try:
         return cf_pg.ddl_statements()
     finally:
@@ -133,8 +145,9 @@ async def _widen(conn, schema):
 
 async def build(case, dsn):
     """Into case.schema: the cf_pg build without 368 and without its tables,
-    then 368 whole, twice. Returns (snapshot after the first apply, after the
-    second)."""
+    then 368 whole, twice, then the first-found column's migration and the flag
+    columns' migration, each whole. Returns (snapshot after 368's first apply,
+    after its second)."""
     conn, schema = case.conn, case.schema
     statements = ddl_statements()
     await lh._replay(conn, statements)
@@ -160,6 +173,8 @@ async def build(case, dsn):
     first = await snapshot(conn)
     await conn.execute(read_368())
     again = await snapshot(conn)
+    await conn.execute(fff.read())
+    await conn.execute(fuf.read())
     return first, again
 
 
@@ -168,6 +183,12 @@ async def case(prefix="sev"):
     """A built, sealed case schema; yields (case, sessionmaker, (first, again))."""
     async with harness.CaseSchema(DSN, prefix) as c:
         snaps = await build(c, DSN)
+        # The seat lane's purge names the findings' domain, which 370 adds: 370's
+        # own statement for that column, and nothing else of it. The builds that
+        # apply 370 whole call `build` and not this.
+        with io.open(os.path.join(os.path.dirname(M368), M370_NAME), encoding="utf-8") as f:
+            (domain,) = [s for s in lh._split_sql(f.read()) if "ADD COLUMN IF NOT EXISTS domain" in s]
+        await c.conn.execute(domain)
         await c.seal()
         engine = harness.bound_engine(DSN, c.schema)
         try:

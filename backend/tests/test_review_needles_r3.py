@@ -3,10 +3,11 @@ against a SYNTHETIC store:
 
   * M4(a): every legal shape of a deciding value -- a measure parameter, a
     scalar or list literal, a list argument, a data table (JSON, nested; and
-    text), a sitting argument scalar or edges -- produces a value needle, and
-    every value-bearing argument kind of the evaluator's own registry is
-    exercised; each shape is planted in every mode (staged, range message,
-    range blob, message, scan-dir, packet, seal) with a control;
+    text), a sitting argument scalar or edges, a mode sitting argument --
+    produces a value needle, and every value-bearing argument kind of the
+    evaluator's own registry is exercised; each shape is planted in every mode
+    (staged, range message, range blob, message, scan-dir, packet, seal) with a
+    control;
   * M4(b): the seal: the manifest is written FIRST, the armed scan covers the
     complete corpus including it, and the seal (outside the corpus) refuses an
     added file, a changed byte and a removed file;
@@ -113,7 +114,7 @@ def _published_literal():
     return pub["when"]["args"]["b"]["add"][1]["v"]
 
 
-ID_SHAPES, ID_SITTING = "r0000aaa1", "r0000aaa2"
+ID_SHAPES, ID_SITTING, ID_MODE = "r0000aaa1", "r0000aaa2", "r0000aaa3"
 LIST_LITERAL = (_shape(1), _shape(2))
 LIST_ARGUMENT = (_shape(11), _shape(12))
 STRATA = (_shape(21), _shape(22), _shape(23))
@@ -123,6 +124,8 @@ SITTING_NUM = _shape(35) / 100.0
 JSON_ROWS = (_shape(41), _shape(42))
 JSON_DEEP = _shape(43)
 TEXT_ROWS = ((_shape(51),), (_shape(52), _shape(53)))
+MODE_INTS = (_shape(61), _shape(62), _shape(63), _shape(64))
+MODE_NUMS = (_shape(65) / 100.0, _shape(66) / 100.0)
 ABSENT = _shape(99)
 LABEL_SIZE = 6                              # letters after the visible prefix
 STRATA_LABEL = "pv" + _letters(LABEL_SIZE)
@@ -138,6 +141,8 @@ SHAPES = {
     "data_text": TEXT_ROWS[1][0],
     "sitting_int": SITTING_INTS[1],
     "sitting_num": SITTING_NUM,
+    "mode_int": MODE_INTS[1],
+    "mode_num": MODE_NUMS[1],
     "edges": STRATA_MID,
 }
 LISTS = {"list_literal": LIST_LITERAL, "list_argument": LIST_ARGUMENT, "edges": (STRATA_MID, STRATA_TOP),
@@ -166,6 +171,16 @@ def _sitting_args():
     return args
 
 
+def _mode_args():
+    """The arguments of a day of 2v2 or FFA, in registry order: the names are
+    the registry's own, every value argument the next one of its kind."""
+    names = {"mode": min(n for n, e in rm.REGISTRY.items() if e.kind == "mode"),
+             "num": "counter.shots_hit", "den": "counter.shots_fired"}
+    values = {"int": iter(MODE_INTS), "num": iter(MODE_NUMS)}
+    return {arg: names[arg] if arg in names else next(values[kind])
+            for arg, kind in rm.REGISTRY["mode.rate_vs_own_days"].args}
+
+
 def shapes_doc():
     doc = tk.synthetic_doc()
     doc["rules"] = [r for r in doc["rules"] if r["id"] != tk.ID_NOT_GAP]
@@ -182,6 +197,10 @@ def shapes_doc():
         "id": ID_SITTING, "scope": "sitting", "effect": "flag", "post": False, "post_since": None,
         "sitting": {"op": "sitting.binomial_vs_own", "args": _sitting_args()},
         "show": [["d", "d"], ["p", "p"]], "line": "shape binomial {d} {p}"})
+    doc["rules"].append({
+        "id": ID_MODE, "scope": "mode_sitting", "effect": "flag", "post": False, "post_since": None,
+        "sitting": {"op": "mode.rate_vs_own_days", "args": _mode_args()},
+        "show": [["d", "d"], ["seat", "seat"]], "line": "shape mode {d} {seat}"})
     return doc
 
 
@@ -223,7 +242,7 @@ def _leaf_numbers(node, out):
 
 
 VALUE_KINDS = {"int", "num", "edges", "list", "expr"}
-NAME_KINDS = {"rel", "side", "row", "reporter", "filters", "label"}
+NAME_KINDS = {"rel", "side", "row", "reporter", "filters", "label", "mode", "counter"}
 
 
 def test_m4_every_argument_kind_of_the_registry_is_classified_and_every_value_kind_exercised(armed):
@@ -231,13 +250,13 @@ def test_m4_every_argument_kind_of_the_registry_is_classified_and_every_value_ki
     registry declares is either value-bearing or a name, so a new kind fails
     here until the needles cover it; and the shapes revision uses an argument
     of every value-bearing kind."""
-    # every entry is classified: operators and sittings carry (name, kind)
+    # every entry is classified: operators and both sittings carry (name, kind)
     # arguments; a params family's args are its profile keys (card_measures
     # PROFILE_KEYED), strings the family does not list as parameter keys; no
     # other kind carries arguments, so a misplaced or unknown kind fails here
     kinds = set()
     for e in rm.REGISTRY.values():
-        if e.kind in ("operator", "sitting"):
+        if e.kind in ("operator", "sitting", "mode_sitting"):
             kinds |= {k for _n, k in e.args}
         elif e.kind == "params":
             assert all(isinstance(a, str) and a not in e.data for a in e.args), (e.name, e.args)

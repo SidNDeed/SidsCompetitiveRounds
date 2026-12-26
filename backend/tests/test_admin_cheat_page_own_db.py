@@ -5,7 +5,7 @@ SEAT_EVIDENCE_TEST_PG_OPTOUT=1."""
 import json
 import os
 import sys
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 import pytest
 
@@ -19,6 +19,7 @@ import cp_active  # noqa: E402
 import own_builds as ob  # noqa: E402
 import test_admin_cheat_page_fix_c as fc  # noqa: E402
 from test_admin_cheat_page_fix_c import REV, S_ADMIN, Seed, _docs, _get, live  # noqa: E402,F401
+from test_admin_cheat_tab_db import _tab, held  # noqa: E402,F401  (the tab's own door, over this file's `live`)
 from test_sitting_base_db import _rule, _rules  # noqa: E402
 
 OURS, OTHER, RELEASED = "a" * 64, "b" * 64, "c" * 64
@@ -72,6 +73,21 @@ def _game(s, key, one, sha, other, other_sha, ended=None):
     return mid, s.finding(R_BUILD, mid, [{"seat": 0}], domain="seat", dedup="identity %s|%s|%s" % (key, lo, hi))
 
 
+def _tied(s, key, one, sha, other, other_sha):
+    """The match id of _game's game, its stable key tied to it as the seat pass ties it."""
+    mid, _fid = _game(s, key, one, sha, other, other_sha)
+    s._do("INSERT INTO seat_evidence_games (stable_game_key, pair_lo, pair_hi, match_id, processed_at, "
+          " finalized_at, evaluated_rev) VALUES (:k, LEAST(CAST(:a AS uuid), CAST(:b AS uuid)), "
+          " GREATEST(CAST(:a AS uuid), CAST(:b AS uuid)), :m, :t, :t, :rev)",
+          {"k": key, "a": str(one), "b": str(other), "m": mid, "t": s.now, "rev": REV})
+    return mid
+
+
+def _register(s, sha, source="release", version="1.2", commit="def"):
+    s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
+          "VALUES (:v, 'STANDALONE', :c, :s, :src)", {"v": version, "c": commit, "s": sha, "src": source})
+
+
 def _run_on(live, fn):
     async def go():
         async with live.sm() as db:
@@ -92,10 +108,11 @@ def test_our_build_is_left_out_everywhere_on_every_account_and_another_build_is_
     m4, other_check = _m1, s.finding(fc.R_COMBAT, _m1, [{"ms": 0}])
     ids = {own, elsewhere, unlisted, beside, other_check}
     with _rules(live, BUILD):
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], "made-up", S_ADMIN)) == 1
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 0             # already there
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], "made-up", S_ADMIN)) == [OURS]
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == []            # already there
         body = _get(live, "findings")
         assert {i["id"] for i in body["items"]} == ids - {own, elsewhere} and body["own_builds"]["findings"] == 2
+        assert body["own_builds"]["beta_games"] == 3                # those two, and the one beside another build
         states = {i["id"]: (i["build"] or {}).get("state") for i in _get(live, "findings", own_builds="1")["items"]}
         assert states == {own: "own", elsewhere: "own", unlisted: "unlisted", beside: "listed", other_check: None}
         d = _docs(_get(live, "cheats"))[R_BUILD]
@@ -109,7 +126,7 @@ def test_our_build_is_left_out_everywhere_on_every_account_and_another_build_is_
         game = _get(live, "game", match_id=m4)
         assert {f["id"]: (f["build"] or {}).get("state") for f in game["both"]} == {own: "own", other_check: None}
         assert OURS not in json.dumps(_get(live, "findings", own_builds="1"))
-        assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == 1
+        assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == [OURS]
         assert {i["id"] for i in _get(live, "findings")["items"]} == ids
 
 
@@ -128,14 +145,94 @@ def test_a_marked_build_of_twenty_days_ago_is_out_of_the_days_of_a_seven_day_rea
     with _rules(live, BUILD):
         body, daily, own = days()
         assert (daily[at], sum(daily), sum(own), body["daily_own_partial"]) == (2, 3, 0, False)
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
         body, after, own = days()
         assert (after[at], own[at], sum(after), sum(own)) == (1, 1, 1, 2)
         assert [a + b for a, b in zip(after, own)] == daily
         assert body["own_builds"]["findings"] == 1                  # the window's one, not the older one
+        assert body["own_builds"]["beta_games"] == 1
         _file(live, "rollback_485_own_test_builds.sql")
         body, daily, own = days()
         assert (sum(daily), sum(own), body["own_builds"]["ready"]) == (3, 0, False)
+
+
+@pytest.mark.parametrize("off", [0, -480, 330, 840])
+def test_a_games_day_goes_by_the_reads_clock(live, table, off):
+    """One game a minute before the clock's midnight and one at it: two days, in every statement with a day."""
+    s, admin, lo = table, live.ids["admin"], live.ids["lo"]
+    now = s.now.astimezone(timezone(timedelta(minutes=off)))
+    midnight = now.replace(hour=0, minute=0, second=0)
+    _game(s, "clk1", admin, OTHER, lo, RELEASED, ended=midnight - timedelta(minutes=1))
+    _game(s, "clk2", admin, OTHER, lo, RELEASED, ended=midnight)
+
+    async def both():
+        async with live.sm() as db:
+            return await cp.build_cheats(db, 30, now=now), await cp.build_overview(db, now=now)
+    with _rules(live, BUILD):
+        cheats, head = live.run(both())
+    assert _docs(cheats)[R_BUILD]["daily"] == [0] * 28 + [1, 1]
+    want = [now.date().isoformat(), (now.date() - timedelta(days=1)).isoformat()]
+    assert [(r["day"], r["games_ended"], r["findings"]) for r in head["days"][:2]] == [(d, 1, 1) for d in want]
+    games = _run_on(live, lambda run: run(pl.PL_GAMES_SQL, {
+        "pid": str(admin), "since": cp._since(7, now), "now": now, "lim": 10, "off": off}))
+    assert [g["day"].isoformat() for g in games] == want
+
+
+def test_the_route_cuts_the_days_at_the_midnight_of_the_offset_it_is_sent(held, table, monkeypatch):  # noqa: F811
+    """One set of three games around midnight, asked twice through the tab's route: by UTC days, and by the days of a
+    clock eight hours behind. An offset no clock has gives the UTC days and says 0."""
+    s, admin, lo = table, held.ids["admin"], held.ids["lo"]
+    noon = (s.now - timedelta(days=1)).replace(hour=12, minute=0, second=0)
+    monkeypatch.setattr(cp, "_cp_now", lambda: noon)
+    # 23:00, 01:00 and 09:00 UTC, which are 15:00, 17:00 and 01:00 eight hours behind
+    for key, before in (("rt1", 13), ("rt2", 11), ("rt3", 3)):
+        _game(s, key, admin, OTHER, lo, RELEASED, ended=noon - timedelta(hours=before))
+
+    def last_two(sent, named):
+        body = {}
+        for read in ("overview", "cheats", "players"):
+            st, body[read], _raw = held.run(_tab(read, steam=S_ADMIN, utc_offset_min=sent))
+            assert (st, body[read]["utc_offset_min"]) == (200, named), (read, body[read])
+        (me,) = [p for p in body["players"]["players"] if p["steam_id"] == S_ADMIN]
+        return ([d["findings"] for d in reversed(body["overview"]["days"][:2])],
+                _docs(body["cheats"])[R_BUILD]["daily"][-2:], me["daily"][-2:])
+    with _rules(held, BUILD):
+        utc, behind, no_clock = last_two("0", 0), last_two("-480", -480), last_two("900", 0)
+    assert utc == ([1, 2],) * 3
+    assert behind == ([2, 1],) * 3
+    assert no_clock == utc
+
+
+def test_the_tile_the_grid_and_the_line_count_the_same_findings(live, table):
+    """Findings of flags, one of a note of a player's day and one from our own test build: the tile's number is the
+    sum of the grid's squares and the sum of the line's points. The squares and the points are added from the same
+    days; the checks' own counts beside them come from another statement, which knows no day."""
+    s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
+    note = fc._Rule(id="r0cbb0003", scope="sitting", effect="note", show=[("r", "rate"), ("o", "own_rate")],
+                    sitting=cp_active.sit_spec(["pop.reporter_is_player"]))
+    then = s.now - timedelta(days=4)
+    _game(s, "sum1", admin, OURS, lo, RELEASED)
+    _game(s, "sum2", admin, OTHER, lo, RELEASED, ended=s.now - timedelta(days=1))
+    mid, _fid = _game(s, "sum3", lo, OTHER, hi, RELEASED, ended=then)
+    s.finding(fc.R_COMBAT, mid, [{"ms": 0}])
+    s.finding(note.id, mid, [{"subject_is_lo": True, "r": 0.6, "o": 0.3}], scope="sitting", domain="seat",
+              dedup="%s|%s|%s" % (s.lo, s.hi, then.date()))
+    with _rules(live, BUILD, note):
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
+        tile = _get(live, "overview")["head"]["30"]["open_findings"]
+        body = _get(live, "cheats")
+    # as the tab adds them up: every check that is counted, and every other one that has days
+    rows = {c["key"]: [k["daily"] for k in c["checks"] if k["counted"] or k["daily"] is not None]
+            for c in body["cheats"]}
+    grid = {key: [sum(day) for day in zip(*checks)] for key, checks in rows.items()}
+    line = [sum(day) for day in zip(*(check for checks in rows.values() for check in checks))]
+    assert (tile, sum(map(sum, grid.values())), sum(line)) == (4, 4, 4)
+    kept = [k for k in _docs(body).values() if k["daily"] is not None]
+    assert [sum(k["daily"]) for k in kept] == [k["open_findings"] for k in kept]
+    assert sum(k["open_findings"] for k in kept) == tile
+    assert (line[-2], line[-5]) == (1, 3)
+    d = _docs(body)[note.id]
+    assert (d["counted"], sum(d["daily"])) == (False, 1)                   # control: the note's is one of them
 
 
 def _by_day(live, steam, pid):
@@ -154,7 +251,7 @@ def test_the_play_reads_findings_by_day_leave_our_own_test_build_out(live, table
     with _rules(live, BUILD):
         before = _by_day(live, S_ADMIN, admin)
         assert {c["rule_id"]: sum(c["daily"]) for c in before["checks"]} == {R_BUILD: 1, fc.R_COMBAT: 1}
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
         after = _by_day(live, S_ADMIN, admin)
         assert {c["rule_id"]: sum(c["daily"]) for c in after["checks"]} == {fc.R_COMBAT: 1}
         assert (before["findings"], after["findings"], after["games_judged"]) == (2, 1, before["games_judged"])
@@ -169,8 +266,130 @@ def test_a_marked_build_is_read_from_the_findings_own_game(live, table):
     assert _run_on(live, lambda run: run(ob.OB_FINDING_SQL, {"id": fid, "rev": "other"})) == []
     recs, listed = _run_on(live, lambda run: ob.ob_read(run, cp._build_wants(rows, {R_BUILD: BUILD}), True))
     assert (ob.ob_markable(recs), listed, len(recs)) == ([OTHER], set(), 2)
+    assert ob.ob_id_words(recs, listed) == "build bbbbbbbb, commit abc"          # the commit its own record states
     assert {(r["sha"], r["registered"], r["on_roster"]) for r in recs} == \
         {(OTHER, False, True), (RELEASED, True, False)}
+
+
+def test_every_finding_of_a_beta_game_is_marked_with_who_ran_it(live, table):
+    """A build on the list, a build registered as a beta, and a game on released builds in whose room another game was
+    played on a build of the list."""
+    s, admin, lo, hi, beta = table, live.ids["admin"], live.ids["lo"], live.ids["hi"], "d" * 64
+    s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) VALUES ('1.1', "
+          "'STANDALONE', 'abc', :s, 'beta')", {"s": beta})
+    ours = _tied(s, "bt1", admin, OURS, lo, RELEASED)
+    both = _tied(s, "bt2", lo, beta, hi, OURS)
+    none = _tied(s, "bt3", lo, RELEASED, hi, RELEASED)
+    _record(s, "bt9", "cfcown_bt3", hi, lo, OURS)
+    s.finding(fc.R_COMBAT, ours, [{"ms": 0}])
+
+    def ran(items):
+        out = {}
+        for it in items:
+            out.setdefault(it["game"]["match_id"], []).append(it["beta"] and it["beta"]["steam_ids"])
+        return out
+    with _rules(live, BUILD):
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
+        body = _get(live, "findings", own_builds="1")
+        assert ran(body["items"]) == {ours: [[S_ADMIN]] * 2, both: [[live.ids["slo"], live.ids["shi"]]], none: [None]}
+        assert body["beta_ready"] is True
+        one = _get(live, "player", id=S_ADMIN)
+        assert ran(one["findings"]) == {ours: [[S_ADMIN]]} and one["beta_ready"] is True
+        game_of = _get(live, "game", match_id=ours)
+        assert ran(game_of["both"]) == {ours: [[S_ADMIN]] * 2} and game_of["beta_ready"] is True
+        _file(live, "rollback_485_own_test_builds.sql")
+        body = _get(live, "findings")
+        assert set(map(str, ran(body["items"]).values())) == {"[None]", "[None, None]"} and body["beta_ready"] is False
+
+
+# -- a build registered as a release is no beta version -----------------------------------------------------------
+
+BUILDS = {"listed": "1" * 64, "released": "2" * 64, "beta": "3" * 64, "neither": "4" * 64, "marked beta": "5" * 64}
+ORDERS = pytest.mark.parametrize("first", ["marked", "registered"])
+
+
+def _in_order(first, mark, register):
+    for step in (mark, register) if first == "marked" else (register, mark):
+        step()
+
+
+def _every_build(live, s, first):
+    """BUILDS as their names say. "released" is on the list too; `first` says which of the two came first."""
+    def mark(*kinds):
+        shas = [BUILDS[k] for k in kinds]
+        assert _run_on(live, lambda run: ob.ob_add(run, shas, None, S_ADMIN)) == shas
+    _in_order(first, lambda: mark("released"), lambda: _register(s, BUILDS["released"]))
+    mark("listed", "marked beta")
+    _register(s, BUILDS["beta"], "beta")
+    _register(s, BUILDS["marked beta"], "beta")
+    assert s._do("SELECT count(*) FROM own_test_builds", {}) == 3        # the release's row is there all the same
+
+
+@ORDERS
+def test_a_release_is_not_among_the_builds_of_the_list(live, table, first):
+    _every_build(live, table, first)
+    rows = _run_on(live, lambda run: run(ob.OB_LISTED_SQL, {"shas": sorted(BUILDS.values())}))
+    assert sorted(r["sha"] for r in rows) == [BUILDS["listed"], BUILDS["marked beta"]]
+
+
+@ORDERS
+def test_a_game_on_a_release_is_no_game_on_a_beta_version(live, table, first):
+    s, lo, hi = table, live.ids["lo"], live.ids["hi"]
+    games = {kind: _tied(s, "rw%d" % n, lo, sha, hi, RELEASED) for n, (kind, sha) in enumerate(BUILDS.items())}
+    _every_build(live, s, first)
+    ran = _run_on(live, lambda run: ob.ob_beta(run, list(games.values())))
+    assert {kind: ran.get(mid) for kind, mid in games.items()} == {
+        "listed": {live.ids["slo"]}, "released": None, "beta": {live.ids["slo"]}, "neither": None,
+        "marked beta": {live.ids["slo"]}}
+
+
+@ORDERS
+@pytest.mark.parametrize("version,commit", [("1.0", "abc"), ("1.2", "def")], ids=["as-stated", "another-name"])
+def test_a_release_reads_as_a_release_on_every_page(live, table, first, version, commit):
+    """Registered under the version and commit that its records state, and under others."""
+    s, admin, lo = table, live.ids["admin"], live.ids["lo"]
+    mid = _tied(s, "rel1", admin, OURS, lo, RELEASED)
+    s.finding(fc.R_COMBAT, mid, [{"ms": 0}])
+
+    def seen():
+        body = _get(live, "findings", own_builds="1")
+        (build,) = [i["build"] for i in body["items"] if i["build"]]
+        one = _get(live, "game", match_id=mid)
+        return {"marked": [i["beta"] is not None for i in body["items"] + one["both"]],
+                "build": [build[k] for k in ("state", "words", "can_mark", "can_unmark")],
+                "beside": [body["own_builds"][k] for k in ("findings", "beta_games")],
+                "open": [len(_get(live, "findings")["items"]), _get(live, "overview")["head"]["30"]["open_findings"],
+                         _get(live, "player", id=S_ADMIN)["findings_total"]]}
+    beta = {"marked": [True] * 4, "build": ["own", "beta version", False, True], "beside": [1, 1], "open": [1, 1, 1]}
+    release = {"marked": [False] * 4, "build": ["unlisted", None, False, False], "beside": [0, 0], "open": [2, 2, 2]}
+    with _rules(live, BUILD):
+        after = []
+
+        def mark():
+            assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
+            after.append(seen())
+
+        def register():
+            _register(s, OURS, version=version, commit=commit)
+            after.append(seen())
+        _in_order(first, mark, register)
+    assert after == [beta if first == "marked" else release, release]
+
+
+def test_a_release_is_known_by_its_build_id_and_a_beta_is_no_release(live, table):
+    """Both builds ran on an admin's account and are registered under another name than their records state."""
+    s, admin, lo = table, live.ids["admin"], live.ids["lo"]
+    fids = [_game(s, "nm1", admin, OURS, lo, RELEASED)[1], _game(s, "nm2", admin, OTHER, lo, None)[1]]
+    _register(s, OURS)
+    _register(s, OTHER, "beta")
+
+    def recs_of(fid):
+        rows = _run_on(live, lambda run: run(ob.OB_FINDING_SQL, {"id": fid, "rev": REV}))
+        return _run_on(live, lambda run: ob.ob_read(run, cp._build_wants(rows, {R_BUILD: BUILD}), True))[0]
+    recs = [recs_of(fid) for fid in fids]
+    assert {(r["sha"], r["registered"], r["released"]) for rs in recs for r in rs} == \
+        {(OURS, False, True), (RELEASED, True, True), (OTHER, False, False)}
+    assert [ob.ob_markable(rs) for rs in recs] == [[], [OTHER]]
 
 
 def test_before_and_after_the_rollback_every_read_answers(live, table):
@@ -203,6 +422,17 @@ def test_a_sitting_checks_newest_games_are_kept_and_the_cut_is_said(live, monkey
             assert _get(live, read, **q)["sitting_checks_cut"] == 1, read
         d = _docs(_get(live, "cheats"))[R_SITS]
         assert (d["games_judged"], d["games_cut"], d["times_fired"], d["times_fired_in_base"]) == (1, True, 2, 1)
+        assert _covered_ids(live, s) == [new]
+
+
+def test_the_newest_of_three_games_is_the_one_kept(live, monkeypatch):
+    """One game more than the statement reads (the cap and one): only then does the statement's own order show."""
+    s = Seed(live)
+    for hours in (2, 1):
+        s.match(ended=s.ended - timedelta(hours=hours))
+    new = s.match()
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_GAMES", 1)
+    with _rules(live, _rule(R_SITS, cp_active.sit_spec())):
         assert _covered_ids(live, s) == [new]
 
 

@@ -120,6 +120,17 @@ ROUTES = {
                "rec": "ice_parse_record", "store": "ice_store_record"},
               "identity_clock_evidence_off"),
 }
+# The five team kinds (team_evidence, one shared intake): census word -> route.
+# The scenario tests above patch the four 1v1 modules' own steps; the team
+# routes' answers are held by test_team_evidence_pg.py.
+TEAM_ROUTES = {"teamseat": "submit_team_seat_evidence", "teamcard": "submit_team_card_evidence",
+               "teamcombat": "submit_team_combat_evidence",
+               "teamident": "submit_team_identity_clock_evidence",
+               "teammove": "submit_team_movement_evidence"}
+# 1v1 movement: its switch-off answer is 404 and its record check is the team module's, so its answers are held
+# by test_movement_evidence_pg.py.
+MOVE_ROUTES = {"move": "submit_movement_evidence"}
+ALL_ROUTE_NAMES = {**{k: v[0] for k, v in ROUTES.items()}, **TEAM_ROUTES, **MOVE_ROUTES}
 REF = se.EvidenceRefused
 
 # scenario -> (what the patched module does, expected (status, counted field) or None)
@@ -593,7 +604,7 @@ def test_p1_the_routes_only_leave_the_field():
     function but _evc_leave, awaits none, and calls nothing unresolved."""
     nm = _names()
     names = _route_names()
-    assert sorted(names) == sorted(ROUTES) and all(names[k] == ROUTES[k][0] for k in ROUTES)
+    assert names == ALL_ROUTE_NAMES
     for kind, name in names.items():
         assert _census_reach(nm, name) == ({"_evc_leave"}, set(), []), (kind, name)
 
@@ -643,12 +654,46 @@ _SEAT_401 = ('        return _evc_leave(request, JSONResponse(status_code=401, '
              'content={"detail": "seat_session"}))')
 
 
+_SEAT_401_OWNERS = ("submit_seat_evidence", "submit_card_evidence", "submit_combat_evidence",
+                    "submit_identity_clock_evidence", "_team_evidence_intake", "submit_movement_evidence")
+
+
+def _seat_401_returns(src):
+    """{owner: [line, ...]} of every return statement, in the syntax tree, whose value is the 401 answer of
+    _SEAT_401, by the top-level function that holds it. A comment or a string that spells the line is no
+    statement and is not counted."""
+    want = ast.dump(ast.parse(_SEAT_401.strip()[len("return "):], mode="eval").body)
+    found = {}
+    for top in ast.parse(src).body:
+        if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for n in ast.walk(top):
+                if isinstance(n, ast.Return) and n.value is not None and ast.dump(n.value) == want:
+                    found.setdefault(top.name, []).append(n.lineno)
+    return found
+
+
 def _in_the_seat_route(src, line):
-    """`line` put before submit_seat_evidence's 401 answer (the first of the
-    four routes' identical 401 lines)."""
-    assert src.count(_SEAT_401) == 4
-    i = src.index(_SEAT_401)
-    return src[:i] + line + src[i:]
+    """`line` put before submit_seat_evidence's 401 answer. The 401 answer is
+    one return statement in each of six owners: the five 1v1 routes and the
+    team intake, _team_evidence_intake, which answers a missing session the
+    same way."""
+    found = _seat_401_returns(src)
+    assert {k: len(v) for k, v in found.items()} == {k: 1 for k in _SEAT_401_OWNERS}, found
+    lineno = found["submit_seat_evidence"][0]
+    lines = src.splitlines(keepends=True)
+    assert lines[lineno - 1] == _SEAT_401 + "\n", lines[lineno - 1]
+    return "".join(lines[:lineno - 1]) + line + "".join(lines[lineno - 1:])
+
+
+def test_the_401_census_counts_statements_not_text():
+    """Control of the census: a 401 return kept only as a comment, beside a
+    rewritten return, is not counted, and a second 401 return in one owner is
+    counted twice."""
+    body = _SEAT_401.strip()
+    src = ("async def submit_seat_evidence(request):\n    if x:\n" + "    " + _SEAT_401 + "\n"
+           "async def _team_evidence_intake(request):\n    if x:\n        # " + body + "\n"
+           "        return None\n    if y:\n" + "    " + _SEAT_401 + "\n    if z:\n" + "    " + _SEAT_401 + "\n")
+    assert _seat_401_returns(src) == {"submit_seat_evidence": [3], "_team_evidence_intake": [9, 11]}
 
 
 def _seat_and_card(src):
@@ -993,19 +1038,25 @@ def test_p2_a_record_holding_such_text_is_refused_before_the_store(live, monkeyp
                                     body=_signed(kind, "ranked_storable_01", value)))
         assert (out["status"], out["body"], stored) == (422, {"detail": "record_json"}, []), (value, out)
         _once(out, (kind, 422, "record_json", "1.41.0"))
-    body = _signed(kind, "ranked_storable_01", '"x"')                 # control: the same shape, ordinary text
+    out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False,        # the same shape, ordinary text:
+                                body=_signed(kind, "ranked_storable_01", '"x"')))  # the decode's own word
+    assert (out["status"], out["body"], stored) == (422, {"detail": "record_dup"}, []), out
+    _once(out, (kind, 422, "record_dup", "1.41.0"))
+    body = _signed(kind, "ranked_storable_01")                        # control: no member written twice
     out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False, body=body))
     assert (out["status"], out["delta"], stored) == (200, {}, [body["record"]]), out
 
 
 def test_p2_control_without_the_record_check_the_backstop_answers(live, monkeypatch, signing):
-    """The check of the test above taken out, against the real store: the jsonb cast of the record refuses the
-    escaped NUL, the app's handler answers that refusal, and nothing is stored."""
+    """The check of the test above taken out, and the strict decode with it (it refuses the doubled member that
+    carries the text here), against the real store: the jsonb cast of the record refuses the escaped NUL, the app's
+    handler answers that refusal, and nothing is stored."""
     def kept(stable):
         rows = live.run(sl._rows(live.sm, "SELECT count(*) AS n FROM seat_evidence WHERE stable_game_key = :k",
                                  k=stable))
         return rows[0]["n"]
     monkeypatch.setattr(main._sev, "record_storable", lambda record_text: None)
+    monkeypatch.setattr(main._sev, "sev_loads", json.loads)
     out = live.run(_through_app(live, monkeypatch, patch=False, body=_signed("seat", "ranked_storable_02", '"\\u0000"')))
     assert (out["status"], out["body"]) == (422, {"detail": "a value is not storable text"}), out
     _once(out, ("seat", 422, "internal", "1.41.0"))
@@ -1157,9 +1208,19 @@ def test_b5_the_four_routes_write_only_through_their_store():
     for kind, (route, _attr, _n, _o) in ROUTES.items():
         src = sources[route]
         assert "INSERT" not in src and "UPDATE" not in src and "db.add" not in src, route
-        assert src.count("return _evc_leave(request, ") == 5, route
-        assert src.count('_evc_leave(request, field="internal")') == 1, route
-        assert src.count("except HTTPException:") == 1, route
+        # counted as statements in the syntax tree (a comment that spells one is not counted)
+        tree = ast.parse(src)
+        leaves = [n for n in ast.walk(tree) if isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
+                  and getattr(n.value.func, "id", None) == "_evc_leave" and n.value.args
+                  and getattr(n.value.args[0], "id", None) == "request"]
+        assert len(leaves) == 5, (route, [n.lineno for n in leaves])
+        internal = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_evc_leave"
+                    and [ast.unparse(a) for a in n.args] == ["request"]
+                    and [ast.unparse(k) for k in n.keywords] == ["field='internal'"]]
+        assert len(internal) == 1, route
+        handlers = [h for h in ast.walk(tree) if isinstance(h, ast.ExceptHandler)
+                    and isinstance(h.type, ast.Name) and h.type.id == "HTTPException"]
+        assert len(handlers) == 1, route
     assert main._EVC_FLUSH_SQL.count("INSERT INTO evidence_refusal_daily ") == 1
 
 
@@ -1173,7 +1234,13 @@ def test_b5_each_kind_names_its_route_by_path():
         hits = [r for r in main.app.routes if getattr(r, "path", None) == path
                 and "POST" in getattr(r, "methods", ())]
         assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)
-    assert sorted(main._EVC_PATH_KINDS.values()) == sorted(ROUTES)
+    assert sorted(main._EVC_PATH_KINDS.values()) == sorted(ALL_ROUTE_NAMES)
+    for kind, route in {**TEAM_ROUTES, **MOVE_ROUTES}.items():
+        mod, path, parsers = main._EVC_KINDS[kind]
+        assert mod is (main._mev if kind in MOVE_ROUTES else main._tev) and parsers, kind
+        hits = [r for r in main.app.routes if getattr(r, "path", None) == path
+                and "POST" in getattr(r, "methods", ())]
+        assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)
 
 
 # -- the day the flush proofs name ------------------------------------------------------

@@ -224,7 +224,7 @@ OVT_SQL = (
     "INSERT INTO ovt_series (solo_id, duo_a_id, duo_b_id, status, photon_room_id, region,"
     " completed_at) VALUES ($1, $2, $3, $4, $5, 'eu', CASE WHEN $6 THEN clock_timestamp() END)"
     " RETURNING id")
-# ASK G: every NOT NULL column of models.RankedSeries (models.py:477-503)
+# ASK G: every NOT NULL column of models.RankedSeries (models.py:495-521)
 # whose default is the ORM's, not the database's, is written here; the case
 # schema carries no server default for them (be363f7e's red row:
 # p1_series_wins).

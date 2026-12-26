@@ -22,24 +22,30 @@ and without any write):
   errors     an exception of the call (one; the game stays evaluated) plus
              the rule errors the evaluator itself reports.
 
-Every SITTING rule is counted by its own days-back statement
-(review_rules.sitting_statement(rule, "days_back"), the tuning tool's
-form, with days back = <n>), ONE read-only statement per rule in its own
-transaction; its line counts `sittings` (the findings the pass would make
-of the rows: review_rules.sitting_items), `rows` (the seat rows the
-statement returned) and `errors`, and says how the read ended (`read=ok`,
-`read=timeout` when the statement timeout ended it, `read=failed`). A
-sitting statement reads the run's anchor T0, not its own transaction's time:
-the tool sends the revision's text with every `now()` replaced by the bind
-:calib_anchor (T0, cast to a time stamp with zone) and every read of
-matches (`FROM matches m`, `JOIN matches m`) bounded to the matches created
-by T0, through a subquery that names only the match columns the text reads
-(its `m.<column>`s); nothing else changes (anchored_sitting_sql). A text
-that already names that bind, that still names a clock function after the
-change (current_date, current_timestamp, clock_timestamp and the others of
-_CLOCK_WORDS), that names matches any other way, or whose match columns
-cannot be listed (`m.*`, a quoted column), cannot be pinned: it is not
-sent, and its line says `read=unpinned` with one error.
+Every SITTING rule is counted by its own days-back statement (review_rules.sitting_statement(rule,
+"days_back"), the tuning tool's form, with days back = <n>), ONE read-only statement per rule
+in its own transaction; its line counts `sittings` (the findings the pass would make of the rows:
+review_rules.sitting_items), `rows` (the seat rows the statement returned) and `errors`, and says how
+the read ended (`read=ok`, `read=timeout` when the statement timeout ended it, `read=failed`). A sitting
+statement reads the run's anchor T0, not its own transaction's time: the tool sends the revision's
+text with every `now()` replaced by the bind :calib_anchor (T0, cast to a time stamp with zone)
+and every read of matches (`FROM matches m`, `JOIN matches m`) bounded to the matches created by T0,
+through a subquery that names only the match columns the text reads (its `m.<column>`s); nothing else
+changes (anchored_sitting_sql). A text that already names that bind, that still names a clock function
+after the change (current_date, current_timestamp, clock_timestamp and the others of _CLOCK_WORDS),
+that names matches any other way, or whose match columns cannot be listed (`m.*`, a quoted column),
+cannot be pinned: it is not sent, and its line says `read=unpinned` with one error.
+
+Every MODE_SITTING rule (a player's day in ranked 2v2 or ranked FFA) is
+counted the same way: its own days-back statement (mode_statement), pinned
+to T0 through the reads of its mode's own game table (`team_matches m`,
+`ffa_matches m`), and its line says scope=mode_sitting. `sittings` is then
+the findings of review_rules.mode_items: one per player and day.
+
+VOIDED GAMES. A game whose match was made invalid later (matches.invalidated_at is set: `game_valid` of
+admin_cheat_page.GAME_SQL, the Cheats tab's test) IS counted: its records are real play, and the passes judge
+it too. Its result does not count, so one line says how many games of each domain are such, and how often each
+per-game rule fired on them (a card window is not split). The sitting and mode statements leave such games out.
 
 It prints one line per rule, one line per evidence domain (games walked,
 games skipped by the word of the step that skipped them) and one line of
@@ -70,7 +76,7 @@ under CALIB_PAGE_FAST_S doubles it, between 1 and CALIB_PAGE_MAX. The card
 domain is read first and its windows are rebuilt and evaluated at the end
 of the card domain, before the next domain is read. Each game is read
 whole in one consistent state and the population is fixed at T0; it is
-NOT one instant: a purge or a conflict mark made between two pages shows
+NOT one instant: a purge, a conflict mark or a voiding made between two pages shows
 only in the later pages, and the read helpers the passes share
 (identity views and clock fits, card registry and report rows) read the
 page's own state. The report says `anchor <T0>`, the number of
@@ -698,7 +704,7 @@ async def read_only(session_factory):
 # after the cutoff :cut (the candidates), each with its CANONICAL match (the
 # pass's choice: the earliest ranked match of the pair, named by any of the
 # game's records, that ended at least :lag seconds ago), whether THAT match
-# ended after the cutoff, and whether another such match ended at the same
+# ended after the cutoff, whether it was made invalid (voided), and whether another such match ended at the same
 # instant (tied). DISTINCT ON orders by the match id after the end
 # time, so the statement's result is the same under every plan. No purge
 # filter here: retention is checked per game on the attached records. Never
@@ -735,7 +741,7 @@ _CALIB_AFTER = (" AND (e.stable_game_key, " + _PAIR_E[0] + ", " + _PAIR_E[1] + "
 _CALIB_PAGE_SQL = (
     "WITH cand AS (" + _CALIB_CAND + "{after} ORDER BY 1, 2, 3 LIMIT CAST(:n AS int)), "
     "named AS ("
-    " SELECT DISTINCT c.k, c.lo, c.hi, m.id AS mid, m.ended_at AS ended"
+    " SELECT DISTINCT c.k, c.lo, c.hi, m.id AS mid, m.ended_at AS ended, (m.invalidated_at IS NOT NULL) AS voided"
     "   FROM cand c JOIN {t} e ON e.stable_game_key = c.k"
     "    AND " + _PAIR_E[0] + " = c.lo AND " + _PAIR_E[1] + " = c.hi"
     "    AND e.received_at <= CAST(:t0 AS timestamptz)"
@@ -744,12 +750,12 @@ _CALIB_PAGE_SQL = (
     "    AND m.created_at <= CAST(:t0 AS timestamptz)"
     "    AND m.ended_at <= CAST(:t0 AS timestamptz) - make_interval(secs => CAST(:lag AS int))), "
     "canon AS ("
-    " SELECT DISTINCT ON (x.k, x.lo, x.hi) x.k, x.lo, x.hi, x.mid, x.ended,"
+    " SELECT DISTINCT ON (x.k, x.lo, x.hi) x.k, x.lo, x.hi, x.mid, x.ended, x.voided,"
     "        (SELECT count(*) FROM named y WHERE y.k = x.k AND y.lo = x.lo AND y.hi = x.hi"
     "            AND y.ended = x.ended) AS ties"
     "   FROM named x ORDER BY x.k, x.lo, x.hi, x.ended, x.mid) "
     "SELECT c.k, c.lo, c.hi, n.mid, (n.ended > CAST(:cut AS timestamptz)) AS recent,"
-    "       (n.ties > 1) AS tied"
+    "       (n.ties > 1) AS tied, n.voided"
     "  FROM cand c LEFT JOIN canon n ON n.k = c.k AND n.lo = c.lo AND n.hi = c.hi"
     " ORDER BY c.k, c.lo, c.hi")
 
@@ -837,8 +843,10 @@ def _calib_value(v):
     None. An integer (bool refused) is kept as it is, whatever its size, so a
     stored integer too large for a float is counted, ordered and compared as
     itself (Python compares an int with a float exactly); a float is kept
-    when finite. Nothing is converted, so no exception reaches the count."""
-    if isinstance(v, bool):
+    when finite. Nothing is converted, so no exception reaches the count. A
+    number that is only a lower bound (a cut list's count) is no sample: its
+    true value is not known."""
+    if isinstance(v, bool) or rm.exact(v) is None:
         return None
     if isinstance(v, int):
         return v
@@ -880,18 +888,19 @@ _CALIB_CLOCK = re.compile(r"\b(?:" + "|".join(_CLOCK_WORDS) + r")\b", re.IGNOREC
 _ANCHOR_NAMED = re.compile(r"(?<![:\w]):" + _ANCHOR_BIND + r"\b")
 # The same population as the four game selectors (_CALIB_CAND): every read of
 # matches in the sitting text (the operators' `FROM matches m` / `JOIN matches
-# m`) becomes the matches created by the anchor. A text that names matches in
+# m`) becomes the matches created by the anchor, and so with the two mode
+# tables, team_matches and ffa_matches. A text that names one of them in
 # any other way cannot be bounded so and is not sent. The bounded subquery
 # names ONLY the match columns the text reads (every `m.<column>` of it: the
 # sitting measures read match columns only, each as m.<column>), so a role
 # granted those columns and created_at, as the four selectors need, can run
 # it; a text that reads `m.*` or a quoted column cannot be listed so and is
 # not sent.
-_MATCHES_READ = re.compile(r"\b(FROM|JOIN)(\s+)matches\s+m\b", re.IGNORECASE)
-_MATCHES_WORD = re.compile(r"\bmatches\b", re.IGNORECASE)
+_MATCHES_READ = re.compile(r"\b(FROM|JOIN)(\s+)((?:team_|ffa_)?matches)\s+m\b", re.IGNORECASE)
+_MATCHES_WORD = re.compile(r"\b(?:team_|ffa_)?matches\b", re.IGNORECASE)
 _M_COLUMN = re.compile(r"\bm\.([A-Za-z_][A-Za-z0-9_]*)")
 _M_UNLISTED = re.compile(r"\bm\.\s*(?:\*|\")")
-_MATCHES_BY_ANCHOR = "(SELECT %s FROM matches WHERE created_at <= CAST(:" + _ANCHOR_BIND + " AS timestamptz)) m"
+_MATCHES_BY_ANCHOR = "(SELECT %s FROM %s WHERE created_at <= CAST(:" + _ANCHOR_BIND + " AS timestamptz)) m"
 
 
 def anchored_sitting_sql(sql: str):
@@ -912,8 +921,8 @@ def anchored_sitting_sql(sql: str):
     cols = sorted({c.lower() for c in _M_COLUMN.findall(sql)})
     if _M_UNLISTED.search(sql) or not cols:
         return None
-    bounded = _MATCHES_BY_ANCHOR % ", ".join(cols)
-    return _MATCHES_READ.sub(lambda mo: mo.group(1) + mo.group(2) + bounded, out)
+    return _MATCHES_READ.sub(lambda mo: mo.group(1) + mo.group(2) + _MATCHES_BY_ANCHOR % (
+        ", ".join(cols), mo.group(3)), out)
 
 
 class _CalibSnapshots:
@@ -930,7 +939,7 @@ class DbFetch:
     SNAPSHOTS (the module text): the anchor T0 read once in its own
     transaction; per domain, one item per selected game, read page by page,
     ONE read-only transaction per page, ended (rolled back) BEFORE the page's
-    games are built or handed on: ("skip", word), AMBIGUOUS or ("game",
+    games are built or handed on: ("skip", word), AMBIGUOUS or ("game" or, of a voided match, "voided",
     payload). Payloads: card (view, UTC day of the canonical match's end),
     identity (views, registries), combat (records). `stats` (the tally)
     receives the anchor, the number of transactions and the longest one."""
@@ -980,8 +989,8 @@ class DbFetch:
         return int(n)
 
     async def sittings(self, rs, rule):
-        """One sitting rule's own days-back statement (the revision's text,
-        review_rules.sitting_statement(rule, "days_back")) with days back =
+        """One sitting or mode rule's own days-back statement (the revision's
+        text, sitting_statement's "days_back" or mode_statement) with days back =
         the run's days and every now() bound to the anchor T0
         (anchored_sitting_sql), in a transaction of its own: ("ok", rows),
         or the word of how it ended otherwise ("unpinned": the text cannot
@@ -989,7 +998,8 @@ class DbFetch:
         ended it; "failed"), as the sitting pass counts a failed rule and
         goes on."""
         await self.anchor()
-        sql, binds = rs.sitting_statement(rule, "days_back")
+        sql, binds = (rs.mode_statement(rule) if rule.scope == "mode_sitting" else
+                      rs.sitting_statement(rule, "days_back"))
         sql = anchored_sitting_sql(sql)
         if sql is None:
             return ("unpinned", None)
@@ -1031,7 +1041,7 @@ class DbFetch:
             async with self.snapshot() as db:
                 rows = (await db.execute(text(calib_page_sql(domain, after is not None)), binds)).all()
                 regs = await self._registries(domain, db) if rows else None
-                for key, lo, hi, mid, recent, tied in rows:
+                for key, lo, hi, mid, recent, tied, voided in rows:
                     if mid is None:
                         got.append(_skip("nomatch"))
                     elif not recent:
@@ -1039,7 +1049,7 @@ class DbFetch:
                     elif tied:
                         got.append(AMBIGUOUS)
                     else:
-                        got.append(await _calib_read_one(read, db, key, lo, hi, mid, regs))
+                        got.append(_calib_voided(await _calib_read_one(read, db, key, lo, hi, mid, regs), voided))
             # The page's transaction has ended: only now is a game built and
             # handed on to be evaluated.
             self._resize(self.last_s)
@@ -1051,10 +1061,10 @@ class DbFetch:
 
     def _built(self, rs, item):
         """A read game as the evaluator takes it, built with no transaction open."""
-        if item[0] != "read":
+        if item[0] not in ("read", "voided"):
             return item
         domain, raw = item[1]
-        return getattr(self, "_build_" + domain)(rs, raw)
+        return _calib_voided(getattr(self, "_build_" + domain)(rs, raw), item[0] == "voided")
 
     async def _card(self, db, key, lo, hi, mid, _regs):
         # card_evidence.evaluate_card_game with a revision, from its row read
@@ -1314,20 +1324,20 @@ def _when_measures(node) -> list:
 class Tally:
     """Per rule, alone: evaluated, fired, errors (the module text defines
     each) and inputs (units with every measure its `when` reads present).
-    Per domain: games walked, games skipped by word, games ambiguous. Per
+    Per domain: games walked, of them voided, games skipped by word, games ambiguous. Per
     measure read: presence and values (the `measures` section)."""
 
     def __init__(self, rs):
         self.rs = rs
         self.rules = [r for r in rs.rules if r.scope in COUNTED_SCOPES]
-        self.sitting_rules = [r for r in rs.rules if r.scope == "sitting"]
+        self.sitting_rules = [r for r in rs.rules if r.scope in ("sitting", "mode_sitting")]
         self.uncounted = len(rs.rules) - len(self.rules) - len(self.sitting_rules)
         # Per sitting rule, its own statement's count; read: no (not read), ok, timeout, failed.
-        self.sittings = {r.id: {"class": r.effect, "sittings": 0, "rows": 0, "errors": 0, "read": "no"}
-                         for r in self.sitting_rules}
+        self.sittings = {r.id: {"scope": r.scope, "class": r.effect, "sittings": 0, "rows": 0, "errors": 0,
+                                "read": "no"} for r in self.sitting_rules}
         self.single = {r.id: one_rule(rs, r) for r in self.rules}
         self.counts = {r.id: {"scope": r.scope, "class": r.effect, "evaluated": 0, "fired": 0,
-                              "errors": 0, "inputs": 0} for r in self.rules}
+                              "errors": 0, "inputs": 0, "voided": 0} for r in self.rules}
         # Parts 4 and 5: the measures each counted rule's `when` reads; per
         # measure, the units it was present on and a BOUNDED summary of its
         # numeric values (_sample): `n` numbers seen, their exact `max`, and
@@ -1337,7 +1347,7 @@ class Tally:
         self.spread = {m.name: {"present": 0, "values": [], "n": 0, "stride": 1, "max": None}
                        for ms in self.reads.values() for m in ms}
         self.domains = {d: {"walked": 0, "skipped": {}} for d in DOMAINS}
-        self.ambiguous = {d: 0 for d in DOMAINS}
+        self.ambiguous, self.voided = {d: 0 for d in DOMAINS}, {d: 0 for d in DOMAINS}
         self.daily = {}
         self.windows = 0              # card windows evaluated
         self.windows_total = None     # card windows rebuilt (None: none rebuilt, or the rebuild was cut)
@@ -1371,7 +1381,7 @@ class Tally:
     def sitting(self, rule, got):
         """One sitting rule's read, counted under that rule's own id: ("ok",
         rows) or (word, None). Sittings are the findings the pass would make
-        of the rows (review_rules.sitting_items); a read that did not end ok,
+        of the rows (review_rules.sitting_items, mode_items); a read that did not end ok,
         or rows the grouping refuses, is one error."""
         row = self.sittings[rule.id]
         word, rows = got
@@ -1381,7 +1391,8 @@ class Tally:
             return
         row["rows"] = len(rows)
         try:
-            row["sittings"] = len(self.rs.sitting_items(rule, rows))
+            items = self.rs.mode_items if rule.scope == "mode_sitting" else self.rs.sitting_items
+            row["sittings"] = len(items(rule, rows))
         except Exception:                     # noqa: BLE001 -- counted as the rule's error
             row["errors"] += 1
 
@@ -1553,7 +1564,7 @@ async def calibrate_walk(rs, fetch, deadline_at=None, clock=time.monotonic, tall
                 elif kind == "ambiguous":
                     tally.tie(domain)
                 else:
-                    tally.game(domain, payload)
+                    _calib_walked(tally, kind, domain, payload)
                 tally.cut = _calibrate_ended(deadline_at, clock)
                 if tally.cut:
                     break
@@ -1638,7 +1649,7 @@ def calibrate_render(tally: Tally) -> list:
     for a walk with no database; the number of transactions; the longest one
     in seconds), the line on fired, one line per counted rule
     (its class with it), one per sitting rule (sittings, rows, errors and how
-    its read ended), one per domain, the ambiguous line, the line of the
+    its read ended), one per domain, the voided line, the ambiguous line, the line of the
     sitting rules read, the line of the rules not counted and the `measures`
     section (its head, then per measure a counted rule's `when` reads: the
     units it was present on and, for numbers, the 50th, 90th, 95th and 99th
@@ -1678,8 +1689,8 @@ def calibrate_render(tally: Tally) -> list:
                         c["inputs"]))
     for rule in tally.sitting_rules:
         s = tally.sittings[rule.id]
-        lines.append(pre + "rule %s scope=sitting class=%s sittings=%d rows=%d errors=%d read=%s"
-                     % (rule.id, s["class"], s["sittings"], s["rows"], s["errors"], s["read"]))
+        lines.append(pre + "rule %s scope=%s class=%s sittings=%d rows=%d errors=%d read=%s"
+                     % (rule.id, s["scope"], s["class"], s["sittings"], s["rows"], s["errors"], s["read"]))
     for domain in DOMAINS:
         d = tally.domains[domain]
         line = "domain %s walked=%d" % (domain, d["walked"])
@@ -1689,8 +1700,8 @@ def calibrate_render(tally: Tally) -> list:
         for word in sorted(d["skipped"]):
             line += " %s=%d" % (word, d["skipped"][word])
         lines.append(pre + line)
-    lines.append(pre + "ambiguous (tied earliest match, not counted): %s"
-                 % ", ".join("%s %d" % (d, tally.ambiguous[d]) for d in DOMAINS))
+    lines += [pre + _calib_voided_line(tally), pre + "ambiguous (tied earliest match, not counted): %s"
+              % ", ".join("%s %d" % (d, tally.ambiguous[d]) for d in DOMAINS)]
     lines.append(pre + "sitting rules read %d of %d"
                  % (sum(1 for s in tally.sittings.values() if s["read"] != "no"), len(tally.sittings)))
     lines.append(pre + "rules not counted: %d" % tally.uncounted)
@@ -1908,6 +1919,33 @@ def render_check(rev, at, members, ambiguous, cut=False, per=None) -> list:
         lines.append(line)
     lines.append("report end")
     return lines
+
+
+# -- voided games: counted, and said beside -----------------------------------------------
+#
+# WHY COUNTED: a voided game's records are real play and the passes judge them, so without them a count would
+# say too little; its result does not count, so the report says how many there are and what fired on them.
+
+def _calib_voided(item, voided):
+    """A read or built game of a voided match under the word "voided"; every other item as it is."""
+    return ("voided", item[1]) if voided and item[0] in ("read", "game") else item
+
+
+def _calib_walked(tally, kind, domain, payload):
+    """One game into the tally. A voided one is counted as every other, and beside it the domain's voided
+    games and, per rule, the calls that fired on it."""
+    before = {rid: c["fired"] for rid, c in tally.counts.items()}
+    tally.game(domain, payload)
+    if kind == "voided":
+        tally.voided[domain] += 1
+        for rid, c in tally.counts.items():
+            c["voided"] += c["fired"] - before[rid]
+
+
+def _calib_voided_line(tally) -> str:
+    fired = ["%s %d" % (r.id, tally.counts[r.id]["voided"]) for r in tally.rules if tally.counts[r.id]["voided"]]
+    return ("voided (match made invalid later, counted above): %s; fired on them: %s"
+            % (", ".join("%s %d" % (d, tally.voided[d]) for d in DOMAINS), ", ".join(fired) or "none"))
 
 
 # -- the runs ---------------------------------------------------------------------------

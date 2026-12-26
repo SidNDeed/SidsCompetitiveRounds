@@ -127,8 +127,9 @@ import tokenize
 API = "backend/api/"
 JUDGING = ("review_measures", "review_rules", "identity_clock_measures", "card_measures",
            "combat_measures")
-ROOTED = {"seat_evidence": None, "identity_clock_evidence": None, "card_evidence": None,
-          "combat_evidence": None, "main": ("review_worker_loop", "review_worker_pass",
+ROOTED = {"seat_evidence": None, "identity_clock_evidence": None, "card_evidence": None, "movement_evidence": None,
+          "combat_evidence": None, "mode_evidence": None, "team_attach": None, "team_pairs": None,
+          "rule_pair": None, "team_evidence": None, "main": ("review_worker_loop", "review_worker_pass",
                                           "review_rules_refresh_loop", "_review_pass_line")}
 REVIEW_NAMES = {"rm", "rr", "_review_rules", "review_measures", "review_rules"}
 REVIEW_PARAMS = {"rs", "state", "ruleset"}
@@ -158,11 +159,19 @@ _SEL_OPS = (ast.Eq, ast.NotEq, ast.In, ast.NotIn)
 # outside this set in a comparison is refused.
 SELECTORS = frozenset({
     "1", "REVISION", "__main__", "__pycache__", "abs", "absent", "add", "all", "any", "b",
-    "build", "core.game", "data", "dirty", "edges", "eq", "expr", "filters", "flag", "game",
+    "build", "core.game", "data", "edges", "eq", "expr", "filters", "flag", "game",
     "ge", "gt", "honoured", "int", "json", "label", "le", "list", "literal", "lt", "m",
     "missing", "ne", "not", "note", "nt", "num", "open", "params", "pointer", "posix",
     "post_rows", "read", "refused", "identity", "rel", "reporter", "row", "rules-none", "seat", "side",
     "sitting", "card", "core.card",
+    # the 2v2 and FFA lane: the rule scope word and its two argument kinds
+    "mode_sitting", "mode", "counter",
+    # the pair lane (team_attach, team_pairs): the two modes, whom a row is
+    # about, the state words of a record and of a game, a side's own fields
+    "2v2", "ffa", "owner", "partner", "given", "twice", "judged", "finding",
+    "not_attached", "not_recording", "left_early", "intake_off", "not_known",
+    "result", "end", "clock", "frame_bound", "owner_only", "meas_only", "self", "meas", "ph", "hd",
+    "card.hand", "card.pair", "card.record", "card.phase", "combat.block", "combat.refill",
     "sub", "unhonoured", "v", "validate", "window_days", "{", "}",
     # reached through followed bindings since fix pass 3 (the resolver now
     # sees a tuple's members): the public format's file names, the record's
@@ -206,8 +215,15 @@ SELECTOR_PROVENANCE = frozenset({
     ("card_measures", "CARD_SUBJECTS"),
     ("card_measures", "WINDOW"),
     ("card_measures", "WINDOW_SUBJECT"),
+    ("identity_clock_measures", "CAD_WINDOW"),
     ("combat_evidence", "SWITCHES"),
     ("review_measures", "COMBAT_SUBJECTS"),
+    # whose record a combat measure stands in: two lists of combat subjects
+    ("combat_measures", "SEEN_SUBJECTS"),
+    ("combat_measures", "ACCOUNT_SUBJECTS"),
+    # the pair lane: the keys an entry of the list has, and the fault words that are an error
+    ("rule_pair", "ENTRY_KEYS"),
+    ("team_attach", "NO_ANSWER"),
 })
 
 # Contract bounds and scheduling: pinned BY VALUE. A deciding value added to
@@ -225,6 +241,7 @@ PINNED = {
         "files_max": 64, "total_bytes_max": 16777216, "rules_bytes_max": 1048576,
         "selftest_bytes_max": 4194304, "data_bytes_max": 8388608, "rules_max": 200,
         "pred_depth_max": 6, "cases_max": 256, "work_max": 200000, "deadline_s": 10,
+        "tries_max": 9, "retry_pause_s": 120,      # a load refused for time or an unreadable file, tried again
         "line_max": 400, "places_default": 3, "round_places": 4, "render_items_max": 6,
         "id_hex": 8, "rev_hex": 12, "nonce_bytes": 16, "digest_hex": 64, "data_name_max": 40,
         "pointer_bytes_max": 64, "frame_bytes": 8, "format": 1},
@@ -236,14 +253,56 @@ PINNED = {
     ("review_rules", "EXIT_USAGE"): 2,
     ("seat_evidence", "GAME_EXPIRY_DAYS"): 14,
     ("seat_evidence", "GAMES_PER_PASS"): 500,
-    ("seat_evidence", "SITTINGS_PER_PASS"): 500,
-    ("seat_evidence", "MARK_ROWS_PER_PASS"): 5000,
     ("seat_evidence", "DETAILS_MAX_BYTES"): 2048,
+    # the time a judging may wait for a held row and one of its statements may run
+    ("seat_evidence", "JUDGING_LOCK_MS"): 5000,
+    ("seat_evidence", "JUDGING_STATEMENT_MS"): 60000,
+    ("seat_evidence", "FINDING_RETENTION_DAYS"): 365,
     ("seat_evidence", "COMPAT_ROWS_SHOWN"): 10,
     # rw (the pairing class): the seat record layout's list cap and count bound, reached through the
     # stored shape check (PINNED_SRC below holds the layout itself)
     ("seat_evidence", "LIST_CAP"): 160,
     ("seat_evidence", "BIG"): 10_000_000,
+    # the modes whose findings may be posted: none (mode_evidence's text)
+    ("mode_evidence", "MODE_POSTS"): (),
+    # what a day rule's second reading leaves of the pass's step: time to store, mark and commit
+    ("mode_evidence", "KEEP_S"): 5,
+    # how long the pass's step, its purge and one of its statements may run
+    ("mode_evidence", "STEP_S"): 120,
+    ("mode_evidence", "PURGE_S"): 30,
+    ("mode_evidence", "STATEMENT_S"): 60,
+    # PostgreSQL's own code for a statement it ended at its time limit (query_canceled)
+    ("mode_evidence", "CUT_STATE"): "57014",
+    # the pair lane: the start-time rule of a 2v2 game, terms, time shares and sizes
+    ("team_attach", "START_APART_S"): 5,
+    ("team_attach", "GAME_DAYS"): 14,
+    ("team_attach", "LATE_WAIT_DAYS"): 7,
+    ("team_attach", "STEP_S"): 60,
+    ("team_attach", "PURGE_S"): 15,
+    ("team_attach", "ATTACH_S"): 30,
+    ("team_attach", "VISIT_S"): 5,
+    ("team_attach", "GAME_S"): 20,
+    ("team_attach", "PUT_OFF_S"): 2,
+    ("team_attach", "GAMES_PER_PASS"): 500,
+    ("team_attach", "LIST_ROWS_PER_PASS"): 5000,
+    ("team_attach", "ITEMS_MAX"): 20,
+    ("team_attach", "KEY_DIGITS"): 6,
+    ("team_attach", "ROOM_DAYS"): 1,
+    ("team_attach", "DETAILS_MAX_BYTES"): 4096,
+    ("team_attach", "FAULTS_KEPT"): 20,
+    ("team_attach", "MARGIN_S"): 300,
+    # how many other players one record can hold, the two shapes of a card record, and the switch that
+    # team_attach._intake_was_off asks for. Of team_evidence only combat_row and what it reads is judged
+    # here (PINNED_SRC below), and that reads none of these, so test_review_guard holds them equal to it
+    ("team_evidence", "OTHERS_MAX"): 9,
+    ("team_evidence", "CARD_SCHEMAS"): (1, 2),
+    ("team_evidence", "SWITCH"): "team_evidence_accept",
+    # where a card row holds its slots (the wire's order of a row)
+    ("team_pairs", "CARD_SLOTS"): {"ph": (1,), "hd": (2, 3), "ap": (0,)},
+    # after how many days a record's raw lists are deleted; team_attach reads it from seat_evidence, whose
+    # own judged code does not, so test_review_guard holds it equal too
+    ("seat_evidence", "LIST_RETENTION_DAYS"): 120,
+    ("team_pairs", "TURNED_LEAST"): 2,
     ("main", "REVIEW_PASS_S"): 600,
     ("main", "REVIEW_FIRST_PASS_S"): 90,
     ("main", "REVIEW_PURGE_EVERY_S"): 72000,
@@ -260,6 +319,10 @@ PINNED = {
         "origin_patchers": 3, "origin_other": 4, "origin_none": 5, "origin_unreadable": 6,
         "boot": 0, "start": 1, "pick": 2, "over": 3, "unknown": -1},
     ("identity_clock_measures", "ICM_GAME"): {"move_step_ms": 20, "hold_frames": 10},
+    ("identity_clock_measures", "ICM_SEND"): {"flight_ms": 60000},
+    ("identity_clock_measures", "ICM_CAD"): {"least_ms": 2500},
+    # the fewest buckets a window of the update rhythm may have: the loader refuses a rule set below it
+    ("identity_clock_measures", "CAD_WINDOW_LEAST"): 2,
     ("card_evidence", "CARD_LIMITS"): {"games_per_pass": 500, "expiry_days": 14,
                                        "list_retention_days": 120, "derived_retention_days": 400,
                                        "unregistered_days": 30, "admin_rows": 50},
@@ -276,6 +339,8 @@ PINNED = {
     ("combat_measures", "GROUP_SEPARATORS"): 2,
     ("combat_measures", "HOMING_CLAMP"): 1,
     ("combat_measures", "BOUNCE_WAIT_S"): 0.10000000149011612,
+    # the layout's word for "this block never opened": the highest value its field can hold, no level
+    ("combat_measures", "OPEN_NEVER"): 600000,
     ("card_measures", "WINDOW_DAYS_MAX"): 400,
 }
 # A wire layout too large to restate here: pinned by the sha256 of
@@ -283,12 +348,22 @@ PINNED = {
 PINNED_SHA = {
     ("card_measures", "CARD_WIRE"):
         "d6ded319fd6a81a1a5d6819412f7c2d6743256d0f78a98e0aaea82970818ba68",
+    # The second card schema: what it adds to a phase row and to a hand row.
+    ("card_measures", "CARD_WIRE_2"):
+        "853f6909d5b9f8e47fd88d42ca4ac566f065e9a2301b91ac789de65143327ed3",
     # The combat wire layout (field bounds, list caps, tier order, enum codes)
     # and its amendment, pinned the same way.
     ("combat_measures", "COMBAT_WIRE"):
         "cf51bb58df95b57e062ad4dcbfc90c6d34b57469d58012e85108c308561b295f",
     ("combat_measures", "COMBAT_WIRE_A1"):
         "d303b52f7c482bce35db16627a29380a364bb8acfe0230c358b594ffc007c412",
+    # The second amendment (lane HD: the health fields of a death row).
+    ("combat_measures", "COMBAT_WIRE_A2"):
+        "7ac073549c36697f4f281bd302c5dcb34af84175a23f23db1ad2223d6af97ba1",
+    # The third amendment (the aim without the lift of the game, the source of a block, and how far back
+    # the own positions reached beside the ordinary velocity runs).
+    ("combat_measures", "COMBAT_WIRE_A3"):
+        "ca52ef1742d8a24146adbb98659be84f47e657ac0d3dd7c64d6c6ff1a09c559f",
     # rw (the pairing class): the identity record's wire layout, reached through its stored shape check
     ("identity_clock_evidence", "IC_WIRE"):
         "f79a037a03b1a4c6c6eb47f7e3a0bd0cfd765411fb140a617d07770b74d85324",
@@ -352,6 +427,46 @@ PINNED_SRC = {
         "ea8c936adb3ab2d51ecf5ba3d45fc7503a45ddc7df73a4de6fff625bccb356fa",
     ("identity_clock_evidence", "ice_check_invariants"):
         "0010a6bef6604f403d47e8285268ccc42d4828f4a3a5921bcfcabdb2b41746e3",
+    # how the pair lane takes a combat row out of a team record: which part holds a key, and how a split
+    # row is put together again. Every combat measure of 2v2 and FFA reads what this step gives
+    ("team_evidence", "COMBAT_SELF"):
+        "8c864482504bcf9b98b3aa32937a8f6b1708e4af5b0fe0b448c8652cb82239f6",
+    ("team_evidence", "COMBAT_SPLIT"):
+        "7c4bfbbfa916ae429d0c80087cb25eb2a8a6a2821ce68bffa9ba7c7cb7dd6813",
+    ("team_evidence", "COMBAT_A1_SELF"):
+        "2dc085537cc85f89cae674b3d310b71bab57df7160fea3ae4e6c90369a939ee8",
+    ("team_evidence", "COMBAT_ADDED_SELF"):
+        "91e14dec40b4d8afb44ce0e142a1c7ff8238844295c48496f23e10eddf972921",
+    ("team_evidence", "combat_row"):
+        "19014c6f24ac42502c2650edbc75a724381f4a2cdbf74194286499ead273c5bb",
+    # which items of a stored finding rest on what the other seat's game relayed: the page's words and a flag's
+    ("review_rules", "relayed_items"):
+        "4eb8807691a71039b526e04deb45d4a67c631b3c4c81c43a1b46318e7583bc68",
+    # how the mark of a stored finding is laid out in its one column, a rule set's name and a word behind it: the words
+    # (for everybody it is about, and for one player of the pair), the SQL that reads one back, the SQL that writes the
+    # mark, the two lists of keys that one is given, the two readers that compare a word, and the two that cut the mark
+    # at one, which is no comparison and is judged nowhere else. The words stand here and not in PINNED: a name pinned
+    # by its value is judged at no use, and a new comparison with one would pass unseen. A comment behind the last
+    # character of a definition is no part of its hash (source_pin).
+    # A hash is renewed only after somebody has read the change it is renewed for
+    ("seat_evidence", "UNFOUND_OWN"):
+        "e40778b427b17bde0356fdbb0dbbe9cb42c1cb7f8e9dd55720c44ccdeb52a9c5",
+    ("seat_evidence", "UNFOUND_SIDE"):
+        "22435ff152c70b8bc178d4d96c86774f105973578ad5f8eed572ead09543f702",
+    ("seat_evidence", "_own_missed"):
+        "944a4e71f7393c0bd7801b9d74e059e00ce1c35e483d7c949d15f12a18bd9089",
+    ("seat_evidence", "_mark"):
+        "67386d48635183d1d629613dbab7e6255c4be640f1158f291cc81f23894958de",
+    ("seat_evidence", "missed_binds"):
+        "8935254d5e774519053647a8f56f2d144ca62e15e65ec9d668dd366575c16cf3",
+    ("seat_evidence", "missed_sides"):
+        "2b7c26263f3e65535a870bedb0d00e65e9f6015bac08bff0b460a9d68609ef48",
+    ("seat_evidence", "stored_findings"):
+        "f10e172d9412c40f743647fe97f5be30ba19003d054681e80546f972ac807507",
+    ("seat_evidence", "unfound_under"):
+        "ec259c1f5c7a7bc08fc5f7f99b65eab32288360b868d76a34fe2f74d047c780c",
+    ("seat_evidence", "_SITTING_UNFOUND"):
+        "a05c1150fc0e279d403279bcedd9fbcd0ded7220e76f877ea0e97ef1c9c593aa",
 }
 SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge",
             "identity_clock_evidence_accept", "identity_clock_evidence_worker",
@@ -359,21 +474,25 @@ SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge
             "card_evidence_accept", "card_evidence_worker", "card_evidence_purge",
             "combat_evidence_accept", "combat_evidence_worker", "combat_evidence_purge"}
 SETTINGS_READERS = {("seat_evidence", "setting"), ("identity_clock_evidence", "ice_setting"),
-                    ("card_evidence", "setting"), ("combat_evidence", "setting")}
+                    ("card_evidence", "setting"), ("combat_evidence", "setting"),
+                    # whether the intake was off when a game ended: the cause of a missing record, never a finding
+                    ("team_attach", "_intake_was_off")}
 ENV_KEYS = {"SCR_REVIEW_ROOT", "SYSTEMROOT"}
 
 # Identifiers that carry a digit and decide nothing: match-row columns of the
 # two seats, their SQL aliases, digest and encoding names, the Windows
-# system library the non-following open calls, the combat wire's own key
-# names (a closed list) and its public vocabulary names (the dotted b-family
+# system library the non-following open calls, the names of the team mode and
+# of its four seats' columns, the combat wire's own key
+# names (a closed list, with b5_vol, the section name of two contact measures)
+# and its public vocabulary names (the dotted b-family
 # names).
 _SAFE_TEXT = re.compile(
     r"\bp[12]_\w+|\bplayer[12](?:_id)?\b|\b[ps][12]\b|sha256\b|\butf-8\b|\bint(?:32|64)\b"
-    r"|\bkernel32\b"
+    r"|\bkernel32\b|\b[12]v[12]\b|\bt[12][ab](?:_id)?\b"
     r"|\bb4(?:\.[a-z_]*)*|\bheld0\b"
     r"|\bnoqa: ?[A-Z]+\d+(?:, ?[A-Z]+\d+)*"
     r"|\bt0(?:_src)?\b|\bframe_p50_us\b|\ba1(?:s|p|m|n|sum)\b"
-    r"|\bp3(?:n|dp0|an0|dp1|an1|hm|self|top|tb|ht)\b|\bb5_(?:tot|s|o|h|c|r)\b|\b(?:s0|pid0|b[135])\b"
+    r"|\bp3(?:n|dp0|an0|dp1|an1|hm|self|top|tb|ht)\b|\bb5_(?:tot|vol|s|o|h|c|r)\b|\b(?:s0|pid0|b[135])\b"
     r"|\bb[1235](?:\.[a-z_]+)+")
 _STANDALONE = re.compile(r"(?<![\w.])[01](?![\w.])")
 _DIGIT = re.compile(r"\d")
@@ -384,13 +503,16 @@ _DYNAMIC_MODULES = {"base64", "codecs", "importlib", "binascii", "pickle", "mars
 # The one place dynamic forms are the mechanism rather than a disguise: the
 # source-only loading path compiles and executes a closure module's source
 # bytes (exec, compile, vars), names its import spec (importlib), and reads a
-# module table entry's file name, which any object may lack (getattr). Each
+# module table entry's file name, which any object may lack (getattr). The day
+# pass of the modes reads the database's code of an error and the error under
+# it, which not every error has (getattr); it only counts what ran out of time. Each
 # exemption names ONE function and the forms it may use; the same form
 # anywhere else is still refused (test_review_guard).
 DYNAMIC_ALLOWED = {
     ("review_boot", "SourceOnly.exec_module"): frozenset({"exec", "compile", "vars"}),
     ("review_boot", "SourceOnly.find_spec"): frozenset({"importlib"}),
     ("review_boot", "executed_elsewhere"): frozenset({"getattr"}),
+    ("mode_evidence", "_was_cut"): frozenset({"getattr"}),
 }
 # A value with no runtime input that the guard cannot evaluate (a closed input
 # into code it does not follow, a comprehension over constants): refused

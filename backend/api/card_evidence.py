@@ -86,9 +86,7 @@ _PHASE_KEYS = cm.PHASE_RULES
 # -- the envelope and the signature ----------------------------------------------
 
 def parse_envelope(payload) -> dict:
-    """The seat evidence envelope checks (contract, both steam ids, the stable
-    and attach keys, the signature's form), then the card bounds: a record of
-    at most the card cap, printable ASCII. Raises EvidenceRefused(400/413/422)."""
+    """seat_evidence.parse_envelope, then the card cap and printable ASCII. EvidenceRefused(400/413/422)."""
     env = se.parse_envelope(payload)
     if len(env["record_bytes"]) > W["record_max_bytes"]:
         raise EvidenceRefused(413, "record_bytes")
@@ -99,10 +97,12 @@ def parse_envelope(payload) -> dict:
 
 def parse_record(env: dict) -> dict:
     se.record_storable(env["record_text"])
+    rec = se.sev_loads(env["record_text"])      # not cm.parse_record_text, whose decode takes a doubled name
     try:
-        return cm.parse_record_text(env["record_text"])
+        cm.check_record(rec)
     except cm.Refusal as r:
         raise EvidenceRefused(422, r.field)
+    return rec
 
 
 def record_canonical(env: dict) -> str:
@@ -251,10 +251,15 @@ def _inputs_fp(rows, gens) -> str:
                     for r in sorted(rows, key=lambda r: r["gen"]))
 
 
-# Games waiting for work, least recently processed first. With a revision:
-# every game not yet final; every game whose last visit was under another
-# revision, its lists held or purged (a purged game is visited once per
-# revision, so what another revision derived from it is retired); every game
+# Games waiting for work, the one visited longest ago first. A visit's time is
+# processed_at, on the game's row whether the visit ended or its failure was
+# recorded (_fault); a failure that could not be recorded has its time in :fk and
+# :ft (seat_evidence.failed_games), which moves the game's place and nothing
+# else: the retry and the park below read the row alone. With a revision:
+# every game not yet final; every game not judged under this revision that
+# still holds its lists, or still holds what another revision derived from it
+# (its lists purged: the visit retires that and judges nothing, so the game is
+# never stamped with this revision and is not visited again); every game
 # whose committed inputs differ from the ones its last completed visit read
 # (a record received, a conflict marked, a census registered). With none:
 # only games not yet attached to their match.
@@ -276,23 +281,30 @@ def _inputs_fp(rows, gens) -> str:
 _CANDIDATES = text(
     "WITH f AS (SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
     "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
-    "       " + _FP_SQL + " fp "
+    "       bool_and(e.lists_purged_at IS NULL) held, " + _FP_SQL + " fp "
     "  " + _FP_FROM
     + " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id)) "
-    "SELECT f.k, f.lo, f.hi, f.fp FROM f "
+    "SELECT f.k, f.lo, f.hi, f.fp, GREATEST(g.processed_at, u.t) seen FROM f "
     "  LEFT JOIN card_games g ON g.stable_game_key = f.k AND g.pair_lo = f.lo AND g.pair_hi = f.hi "
+    "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+    "    ON u.k = CAST(f.k AS text) || '|' || CAST(f.lo AS text) || '|' || CAST(f.hi AS text) "
     " WHERE (g.retry_at IS NULL OR g.retry_at <= now()) "
     "   AND ((CAST(:rev AS varchar) IS NULL AND g.finalized_at IS NULL AND g.match_id IS NULL) "
     "    OR (CAST(:rev AS varchar) IS NOT NULL AND (g.finalized_at IS NULL "
-    "        OR g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
+    "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) AND (f.held "
+    "            OR EXISTS (SELECT FROM card_contrib c WHERE c.stable_game_key = f.k AND c.pair_lo = f.lo "
+    "                        AND c.pair_hi = f.hi AND c.rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) "
+    "            OR EXISTS (SELECT FROM seat_evidence_findings s WHERE s.domain = 'card' AND s.scope = 'game' "
+    "                        AND s.flag_id IS NULL AND s.rules_rev IS DISTINCT FROM CAST(:rev AS varchar) "
+    "                        AND s.dedup_key = 'card ' || f.k || '|' || f.lo::text || '|' || f.hi::text))) "
     "        OR g.seen_inputs IS DISTINCT FROM f.fp))) "
     "   AND NOT (COALESCE(g.fault_attempts, 0) >= CAST(:cap AS int) "
     "        AND g.retry_at IS NULL "
     "        AND g.fault_rev IS NOT DISTINCT FROM CAST(:rev AS varchar) "
     "        AND g.fault_inputs IS NOT DISTINCT FROM f.fp "
     "        AND g.processed_at > now() - make_interval(secs => CAST(:reprobe AS int))) "
-    " ORDER BY g.processed_at NULLS FIRST, f.rx LIMIT CAST(:lim AS int)")
+    " ORDER BY seen NULLS FIRST, f.rx LIMIT CAST(:lim AS int)")
 
 _MATCH = text(
     "SELECT m.id, m.ended_at, m.photon_room_id, "
@@ -412,27 +424,48 @@ async def _write_contrib(db, key, lo, hi, view, rs, match) -> list:
     after. Returns every touched key (dealer, day, source, coverage, profile,
     revision), the retired ones as well as the new ones, so each window
     either side of the change is evaluated (and its findings cleaned)
-    again."""
+    again.
+
+    `computed_at` is the time from which the contribution counts: one that is
+    written again, of the same record for the same dealer, source, coverage and
+    profile, keeps its time, whichever rule set writes it. One that had no hand
+    before and has one now is new, as is one that was not there; so is that of a
+    game whose profile the rule set before did not weigh, which wrote none.
+
+    One that an api before this one wrote last has the time of its last judging
+    there, which may lie behind a post that held it. The times that are stored do
+    not tell that from new evidence (a record's own time is that of its
+    transaction's start, which may lie before a post that did not hold it), so it
+    counts as new: a window that such an api judged again after its post can be
+    posted once more, when a rule set after that finds it here. After that post
+    the kept times lie before it: once for each flag, unless such an api judges
+    the games again."""
     rev = rs.rev
     day = match["ended_at"].astimezone(timezone.utc).date()
     old = (await db.execute(text(
         "DELETE FROM card_contrib WHERE " + _WHERE_GAME + " "
-        "RETURNING subject_player_id, utc_day, source, coverage, deal_profile, rules_rev"),
+        "RETURNING subject_player_id, utc_day, source, coverage, deal_profile, rules_rev, "
+        "          recorder_player_id, hands, computed_at"),
         {"k": key, "lo": lo, "hi": hi})).all()
     touched = {(str(r[0]), r[1], r[2], r[3], r[4], r[5]) for r in old}
+    since = {(str(r[6]), str(r[0]), r[2], r[3], r[4]): (r[7], r[8]) for r in old}
+    fresh = (await db.execute(text("SELECT clock_timestamp()"))).scalar()     # one time for all that is new here
     for c in cm.contributions(view):
+        was = since.get((c["recorder"], c["subject"], c["source"], c["coverage"], c["profile"]))
         vals = {"k": key, "lo": lo, "hi": hi, "r": c["recorder"], "s": c["subject"],
                 "src": c["source"], "cov": c["coverage"], "p": c["profile"], "rev": rev, "d": day,
                 "m": match["id"], "hands": c["hands"], "slots": c["slots"],
-                "notrun_hands": c["notrun_hands"]}
+                "notrun_hands": c["notrun_hands"],
+                "at": was[1] if was is not None and (was[0] or not c["hands"]) else fresh}
         for part in ("obs", "exp", "var"):
             for i, name in enumerate(cm.RARITIES):
                 vals[part + "_" + name] = c[part][i]
         await db.execute(text(
             "INSERT INTO card_contrib (stable_game_key, pair_lo, pair_hi, recorder_player_id, "
-            "  subject_player_id, source, coverage, deal_profile, rules_rev, utc_day, match_id, "
+            "  subject_player_id, source, coverage, deal_profile, rules_rev, utc_day, match_id, computed_at, "
             + ", ".join(_DAILY_COLS) + ") "
             "VALUES (:k, :lo, :hi, CAST(:r AS uuid), CAST(:s AS uuid), :src, :cov, :p, :rev, :d, :m, "
+            "  CAST(:at AS timestamptz), "
             + ", ".join(":" + c_ for c_ in _DAILY_COLS) + ")"), vals)
         touched.add((c["subject"], day, c["source"], c["coverage"], c["profile"], rev))
     await _recompute_daily(db, touched)
@@ -537,18 +570,59 @@ async def upsert_card_finding(db, scope, dedup_key, rule_id, rules_rev, match_id
     return int(row[0])
 
 
-async def _post_findings(db, findings, dedup_of, rs, match_id) -> tuple:
+# A contribution to one window that counts only from after the flag's last post
+# on: _write_contrib keeps its time when it is written again, whichever way its
+# game became final, and says what the time of one from an earlier api is. Both
+# times are the database's.
+_JUDGED_SINCE = text(
+    "SELECT EXISTS (SELECT 1 FROM card_contrib c "
+    " WHERE c.subject_player_id = CAST(:s AS uuid) AND c.source = :src AND c.coverage = :cov "
+    "   AND c.deal_profile = :p AND c.rules_rev = :rev "
+    "   AND c.utc_day > CAST(:d AS date) - CAST(:w AS int) AND c.utc_day <= CAST(:d AS date) "
+    "   AND c.computed_at > CAST(:at AS timestamptz))")
+
+
+async def _window_same(db, fid, window, rs, same):
+    """`same` for one window's finding. The word is about the game visited, and
+    behind a change of the rule set a window grows game by game: the visit that
+    brings a new game in need not be the one at which the check fires. So the
+    window itself is asked (_JUDGED_SINCE) whether it holds a contribution that
+    counts only from after the flag's last post on; that is new evidence,
+    whichever game is visited."""
+    if same is False:
+        return same
+    at = await se.posted_at(db, fid)
+    if at is None:
+        return same
+    s, d, src, cov, p = window
+    win = rs.params.get(cm.WINDOW)
+    newer = (await db.execute(_JUDGED_SINCE, {
+        "s": s, "src": src, "cov": cov, "p": p, "rev": rs.rev, "d": d, "at": at,
+        "w": int(win[cm.WINDOW_KEY])})).scalar()
+    if newer:
+        return False
+    return same
+
+
+async def _post_findings(db, findings, dedup_of, side_of, kept, rs, match_id, same_of) -> tuple:
     """Upsert one finding per (dedup key, rule) the evaluation produced and
-    post those the revision arms. Returns (count, produced (scope, key, rule
-    id))."""
+    post those the revision arms. Beside its items a finding holds
+    `subject_is_lo`, one entry per item: whom the check speaks about there
+    (`side_of`, from the rule and the row's key). A game's finding keeps what
+    `kept` (from the rule and the new details) says it must. `same_of`: from the
+    finding's id and key, what post_finding is told of its records. Returns
+    (count, produced (scope, key, rule id))."""
     grouped = {}
     for rule, items in findings:
         for k, item in items:
-            grouped.setdefault((dedup_of(k), rule), []).append(item)
-    for (dedup, rule), items in sorted(grouped.items(), key=lambda x: (x[0][0][1], x[0][1].id)):
+            grouped.setdefault((dedup_of(k), rule), []).append((item, side_of(rule, k)))
+    for (dedup, rule), found in sorted(grouped.items(), key=lambda x: (x[0][0][1], x[0][1].id)):
         scope, key = dedup
-        fid = await upsert_card_finding(db, scope, key, rule.id, rs.rev, match_id, {"items": items})
-        await se.post_finding(db, fid, rs)
+        det = {"items": [it for it, _s in found], "subject_is_lo": [s for _it, s in found]}
+        if scope == "game":
+            det = kept(rule, det)
+        fid = await upsert_card_finding(db, scope, key, rule.id, rs.rev, match_id, det)
+        await se.post_finding(db, fid, rs, await same_of(fid, key))
     return len(grouped), {(d[0], d[1], rule.id) for (d, rule) in grouped}
 
 
@@ -583,17 +657,30 @@ async def _retire_findings(db, rev, produced, own=(), stale_games=(), stale_pref
     return len(drop)
 
 
-async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
+async def _evaluate(db, rs, view, touched, key, lo, hi, match_id, same) -> tuple:
     """The card rules over the game (when its view was derived: `view` not
     None) and over every window its changed daily rows lie in; each finding
     upserted and posted when the revision arms it; then every unposted card
     finding the game or those windows own that this evaluation did not
-    produce is retired (_retire_findings). Returns (fired, rule errors)."""
+    produce is retired (_retire_findings) -- unless a rule raised: it gave no
+    answer and the evaluator says how many raised, not which, so then nothing
+    is retired, of the game or of a window. A game without a view is no such
+    case: its lists are purged, no rule was asked about it and only a window
+    rule can have raised, so what another revision wrote of the game goes all
+    the same and the windows' findings stay. Under a new rule set a window grows
+    game by game to what it was: `same` says that the game was judged before, so
+    its posted flags are not posted again for that, a window's only while no game
+    in it is new to the flag (_window_same). Returns (fired, rule errors)."""
     wins, owned = await _windows(db, touched, rs)
     windows = [cm.window_row(agg) for _k, agg in wins]
     subjects = cm.card_subjects(view if view is not None else {}, windows)
-    findings, notes, _fired, errors = await asyncio.to_thread(rs.evaluate_card, subjects)
+    tally = {}
+    findings, notes, _fired, errors = await asyncio.to_thread(rs.evaluate_card, subjects, None, tally)
     game_dedup = ("game", game_key(key, lo, hi))
+    window_of = {window_key(s, src, cov, p, d): (s, d, src, cov, p) for (s, d, src, cov, p), _agg in wins}
+
+    async def same_of(fid, k):
+        return await _window_same(db, fid, window_of[k], rs, same) if k in window_of else same
 
     def dedup_of(k):
         if k[0] == cm.WINDOW_SUBJECT:
@@ -603,12 +690,36 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     if notes:
         findings = [(rule, [(k, dict(it, notes=[ln for _r, ln in notes])) for k, it in items])
                     for rule, items in findings]
-    fired, produced = await _post_findings(db, findings, dedup_of, rs, match_id)
+    row_of = {ctx.i: ctx for rows in subjects.values() for ctx in rows}
+    stored = await se.stored_findings(db, game_dedup[1])
+    rows_of = se.row_reader(rs, lambda: subjects)
+    fired, produced = await _post_findings(
+        db, findings, dedup_of, lambda rule, k: rr.row_side(rule, row_of[k]),
+        lambda rule, det: se.with_unanswered_rows(stored, rule, det, rows_of, rs.rev), rs, match_id, same_of)
     own = ([game_dedup] if view is not None else []) + [("sitting", w) for w in sorted(owned)]
     prefixes = {window_key(s, src, cov, p, "") for s, _d, src, cov, p, _r in touched}
-    await _retire_findings(db, rs.rev, produced, own,
-                           stale_games=[] if view is not None else [game_dedup[1]],
-                           stale_prefixes=prefixes)
+    if not errors:
+        await _retire_findings(db, rs.rev, produced, own,
+                               stale_games=[] if view is not None else [game_dedup[1]],
+                               stale_prefixes=prefixes)
+    elif view is None:
+        await _retire_findings(db, rs.rev, produced, stale_games=[game_dedup[1]])
+    # The flagged ones stand and are marked (seat_evidence.settle_unfound): the
+    # game's when its view was derived, for the card rules judged on a game that
+    # answered for the player the finding names, or for every row where it does
+    # not say (seat_evidence.judged_rules); and, where the finding names both, for
+    # the one player it answered for (judged_sides). A window is judged on the days read
+    # so far under this revision, which need not be all of them, so no window
+    # rule is answered for.
+    if view is not None:
+        here = {(kk, rid) for s, kk, rid in produced if s == "game"}
+        ids = [r.id for r in rs.rules if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT]
+        found = {rid for _kk, rid in here}
+        judged = () if errors else se.judged_rules(rs, ids, tally, stored, found, rows_of)
+        sides = {} if errors else se.judged_sides(rs, ids, stored, found, judged, rows_of)
+        await se.settle_unfound(db, "game", [game_dedup[1]], here, rs.rev, judged, sides, errors)
+    await se.settle_unfound(db, "sitting", owned,
+                            {(kk, rid) for s, kk, rid in produced if s == "sitting"}, rs.rev, (), {}, errors)
     return fired, errors
 
 
@@ -625,6 +736,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
     (state, fired, rule errors, evaluated)."""
     lim = CARD_LIMITS
     b = {"k": key, "lo": lo, "hi": hi}
+    await se.judging_limits(db)
     await db.execute(text(
         "INSERT INTO card_games (stable_game_key, pair_lo, pair_hi) VALUES (:k, :lo, :hi) "
         "ON CONFLICT DO NOTHING"), b)
@@ -671,13 +783,14 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
     fired = errors = 0
     evaluated = None
     fault = None
+    same = se.same_records(g["evaluated_rev"], rev, g["signature"], sig)
     if match is not None and named:
         if purged:                # lists purged: nothing left to derive
             if g["evaluated_rev"] != rev:
                 # what another revision derived from the lists is not this
                 # revision's: retired, the windows it was in evaluated again
                 touched = await _drop_other_revisions(db, key, lo, hi, rev)
-                fired, errors = await _evaluate(db, rs, None, touched, key, lo, hi, match["id"])
+                fired, errors = await _evaluate(db, rs, None, touched, key, lo, hi, match["id"], same)
         else:
             report = await _report(db, match["id"])
             try:
@@ -689,11 +802,11 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
             if view is not None:
                 await _write_outside(db, key, lo, hi, view, rev)
                 touched = await _write_contrib(db, key, lo, hi, view, rs, match)
-                fired, errors = await _evaluate(db, rs, view, touched, key, lo, hi, match["id"])
+                fired, errors = await _evaluate(db, rs, view, touched, key, lo, hi, match["id"], same)
                 evaluated = rev
-    # a final game is stamped with the revision that visited it, derived or
-    # not, so the candidate query visits it again only under another one
-    stamp = evaluated or (rev if final and fault is None else None)
+    # a game is stamped with the revision that judged it, and only then: a visit
+    # to a game whose lists are purged judges nothing and leaves the stamp as it
+    # stands (the candidate query says when such a game is visited again)
     # a view that raised is a deterministic fault of this game's records
     # (_FAULT_COUNT: counted, recorded with the inputs it read); a visit
     # without one clears every fault field and records the inputs it read
@@ -705,7 +818,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
         "    ELSE seen_inputs END, "
         + _FAULT_COUNT + "WHERE " + _WHERE_GAME),
         dict(b, m=match["id"] if match else None, sc=match["sc"] if match else None,
-             s=sig if fault is None else None, fault=fault, ev=stamp,
+             s=sig if fault is None else None, fault=fault, ev=evaluated,
              f=bool(final) and fault is None, rev=rev, fp=fp, cap=CARD_FAULT_LIMITS["attempts"]))
     state = "final" if final and fault is None else ("evaluated" if evaluated else
                                                      ("fault" if fault else "waiting"))
@@ -807,8 +920,14 @@ async def _fault(session_factory, key, lo, hi, rev, word, is_operational, fp) ->
     revision and the inputs (_FAULT_COUNT). The inputs recorded are the ones
     the candidate query read before the visit (fp), never a later reading:
     an input committed after that read differs from them and wakes a parked
-    game. Nothing is finalized, signed or stamped evaluated."""
+    game. Nothing is finalized, signed or stamped evaluated. The limits of a
+    judging (seat_evidence.judging_limits) ended with the visit's rollback and
+    are set here again: a record that runs into one is rolled back, the pass
+    counts it (fault_unrecorded), keeps the visit's time in the process
+    (seat_evidence.visit_failed) and goes on, and the game is visited again
+    when its turn comes."""
     async with session_factory() as db:
+        await se.judging_limits(db)
         b = {"k": key, "lo": lo, "hi": hi}
         await db.execute(text(
             "INSERT INTO card_games (stable_game_key, pair_lo, pair_hi) VALUES (:k, :lo, :hi) "
@@ -835,14 +954,16 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
     the oldest parked age are read at the end of the pass."""
     rs = state.ruleset if state is not None else None
     rev = rs.rev if rs else None
+    most = limit or CARD_LIMITS["games_per_pass"]
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "card_evidence_worker") != "1":
             return {"off": 1}
         cands = (await db.execute(_CANDIDATES, {
-            "lim": limit or CARD_LIMITS["games_per_pass"], "rev": rev,
+            **se.failed_games("card"), "lim": most, "rev": rev,
             "cap": CARD_FAULT_LIMITS["attempts"], "reprobe": CARD_RETRY_LIMITS["reprobe_s"]})).all()
-    for key, lo, hi, fp in cands:
+    se.say_new_alone("card", cands, most)
+    for key, lo, hi, fp, *_ in cands:
         failure = None
         try:
             async with session_factory() as db:
@@ -851,6 +972,7 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
                         _VISIT_HOOK(key)
                     st, fired, errors, done = await evaluate_card_game(db, key, lo, hi, rs)
                     await db.commit()
+                    se.visit_ended("card", key, lo, hi)
                 except Exception:
                     try:
                         await db.rollback()
@@ -866,7 +988,9 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
             stats[word] = stats.get(word, 0) + 1
             try:
                 await _fault(session_factory, key, lo, hi, rev, st, failed, fp)
-            except Exception:                 # noqa: BLE001 -- counted; the game is visited again
+                se.visit_ended("card", key, lo, hi)      # the row has the visit's time now
+            except Exception:                 # noqa: BLE001 -- counted; the game is visited again in its turn
+                se.visit_failed("card", key, lo, hi)
                 stats["fault_unrecorded"] = stats.get("fault_unrecorded", 0) + 1
         stats[st] = stats.get(st, 0) + 1
         stats["evaluated"] += 1 if done else 0
@@ -891,7 +1015,8 @@ async def purge_pass(session_factory) -> dict:
     rows, and a finding a flag points at, are never removed."""
     lim = CARD_LIMITS
     out = {}
-    async with session_factory() as db:
+    async with se.purge_errors(out), session_factory() as db:
+        await se.purge_limits(db)
         if await setting(db, "card_evidence_purge") != "1":
             return {"off": 1}
         out["lists"] = (await db.execute(text(
@@ -970,7 +1095,8 @@ def card_record_fault(rec):
 
     def in_order(v):
         return {k: v[k] for k in omit} if isinstance(v, dict) and set(v) == set(omit) else v
-    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(cm._FIELD[k], k))
+    fields = cm.field_checks(rec)
+    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(fields[k], k))
               for k in cm.W["keys"]]
     return se.stored_fault(rec, checks, optional=tuple(cm.W["optional"]), purged=LIST_KEYS,
                            fill={"cards": [], "held0": [None] * cm.WIDTH["held0"], "ph": [], "hd": [], "ap": []},
@@ -1022,7 +1148,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 match = {"id": g["match_id"], "photon_room_id": (await db.execute(text(
                     "SELECT photon_room_id FROM matches WHERE id = :m"), {"m": g["match_id"]})).scalar()}
             named, _other = se.attached_records(prs, match)
-            view_rows = named if match is not None else prs
+            view_rows = se.compared_rows(prs, match)      # the records of one attach key
             # rw (the pairing class): a record is compared only with no fault of its stored shape
             # (card_record_fault) and its lists held; one with a fault is listed and marked. Every
             # position the view computes over the compared records is moved to the index of its record
@@ -1069,7 +1195,8 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "names_the_match": (r["id"] in {x["id"] for x in named}) if match else None,
                              "record": _decoded_once(r),
                              **({"record_unreadable": True} if fault[r["id"]] is not None else {})} for r in prs],
-                **({"compared_records": own} if len(compared) != len(view_rows) else {}),
+                **({"compared_records": own}
+                   if len(compared) != len(named if match is not None else prs) else {}),
                 "measures": _jsonable(view),
                 "hand_rows": [dict(h, recorder_player_id=str(h["recorder_player_id"]),
                                    dealer_player_id=str(h["dealer_player_id"]) if h["dealer_player_id"] else None,

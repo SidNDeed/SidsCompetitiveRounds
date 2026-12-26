@@ -88,7 +88,8 @@ def _sitting(kind="sitting.binomial_vs_own", rid="r0b0b0b0b"):
 
 def _row(rule_id, details, scope="game", dk=DK, **over):
     r = {"id": 501, "rule_id": rule_id, "scope": scope, "domain": "seat", "dedup_key": dk, "rules_rev": "rev1",
-         "match_id": MID, "details": details, "computed_at": ENDED, "changed_at": ENDED, "flag_id": None,
+         "match_id": MID, "details": details, "first_found_at": ENDED,
+         "computed_at": ENDED, "changed_at": ENDED, "flag_id": None,
          "ended_at": ENDED, "is_ranked": True, "series_id": None, "player1_id": PA, "player2_id": PB,
          "room": ROOM, "s1": STEAM_A, "n1": "PlayerA", "s2": STEAM_B, "n2": "PlayerB",
          "flag_created": None, "flag_reviewed": None, "flag_reason": None, "g1": 3, "g2": 3}
@@ -111,20 +112,19 @@ def _no_player_named(sentence):
 # -- 2: a sentence names a player only when the attribution does ----------------------------
 
 SIT_ITEM = {"subject_is_lo": True, "s": 3, "t": 40, "p": 0.4, "r": 0.5, "o": 0.3}
+CUT = "The list was cut: items left out may be about the other player."
 
 
-def test_r2_2_a_cut_sitting_finding_names_nobody_in_its_sentence_and_says_not_whom_it_points_at():
+def test_r2_2_a_cut_sitting_finding_names_the_players_of_the_items_that_are_there_and_says_it_was_cut():
     for kind in KINDS:
         rule = _sitting(kind)
         cut = _item(rule, {"items": [dict(SIT_ITEM)], "truncated": True}, scope="sitting", dk=SIT_DK)
-        assert cut["about_state"] == "unknown" and _marks(cut) == UNKNOWN, kind
-        s = cut["sentence"]
-        assert _no_player_named(s), (kind, s)
-        assert "points at" not in s, (kind, s)
-        assert s.startswith("One player"), (kind, s)          # the item's own line, in neutral words
-        # control: the same finding with a whole list names, through the same lines
-        ok = _item(rule, {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
-        assert ok["about_state"] == "named" and ok["sentence"].startswith("PlayerA"), kind
+        whole = _item(rule, {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
+        assert [cut[f] for f in ("about_state", "sentence")] == [whole[f] for f in ("about_state", "sentence")], kind
+        assert _marks(cut) == _marks(whole) and "points at" not in cut["sentence"], (kind, cut["sentence"])
+        assert (cut["about_state"] == "unknown") is (kind == "sitting.step_ratio"), kind
+        assert cut["sentence"].startswith("One player" if kind == "sitting.step_ratio" else "PlayerA"), kind
+        assert cut["notes"] == [CUT] and whole["notes"] == [], kind
 
 
 def test_r2_2_a_sitting_finding_whose_key_names_another_player_names_nobody_in_its_sentence():
@@ -147,17 +147,18 @@ def test_r2_2_a_sitting_finding_whose_key_names_another_player_names_nobody_in_i
 CUT_VALUES = [None, 0, 0.0, "", "false", [], {}, 1, True]
 
 
-def test_r2_3_a_sitting_finding_whose_truncated_is_null_or_zero_names_nobody():
+def test_r2_3_a_sitting_finding_whose_truncated_is_null_or_zero_is_a_cut_one():
     rule = _sitting("sitting.rate_vs_own")
     for tv in CUT_VALUES:
         it = _item(rule, {"items": [{"subject_is_lo": True, "r": 0.5}], "truncated": tv}, scope="sitting", dk=SIT_DK)
-        assert it["about_state"] == "unknown" and _marks(it) == UNKNOWN, repr(tv)
-        assert it["truncated"] is True, repr(tv)
-        assert cp.games_split(STEAM_A, [it])["games_named"] == 0, repr(tv)
+        assert it["about_state"] == "named" and _marks(it)[0] == ("p1", True, "marked"), repr(tv)
+        assert it["truncated"] is True and it["notes"] == [CUT], repr(tv)
+        assert cp.games_split(STEAM_A, [it])["games_named"] == 1, repr(tv)
     for whole in ({}, {"truncated": False}):                       # controls: absent, exactly false
         it = _item(rule, dict(whole, items=[{"subject_is_lo": True, "r": 0.5}]), scope="sitting", dk=SIT_DK)
         assert it["about_state"] == "named" and _marks(it)[0] == ("p1", True, "marked"), whole
-        assert it["truncated"] is False and cp.games_split(STEAM_A, [it])["games_named"] == 1, whole
+        assert it["truncated"] is False and it["notes"] == [], whole
+        assert cp.games_split(STEAM_A, [it])["games_named"] == 1, whole
 
 
 def test_r2_3_an_identity_finding_whose_truncated_is_null_or_zero_names_nobody():
@@ -306,8 +307,8 @@ def test_r2_38_a_sitting_fraction_too_large_for_a_float_is_shown_as_no_number():
         json.dumps(it, allow_nan=False)
     rate = _item(_sitting("sitting.rate_vs_own"), {"items": [{"subject_is_lo": True, "r": HUGE, "o": HUGE}]},
                  scope="sitting", dk=SIT_DK)
-    assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18 ("
-                                + cp.TOO_LARGE_WORDS + ").")
+    assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18, "
+                                "tested against all players' games (" + cp.TOO_LARGE_WORDS + ").")
     assert cp.sitting_value("rate", 0.54) == (0.54, False)                     # control
 
 

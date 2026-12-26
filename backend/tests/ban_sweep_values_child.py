@@ -8,10 +8,10 @@ resolver found closed (a call that is not closed is never evaluated). For each a
 when it is a str, or a tuple, list or set of str, and otherwise its type (a module also names itself), which
 is how a module-level receiver of a str or pattern method is confirmed by type. An import that fails is a
 failure of every request of that module, never a skip. With a main text file, main is that text (a mutant)
-compiled into a module registered as `main` before anything imports it. The request "__sitting__" lists
-review_measures' registry for the judged sitting place (J11): each sitting operator's name, and every part of
-every entry of the kinds side, row, reporter and population, with POP_BASE, DAY, SCOPE_DIRTY and
-SCOPE_DAYS_BACK."""
+compiled into a module registered as `main` before anything imports it. The requests of FAMILIES list
+review_measures' registry for the judged sitting places (J11 the 1v1 days, J17 the 2v2 and FFA days): each
+operator's name, and every part of every entry of the kinds its statements are built from, with POP_BASE, DAY
+and SCOPE_DAYS_BACK, and every kind the registry has."""
 import importlib
 import json
 import re
@@ -48,16 +48,23 @@ def _registry_columns():
                 r"(?<![A-Za-z0-9_])m\." + re.escape(n) + r"(?![A-Za-z0-9_])", seat)]}
 
 
-def _sitting():
+# request -> the kind of its operators, and the kinds of the parts their statements are built from
+FAMILIES = {
+    "__sitting__": ("sitting", ("side", "row", "reporter", "population")),
+    "__mode_sitting__": ("mode_sitting", ("mode", "counter")),
+}
+
+
+def _sitting(operator, built_from):
     rm = importlib.import_module("review_measures")
-    out = {"operators": [], "parts": {}, "constants": {}}
+    out = {"operators": [], "parts": {}, "constants": {}, "kinds": sorted({e.kind for e in rm.REGISTRY.values()})}
     for name, entry in sorted(rm.REGISTRY.items(), key=lambda kv: str(kv[0])):
         kind = getattr(entry, "kind", None)
-        if kind == "sitting":
+        if kind == operator:
             out["operators"].append([entry.name, entry.impl[0].__name__])
-        elif kind in ("side", "row", "reporter", "population"):
+        elif kind in built_from:
             out["parts"][entry.name] = [kind, [str(x) for x in (entry.data or [])]]
-    for c in ("POP_BASE", "DAY", "SCOPE_DIRTY", "SCOPE_DAYS_BACK"):
+    for c in ("POP_BASE", "DAY", "SCOPE_DAYS_BACK"):
         out["constants"][c] = getattr(rm, c)
     return out
 
@@ -81,9 +88,9 @@ def main():
             except BaseException as ex:  # noqa: BLE001
                 out[key] = {"error": "%s: %s" % (type(ex).__name__, str(ex)[:200]), "value": None}
             continue
-        if key == "__sitting__":
+        if key in FAMILIES:
             try:
-                out[key] = {"type": "sitting", "value": _sitting()}
+                out[key] = {"type": "sitting", "value": _sitting(*FAMILIES[key])}
             except BaseException as ex:  # noqa: BLE001
                 out[key] = {"error": "%s: %s" % (type(ex).__name__, str(ex)[:200]), "value": None}
             continue

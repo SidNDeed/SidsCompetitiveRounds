@@ -9,6 +9,7 @@ repository. The public machinery that evaluates a revision is tested in
 test_review_rules.py over SYNTHETIC revisions."""
 
 import ast
+import asyncio
 import hashlib
 import inspect
 import json
@@ -16,6 +17,7 @@ import os
 import re
 import sys
 import textwrap
+from datetime import datetime, timezone
 
 import pytest
 
@@ -63,6 +65,24 @@ def test_the_server_refuses_one_byte_over_and_a_list_over_the_cap():
     with pytest.raises(se.EvidenceRefused) as e:
         se.parse_record(env)
     assert (e.value.status, e.value.field) == (422, "blk_sent")
+
+
+def test_the_rows_a_view_compares_are_of_one_attach_key():
+    """With a match, those its room names. With none, the key both seats name, though another key's row is newer;
+    without such a key, the one with the newest row."""
+    def row(i, seat, room):
+        return {"id": i, "seat_player_id": seat, "attach_key": room}
+    first, second, other = row(1, "a", "k_r8"), row(2, "b", "k_r8"), row(3, "b", "k_r9")
+    assert se.compared_rows([first, second, other], None) == [first, second]
+    assert se.compared_rows([first, other], None) == [other]
+    assert se.compared_rows([first], None) == [first]
+    assert se.compared_rows([first, second, other], {"photon_room_id": "k_r9"}) == [other]
+    assert se.compared_rows([first, second], {"photon_room_id": "k_r7"}) == []
+
+
+@pytest.mark.parametrize("match", [None, {"photon_room_id": "k_r8"}], ids=["no-match", "match"])
+def test_of_no_rows_a_view_compares_none(match):
+    assert se.compared_rows([], match) == []
 
 
 def test_the_attach_key_stays_within_64_bytes():
@@ -265,6 +285,74 @@ def test_details_are_bounded_and_say_so():
     assert out["truncated"] is True and len(se._dumps(out)) <= se.DETAILS_MAX_BYTES
     small = {"items": [{"x": 1}]}
     assert se.bounded_details(small) is small
+    assert se.bounded_details(dict(big, named_so_far=[True]))["named_so_far"] == [True]
+
+
+def _day(*sides, **more):
+    return dict({"items": [{"n": 1, "subject_is_lo": side} for side in sides]}, **more)
+
+
+@pytest.mark.parametrize("stored,now,written,new", [
+    (_day(True), _day(True), None, False),
+    (_day(True), _day(True, False), None, True),
+    (_day(True, False), _day(True), [False, True], False),
+    (_day(True, named_so_far=[False, True]), _day(True), [False, True], False),
+    (_day(True, named_so_far=[False, True]), _day(True, False), None, False),
+    (_day(True), _day(False), [False, True], True),
+    (_day(None), _day(True, False), None, False),
+    (_day(None, named_so_far=[True]), _day(False), [False, True], False),
+    (_day(True), _day(True, None), [True], False),
+    (_day(True, truncated=True), _day(False), [False, True], False),
+    (_day(True, truncated=True, named_so_far=[True]), _day(False), [False, True], True),
+    (_day(True), _day(True, False, truncated=True), [False, True], True)],
+    ids=["the-same", "one-more-and-no-list", "one-goes", "the-list-stays", "one-comes-back", "another-one",
+         "stored-names-not-readable", "not-readable-beside-a-list", "new-names-not-readable",
+         "stored-names-cut-and-no-list", "stored-names-cut-beside-a-list", "new-names-cut"])
+def test_a_day_remembers_whom_its_rule_set_named(stored, now, written, new):
+    """What the next finding of a day holds of the names before it: a list only where it is more than its own items
+    say. New is who stands in neither; where the stored one does not say whom it named, nobody is."""
+    out = se.with_named_so_far(json.dumps(stored), now)
+    assert out == (now if written is None else dict(now, named_so_far=written))
+    assert out is now or "named_so_far" not in now
+    assert se._names_more(json.dumps(stored), now) is new
+
+
+def test_a_name_that_the_cut_takes_off_a_day_is_not_new_again():
+    """The round's example, with a line that has room for both players at nine games of the day and not at ten: both
+    are posted at nine, the tenth game's finding is cut behind the first, then a run names that one alone and the
+    next one both. The second player is not new to it. What is stored fits the limit each time."""
+    room = se.DETAILS_MAX_BYTES - len(se._dumps({"items": [{"v": "", "subject_is_lo": s} for s in (True, False)]}))
+
+    def run(stored, extra, *sides):
+        """One run's finding as sitting_pass stores it, and whether it names somebody new."""
+        det = {"items": [{"v": "x" * (room // 2 + extra), "subject_is_lo": s} for s in sides]}
+        new = stored is not None and se._names_more(stored, det)
+        det = se.bounded_details(se.with_named_so_far(stored, det) if stored is not None else det)
+        assert len(se._dumps(det)) <= se.DETAILS_MAX_BYTES
+        return json.dumps(det), new, det.get("truncated", False), len(det["items"]), det.get("named_so_far")
+    first = run(None, 0, True)
+    nine = run(first[0], 0, True, False)
+    ten = run(nine[0], 5, True, False)
+    alone = run(ten[0], 5, True)
+    both = run(alone[0], 0, True, False)
+    assert nine[1:] == (True, False, 2, None)                       # control: new, and whole
+    assert ten[1:] == (False, True, 1, [False, True])
+    assert alone[1:] == (False, False, 1, [False, True])
+    assert both[1:] == (False, False, 2, None)
+    # a game's finding, whose items do not say whose games were counted, holds no such list
+    assert "named_so_far" not in se.bounded_details({"items": [{"v": "x" * room}] * 2, "subject_is_lo": [True, False]})
+
+
+def test_a_day_cut_over_a_kept_item_says_whom_it_names():
+    """The first player's posted item is kept, for their games could not be judged, beside the second's, who is new:
+    together they do not fit. The second one is new all the same, and both are remembered."""
+    size = se.DETAILS_MAX_BYTES * 3 // 5
+    was, now = ({"items": [{"v": "x" * size, "subject_is_lo": s}]} for s in (True, False))
+    det = se.with_unanswered(json.dumps(was), now, lambda side: False, True)
+    assert det["truncated"] is True and [it["subject_is_lo"] for it in det["items"]] == [False]     # control: cut
+    assert se._names_more(json.dumps(was), det) is True
+    out = se.bounded_details(se.with_named_so_far(json.dumps(was), det))
+    assert out["named_so_far"] == [False, True] and len(se._dumps(out)) <= se.DETAILS_MAX_BYTES
 
 
 # -- A9: every statement of the lane and of the review modules ------------------
@@ -273,8 +361,7 @@ PROTECTED = ("matches", "ranked_series", "players", "rating_history", "glicko_ra
              "glicko_ratings_2v2", "player_gold", "gold_ledger", "player_items",
              "player_achievements", "team_series", "ffa_lobbies", "ffa_matches")
 LANE_WRITES = {"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
-               "client_compat_events", "mod_release_digests", "flagged_matches",
-               "review_sitting_dirty", "review_cursor", "review_seen"}
+               "client_compat_events", "mod_release_digests", "flagged_matches"}
 _WRITE = re.compile(r"\b(?:INSERT\s+INTO|(?<!DO\s)(?<!FOR\s)UPDATE|DELETE\s+FROM"
                     r"|TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)"
                     r"\s+(?:ONLY\s+)?([A-Za-z_][A-Za-z0-9_]*)")
@@ -357,8 +444,24 @@ def test_the_models_declare_every_column_the_lane_assigns():
         assert cols <= declared, (table, sorted(cols - declared))
     assert {"rule_id", "rules_rev"} <= got["seat_evidence_findings"]
     assert "evaluated_rev" in got["seat_evidence_games"]
-    assert got["review_cursor"] == {"name", "rules_rev", "updated_at"}
-    assert {"match_id", "created_at"} <= got["review_seen"]
+
+
+def test_no_statement_of_the_api_assigns_the_first_found_time():
+    """first_found_at is written by the column's default alone: every api file
+    that writes the findings table assigns other columns of it, never this one."""
+    writers = {}
+    for name in sorted(os.listdir(API)):
+        src = _read(API, name) if name.endswith(".py") else ""
+        cols = assigned_columns(src).get("seat_evidence_findings") if "seat_evidence_findings" in src else None
+        if cols:
+            writers[name] = cols
+    assert set(writers) == {"seat_evidence.py", "card_evidence.py", "combat_evidence.py", "mode_evidence.py",
+                            "team_attach.py"}, sorted(writers)
+    assert not [n for n, cols in writers.items() if "first_found_at" in cols], writers
+    assert all({"computed_at", "changed_at"} <= cols for cols in writers.values()), writers
+    # control: the reading sees the column where a statement assigns it
+    bent = _read(API, "seat_evidence.py").replace('"  computed_at = now() "', '"  computed_at = now(), first_found_at = now() "')
+    assert "first_found_at" in assigned_columns(bent)["seat_evidence_findings"]
 
 
 def test_the_column_check_sees_an_undeclared_column():
@@ -393,6 +496,30 @@ def test_the_worker_starts_on_the_primary_branch_only_and_the_standby_says_so():
     assert "[REVIEW] worker=standby-disabled" in replica
     assert "[REVIEW] worker=primary" in primary
     assert "[REVIEW] worker=standby-disabled" not in primary
+
+
+def test_a_pass_whose_purge_failed_is_followed_by_one_that_purges_again(monkeypatch):
+    """The purges run about every 20 hours. One that failed is asked for again by the next pass, not a day later."""
+    main, asked = _main(), []
+    monkeypatch.setitem(se._PURGES, "failed", False)
+
+    class Ended(BaseException):
+        pass
+
+    async def one_pass(_sessions, purge):
+        asked.append(purge)
+        if len(asked) < 3:                                    # the first two passes' purges fail
+            async with se.purge_errors({}):
+                raise RuntimeError("made up")
+
+    async def no_sleep(_seconds):
+        if len(asked) == 5:
+            raise Ended
+    monkeypatch.setattr(main, "review_worker_pass", one_pass)
+    monkeypatch.setattr(main.asyncio, "sleep", no_sleep)
+    with pytest.raises(Ended):
+        asyncio.run(main.review_worker_loop())
+    assert asked == [True, True, True, False, False]
 
 
 def test_the_branch_check_sees_a_worker_on_the_replica():
@@ -694,6 +821,35 @@ def test_an_added_line_that_no_listed_form_covers_is_seen(line, before, want):
     assert len(got) == len(want) and all(g.startswith(w) for g, w in zip(got, want)), got
 
 
+@pytest.mark.parametrize("seen, size, said", [
+    ((None, None), 2, True), ((None, None), 3, False), ((None, "visited"), 2, False), (("visited", None), 2, False),
+    ((), 2, False)], ids=["filled-by-new", "room-left", "one-visited", "one-visited-first", "nothing-waits"])
+def test_a_pass_filled_by_new_games_alone_is_said_once(capsys, seen, size, said):
+    se.say_new_alone("made up", [("k", "lo", "hi", "rx", at) for at in seen], size)
+    assert capsys.readouterr().out == (
+        "[REVIEW-QUEUE] made up: this pass is filled by 2 new games alone, none visited before has a turn\n"
+        if said else "")
+
+
+@pytest.mark.parametrize("cands, size, left", [
+    ([("x", 0), ("y", 2)], 2, ["b"]),               # the queue is past the time of a, and a did not wait in it
+    ([("x", 0), ("y", 1)], 2, ["a", "b"]),          # it is at that time: another game of the same time may follow
+    ([("a", 1), ("y", 2)], 2, ["a", "b"]),          # a waits and has its turn
+    ([("x", None), ("y", 2)], 2, ["b"]),
+    ([("x", None), ("y", None)], 2, ["a", "b"]),    # filled by new games: nobody was passed over
+    ([("b", 3)], 2, ["b"]),                         # room left: every game that waits is here
+    ([], 2, [])], ids=["passed", "same-time", "in-the-pass", "one-new", "all-new", "room-left", "nothing-waits"])
+def test_a_failed_visit_is_forgotten_when_its_game_waits_no_more(monkeypatch, cands, size, left):
+    """Two failed games, a at one o'clock and b at three; the times of a pass's candidates beside them."""
+    def at(hour):
+        return None if hour is None else datetime(2026, 1, 5, hour, tzinfo=timezone.utc)
+    monkeypatch.setattr(se, "_FAILED_GAMES", {"made up": {"a|lo|hi": at(1), "b|lo|hi": at(3)},
+                                              "another": {"a|lo|hi": at(1)}})
+    se.say_new_alone("made up", [(k, "lo", "hi", "rx", at(hour)) for k, hour in cands], size)
+    assert se.failed_games("made up")["fk"] == [k + "|lo|hi" for k in left]
+    assert se.failed_games("another")["fk"] == ["a|lo|hi"]          # another lane's queue says nothing of it
+
+
 def test_the_quotes_of_a_judged_read_are_no_edit():
     src = _read(API, "seat_evidence.py")
     single, double = _quoted(src, "'"), _quoted(src, '"')
@@ -707,3 +863,33 @@ def test_the_quotes_of_a_judged_read_are_no_edit():
 def test_a_frozen_name_with_no_judgement_is_refused():
     rows = list(_frozen_rows()) + [("alias", "str __globals__")]
     assert _alias_read_faults(_read(API, "seat_evidence.py"), rows) == ["no judgement for the row 'str __globals__'"]
+
+
+@pytest.mark.parametrize("was_rev,was,now,want", [
+    (None, None, "m|7:0:1", False),                             # judged for the first time
+    (None, "m|7:0", "m|7:0", False),                            # seen without a rule set, not judged
+    ("r-old", "m|7:0:1", "m|7:0:1", True),
+    ("r-old", "m|7:0:1", "m|7:0:1,8:0:1", False),               # a record came
+    ("r-old", "m|7:0:1,8:0:1", "m|7:1:1,8:0:1", True),          # a conflict mark is no new record
+    ("r-old", "m|7:0:1|4,5|2", "m|7:0:1|4,5,6|3", True),        # nor is another lane's, or a later game of the process
+    ("r-old", "m|off|7:0:1|aa", "m|off|7:0:1|bb", True),        # nor a registered census
+    ("r-old", "m|off|7:0:1|aa", "m|off|7:0:1,8:0:1|aa", False),
+    ("r-old", "m|17:0:1", "m|17:0:1,7:0:1", False),             # whole ids
+    ("r-old", None, "m|7:0:1", None),                           # the last visit failed
+    ("r-old", "", "m|7:0:1", None),
+    ("r-new", "m|7:0:1", "m|7:1:1", None),                      # this rule set's own judging
+    ("r-new", "m|7:0:1", "m|7:0:1,8:0:1", False),               # and a record came: new under any rule set
+])
+def test_what_a_visit_knows_of_a_games_records(was_rev, was, now, want):
+    """The four lanes' signatures: the match first, a record as its id and its
+    marks, the lane's other parts around them."""
+    assert se.same_records(was_rev, "r-new", was, now) is want
+
+
+@pytest.mark.parametrize("same,wrote,want", [
+    (True, "r-new", True),                                      # the caller's word goes before all else
+    (False, "r-old", False),
+    (None, "r-new", False),                                     # this rule set's own flag: new evidence
+    (None, "r-old", True)])
+def test_which_rewritten_flag_stays_posted(same, wrote, want):
+    assert se.keeps_its_post(same, {"rules_rev": wrote}, "r-new") is want

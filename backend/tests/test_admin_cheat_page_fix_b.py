@@ -33,6 +33,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 from starlette.requests import Request
 
+import admin_cheat_game as gm
 import admin_cheat_page as cp
 import cp_active  # noqa: E402
 import cheat_page_direct
@@ -259,9 +260,17 @@ SNAP = ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
                                         ("player", ("id=" + STEAM2).encode()), ("players", b"")])
 def test_r1_9_31_each_read_is_answered_inside_one_repeatable_read_read_only_snapshot(monkeypatch, name, query):
     _stub_builders(monkeypatch)
+
+    async def with_play(d, body):                        # how the game was played: the game read's own second step
+        d.log.append(("play", body["read"]))
+        return dict(body, play="made up")
+    monkeypatch.setattr(gm, "cgp_with_play", with_play)
     db = _admin_db()
-    assert _handle(name, _req(ROOT + name, query=query), db) == {"read": name}
+    game = name == "game"
+    assert _handle(name, _req(ROOT + name, query=query), db) == dict(
+        {"read": name}, **({"play": "made up"} if game else {}))
     read = db.index(lambda e: e == ("read", name))
+    assert [i for i, e in enumerate(db.log) if e[0] == "play"] == ([read + 1] if game else []), db.log
     # the snapshot opens right before the read: the transaction is ended, then
     # the two SET statements are the new transaction's first statements
     assert db.log[read - 3:read] == [("rollback",), ("sql", SNAP[0], {}), ("sql", SNAP[1], {})], db.log

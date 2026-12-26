@@ -109,7 +109,7 @@ class PageSession(base.RecordingSession):
             mid = {"card_evidence": base.MATCH_C, "identity_clock_evidence": base.MATCH_I,
                    "combat_evidence": base.MATCH_B, "seat_evidence": base.MATCH_B}[table]
             return [{"k": g["k"], "lo": g["lo"], "hi": g["hi"], "mid": mid, "recent": True,
-                     "tied": False} for g in self._selected(sql, b, True)]
+                     "tied": False, "voided": g.get("voided", False)} for g in self._selected(sql, b, True)]
         if "FROM card_evidence WHERE" in sql:
             g = next(g for g in self.w.games["card_evidence"] if g["k"] == b["k"])
             rows = [{"id": 1, "seat_player_id": base.LO, "other_player_id": base.HI,

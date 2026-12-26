@@ -935,6 +935,9 @@ I3_SITES = {
     # of the merged server rulings); until then the WP2 assertion below is red.
     "readmit_refused": ("FfaReadmit.cs", "Refusal", None),
 }
+# Labels the server knows before the client that sends them has shipped; an entry
+# goes when its call site is in plugin/ (the test below is red while both stand).
+SERVER_FIRST = {"ranked_gate"}
 
 
 def leave_sites():
@@ -974,7 +977,7 @@ def test_k10_n11_wp2_every_leave_labelled():
     """K10: every FfaLeaveQueue( call passes a label. N11 (binding): the 22
     I3 site-to-label values (21, and readmit_refused since the readmission
     client lane), each at its site with its unchanged cause, equal
-    the server's _PREROOM_LEAVE_LABELS (WP2), each at most 16 characters: the
+    the server's _PREROOM_LEAVE_LABELS (WP2) but for SERVER_FIRST, each at most 16 characters: the
     width of the FfaLeaveQueue label parameter and of the labels column
     (355_ffa_assembly.sql:71,142), the only bound a label has; the census is
     15 (readmit_refused), under that 16, and the design texts' "at most 14"
@@ -989,7 +992,10 @@ def test_k10_n11_wp2_every_leave_labelled():
     assert not dup, ("N11 one site per label", dup)
     assert sorted(sites) == sorted(I3_SITES), ("N11 label census", sorted(set(sites) ^ set(I3_SITES)))
     assert not wrong, ("N11 site table", {k: sites.get(k) for k in wrong})
-    assert set(sites) == set(server or []), ("WP2 server labels", sorted(set(sites) ^ set(server or [])))
+    assert not set(sites) & SERVER_FIRST, \
+        ("WP2 a sent label stands in SERVER_FIRST", sorted(set(sites) & SERVER_FIRST))
+    assert set(sites) | SERVER_FIRST == set(server or []), \
+        ("WP2 server labels", sorted((set(sites) | SERVER_FIRST) ^ set(server or [])))
     assert not facts["long"], ("N11 label length", facts["long"])
 
 

@@ -37,13 +37,13 @@ from pydantic import field_validator   # its own line: an import line is part of
 from database import RELEASE_POOL_OVERFLOW, RELEASE_POOL_SIZE, get_db, get_release_db
 from database import get_asm_db
 from identity_order import identity_lock_key
-from flag_evidence import fetch_flag_context_rows, flag_payload
-import review_boot, seat_evidence as _sev   # review_boot FIRST: the review closure executes from source only
-import card_evidence as _cev
+from flag_evidence import fetch_flag_context_rows, flag_payload; import flag_now as _fnow  # noqa: E702 (one line: main.py's line keys stay put)
+import review_boot, seat_evidence as _sev   # flag_now above loads both already; seat_evidence imports review_boot FIRST: the review closure executes from source only
+import card_evidence as _cev, movement_evidence as _mev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
-import identity_clock_evidence as _ice
-import conn_ranges as _conn_ranges
+import identity_clock_evidence as _ice, team_evidence as _tev
+import conn_ranges as _conn_ranges, seen_play as _seen_play; import mode_evidence as _mode, team_attach as _tatt  # noqa: E702 (one line: main.py's line keys stay put)
 import build_manifest as _build_manifest   # standard library only: /health `build_manifest`
 import modlog as _modlog   # the moderator log's closed action list, labels and sentences (MODLOG-1)
 import discord_text as _dtext   # typed text in a Discord message the api composes (BOT-TEXT-ESCAPE-1)
@@ -5180,24 +5180,24 @@ async def review_worker_pass(session_factory, purge: bool):
     and use it for the whole pass, attach and evaluate games, run the sitting
     rules, purge when asked, and print the pass lines. With no valid revision
     it attaches records to matches and purges, evaluates nothing and opens
-    nothing; the pass line then names the word (absent or refused)."""
+    nothing; the pass line then names the word and a refusal's reason."""
     state = await asyncio.to_thread(_review_rules.refresh_rules)
     games = await _sev.games_pass(session_factory, state)
     sittings = await _sev.sitting_pass(session_factory, state)
     purged = await _sev.purge_pass(session_factory) if purge else None
     identity = await _ice.ice_games_pass(session_factory, state)
     identity_purged = await _ice.ice_purge_pass(session_factory) if purge else None
-    print(_review_pass_line(state.word, games, sittings), flush=True)
+    print(_review_pass_line(f"{state.word} ({state.reason})" if state.reason else state.word, games, sittings), flush=True)
     print(f"[SEAT-EVIDENCE] games={games} sittings={sittings} purge={purged}", flush=True)
     print(f"[IDENTITY-CLOCK] games={identity} purge={identity_purged}", flush=True)
-    # The card pass: the same published state, its own transactions per game.
+    # The card pass, then the combat pass: the same published state, their own transactions per game.
     cards = await _cev.games_pass(session_factory, state)
     card_purged = await _cev.purge_pass(session_factory) if purge else None
     print(f"[CARD-EVIDENCE] games={cards} purge={card_purged}", flush=True)
-    # The combat pass: the same published state, its own transactions per game.
     combat = await _cbev.games_pass(session_factory, state)
     combat_purged = await _cbev.purge_pass(session_factory) if purge else None
-    print(f"[COMBAT] games={combat} purge={combat_purged}", flush=True)
+    print(f"[MOVEMENT-EVIDENCE] {await _mev.mve_retention_pass(session_factory, purge)}", flush=True)
+    print(f"[COMBAT] games={combat} purge={combat_purged}", flush=True); await _mode.worker_step(session_factory, state, purge); await _tatt.worker_step(session_factory, state, purge)  # noqa: E702 the 2v2 and FFA pass, last, and its purge: it never raises (one line: main.py's line keys stay put)
     return state.word, games, sittings, purged
 
 
@@ -5215,7 +5215,7 @@ async def review_worker_loop():
         try:
             purge = last_purge is None or time.monotonic() - last_purge > REVIEW_PURGE_EVERY_S
             await review_worker_pass(async_session, purge)
-            if purge:
+            if purge and not _sev.purges_failed():
                 last_purge = time.monotonic()
         except Exception as e:
             print(f"[REVIEW] pass error: {type(e).__name__}", flush=True)
@@ -5291,7 +5291,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:61834 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:61837 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5357,7 +5357,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:61632 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:61635 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5427,7 +5427,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:60837 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:60840 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -8692,7 +8692,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8778,7 +8778,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8921,11 +8921,11 @@ async def get_recent_flags(
         None,
         description="Compatibility cursor used only by the pre-acknowledgement bot",
     ),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=200), modes: int = Query(0, ge=0, le=1),
     x_internal_key: str | None = Header(None, alias="X-Internal-Key"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Durable bot-only queue for the #scr-admin evidence feed."""
+    """Durable bot-only queue for the #scr-admin evidence feed. modes=1 adds the unposted 2v2 and FFA flags, whose shape a bot that does not ask cannot print."""
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected or x_internal_key != expected:
         raise HTTPException(status_code=403, detail="Invalid internal key")
@@ -8947,7 +8947,7 @@ async def get_recent_flags(
         rows = await fetch_flag_context_rows(
             db, "fm.discord_posted_at IS NULL", {},
             "fm.created_at ASC, fm.id ASC", limit)
-    return {"flags": [flag_payload(r) for r in rows]}
+    return {"flags": await _fnow.fn_beta_feed(db, [flag_payload(r) for r in rows]) + (await _fnow.fn_mode_flags(db, limit) if modes == 1 else [])}
 
 
 @app.post("/api/v1/internal/recent-flags/ack", tags=["Internal"])
@@ -10147,7 +10147,7 @@ _EVC_KINDS = {"seat": (_sev, "/api/v1/matches/seat-evidence", (_sev.rm,)),
               "card": (_cev, "/api/v1/matches/card-evidence", (_cev.cm, _sev)),
               "combat": (_cbev, "/api/v1/matches/combat-evidence", (_cbev.cm, _sev)),
               "clock": (_ice, "/api/v1/matches/identity-clock-evidence",
-                        (_ice.icm, _ice.rm, _sev))}
+                        (_ice.icm, _ice.rm, _sev)), **_tev.evc_kinds(), "move": (_mev, _mev.MVE_PATH, (_sev, _tev))}
 _EVC_PATH_KINDS = {path: kind for kind, (_m, path, _x) in _EVC_KINDS.items()}
 _EVC_STATUS_MIN, _EVC_STATUS_MAX = 400, 599
 # The closed field set of an answer decided outside the route's own census.
@@ -10576,7 +10576,7 @@ async def _sev_claimed_seat(request) -> tuple[str, object]:
     """The body, read once, and the seat it names (empty when it names none):
     the session check needs the claimed seat before anything else happens."""
     try:
-        body = _json.loads(await request.body())
+        body = _sev.sev_body(await request.body())
     except Exception:
         return "", None
     seat = body.get("seat_steam_id") if isinstance(body, dict) else None
@@ -11653,7 +11653,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         # ADVISORY, outside the frozen 7-field HMAC canonical, groups nothing
         # here — the report endpoint resolves sittings from this column only.
         session_uuid=report.session_uuid,
-        **_match_net_seat_values(report, reporter_is_p1),
+        **_match_net_seat_values(report, reporter_is_p1), **_seen_play.seenplay_columns(report, reporter_is_p1),
     )
     # Plain values for the duplicate answer, taken BEFORE anything can roll
     # back (a rollback expires every ORM object of this request).
@@ -11817,34 +11817,34 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
             glicko.games_in_period += 1
             glicko.updated_at = datetime.now(timezone.utc)
 
-    # Aggregate the reporter's hit/block counters into their lifetime totals (v1.23).
-    # Only the reporter has these numbers — the higher Steam ID's client never sees match
-    # completion — so Hit % / Block % are one-sided totals accumulated from whichever side
-    # happened to report each match. Incoming fields are Optional and default to 0.
+    # Lifetime hit/block totals, BOTH players of this game (since 479). One seat
+    # reports a 1v1 game, the lower Steam ID, and its report holds both seats'
+    # counters: _loc its own, _opp the last ones the other game sent it. Adding
+    # only _loc left out every game that the other seat had reported.
     #
-    # July 21 counting-fix gate: the hit-counting semantics (direct hits only)
-    # and the block spec changed in 1.34.0, and migration 135 zeroed every
-    # lifetime counter. Old clients keep reporting old-semantics numbers for
-    # weeks after ship — letting them accumulate would repollute the reset
-    # counters, so only >= STATS_CLEAN_MIN_VERSION reporters feed the
-    # lifetime totals. The header is guaranteed present on real submits
-    # (REQUIRE_MOD_VERSION); _parse_version returns (0,) on garbage → fails
-    # closed. Per-match p1_/p2_ columns still store for every client.
+    # A pair (tries, hits) is added whole or not at all, so both halves of a rate
+    # come from the same games. A side with nothing recorded is None (_side) and
+    # adds nothing, which is not the same as a recorded 0.
+    # Only a report that inserted its match row gets here: a repeat
+    # and an invalidated report have returned above.
+    #
+    # The counting changed twice, in 1.34.0 (blocks) and 1.39.4 (bullets, #308), so
+    # each pair has its floor, and an older reporter feeds neither seat. The version
+    # is the REPORTER's. For the other seat, a reporter from 1.39.4 on sends bullets
+    # as null unless that game named the same way of counting; blocks carry no such
+    # word, and a stored damage number stands in: no client before 1.34.0 sent one.
     _reporter_ver = _parse_version(_current_mod_version.get() or "0")
-    # #308 part 5: bullets and blocks now clear SEPARATE floors. Blocks have been
-    # correct since 1.34.0; bullets only became correct in the release named by
-    # BULLET_STATS_CLEAN_MIN_VERSION. One `if` for both would either keep feeding
-    # broken bullet counts or throw away four releases of valid block counts.
-    if _reporter_ver >= _parse_version(BULLET_STATS_CLEAN_MIN_VERSION):
-        if report.local_bullets_fired:
-            reporter.bullets_fired = (reporter.bullets_fired or 0) + report.local_bullets_fired
-        if report.local_bullets_hit:
-            reporter.bullets_hit = (reporter.bullets_hit or 0) + report.local_bullets_hit
-    if _reporter_ver >= _parse_version(STATS_CLEAN_MIN_VERSION):
-        if report.local_blocks_activated:
-            reporter.blocks_activated = (reporter.blocks_activated or 0) + report.local_blocks_activated
-        if report.local_blocks_successful:
-            reporter.blocks_successful = (reporter.blocks_successful or 0) + report.local_blocks_successful
+    _bul_ok = _reporter_ver >= _parse_version(BULLET_STATS_CLEAN_MIN_VERSION)
+    _blk_ok = _reporter_ver >= _parse_version(STATS_CLEAN_MIN_VERSION)
+    _other = p2 if reporter_is_p1 else p1
+    for _seatrow, _cnt, _blk_known in ((reporter, _loc, True),
+                                    (_other, _opp, _opp_cmb[0] is not None)):
+        if _bul_ok and _cnt[0] is not None and _cnt[1] is not None:
+            _seatrow.bullets_fired = (_seatrow.bullets_fired or 0) + _cnt[0]
+            _seatrow.bullets_hit = (_seatrow.bullets_hit or 0) + _cnt[1]
+        if _blk_ok and _blk_known and _cnt[2] is not None and _cnt[3] is not None:
+            _seatrow.blocks_activated = (_seatrow.blocks_activated or 0) + _cnt[2]
+            _seatrow.blocks_successful = (_seatrow.blocks_successful or 0) + _cnt[3]
     # Input-rate accumulators (v1.29 Compare tab: avg keystrokes/sec). Only
     # accumulate when BOTH values are present and sane — a keys count with no
     # timebase (or vice versa) would skew the lifetime average. The
@@ -13400,18 +13400,18 @@ async def get_player_stats(
     # Top cards by pick count, with pass-rate from card_offers (additive — old
     # matches without offer rows just yield times_offered=0, pass_rate=0).
     cards_query = text("""
-        WITH offers AS (
-            SELECT card_name,
-                   COUNT(*) AS times_offered,
-                   ROUND(
-                       (1.0 - SUM(CASE WHEN was_picked THEN 1 ELSE 0 END)::numeric
-                            / NULLIF(COUNT(*), 0)),
-                       4
-                   ) AS pass_rate
-            FROM card_offers
-            WHERE player_id = :pid
-            GROUP BY card_name
-        )
+        WITH offer_rows AS (
+            -- This player's stored rows of every match: ranked, casual and
+            -- invalidated alike, the scope times_picked has below (matches
+            -- is joined there without a filter). By player alone, so a hand
+            -- is never cut.
+            SELECT co.* FROM card_offers co
+            WHERE co.player_id = :pid
+        ),
+        /* The hand rule and both figures are _CARD_PASS_RATE_CTE, shared with
+         * get_card_stats: a card counts once per match and round, and only in
+         * a round of a genuine hand. */
+        """ + _CARD_PASS_RATE_CTE + """
         SELECT
             mc.card_name,
             COUNT(*) AS times_picked,
@@ -13732,7 +13732,7 @@ async def get_player_stats(
         avg_cards_per_game = 0.0
 
     # worst_cards: lowest win-rate cards this player has picked at least 4 times
-    # (min sample so a 1-pick fluke doesn't dominate). Mirror of top_cards shape.
+    # (min sample so a 1-pick fluke doesn't dominate). Shaped like top_cards, without its two offer figures.
     worst_cards: list[dict] = []
     try:
         async with db.begin_nested():   # savepoint (#235), as above
@@ -15969,19 +15969,18 @@ async def _card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ra
     offer_filter = ("WHERE " + " AND ".join(offer_conds)) if offer_conds else ""
 
     query = text(f"""
-        WITH offers AS (
-            SELECT co.card_name,
-                   COUNT(*) AS times_offered,
-                   ROUND(
-                       (1.0 - SUM(CASE WHEN co.was_picked THEN 1 ELSE 0 END)::numeric
-                            / NULLIF(COUNT(*), 0)),
-                       4
-                   ) AS pass_rate
+        WITH
+        -- The hand rule and both figures are _CARD_PASS_RATE_CTE, shared with
+        -- a player's top cards. The scopes are by player and by match alone,
+        -- so they never cut a hand. Invalidated matches count here as they do
+        -- in times_picked below; only sweeps and stacks leave them out.
+        offer_rows AS (
+            SELECT co.*
             FROM card_offers co
             {offer_join}
             {offer_filter}
-            GROUP BY co.card_name
         ),
+        {_CARD_PASS_RATE_CTE},
         builds AS (
             -- One row a card, game and player, with how often that player took
             -- the card in that game (match_cards is one row per pick, and a
@@ -16205,6 +16204,28 @@ _RECORDS_CARDS_CTE = """
         GROUP BY mc.match_id, mc.player_id
     )
 """
+# The genuine hands of card_offers: ONE rule for Luckiest and both pass rates.
+# The reader's own scope stands before it as `offer_rows`, by match or player
+# only, never by card or was_picked (a hand would look smaller). A card is one
+# row per match, player and round, picked if any of its rows is: two client paths
+# stored the picked card (r1 finding 2, prod: 24,816 duplicate rows). A round needs
+# >= 3 distinct cards: opening-pick recovery stored the chosen card alone (r1 finding
+# 3, prod: 11,298 one-card rounds). Round size is a WINDOW, never a dedup-to-itself
+# join: two unindexed CTEs joined on 3 columns ran 3+ minutes on prod, nested-loop.
+_CARD_OFFER_HANDS_CTE = """
+    offer_cards AS (SELECT r.match_id, r.player_id, r.round_number, r.card_name, BOOL_OR(r.was_picked) AS was_picked
+                      FROM offer_rows r GROUP BY r.match_id, r.player_id, r.round_number, r.card_name),
+    offer_sizes AS (SELECT c.*, COUNT(*) OVER (PARTITION BY c.match_id, c.player_id, c.round_number) AS round_size
+                      FROM offer_cards c),
+    offer_hands AS (SELECT s.* FROM offer_sizes s WHERE s.round_size >= 3)"""
+# Both figures of a card from its counts; `offer_totals` stands before it, with no card of 0 offers.
+_CARD_RATE_CTE = """
+    offers AS (SELECT t.card_name, t.offered AS times_offered,
+                      ROUND(1.0 - t.picked::numeric / t.offered, 4) AS pass_rate
+                 FROM offer_totals t)"""
+_CARD_PASS_RATE_CTE = _CARD_OFFER_HANDS_CTE + """,
+    offer_totals AS (SELECT h.card_name, COUNT(*) AS offered, COUNT(*) FILTER (WHERE h.was_picked) AS picked
+                       FROM offer_hands h GROUP BY h.card_name),""" + _CARD_RATE_CTE
 
 
 def _rec_half_score(rounds, pts) -> str:
@@ -16249,8 +16270,8 @@ _RECORDS_LENGTH_BOARDS = ("longest_game", "shortest_game")
 async def _records_rows(db, board: str) -> tuple:
     """(value, game, player, opponent, cards, the opponent's cards) of the first
     _RECORDS_KEPT ranks of `board`, a name of one of the two tables above. The
-    opponent's cards are None but on the two game-length boards. Equal values
-    stand by the end of the game, the earlier first, then by its id."""
+    opponent's cards are None but on the two game-length boards. Equal values of the
+    board's whole order stand by the game's end, the earlier first, then its id."""
     is_seat = board in _RECORDS_SEAT_BOARDS
     params: dict = {"lim": _RECORDS_KEPT, "board": board}
     if is_seat:
@@ -16371,7 +16392,7 @@ async def _records_rows(db, board: str) -> tuple:
         # and hiding their extra rows would hide exactly that signal.
         # Rarity of an offered card comes from the mode-elected canonical
         # rarity over recorded picks (#316 family) — card_offers rows carry no
-        # rarity of their own. One vote per (match, player, card) and
+        # rarity of their own. One vote per (match, player, card, rarity) and
         # invalidated matches excluded (r1 finding 4: raw-row votes let one
         # modified reporter stuff unlimited duplicate rarity claims into a
         # single report, and an invalidated match kept voting forever).
@@ -16385,13 +16406,7 @@ async def _records_rows(db, board: str) -> tuple:
         # actor able to FORGE offers is the reporter, i.e. exactly the
         # population this board can display.
         #
-        # dedup (r1 finding 2, prod: 24,816 duplicate rows): the log path
-        # synthesizes the picked card and EndPick then appends the full
-        # candidate set containing it again — without DISTINCT the rare%
-        # depends on WHICH card was picked. real_rounds (r1 finding 3, prod:
-        # 11,298 one-card rounds): opening-pick recovery writes only the
-        # chosen card, an unusable 1/1 sample — a genuine candidate set has
-        # >= 3 distinct cards.
+        # The hand rule (dedup, real rounds) is _CARD_OFFER_HANDS_CTE.
         q = f"""
             WITH rarity_map AS (
                 SELECT v.card_name,
@@ -16418,27 +16433,15 @@ async def _records_rows(db, board: str) -> tuple:
                                             WHERE rex.match_id = mc.match_id)) v
                  GROUP BY v.card_name
             ),
-            dedup AS (
-                SELECT DISTINCT co.match_id, co.player_id, co.round_number, co.card_name
-                  FROM card_offers co
-            ),
-            counted AS (
-                /* Round size via a WINDOW, never a dedup-to-itself join: two
-                 * unindexed materialized CTEs joined on 3 columns went
-                 * nested-loop on prod and ran 3+ minutes before being
-                 * cancelled; this form is sub-second on the same data. */
-                SELECT d.*, COUNT(*) OVER (
-                    PARTITION BY d.match_id, d.player_id, d.round_number) AS round_size
-                  FROM dedup d
-            ),
+            offer_rows AS (SELECT co.* FROM card_offers co),
+            {_CARD_OFFER_HANDS_CTE},
             offer_stats AS (
                 SELECT c.match_id, c.player_id, COUNT(*) AS n,
                        COUNT(*) FILTER (WHERE rm.rarity = 'Rare') AS rares,
                        LEFT(STRING_AGG(REPLACE(c.card_name, '|', '/'), '|'
                                   ORDER BY c.round_number, c.card_name), 2000) AS cards
-                  FROM counted c
+                  FROM offer_hands c
                   LEFT JOIN rarity_map rm ON rm.card_name = c.card_name
-                 WHERE c.round_size >= 3
                  GROUP BY c.match_id, c.player_id
             ),
             seat AS (
@@ -53668,7 +53671,7 @@ async def admin_list_flagged(
     )
     rows = await fetch_flag_context_rows(
         db, where_sql, {}, "fm.created_at DESC", limit, offset)
-    return {"flags": [flag_payload(r) for r in rows]}
+    return {"flags": await _fnow.fn_admin_payloads(db, rows, _review_rules.current_rules().ruleset)}
 
 
 @app.get("/api/v1/admin/banned-users", tags=["Admin"])
@@ -62693,12 +62696,12 @@ _PREROOM_LEAVE_LABELS = frozenset({
     "intent_retry", "held_in_comp", "leave_intent", "rejoin_refused",
     "lock_declined", "loop_breaker", "menu_leave", "asm_exit", "reform_abort",
     "wrong_region", "start_timeout", "join_timeout",
-    "readmit_refused",
+    "readmit_refused", "ranked_gate",
 })
 
 
 def _preroom_leave_label(label) -> str:
-    """The label when it is one of the 22 sites' values, else 'unlabelled'."""
+    """The label when it is one of the 23 sites' values, else 'unlabelled'."""
     return label if isinstance(label, str) and label in _PREROOM_LEAVE_LABELS else "unlabelled"
 
 
@@ -85805,10 +85808,10 @@ _REPORT_1V1_SQL = """
            m.p1_damage_timeline, m.p2_damage_timeline,
            m.p1_end_stats, m.p2_end_stats,
            m.p1_bullets_fired, m.p1_bullets_hit, m.p1_blocks_activated, m.p1_blocks_successful,
-           m.p1_keys_pressed, m.p1_active_seconds, m.p1_damage_dealt, m.p1_deaths,
+           m.p1_keys_pressed, m.p1_active_seconds, m.p1_damage_dealt, m.p1_deaths, m.p1_seen_bullets_fired, m.p1_seen_bullets_hit, m.p1_seen_blocks_activated, m.p1_seen_blocks_successful, m.p1_seen_blocks_about,
            m.p1_deaths_boundary, m.p1_deaths_own_bullet,
            m.p2_bullets_fired, m.p2_bullets_hit, m.p2_blocks_activated, m.p2_blocks_successful,
-           m.p2_keys_pressed, m.p2_active_seconds, m.p2_damage_dealt, m.p2_deaths,
+           m.p2_keys_pressed, m.p2_active_seconds, m.p2_damage_dealt, m.p2_deaths, m.p2_seen_bullets_fired, m.p2_seen_bullets_hit, m.p2_seen_blocks_activated, m.p2_seen_blocks_successful, m.p2_seen_blocks_about,
            m.p2_deaths_boundary, m.p2_deaths_own_bullet,
            m.p1_xp_gained, m.p2_xp_gained,
            rs.rules AS rules,
@@ -86172,8 +86175,8 @@ def _report_card_sql(table, with_round, with_rolled):
 # every one of them). The text is the one the loader used to build per call.
 _REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}
 _REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL
-
-
+import report_play as _rplay   # the block and aim values beside `pstats` (R-008), its statements named to the /health probe
+_REPORT_PLAY_STATEMENTS = _rplay.RPLAY_STATEMENTS
 def _report_parse_uuid(raw):
     """Canonical lowercase UUID string, or None for anything that is not one."""
     try:
@@ -86225,10 +86228,10 @@ def _report_samples(csv, duration_s, part=None, cap=_REPORT_SAMPLES_MAX):
     only the SPAN is known, not the stride) BEFORE the envelope's own
     decimation to `cap` samples, so every kept sample keeps its true position.
     `part` picks one side of a "left:right" pair series; malformed and
-    non-finite tokens are skipped, not zero-filled."""
+    non-finite tokens are skipped, not zero-filled. A leading "v2|" (the block pairs' form mark) is no part of the first sample."""
     if not csv or not isinstance(csv, str):
         return None
-    toks = [t for t in csv.split(",") if t != ""]
+    toks = [t for t in csv.removeprefix("v2|").split(",") if t != ""]
     n = len(toks)
     try:
         dur = float(duration_s or 0)
@@ -86623,7 +86626,7 @@ async def _report_load_1v1(db, selector, key, cpid):
         games.append({
             "id": r["id"], "started_at": r["started_at"], "duration_s": r["duration_s"],
             "is_ranked": bool(r["is_ranked"]), "series_id": r["series_id"],
-            "rules": _rules_history(r["rules"]),
+            "rules": _rules_history(r["rules"]), "seen": _seen_play.seenplay_of_row(r),
             "point_times": r["point_times"], "point_timeline": r["point_timeline"],
             "slots": [
                 _report_slot(r["player1_id"], r["p1_rounds_won"], r["p1_points_total"],
@@ -87416,7 +87419,7 @@ _SESSION_REPORT_NAMED = {
     "_REPORT_ROSTER_SQL": _REPORT_ROSTER_SQL,
     "_REPORT_GOLD_SQL": _REPORT_GOLD_SQL,
     "_REPORT_RATING_SQL": _REPORT_RATING_SQL,
-    "_REPORT_CARD_STATEMENTS": _REPORT_CARD_STATEMENTS, "_REPORT_COMBAT_RECORDS_SQL": _REPORT_COMBAT_RECORDS_SQL,
+    "_REPORT_CARD_STATEMENTS": _REPORT_CARD_STATEMENTS, "_REPORT_COMBAT_RECORDS_SQL": _REPORT_COMBAT_RECORDS_SQL, "_REPORT_PLAY_STATEMENTS": _REPORT_PLAY_STATEMENTS,
 }
 _SESSION_REPORT_STATEMENTS = _session_report_statements(_SESSION_REPORT_NAMED)
 _SESSION_REPORT_PROBE = _session_report_probe_sql(_SESSION_REPORT_STATEMENTS)
@@ -94465,11 +94468,11 @@ def _pstats_reader():
 
 
 async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broadcast, envelope):
-    """The route's return: the envelope fitted as before, and one `pstats`
-    part per participant attached after the fit when `stats=1` was asked,
-    by the caller itself or by the broadcast seat naming a viewer
-    (`broadcast`: the caller is in the spectate code's broadcast set; the
-    block comment above)."""
+    """The route's return: the envelope fitted as before, and with `stats=1`,
+    asked by the caller itself or by the broadcast seat naming a viewer
+    (`broadcast`; the block comment above), one `pstats` part per participant
+    attached after the fit, then report_play's `blk` and `aim2` parts in the
+    room that is left, then seen_play's `seen` parts (no step drops a game)."""
     envelope = _report_fit(envelope)
     if stats != "1" or (viewer is not None and not broadcast):
         return envelope
@@ -94479,8 +94482,7 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
     kept = [str(g["match_id"]) for g in envelope["games"]]
     seats = {mid: {str(s["pid"]) for s in (by_id.get(mid) or {}).get("slots") or ()
                    if s.get("pid") is not None} for mid in kept}
-    recorded = [mid for mid in kept
-                if mode == "1v1" and (by_id.get(mid) or {}).get("is_ranked")]
+    recorded = [mid for mid in kept if mode == "1v1" and (by_id.get(mid) or {}).get("is_ranked")]
     records, build, pid_of = {}, None, {}
     if recorded:
         roster = await _report_roster(db, sorted(set().union(*(seats[mid] for mid in recorded))))
@@ -94497,8 +94499,9 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
                                             seats=seats[mid], build=build,
                                             unread=lambda why, mid=mid: print(f"[PSTATS-UNREAD] match {mid}: {why}"))
              for mid in kept}
-    return _session_stats.attach_pstats(envelope, parts, max_bytes=_REPORT_MAX_BYTES,
-                                 wire_bytes=_report_wire_bytes)
+    envelope = _session_stats.attach_pstats(envelope, parts, wire_bytes=_report_wire_bytes, max_bytes=_REPORT_MAX_BYTES)
+    envelope = await _rplay.rplay_attach(db, envelope, mode, games, reader, cpid, records, wire_bytes=_report_wire_bytes, max_bytes=_REPORT_MAX_BYTES)
+    return _seen_play.seenplay_attach(envelope, games, reader, cpid, live=_session_stats.pstats_live_id, max_bytes=_REPORT_MAX_BYTES, wire_bytes=_report_wire_bytes)
 
 
 # ── the session report's play figures build marker (SESSION-STATS-1) ─────────
@@ -95412,3 +95415,188 @@ def _refuse_lower_odds(shown_odds, mult: float) -> None:
 # `server_batch2_build`; absent before it.
 # At the end of the file, so that no line key of this module moves.
 _SERVER_BATCH2_BUILD = 1
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of R-009 (seen_play.py): a 1v1 report's five seen_* values are stored
+# in the ten columns of migration 449 and shown in the session report. This
+# build names those columns in every read and write of `matches`, so the
+# migration is on a box before this build is. Build identity only: no released
+# client sends the values, so nothing else a probe can read tells this build
+# from the one before it. A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Reported on /health as `seen_play_build`; absent before it.
+_SEEN_PLAY_BUILD = 1
+
+
+# -- team-game evidence (slice A1; team_evidence.py, migration 440) ----------------------
+#
+# Five POST routes, one per record kind, each the twin of its 1v1 route. Each
+# reads its body with _tev_claimed_seat and hands it to the same intake,
+# _team_evidence_intake, with its route's kind word. A combat record is held to
+# the 1v1 route's own form check, pair by pair (team_evidence._check_combat).
+
+
+async def _tev_claimed_seat(request, kind: str):
+    """The body of a team route and the seat it names, read by
+    team_evidence.read_body: at most team_evidence.body_cap(kind) bytes are
+    taken from the request's stream (413 `team.cap` past it, before any
+    decode), then one strict decode (422 `team.record`), an object (400
+    `team.contract`) and the seat's canonical spelling (400
+    `team.steam_ids`). Returns (seat, body, None), or ("", None, refusal).
+    The 1v1 routes keep _sev_claimed_seat."""
+    try:
+        seat, body = await _tev.read_body(request.stream(), request.headers.get("content-length"), kind)
+    except _tev.TeamRefused as r:
+        return "", None, r
+    return seat, body, None
+
+
+async def _team_evidence_intake(request, db, kind: str, seat: str, body, refused=None):
+    """One seat's record of one kind for one game of 2v2 or FFA
+    (contract team-evidence-v1). Before anything else the route's reader
+    (_tev_claimed_seat: storable_text's STX_OWN_BODY names it) bounds the
+    body's bytes, decodes it once, and holds the seat's spelling; its refusal
+    (413, 422, 400) is answered here without a read of the database. The
+    FIRST decision after it is the session: 401 unless the request carries a
+    verified session for the seat the body names (_strict_steam_session_ok);
+    that check only reads. Then, in order: the accept switch (503), the
+    envelope, the signature under the match signing key (403, also for a
+    `sig` not of the contract's form), the record's team form, and the
+    others rule. A stored record is written to team_evidence and its slot
+    rows to team_evidence_others; nothing else is written. It never creates
+    a player row and never touches a match, a series, a rating, gold or
+    flagged_matches. An answer that does not store a record (any refusal,
+    the 401 included) is noted by evidence_census_gate in the census's
+    in-memory tally (_evc_note), which holds no record content; the next
+    flush adds the tally's counts to evidence_refusal_daily. While the tally
+    holds EVC_TALLY_MAX_KEYS keys, a note under a NEW key is counted only in
+    the in-memory _EVC_DROPPED and never reaches the table."""
+    if refused is not None:
+        return _evc_leave(request, JSONResponse(status_code=refused.status,
+                                                content=_tev.answer_body(refused)),
+                          field=refused.field)
+    if not seat or not await _strict_steam_session_ok(request, seat, db):
+        return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
+    try:
+        if await _tev.team_setting(db) != "1":
+            return _evc_leave(request, JSONResponse(status_code=503, content={"error": _tev.OFF_WORD}))
+        env = _tev.parse_team_envelope(body, kind)
+        if not _tev.verify_team_sig(MATCH_HMAC_SECRET, env):
+            return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "team.sig"}))
+        rec = _tev.parse_team_record(env)
+        _tev.check_others(env)
+        rows = (await db.execute(
+            select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"]] + env["others"]))
+        )).all()
+        by_steam = {r.steam_id: r.id for r in rows}
+        if env["seat"] not in by_steam:
+            return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
+        return await _tev.store_team_record(db, env, rec, by_steam[env["seat"]],
+                                       [by_steam.get(o) for o in env["others"]])
+    except _sev.EvidenceRefused as r:
+        headers = {"Retry-After": "600"} if r.status == 429 else None
+        return _evc_leave(request, JSONResponse(status_code=r.status, content=_tev.answer_body(r),
+                                                headers=headers), field=r.field)
+    except HTTPException:
+        # its own status, noted by evidence_census_gate under that status's gate field
+        raise
+    except Exception:
+        # an unexpected error: the field `internal` left for the gate's 500
+        _evc_leave(request, field="internal")
+        raise
+
+
+@app.post("/api/v1/matches/team-evidence/seat", tags=["Matches"])
+async def submit_team_seat_evidence(request: Request, db: AsyncSession = Depends(get_db)):
+    """A seat record of a team game (_team_evidence_intake)."""
+    seat, body, refused = await _tev_claimed_seat(request, "seat")
+    return await _team_evidence_intake(request, db, "seat", seat, body, refused)
+
+
+@app.post("/api/v1/matches/team-evidence/card", tags=["Matches"])
+async def submit_team_card_evidence(request: Request, db: AsyncSession = Depends(get_db)):
+    """A card record of a team game (_team_evidence_intake)."""
+    seat, body, refused = await _tev_claimed_seat(request, "card")
+    return await _team_evidence_intake(request, db, "card", seat, body, refused)
+
+
+@app.post("/api/v1/matches/team-evidence/combat", tags=["Matches"])
+async def submit_team_combat_evidence(request: Request, db: AsyncSession = Depends(get_db)):
+    """A combat record of a team game (_team_evidence_intake), in the form the
+    1v1 route takes for each pair (team_evidence._check_combat)."""
+    seat, body, refused = await _tev_claimed_seat(request, "combat")
+    return await _team_evidence_intake(request, db, "combat", seat, body, refused)
+
+
+@app.post("/api/v1/matches/team-evidence/identity-clock", tags=["Matches"])
+async def submit_team_identity_clock_evidence(request: Request, db: AsyncSession = Depends(get_db)):
+    """An identity and clock record of a team game (_team_evidence_intake)."""
+    seat, body, refused = await _tev_claimed_seat(request, "identity_clock")
+    return await _team_evidence_intake(request, db, "identity_clock", seat, body, refused)
+
+
+@app.post("/api/v1/matches/team-evidence/movement", tags=["Matches"])
+async def submit_team_movement_evidence(request: Request, db: AsyncSession = Depends(get_db)):
+    """A movement record of a team game (_team_evidence_intake)."""
+    seat, body, refused = await _tev_claimed_seat(request, "movement")
+    return await _team_evidence_intake(request, db, "movement", seat, body, refused)
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the team-game evidence routes above. Build identity only. A code
+# constant, equal on both boxes by construction, probed by the release train
+# and read by nothing else (#306). Reported on /health as
+# `team_evidence_build`; absent before it. It says that the routes are in this
+# build, never that they store: that is the runtime switch
+# `team_evidence_accept`, which migration 440 seeds "0".
+_TEAM_EVIDENCE_BUILD = 1
+
+
+# -- 1v1 movement evidence (movement_evidence.py, migration 477) ---------------------------
+
+
+@app.post("/api/v1/matches/movement-evidence", tags=["Matches"])
+async def submit_movement_evidence(request: Request, db: AsyncSession = Depends(get_db)):
+    """One seat's movement record for one ranked 1v1 game.
+
+    The body and the session are the seat evidence route's: 401 unless the
+    request carries a verified session for the seat the body names, before any
+    other work. Then, in order: the accept switch, the envelope (400/413/422),
+    the signature over the movement string (403), the record by the team movement
+    route's own check (422), both accounts (409 not_ready). While the switch is
+    off the answer is 404 movement_evidence_off: the client queue holds a
+    record answered 404 for its next launch, where a 503 spends one of its
+    transmissions at every retry. A stored record is written to
+    movement_evidence and nothing else is written; an answer that does not store
+    it is noted by evidence_census_gate, without record content. Nothing here
+    reads a record for a result or a review."""
+    seat, body = await _sev_claimed_seat(request)
+    if not seat or not await _strict_steam_session_ok(request, seat, db):
+        return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
+    try:
+        if not await _mev.mve_open(db):
+            return _evc_leave(request, JSONResponse(status_code=404, content={"error": _mev.MVE_OFF_WORD}))
+        env = _mev.mve_parse_envelope(body)
+        if not _mev.mve_verify_sig(MATCH_HMAC_SECRET, env):
+            return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "signature"}))
+        _tev.parse_team_record(env)
+        rows = (await db.execute(
+            select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"], env["other"]]))
+        )).all()
+        by_steam = {r.steam_id: r.id for r in rows}
+        if env["seat"] not in by_steam or env["other"] not in by_steam:
+            return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
+        return await _mev.mve_store_record(db, env, by_steam[env["seat"]], by_steam[env["other"]],
+                                           _sev_header_version(request))
+    except _tev.TeamRefused as r:
+        return _evc_leave(request, _sev_refusal(_mev.mve_record_refusal(r)))
+    except _sev.EvidenceRefused as r:
+        return _evc_leave(request, _sev_refusal(r))
+    except HTTPException:
+        # its own status, noted by evidence_census_gate under that status's gate field
+        raise
+    except Exception:
+        # an unexpected error: the field `internal` left for the gate's 500
+        _evc_leave(request, field="internal")
+        raise

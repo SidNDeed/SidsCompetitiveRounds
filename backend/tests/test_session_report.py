@@ -31,6 +31,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import main
+import report_play
 from schemas import MatchHistoryEntry, MatchReport, TeamPlayerTelemetry
 from _cs_structure import method_spans, strip_comments_only
 
@@ -266,6 +267,10 @@ class _NoopSavepoint:
     async def __aexit__(self, *exc):
         return False
 
+    async def rollback(self):
+        """report_play ends the seats' savepoint so; what the limits do then is
+        test_report_play_pg.py's to show."""
+
 
 class FakeDb:
     """Scripted read-only session. Each branch asserts the predicates the
@@ -277,8 +282,14 @@ class FakeDb:
     def __init__(self, *, matches=None, players=None, cards=None, ffa_cards=None, gold=None,
                  rating_history=None, team_matches=None, team_tele=None, ffa_match=None,
                  ffa_players=None, series_row=None, team_series_row=None, fail_rating=False,
-                 watched=None, ovt_matches=None, ovt_tele=None):
+                 watched=None, ovt_matches=None, ovt_tele=None,
+                 play_seats=None, play_never=(), play_band=(), play_usual=None):
         self.statements = []
+        # R-008 (stats=1): the seat records per match id, the players the mod never signed in for,
+        # the aim band's rows, and the rows of the usual ranges' three statements by their names in
+        # report_play.RPLAY_STATEMENTS. Nothing stored by default.
+        self.play_seats, self.play_never, self.play_band = play_seats or {}, set(play_never), list(play_band)
+        self.play_usual = play_usual or {}
         # Round 2 M4: spectate games with the accounts holding a watched grant of each
         self.watched = WATCHED if watched is None else watched
         self.matches = MATCHES if matches is None else matches
@@ -319,10 +330,39 @@ class FakeDb:
             out.append(r)
         return out
 
+    def _play_seat_rows(self, ids):
+        """One row per planted seat record of a match, or one with none."""
+        none = {"seat_player_id": None, "imp": None, "blk_sent": None, "blk_omit": None,
+                "other_build": None, "lists_purged_at": None}
+        out = []
+        for m in self.matches:
+            if str(m["id"]) not in ids:
+                continue
+            fact = {"match_id": m["id"], "player1_id": m["player1_id"], "player2_id": m["player2_id"],
+                    "reported_by": m.get("reported_by"), "reporter_mod_version": m.get("reporter_mod_version"),
+                    "p1_never": m["player1_id"] in self.play_never, "p2_never": m["player2_id"] in self.play_never,
+                    "p1_combat": False, "p2_combat": False}
+            out.extend(dict(fact, **s) for s in self.play_seats.get(str(m["id"])) or [none])
+        return out
+
     async def execute(self, stmt, params=None):
         sql = " ".join(str(stmt).split())
         params = params or {}
         self.statements.append((sql, params))
+        if "FROM matches rpm" in sql:
+            assert sql == " ".join(report_play.RPLAY_SEATS_SQL.split())
+            return _Res(self._play_seat_rows(set(params["rp_ids"]))[: int(params["rp_n"])])
+        if "FROM combat_player_daily d" in sql:
+            assert sql == " ".join(report_play.RPLAY_STATEMENTS["band"].split())
+            return _Res(self.play_band)
+        if sql == " ".join(report_play._rplay_pl.PL_LIMIT_SQL.split()):
+            return _Res([{"ms": params["ms"]}])
+        if sql == " ".join(report_play.RPLAY_LIMITS_SQL.split()):
+            assert params == {"lt": str(report_play.RPLAY_SEATS_LOCK_MS), "st": str(report_play.RPLAY_SEATS_MS)}
+            return _Res([])
+        for name, one in report_play.RPLAY_STATEMENTS.items():
+            if name.startswith("usual_") and sql == " ".join(one.split()):
+                return _Res(self.play_usual.get(name, ()))
         if "AS watched_game" in sql:
             # Round 2 M4: the broadcast account's viewer read, bound to a game it
             # watched. Every predicate the binding rests on must be in the

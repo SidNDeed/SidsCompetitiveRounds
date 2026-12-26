@@ -9,6 +9,7 @@ import os
 import socket
 import sys
 import time
+import types
 
 import pytest
 
@@ -54,6 +55,7 @@ def fresh(monkeypatch, tmp_path):
     monkeypatch.setenv(cr.CR_ROOT_ENV, root)
     monkeypatch.setattr(cr, "_CR_STATE", cr.RangesState("absent"))
     monkeypatch.setattr(cr, "_CR_KEY", None)
+    monkeypatch.setattr(cr, "_CR_AGAIN", cr._cr_rr._Again())
     monkeypatch.setattr(cr, "_CR_LOGGED", None)
     return root
 
@@ -242,7 +244,94 @@ def test_m2_the_load_deadline_refuses(fresh, tmp_path, monkeypatch):
     monkeypatch.setitem(cr.CR_BOUNDS, "deadline_s", -1)
     _point(fresh, "ranges-" + rev)
     st = cr.refresh_ranges()
-    assert (st.word, st.reason) == ("refused", "deadline")
+    assert (st.word, st.reason) == (
+        "refused", "deadline: try 1 of %d, tries again" % cr._cr_rr._BOUNDS["tries_max"])
+
+
+# -- a load refused for time or for an unreadable file is tried again ------------------
+
+def _tries(monkeypatch):
+    """(the clock of the tries, the times of the loads)."""
+    now, asked, real = [0], [], cr.load_ranges_dir
+
+    def load(path):
+        asked.append(now[0])
+        return real(path)
+    monkeypatch.setattr(cr, "load_ranges_dir", load)
+    monkeypatch.setattr(cr._cr_rr, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+    return now, asked
+
+
+def _no_time(m):
+    m.setitem(cr.CR_BOUNDS, "deadline_s", -1)
+
+
+def _no_folder(m):
+    def broken(_path):
+        raise PermissionError("made up")
+    # conn_ranges' own view of os: a replaced os.scandir is a trip of review_tripwire for the rest of the process
+    m.setattr(cr, "os", types.SimpleNamespace(**dict(vars(os), scandir=broken)))
+
+
+def _no_file(m):
+    real = cr._cr_rr._open_nofollow
+
+    def broken(path):
+        if path.endswith("ranges.txt"):
+            raise cr._cr_rr.RefusedForNow("unreadable", "made up")
+        return real(path)
+    m.setattr(cr._cr_rr, "_open_nofollow", broken)
+
+
+for_now = pytest.mark.parametrize("cls,cause", [
+    ("deadline", _no_time), ("unreadable", _no_folder), ("unreadable", _no_file)])
+
+
+@for_now
+def test_a_load_refused_for_now_is_tried_again_a_bounded_number_of_times(fresh, tmp_path, monkeypatch,
+                                                                         capsys, cls, cause):
+    rev = cr.build_ranges_revision(_draft(tmp_path), fresh)
+    _point(fresh, "ranges-" + rev)
+    now, asked = _tries(monkeypatch)
+    most, pause = cr._cr_rr._BOUNDS["tries_max"], cr._cr_rr._BOUNDS["retry_pause_s"]
+    capsys.readouterr()
+    with monkeypatch.context() as m:
+        cause(m)
+        for _ in range(most * most):
+            assert cr.refresh_ranges().word == cr.ranges_health_word() == "refused"
+            now[0] += pause // 2
+    assert cr.classify_address("203.0.113.9") == ("unknown", "refused")
+    assert [b - a for a, b in zip(asked, asked[1:])] == [pause * n for n in range(1, most)]
+    last = ", no further try until the api starts again or the pointer or its target changes"
+    said = ["[RANGES] refused (%s: try %d of %d%s)" % (cls, n, most, ", tries again" if n < most else last)
+            for n in range(1, most + 1)]
+    assert capsys.readouterr().out.strip().splitlines() == said
+
+
+@for_now
+def test_the_next_try_loads_a_list_that_was_refused_for_now(fresh, tmp_path, monkeypatch, cls, cause):
+    rev = cr.build_ranges_revision(_draft(tmp_path), fresh)
+    _point(fresh, "ranges-" + rev)
+    now, asked = _tries(monkeypatch)
+    pause = cr._cr_rr._BOUNDS["retry_pause_s"]
+    with monkeypatch.context() as m:
+        cause(m)
+        assert cr.refresh_ranges().word == "refused"
+    assert cr.refresh_ranges().word == "refused" and len(asked) == 1       # not before its pause is over
+    now[0] += pause
+    st = cr.refresh_ranges()
+    assert (st.word, st.reason) == (rev, None) and cr.classify_address("203.0.113.9") == ("hosting", rev)
+    now[0] += pause * cr._cr_rr._BOUNDS["tries_max"]
+    assert cr.refresh_ranges() is st and len(asked) == 2                   # loaded: never asked again
+
+
+def test_a_list_that_fails_a_check_is_loaded_once(fresh, tmp_path, monkeypatch):
+    now, asked = _tries(monkeypatch)
+    _rev, st = _staged(tmp_path, fresh, sources="")
+    for _ in range(3):
+        now[0] += cr._cr_rr._BOUNDS["retry_pause_s"] * cr._cr_rr._BOUNDS["tries_max"]
+        assert cr.refresh_ranges() is st and st.reason == "sources"
+    assert len(asked) == 1
 
 
 def test_m2_a_load_in_progress_answers_the_published_state(fresh, tmp_path):

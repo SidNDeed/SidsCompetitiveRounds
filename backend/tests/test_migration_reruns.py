@@ -53,6 +53,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import title_ladders_lane_schema as _lane  # noqa: E402
 import d2_seed  # noqa: E402
 import d2_seed_data  # noqa: E402
+import finding_first_found as fff  # noqa: E402
+import flag_unfound_pg as fuf  # noqa: E402
 
 try:
     import asyncpg
@@ -375,6 +377,52 @@ def _448_prereq():
         "INSERT INTO players (steam_id, display_name) VALUES ('%s', 'Seat');" % sids.pop())
 
 
+# Three stored findings of three domains, each with the times of a different
+# history: (domain, dedup key, computed_at, changed_at). The third holds the
+# two the other way round, which two overlapped transactions can leave.
+_FFF_ROWS = (("seat", "a|b|2026-11-20", "2026-12-20 10:00:00+00", "2026-11-21 09:00:00+00"),
+             ("card", "card k", "2026-12-20 10:00:00+00", "2026-12-20 10:00:00+00"),
+             ("combat", "combat k", "2026-12-01 08:00:00+00", "2026-12-01 08:00:05+00"))
+
+
+def _fff_prereq():
+    """368's findings table as 368 writes it (read out of the file), with 370's
+    domain column, over the rows of _FFF_ROWS."""
+    return "\n".join([
+        _one_statement("368_seat_evidence.sql", r"CREATE TABLE IF NOT EXISTS seat_evidence_findings \(.*?\n\);"),
+        _one_statement("370_card_evidence.sql",
+                       r"ALTER TABLE seat_evidence_findings\s+ADD COLUMN IF NOT EXISTS domain [^;]*;"),
+        "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, computed_at, changed_at) "
+        "VALUES " + ", ".join("('game', '%s', '%s', 'R1', 'r', '%s', '%s')" % r for r in _FFF_ROWS) + ";"])
+
+
+def _472_prereq():
+    """The tables 472 alters, as 027, 368, 370 and 390 write them (their
+    statements read out of those files, not retyped), over the tables they
+    refer to; a seat finding, a card finding and a flag stand, so the second
+    run and every check are measured against rows that exist."""
+    m, f = "00000000-0000-4000-8000-000000000472", "00000000-0000-4000-8000-000000004720"
+    return "\n".join([
+        "CREATE TABLE players (id UUID PRIMARY KEY);",
+        "CREATE TABLE matches (id UUID PRIMARY KEY);",
+        "CREATE TABLE ranked_series (id UUID PRIMARY KEY);",
+        "CREATE TABLE team_matches (id UUID PRIMARY KEY);",
+        "CREATE TABLE ffa_matches (id UUID PRIMARY KEY);",
+        _one_statement("027_anticheat.sql", r"CREATE TABLE IF NOT EXISTS flagged_matches \(.*?\n\);"),
+        _one_statement("368_seat_evidence.sql", r"CREATE TABLE IF NOT EXISTS seat_evidence_findings \(.*?\n\);"),
+        _one_statement("370_card_evidence.sql",
+                       r"ALTER TABLE seat_evidence_findings\s+ADD COLUMN IF NOT EXISTS domain [^;]*;"),
+        _one_statement("390_combat_evidence.sql",
+                       r"ALTER TABLE seat_evidence_findings\s+ADD CONSTRAINT seat_evidence_findings_domain [^;]*;"),
+        _one_statement("370_card_evidence.sql",
+                       r"CREATE UNIQUE INDEX IF NOT EXISTS ux_seat_evidence_findings_domain[^;]*;"),
+        "INSERT INTO matches (id) VALUES ('%s');" % m,
+        "INSERT INTO flagged_matches (id, match_id, player_steam_ids, flag_reason) "
+        "VALUES ('%s', '%s', ARRAY['76561199000000472'], 'review');" % (f, m),
+        "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id) VALUES "
+        "('sitting', 'seat', 'a|b|2026-12-01', 'R1', 'r', '%s'), ('game', 'card', 'card k', 'R2', 'r', NULL);" % m])
+
+
 def _491_prereq():
     """runtime_settings as 242 makes it, with the two rows that 407 writes (read
     from 407, never typed here) and one row of another key beside them."""
@@ -399,6 +447,13 @@ def _507_prereq():
             + "\nINSERT INTO runtime_settings (key, value) VALUES ('another_key', '1');")
 
 
+def _release_digests_prereq():
+    """mod_release_digests as 368 creates it, the statement read out of the file,
+    with no row in it."""
+    return _one_statement("368_seat_evidence.sql",
+                          r"CREATE TABLE IF NOT EXISTS mod_release_digests \(.*?\n\);")
+
+
 _501_PREREQ = """
     CREATE TABLE ffa_lobbies (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), region_why VARCHAR(16), region_detail JSONB);
     INSERT INTO ffa_lobbies (region_why, region_detail) VALUES
@@ -413,6 +468,13 @@ _501_PREREQ = """
 
 
 PREREQ = {
+    # 448 enters one more, by its account number, and appends its log row: the
+    # account is read from 448, so the first run writes both rows.
+    "448": _448_prereq(),
+    # The first-found column on 368's findings table (_fff_prereq).
+    fff.NUMBER: _fff_prereq(),
+    # The two unfound columns and the index on flag_id, on the same table and rows.
+    fuf.NUMBER: _fff_prereq(),
     "331": """
         CREATE TABLE players (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -645,9 +707,55 @@ PREREQ = {
     # 435 enters one account on the admin roster by its players row: the two
     # tables over that row, so the first run writes the roster row and the second finds it.
     "435": _435_prereq(),
-    # 448 enters one more, by its account number, and appends its log row: the
-    # account is read from 448, so the first run writes both rows.
-    "448": _448_prereq(),
+    # 440 creates its two tables with keys to players and seeds one runtime_settings row (242's form).
+    "440": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
+            "CREATE TABLE runtime_settings (key VARCHAR(64) PRIMARY KEY, value TEXT NOT NULL,"
+            " updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"),
+    # 447 creates its own table (rule_cheat) and reads no other.
+    "447": "",
+    # 449 adds ten columns to `matches`: two games stand, so the second run is
+    # measured against rows the first run left NULL.
+    "449": """
+        CREATE TABLE matches (
+            id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            player1_id  UUID NOT NULL,
+            player2_id  UUID NOT NULL,
+            ended_at    TIMESTAMPTZ NOT NULL DEFAULT now());
+        INSERT INTO matches (player1_id, player2_id)
+             VALUES (gen_random_uuid(), gen_random_uuid()),
+                    (gen_random_uuid(), gen_random_uuid());
+    """,
+    # 472 gives seat_evidence_findings and flagged_matches the two modes'
+    # columns and checks (_472_prereq).
+    "472": _472_prereq(),
+    # 473 indexes three tables: the columns its four indexes name, one row each.
+    "473": """
+        CREATE TABLE seat_evidence_games (match_id UUID NULL);
+        CREATE TABLE identity_clock_games (match_id UUID NULL);
+        CREATE TABLE seat_evidence_findings (rule_id VARCHAR(16) NOT NULL, match_id UUID NULL);
+        INSERT INTO seat_evidence_games (match_id) VALUES (gen_random_uuid());
+        INSERT INTO identity_clock_games (match_id) VALUES (gen_random_uuid());
+        INSERT INTO seat_evidence_findings (rule_id, match_id) VALUES ('R1', gen_random_uuid());
+    """,
+    # 475 adds a column and three indexes to 440's table and makes two tables of
+    # its own: 440 whole (it seeds one runtime_settings row), with one stored record.
+    "475": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
+            "CREATE TABLE runtime_settings (key VARCHAR(64) PRIMARY KEY, value TEXT NOT NULL,"
+            " updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());\n"
+            + (SQL_DIR / "440_team_evidence.sql").read_text(encoding="utf-8") + """
+        INSERT INTO players (id) VALUES ('00000000-0000-4000-8000-000000000475');
+        INSERT INTO team_evidence (kind, mode, evidence_key, seat_player_id, n_others, payload, digest,
+                                   canon_digest, n_bytes)
+             VALUES ('seat', 'ffa', 'room_000001', '00000000-0000-4000-8000-000000000475', 1, '{}'::jsonb,
+                     repeat('a', 64), repeat('b', 64), 2);
+    """),
+    # 477 makes one table of its own over players and writes no row.
+    "477": "CREATE TABLE players (id UUID PRIMARY KEY);",
+    # 479 makes 259's table where it is missing and writes one row: the first
+    # run writes the row, and the second must leave its moment as it stands.
+    "479": "",
+    # 485 creates its own table (own_test_builds) and reads no other.
+    "485": "",
     # 489 indexes `matches` only: the three columns its index names, one ranked
     # game without a series (the index's one entry), one with a series and one
     # casual game.
@@ -671,6 +779,10 @@ PREREQ = {
     "501": _501_PREREQ,
     # 507 makes one row: the first run writes it and the second finds it.
     "507": _507_prereq(),
+    # 533 and 534 enter one row each in mod_release_digests: the first run writes
+    # it and the second finds it.
+    "533": _release_digests_prereq(),
+    "534": _release_digests_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -703,12 +815,25 @@ TABLES = {
     "432": ("activity_hourly",),
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
+    "440": ("team_evidence", "team_evidence_others", "runtime_settings"),
+    "447": ("rule_cheat",),
     "448": ("admin_users", "admin_actions", "players"),
+    "449": ("matches",),
+    "472": ("seat_evidence_findings", "flagged_matches", "team_matches", "ffa_matches"),
+    "473": ("seat_evidence_games", "identity_clock_games", "seat_evidence_findings"),
+    "475": ("team_evidence", "team_evidence_games", "rule_pair"),
+    "477": ("movement_evidence", "players"),
+    fff.NUMBER: (fff.TABLE,),
+    fuf.NUMBER: (fff.TABLE,),
+    "479": ("stats_epoch_resets",),
+    "485": ("own_test_builds",),
     "489": ("matches",),
     "491": ("runtime_settings",),
     "492": ("runtime_settings",),
     "501": ("ffa_lobbies",),
     "507": ("runtime_settings",),
+    "533": ("mod_release_digests",),
+    "534": ("mod_release_digests",),
 }
 
 MIGRATION_FILES = {
@@ -737,13 +862,31 @@ MIGRATION_FILES = {
     "432": "432_activity_hourly.sql",
     "434": "434_pc_trade_gold.sql",
     "435": "435_admin_roster_grant.sql",
+    "440": "440_team_evidence.sql",
+    "447": "447_rule_cheat.sql",
     "448": "448_admin_roster_test_account.sql",
+    "449": "449_matches_seen_play.sql",
+    "472": "472_cheat_modes.sql",
+    "473": "473_cheat_read_indexes.sql",
+    "475": "475_team_evidence_games.sql",
+    "477": "477_movement_evidence.sql",
+    fff.NUMBER: fff.NAME,
+    fuf.NUMBER: fuf.NAME,
+    "479": "479_lifetime_other_seat_from.sql",
+    "485": "485_own_test_builds.sql",
     "489": "489_matches_ranked_no_series_index.sql",
     "491": "491_player_reports_closed.sql",
     "492": "492_player_reports_open.sql",
     "501": "501_region_detail_without_pings.sql",
     "507": "507_min_version_hold.sql",
+    "533": "533_release_digests_v1411.sql",
+    "534": "534_release_digests_v1411_ts.sql",
 }
+
+# The files from 440 on, for the four second-run cases below. A new file is
+# entered here once; test_migration_headers.py holds the cases against the folder.
+_SINCE_440 = ("440", "447", "448", "449", "472", "473", "475",
+              fff.NUMBER, "477", fuf.NUMBER, "479", "485", "489", "491", "492", "501", "507", "533", "534")
 
 
 def migration_text(number: str) -> str:
@@ -919,7 +1062,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -933,7 +1076,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -948,7 +1091,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -969,7 +1112,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "448", "489", "491", "492", "501", "507"])
+                                    "434", "435", *_SINCE_440])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -1414,6 +1557,26 @@ def test_507_makes_its_one_row_and_its_rollback_takes_only_that_value_away():
         held, other, other, further, further, held]
 
 
+@pytest.mark.parametrize("number, own, kept", [("533", "standalone", "thunderstore"),
+                                               ("534", "thunderstore", "standalone")])
+def test_533_and_534_enter_one_row_each_and_each_rollback_takes_only_its_own_away(number, own, kept):
+    """Both files enter their row, each rollback deletes its own row and leaves
+    the other file's, its second run deletes nothing, and the file run again
+    enters the row again."""
+    rollback = (SQL_DIR / ("rollback_" + MIGRATION_FILES[number])).read_text(encoding="utf-8")
+
+    async def steps(conn):
+        async def after(text):
+            await conn.execute(text)
+            return sorted(r["variant"] for r in await conn.fetch("SELECT variant FROM mod_release_digests"))
+        return [await after(text) for text in (
+            migration_text("533"), migration_text("534"), rollback, rollback, migration_text(number))]
+
+    both = sorted([own, kept])
+    assert _run(_396_in_schema("m" + number, steps, _release_digests_prereq())) == [
+        ["standalone"], both, [kept], [kept], both]
+
+
 def test_377_keeps_its_statistics_object_across_a_second_run():
     """The object census above can only see a replaced statistics object if
     one exists: 377 must leave `stx_matches_pair` after its first run and the
@@ -1427,6 +1590,116 @@ def test_377_keeps_its_statistics_object_across_a_second_run():
     assert applied.objects_second.get(key) == applied.objects_first[key], (
         "377's second run replaced or removed stx_matches_pair: %r -> %r"
         % (applied.objects_first[key], applied.objects_second.get(key)))
+
+
+async def _fff_over(steps):
+    """The findings table of _fff_prereq in a fresh schema, then each step in
+    turn: a text is executed, a callable awaited on the connection. The answers
+    of the callables, in order."""
+    schema = "mfff_%s" % uuid.uuid4().hex[:10]
+    conn = await asyncpg.connect(DSN)
+    try:
+        await conn.execute('CREATE SCHEMA "%s"' % schema)
+        await conn.execute('SET search_path TO "%s"' % schema)
+        await conn.execute(PREREQ[fff.NUMBER])
+        out = []
+        for step in steps:
+            if callable(step):
+                out.append(await step(conn))
+            else:
+                await conn.execute(step)
+        return out
+    finally:
+        try:
+            await conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        try:
+            await conn.execute('DROP SCHEMA IF EXISTS "%s" CASCADE' % schema)
+        finally:
+            await conn.close()
+
+
+async def _fff_times(conn):
+    """{dedup key: the first time, as UTC text}."""
+    return {r["k"]: r["t"] for r in await conn.fetch(
+        "SELECT dedup_key k, to_char(first_found_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') t "
+        "FROM seat_evidence_findings")}
+
+
+async def _fff_column(conn):
+    row = await conn.fetchrow(
+        "SELECT data_type t, is_nullable n, column_default d FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2", fff.TABLE, fff.COLUMN)
+    return None if row is None else (row["t"], row["n"], row["d"])
+
+
+def test_first_found_is_filled_with_the_earliest_time_a_row_still_holds():
+    column, times = _run(_fff_over([migration_text(fff.NUMBER), _fff_column, _fff_times]))
+    assert column == ("timestamp with time zone", "NO", "now()"), column
+    assert times == {"a|b|2026-11-20": "2026-11-21 09:00:00",     # changed_at, the earlier of the two
+                     "card k": "2026-12-20 10:00:00",
+                     "combat k": "2026-12-01 08:00:00"}, times      # computed_at, where that is the earlier
+
+
+def test_first_found_is_not_written_again_by_a_second_run_after_the_details_changed():
+    """Between the runs a pass writes a later computed_at and changed_at on
+    every row (read back, so that a second fill would show); the second run
+    leaves the first times as the first run filled them."""
+    async def later(conn):
+        await conn.execute("UPDATE seat_evidence_findings SET changed_at = '2026-12-21 07:00:00+00', "
+                           "computed_at = '2026-12-21 07:00:00+00', details = '{\"x\": 1}'::jsonb")
+        return await conn.fetchval("SELECT min(LEAST(computed_at, changed_at)) = '2026-12-21 07:00:00+00' "
+                                   "FROM seat_evidence_findings")
+    sql = migration_text(fff.NUMBER)
+    before, moved, after = _run(_fff_over([sql, _fff_times, later, sql, _fff_times]))
+    assert moved is True
+    assert after == before, (before, after)
+    assert before["a|b|2026-11-20"] == "2026-11-21 09:00:00", before
+
+
+def test_first_found_takes_the_default_when_an_insert_does_not_name_it():
+    """The api that ran before the column inserts without it: the row takes the
+    time of its own transaction."""
+    async def old_insert(conn):
+        async with conn.transaction():
+            await conn.execute("INSERT INTO seat_evidence_findings (scope, dedup_key, rule_id, rules_rev, details) "
+                               "VALUES ('game', 'x|a|b', 'R9', 'r', '{}'::jsonb)")
+            return await conn.fetchval("SELECT first_found_at = now() AND first_found_at = computed_at "
+                                       "FROM seat_evidence_findings WHERE dedup_key = 'x|a|b'")
+    assert _run(_fff_over([migration_text(fff.NUMBER), old_insert])) == [True]
+
+
+def test_first_found_rollback_removes_the_column_and_the_file_applies_again():
+    rollback = fff.read(fff.ROLLBACK_NAME)
+    gone, again = _run(_fff_over([migration_text(fff.NUMBER), rollback, rollback, _fff_column,
+                                  migration_text(fff.NUMBER), _fff_column]))
+    assert gone is None
+    assert again == ("timestamp with time zone", "NO", "now()"), again
+
+
+@pytest.mark.parametrize("state,plant", [
+    ("another type", "ALTER TABLE seat_evidence_findings ADD COLUMN first_found_at TEXT NOT NULL DEFAULT 'x'"),
+    ("nullable", "ALTER TABLE seat_evidence_findings ADD COLUMN first_found_at TIMESTAMPTZ DEFAULT now()"),
+    ("no default", "ALTER TABLE seat_evidence_findings ADD COLUMN first_found_at TIMESTAMPTZ; "
+                   "UPDATE seat_evidence_findings SET first_found_at = now(); "
+                   "ALTER TABLE seat_evidence_findings ALTER COLUMN first_found_at SET NOT NULL"),
+    ("no table", "DROP TABLE seat_evidence_findings"),
+], ids=["another_type", "nullable", "no_default", "no_table"])
+def test_first_found_refuses_a_column_of_another_form_and_a_missing_table(state, plant):
+    with pytest.raises(asyncpg.PostgresError) as e:
+        _run(_fff_over([plant, migration_text(fff.NUMBER)]))
+    assert str(e.value).startswith("first_found_at: "), (state, str(e.value))
+
+
+@pytest.mark.parametrize("which", ["forward", "rollback"])
+def test_first_found_files_open_with_the_four_bounds_and_hold_one_statement(which):
+    name, verb = {"forward": (fff.NAME, "DO"), "rollback": (fff.ROLLBACK_NAME, "ALTER")}[which]
+    stmts = _top_level_statements(fff.read(name))
+    assert [s.split()[0].upper() for s in stmts] == ["BEGIN", "SET", "SET", "SET", "SET", verb, "COMMIT"], stmts
+    assert [" ".join(s.split()) for s in stmts[1:5]] == [
+        "SET LOCAL lock_timeout = '5s'", "SET LOCAL idle_in_transaction_session_timeout = '5s'",
+        "SET LOCAL statement_timeout = '25s'", "SET LOCAL synchronous_commit = local"]
 
 
 async def _391_column(conn):
@@ -1963,7 +2236,7 @@ _BYSTANDERS = {
 
 _LOCK_CASES = [(number, table, who)
                for number in ("331", "332", "333", "336", "377", "391", "396", "397", "398", "399",
-                              "401", "410", "415", "416", "489")
+                              "401", "410", "415", "416", "449", "472", fff.NUMBER, fuf.NUMBER, "489")
                for table in TABLES[number]
                for who in sorted(_HOLDERS)]
 

@@ -61,8 +61,8 @@ What is asserted, for every game and sitting rule of the revision:
     rule;
   * sittings: the old worker's sitting pass runs UNMODIFIED (its own candidate
     window, horizon and lag; the fixture plants its cases inside that
-    window), and the worker's dirty-set statement (over the sittings of that
-    same window) and the tuning tool's literal (with the same window) both
+    window), and the worker's statement (with that same window as its days
+    back) and the tuning tool's literal (with the same window) both
     reproduce its stored findings: rows, grouping, details and text; A17:
     one snapshot, the old statements and the literal give the same digest of
     sorted result identities.
@@ -80,7 +80,7 @@ Game identities (`game name, kind`) carry no day and are compared as frozen.
 Every frozen list is compared as a set of entries (its order is free).
 
 One run, one instant: the whole sitting half runs in ONE transaction, so every
-`now()` it reads (row placement, the dirty set, the old pass, the statements,
+`now()` it reads (row placement, the old pass, the statements,
 the literal, today) is the transaction's start; a run that crosses UTC
 midnight cannot disagree with itself. Each fixture row sits at a fixed time of
 its day, so whether a rule's population holds it would depend on the time of
@@ -506,8 +506,7 @@ _DDL = [
     " p1_blocks_successful int, p2_blocks_successful int, p1_ping_avg smallint, "
     " p2_ping_avg smallint, reported_by uuid, p1_obs_batches int, p2_obs_batches int, "
     " duration_seconds int, match_duration int)",
-    "CREATE TABLE review_sitting_dirty (pair_lo uuid, pair_hi uuid, day date, "
-    " marked_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (pair_lo, pair_hi, day))",
+
     # what the old worker's own sitting pass reads and writes
     "CREATE TABLE runtime_settings (key varchar(80) PRIMARY KEY, value text)",
     "CREATE TABLE seat_evidence_findings (id bigserial PRIMARY KEY, "
@@ -621,7 +620,7 @@ def _new_sitting(rs, rule, rows):
 
 async def _sitting_run(muts=()):
     """One transaction, one snapshot: the fixture loaded, the old worker's
-    pass, then per sitting rule the worker's dirty-set rows and the literal's
+    pass, then per sitting rule the rows of the worker's statement and the literal's
     rows. Returns {kind: {...}} plus, per mutation, the mutant's result."""
     import asyncpg
     rs = _ruleset()
@@ -657,22 +656,15 @@ async def _sitting_run(muts=()):
                 % (cols, ph, n + 1, n + 2, n + 3, n + 4),
                 *vals, r["days_ago"], ROW_HOUR, r["minute"], r["invalidated"])
         await _check_placement(conn, fx["rows"])
-        # the worker's dirty set over the OLD candidate window only: the same
-        # sittings the old worker would have evaluated in this snapshot
-        await conn.execute(
-            "INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) "
-            "SELECT DISTINCT LEAST(player1_id, player2_id), GREATEST(player1_id, player2_id), "
-            "(ended_at AT TIME ZONE 'UTC')::date FROM matches "
-            "WHERE (ended_at AT TIME ZONE 'UTC')::date >= (now() AT TIME ZONE 'UTC')::date - CAST($1 AS int)",
-            o["cand_days"])
-        snap = await conn.fetchval("SELECT now()")
+        # the days back are the OLD candidate window: the same sittings the old
+        # worker would have evaluated in this snapshot
         today = await conn.fetchval("SELECT (now() AT TIME ZONE 'UTC')::date")
         out["today"] = today
         old_rows, found = await _old_pass(conn)
         for kind in o["kinds"]:
             rule = rs.rule(kindmap[kind])
             dsql, binds = rs.sitting_statement(rule)
-            binds["snap"] = snap
+            binds["days_back"] = o["cand_days"]
             q, args = _sub(dsql, binds)
             new_rows = [dict(r) for r in await conn.fetch(q, *args)]
             lit = rr.literal(_p("revision"), rule.id, o["cand_days"])
@@ -694,7 +686,7 @@ async def _sitting_run(muts=()):
             mrs = _mutant(rs, m, kindmap)
             rule = mrs.rule(kindmap[m["kind"]])
             dsql, binds = mrs.sitting_statement(rule)
-            binds["snap"] = snap
+            binds["days_back"] = o["cand_days"]
             q, args = _sub(dsql, binds)
             rows = [dict(r) for r in await conn.fetch(q, *args)]
             out["mutants"].append((m, _new_sitting(mrs, rule, rows)))
@@ -777,7 +769,7 @@ def _executed_populations(rs, mutants, old_texts, literal_texts):
     statements (old_texts: kind -> its statement as it runs, values written
     in), the tuning tool's literal of each sitting rule (literal_texts: rule
     id -> statement) and each compiled sitting mutant's statement (mutants:
-    (label, mutant ruleset, its rule)). The worker's dirty set is a UTC-date
+    (label, mutant ruleset, its rule)). The days back are a UTC-date
     window, the same at any time of day."""
     out = []
     for rule in rs.sitting_rules:

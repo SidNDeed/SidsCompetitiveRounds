@@ -26,6 +26,7 @@ import json
 
 import pytest
 
+import admin_cheat_game as gm
 import admin_cheat_page as cp
 import admin_cheat_play as pl
 import admin_cheat_tab as tab
@@ -105,12 +106,18 @@ def door(monkeypatch):
             return {"made_up": read, "nested": {"n": [1, 2, 3]}}
         return build
 
+    async def with_play(d, body):               # the made-up body names no game to add the play of
+        return body
+
+    # each test's own count: every request of the process comes from one address
+    monkeypatch.setattr(main, "_RL_BUCKETS", main._rl_defaultdict(main._rl_deque))
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", SECRET)
     monkeypatch.setattr(main, "_is_admin_roster", roster)
     monkeypatch.setattr(main, "_is_banned", banned)
     monkeypatch.setitem(main.app.dependency_overrides, database.get_db, _get_db)
     for read in NAMES:
         monkeypatch.setattr(pl if read == "play" else cp, "build_" + read, recorder(read))
+    monkeypatch.setattr(gm, "cgp_with_play", with_play)
     return db, built
 
 
@@ -139,6 +146,20 @@ def test_an_admin_with_the_reads_own_signature_gets_the_builders_body_unchanged(
     assert r.content == json.dumps(body, separators=(",", ":")).encode()
     assert [b[0] for b in built] == [read]
     assert r.headers.get("Cache-Control") == "no-store"
+
+
+def test_the_body_about_a_2v2_or_ffa_game_goes_out_without_play(door, monkeypatch):
+    """The play of a game is asked for a 1v1 body alone; a body with `team_game` goes out as it was built."""
+    async def with_play(_db, body):
+        return dict(body, play="made-up")
+    monkeypatch.setattr(gm, "cgp_with_play", with_play)
+    for made, want in (({"game": {"match_id": "g1"}}, {"game": {"match_id": "g1"}, "play": "made-up"}),
+                       ({"game": {"match_id": None}, "team_game": {}}, {"game": {"match_id": None}, "team_game": {}})):
+        async def build(*_a, _made=made, **_k):
+            return _made
+        monkeypatch.setattr(cp, "build_game", build)
+        st, body, _r = _call("game")
+        assert (st, body) == (200, want)
 
 
 def _page_args(read, query):
@@ -209,6 +230,27 @@ def test_rt_2_a_list_length_is_1_to_100_on_every_read_that_takes_one(door, monke
         st, body, _r = _call(read, limit=limit)
         assert (st, body) == (400, {"detail": "bad_argument (limit)"}), (limit, st, body)
         assert built == []
+
+
+DAY_READS = ["overview", "cheats", "findings", "players", "player", "play"]
+
+
+@pytest.mark.parametrize("read", DAY_READS)
+@pytest.mark.parametrize("minutes", ["-840", "-480", "330", "840"])
+def test_a_read_with_days_is_built_in_the_clock_its_reader_asks_for(door, read, minutes):
+    db, built = door
+    assert _call(read, utc_offset_min=minutes)[0] == 200
+    now = built[-1][2]["now"]
+    assert cp.cp_offset(now) == int(minutes) and abs((cp._cp_now() - now).total_seconds()) < 60
+
+
+@pytest.mark.parametrize("read", DAY_READS)
+@pytest.mark.parametrize("raw", [None, "", "0", "-0", "-841", "841", "1000", "60.0", "+60", "--5", "-", "x"])
+def test_a_read_without_a_clocks_offset_is_built_as_before(door, read, raw):
+    """None sent, none that a clock has: UTC days, and no refusal."""
+    db, built = door
+    assert _call(read, **({} if raw is None else {"utc_offset_min": raw}))[0] == 200
+    assert len(built) == 1 and "now" not in built[0][2]
 
 
 def _unnamed(read):

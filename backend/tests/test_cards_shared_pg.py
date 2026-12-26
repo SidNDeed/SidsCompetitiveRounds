@@ -107,7 +107,7 @@ def test_the_kept_list_gives_every_cut_the_old_statement_gave_and_asks_once(live
                     for min_picks, limit in ((1, 200), (2, 200), (0, 12), (5, 3)):
                         q = dict(is_ranked=is_ranked, sort_by=sort_by, order=order, min_picks=min_picks, limit=limit)
                         want = await old_cards(db, **q)
-                        assert want, q
+                        assert want and any(0 < r["pass_rate"] < 1 for r in want), q
                         # no session of the request is used: there is none
                         assert await ask_cards(None, **q) == want, q
         assert sorted(main._shared_kept) == ["card rarity", f"cards ranked={is_ranked}"]

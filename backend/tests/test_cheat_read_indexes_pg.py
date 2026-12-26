@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
 
 import admin_cheat_page as cp  # noqa: E402
+import finding_first_found as fff  # noqa: E402
 import seat_evidence as se  # noqa: E402
 import test_migration_reruns as reruns  # noqa: E402
 
@@ -118,7 +119,9 @@ def _prereq():
         reruns._one_statement("370_card_evidence.sql",
                               r"CREATE UNIQUE INDEX IF NOT EXISTS ux_seat_evidence_findings_domain[^;]*;"),
         _table("372_identity_clock_evidence.sql", "identity_clock_evidence"),
-        _table("372_identity_clock_evidence.sql", "identity_clock_games")])
+        _table("372_identity_clock_evidence.sql", "identity_clock_games"),
+        # the findings reads name 476's column: the whole file, which adds that column and no index
+        fff.read()])
 
 
 REV = "rix000001"
@@ -287,9 +290,25 @@ PLANS = {
 }
 # The sitting pass that judges its whole window on every run takes away what a
 # rule no longer names, rule by rule; the case is here once that statement is.
+SITTING_OWN = "one sitting rule's own findings"
 if hasattr(se, "_SITTING_NOT_PRODUCED"):
-    PLANS["one sitting rule's own findings"] = (
+    PLANS[SITTING_OWN] = (
         FIND_RULE, se._SITTING_NOT_PRODUCED.text, {"rid": "'%s'" % SITTING, "days_back": "6", "produced": "'{}'"})
+# That statement is no read of the page. It names the scope and the rule, so the
+# table's unique key (scope, dedup_key, rule_id) serves it too, over the entries
+# of all sitting rules; which of the two is cheaper hangs on the rows. Either is
+# good for it, a walk of the whole table is not. Every other read has its own
+# index alone.
+ONCE = "seat_evidence_findings_once"
+ALSO_GOOD = {SITTING_OWN: {ONCE}}
+
+
+def _over_a_good_index(read, names, made):
+    """Is the plan with the index names `names` a good one, when the indexes `made` stand?"""
+    own = PLANS[read][0]
+    if read in ALSO_GOOD:                 # one table: no other index beside a good one, and no plan without any
+        return bool(names) and names <= ALSO_GOOD[read] | ({own} & set(made))
+    return (own in names) is (own in made)
 
 
 def _index_names(node):
@@ -319,9 +338,9 @@ def test_each_read_is_planned_over_its_index(pg):
         await conn.execute(_sql("migration"))
         return bare, {read: await _plan(conn, read) for read in PLANS}
     bare, got = reruns._run(_over(go, seed=True))
-    for read, (index, _s, _b) in PLANS.items():
+    for read in PLANS:
         assert not bare[read][0] & set(WANT), read
-        assert index in got[read][0], "%s: %s" % (read, got[read][1])
+        assert _over_a_good_index(read, got[read][0], WANT), "%s: %s" % (read, got[read][1])
 
 
 @pytest.mark.parametrize("name", list(WANT))
@@ -333,5 +352,31 @@ def test_the_file_without_one_index_is_seen_by_the_catalog_and_by_its_plans(pg, 
         return _made(before, await _indexes(conn)), {read: await _plan(conn, read) for read in PLANS}
     made, plans = reruns._run(_over(go, seed=True))
     assert made == {n: v for n, v in WANT.items() if n != name}
-    for read, (index, _s, _b) in PLANS.items():
-        assert (index in plans[read][0]) is (index != name), "%s: %s" % (read, plans[read][1])
+    for read in PLANS:
+        assert _over_a_good_index(read, plans[read][0], made), "%s: %s" % (read, plans[read][1])
+
+
+def test_the_sitting_statement_costs_no_more_than_over_the_rule_index(pg, capsys):
+    """The plan the server takes with every index standing, against the one it
+    takes when the unique key is out of its reach: the constraint is dropped in
+    a transaction that plans the statement and is rolled back. Both costs are
+    printed; the server calls two plans equal within one part in a hundred."""
+    async def go(conn):
+        await conn.execute(_sql("migration"))
+        before = await _indexes(conn)
+        free = await _plan(conn, SITTING_OWN)
+        await conn.execute("BEGIN")
+        await conn.execute("ALTER TABLE seat_evidence_findings DROP CONSTRAINT " + ONCE)
+        held = await _plan(conn, SITTING_OWN)
+        await conn.execute("ROLLBACK")
+        return before, free, held, await _indexes(conn)
+    before, free, held, after = reruns._run(_over(go, seed=True))
+    assert after == before and ONCE in after          # the oids too: the constraint stands as it stood
+    assert _over_a_good_index(SITTING_OWN, free[0], WANT), free[1]
+    assert held[0] == {FIND_RULE}, held[1]
+    cost, rows = zip(*[(top["Total Cost"], top["Plans"][0]["Plan Rows"])
+                       for top in (json.loads(text)[0]["Plan"] for _names, text in (free, held))])
+    with capsys.disabled():
+        print("\nPLAN COSTS of the sitting statement: free choice %s cost %s rows %s; without %s %s cost %s rows %s"
+              % (sorted(free[0]), cost[0], rows[0], ONCE, sorted(held[0]), cost[1], rows[1]))
+    assert cost[0] <= cost[1] * 1.01 and rows[0] == rows[1]

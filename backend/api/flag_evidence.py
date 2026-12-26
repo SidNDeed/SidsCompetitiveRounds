@@ -1,7 +1,7 @@
 """Shared anti-cheat evidence formatting for the admin API and Discord feed."""
 
+import json
 from sqlalchemy import text
-
 
 def _value(v, suffix: str = "") -> str:
     return "not recorded" if v is None else f"{v}{suffix}"
@@ -74,6 +74,11 @@ def _suspects(reason: str, details: dict, row) -> list[str]:
         return suspects
     if reason in ("short_duration_pattern", "suspected_speedhack"):
         return [row["p1_steam_id"], row["p2_steam_id"]]
+    if reason == "review":
+        # whom the posted items are about (seat_evidence.review_flag_payload);
+        # a flag written before that list was, or about nobody known, has none
+        about = details.get("about_steam_ids") or []
+        return [sid for sid in (row["p1_steam_id"], row["p2_steam_id"]) if sid in about]
     return []
 
 
@@ -431,3 +436,76 @@ async def fetch_flag_context_rows(
          ORDER BY {order_sql}{page_sql}
     """), query_params)).mappings().all()
     return rows
+
+
+# The unposted flags that name a 2v2 or an FFA game (migration 472). The read
+# above joins matches, so it never returns one. A flag whose game was made
+# invalid later stays in the feed and says so, as a 1v1 flag does; the game's
+# series or lobby made invalid says the same of the game.
+MODE_FLAGS_SQL = text("""
+SELECT fm.id, CASE WHEN fm.team_match_id IS NOT NULL THEN '2v2' ELSE 'ffa' END AS mode,
+       COALESCE(fm.team_match_id, fm.ffa_match_id) AS game_id, tm.series_id,
+       fm.discord_evidence_revision, fm.flag_reason, fm.flag_details, fm.auto_invalidated,
+       fm.player_steam_ids, fm.reviewed_at, fm.review_action, fm.created_at,
+       COALESCE(tm.is_ranked, f.is_ranked) AS is_ranked,
+       COALESCE(tm.duration_seconds, f.duration_seconds) AS duration,
+       COALESCE(tm.invalidated_at, f.invalidated_at, ts.invalidated_at, l.invalidated_at) AS invalidated_at,
+       CASE WHEN COALESCE(tm.invalidated_at, f.invalidated_at) IS NOT NULL
+            THEN COALESCE(tm.invalidation_reason, f.invalidation_reason)
+            WHEN COALESCE(ts.invalidated_at, l.invalidated_at) IS NOT NULL
+            THEN COALESCE(ts.invalidation_reason, l.invalidation_reason) END AS invalidation_reason,
+       CASE WHEN tm.id IS NOT NULL THEN
+           (SELECT jsonb_agg(jsonb_build_object('steam_id', p.steam_id, 'name', p.display_name)
+                             ORDER BY array_position(ARRAY[tm.t1a_id, tm.t1b_id, tm.t2a_id, tm.t2b_id], p.id))
+              FROM players p WHERE p.id IN (tm.t1a_id, tm.t1b_id, tm.t2a_id, tm.t2b_id))
+       ELSE
+           (SELECT jsonb_agg(jsonb_build_object('steam_id', p.steam_id, 'name', p.display_name)
+                             ORDER BY p.steam_id COLLATE "C")
+              FROM ffa_match_players t JOIN players p ON p.id = t.player_id WHERE t.match_id = f.id)
+       END AS players
+  FROM flagged_matches fm
+  LEFT JOIN team_matches tm ON tm.id = fm.team_match_id
+  LEFT JOIN team_series ts ON ts.id = tm.series_id
+  LEFT JOIN ffa_matches f ON f.id = fm.ffa_match_id
+  LEFT JOIN ffa_lobbies l ON l.id = f.lobby_id
+ WHERE fm.match_id IS NULL AND fm.discord_posted_at IS NULL
+ ORDER BY fm.created_at ASC, fm.id ASC
+ LIMIT CAST(:limit AS int)
+""")
+
+
+def mode_flag_payload(row) -> dict:
+    """One 2v2 or FFA flag for the bot: `mode` tells it from a 1v1 flag, which
+    has no such key. `players` holds everyone in the game in seat order with
+    the marked player told apart; match_id is null."""
+    marked = set(row["player_steam_ids"] or [])
+    players = row["players"]
+    players = json.loads(players) if isinstance(players, str) else (players or [])
+    game_id = str(row["game_id"])
+    return {
+        "id": str(row["id"]),
+        "discord_evidence_revision": int(row["discord_evidence_revision"]),
+        "mode": row["mode"],
+        "match_id": None,
+        "game_id": game_id,
+        "game_code": game_id.replace("-", "")[:12].upper(),
+        "series_id": str(row["series_id"]) if row["series_id"] else None,
+        "flag_reason": row["flag_reason"],
+        "flag_details": row["flag_details"],
+        "auto_invalidated": bool(row["auto_invalidated"]),
+        "match_invalidated": row["invalidated_at"] is not None,
+        "match_invalidation_reason": row["invalidation_reason"],
+        "players": [{"steam_id": p["steam_id"], "name": p["name"], "marked": p["steam_id"] in marked}
+                    for p in players],
+        "is_ranked": bool(row["is_ranked"]),
+        "duration_seconds": row["duration"],
+        "reviewed_at": row["reviewed_at"].isoformat() if row["reviewed_at"] else None,
+        "review_action": row["review_action"],
+        "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+    }
+
+
+async def mode_flag_payloads(db, limit: int) -> list:
+    """The feed's 2v2 and FFA flags not yet posted, oldest first."""
+    rows = (await db.execute(MODE_FLAGS_SQL, {"limit": limit})).mappings().all()
+    return [mode_flag_payload(r) for r in rows]

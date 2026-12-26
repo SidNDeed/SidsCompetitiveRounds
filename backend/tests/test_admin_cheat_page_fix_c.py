@@ -36,6 +36,7 @@ import cp_active  # noqa: E402
 import rule_cheat_fixture  # noqa: E402
 import cheat_page_direct  # noqa: E402
 import review_measures as rm  # noqa: E402
+import review_rules as rr  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 
 S_ADMIN, S_A, S_B, S_C = "1000000000009401", "1000000000009411", "1000000000009412", "1000000000009413"
@@ -559,8 +560,21 @@ def test_r1_22_every_answer_carries_the_rule_set_state(live):
             body = _get(live, read, **params)
             assert (body["rules_state"], body["rules_rev"]) == ("absent", None), read
         assert _get(live, "overview")["judging"]["summary"] == "This server has no rule set loaded right now."
-        live.state["rules"] = ("refused", None, "malformed")
-        assert _get(live, "overview")["judging"]["summary"] == "This server could not load the rule set (malformed)."
+        # a refusal: the checks do not run, and what ends that; the reasons of the tries are the loader's own
+        again, most = rr._Again(), rr._BOUNDS["tries_max"]
+        tried = []
+        for _ in range(most):
+            again.next_try = None                          # as try_again leaves it when a try is due
+            tried.append(again.refused("work"))
+        stands = "They stay off at least until the api starts again or a changed rule set is put in place."
+        for reason, short, rest in (
+                ("malformed", "malformed", stands), (tried[-1], "work: try %d of %d" % (most, most), stands),
+                (tried[0], "work: try 1 of %d" % most, "The server tries again by itself."),
+                ("pointer", "pointer", "They stay off until the server's pointer names a rule set it can read.")):
+            live.state["rules"] = ("refused", None, reason)
+            assert _get(live, "overview")["judging"]["summary"] == (
+                "The checks are NOT running: this server could not load the rule set (%s). %s"
+                % (short, rest)), reason
     finally:
         live.state["rules"] = saved
 

@@ -63,7 +63,7 @@ CONTRACT_BOUNDS = {
     "pred_depth_max": 6,
     "cases_max": 256,
     "work_max": 200000,
-    "deadline_s": 10,
+    "deadline_s": 10, "tries_max": 9, "retry_pause_s": 120,
     "line_max": 400,
     "places_default": 3,
     "round_places": 4,
@@ -146,9 +146,15 @@ def _framed(domain: bytes, files: dict) -> str:
     return h.hexdigest()
 
 
+class RefusedForNow(Refused):
+    """A refusal that says nothing about the revision: the time ran out, or a
+    file could not be read or changed while it was read. refresh_rules asks the
+    same load again later."""
+
+
 def _check_time(deadline):
     if time.monotonic() > deadline:
-        raise Refused("work", "deadline")
+        raise RefusedForNow("work", "deadline")
 
 
 def _entries(path: str, deadline: float, plan: list):
@@ -223,18 +229,18 @@ def _open_nofollow(path: str) -> int:
         try:
             return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError as e:
-            raise Refused("unreadable", type(e).__name__)
+            raise RefusedForNow("unreadable", type(e).__name__)
     if os.name != "nt" or _K32 is None:
         raise Refused("platform", "no non-following open on this platform")
     h = _K32.CreateFileW(path, _NT["read"], _NT["share"], None, _NT["existing"],
                          _NT["no_follow"], None)
     if h is None or h == wintypes.HANDLE(-1).value:
-        raise Refused("unreadable", "OSError")
+        raise RefusedForNow("unreadable", "OSError")
     try:
         buf = ctypes.create_unicode_buffer(_NT["buffer"])
         n = _K32.GetFinalPathNameByHandleW(h, buf, _NT["buffer"], 0)
         if n == 0 or n >= _NT["buffer"]:
-            raise Refused("unreadable", "final path")
+            raise RefusedForNow("unreadable", "final path")
         if not _nt_final(path, buf.value):
             raise Refused("inventory", "final path")
         fd = msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
@@ -256,7 +262,7 @@ def _read_verified(path: str, ident: tuple, size: int, cap: int) -> bytes:
         fs = os.fstat(fd)
         if (not stat.S_ISREG(fs.st_mode) or _reparse(fs) or (fs.st_dev, fs.st_ino) != ident
                 or fs.st_size != size):
-            raise Refused("inventory", "file changed before read")
+            raise RefusedForNow("inventory", "file changed before read")
         chunks, left = [], cap + 1
         while left > 0:
             b = os.read(fd, left)
@@ -266,11 +272,11 @@ def _read_verified(path: str, ident: tuple, size: int, cap: int) -> bytes:
             left -= len(b)
         data = b"".join(chunks)
     except OSError as e:
-        raise Refused("unreadable", type(e).__name__)
+        raise RefusedForNow("unreadable", type(e).__name__)
     finally:
         os.close(fd)
     if len(data) > cap or len(data) != size:
-        raise Refused("inventory", "file changed while read")
+        raise RefusedForNow("inventory", "file changed while read")
     return data
 
 
@@ -284,7 +290,7 @@ def _inventory(rdir: str, deadline: float) -> dict:
     try:
         st = os.lstat(rdir)
     except OSError as e:
-        raise Refused("unreadable", type(e).__name__)
+        raise RefusedForNow("unreadable", type(e).__name__)
     if stat.S_ISLNK(st.st_mode) or _reparse(st) or not stat.S_ISDIR(st.st_mode):
         raise Refused("inventory", "not a directory")
     plan = []
@@ -312,7 +318,7 @@ def _inventory(rdir: str, deadline: float) -> dict:
             else:
                 raise Refused("inventory", "unexpected entry")
     except OSError as e:
-        raise Refused("unreadable", type(e).__name__)
+        raise RefusedForNow("unreadable", type(e).__name__)
     plan.sort()
     if sum(p[2] for p in plan) > _BOUNDS["total_bytes_max"]:
         raise Refused("inventory", "aggregate bytes")
@@ -359,6 +365,10 @@ class Ruleset:
         return [r for r in self.rules if r.scope == "sitting"]
 
     @property
+    def mode_rules(self):
+        return [r for r in self.rules if r.scope == "mode_sitting"]
+
+    @property
     def identity_rules(self):
         return [r for r in self.rules if r.scope == "identity"]
 
@@ -376,19 +386,19 @@ class Ruleset:
     # Evaluation runs through the core entries the revision bound by name; the
     # code they run is the code the revision was built against, byte for byte
     # (load_dir refuses a revision whose code closure differs).
-    def evaluate_game(self, records, match, registry, budget=None):
-        return self.core["core.game"].impl[0](self, records, match, registry, budget)
+    def evaluate_game(self, records, match, registry, budget=None, tally=None):
+        return self.core["core.game"].impl[0](self, records, match, registry, budget, tally)
 
     def run_selftest(self, cases, deadline):
         return self.core["core.game"].impl[-1](self, cases, deadline)
 
     # Identity-clock rules run through the identity core the revision bound;
     # a revision with no identity rule binds none and evaluates nothing here.
-    def evaluate_identity(self, records, regs, budget=None):
+    def evaluate_identity(self, records, regs, budget=None, tally=None):
         core = self.core.get(IDENTITY_CORE)
         if core is None:
             return [], [], 0
-        return core.impl[0](self, records, regs, budget)
+        return core.impl[0](self, records, regs, budget, tally)
 
     def run_identity_selftest(self, cases, deadline):
         return self.core[IDENTITY_CORE].impl[-1](self, cases, deadline)
@@ -399,11 +409,11 @@ class Ruleset:
     # revision wrote and stamps this revision as for any other. Its self-test
     # refuses a card case before asking (run_selftest); asked directly, a
     # card case is one it cannot run (None).
-    def evaluate_card(self, subjects, budget=None):
+    def evaluate_card(self, subjects, budget=None, tally=None):
         entry = self.core.get(CARD_CORE)
         if entry is None:
             return [], [], [], 0
-        return entry.impl[0](self, subjects, budget)
+        return entry.impl[0](self, subjects, budget, tally)
 
     def card_case(self, case, budget):
         entry = self.core.get(CARD_CORE)
@@ -413,11 +423,11 @@ class Ruleset:
 
     # Combat rules run through the combat core the revision bound; a
     # revision with no combat rule binds none and evaluates nothing here.
-    def evaluate_combat(self, records, budget=None):
+    def evaluate_combat(self, records, budget=None, tally=None):
         core = self.core.get(COMBAT_CORE)
         if core is None:
             return [], [], 0
-        return core.impl[0](self, records, budget)
+        return core.impl[0](self, records, budget, tally)
 
     def run_combat_selftest(self, cases, deadline):
         return self.core[COMBAT_CORE].impl[-1](self, cases, deadline)
@@ -428,16 +438,23 @@ class Ruleset:
     def sitting_items(self, rule, rows):
         return self.core["core.sitting"].impl[0](rule, rows)
 
-    def sitting_statement(self, rule, mode="dirty"):
+    def sitting_statement(self, rule, mode="days_back"):
         return self.core["core.sitting"].impl[1](rule, mode)
 
     def run_sitting_selftest(self):
         return self.core["core.sitting"].impl[-1](self)
 
-    def horizon_days(self):
-        """The widest window any sitting rule reads (None without sitting rules)."""
-        days = [r.sitting[1]["window_days"] for r in self.sitting_rules]
-        return max(days) if days else None
+    # Mode rules (a player's day of 2v2 or FFA) run through the mode core the
+    # revision bound; a revision with none binds none and judges nothing there.
+    # A mode statement has the one form: every day from :days_back on.
+    def mode_items(self, rule, rows):
+        return self.core[MODE_CORE].impl[0](rule, rows)
+
+    def mode_statement(self, rule):
+        return self.core[MODE_CORE].impl[1](rule, "days_back")
+
+    def run_mode_selftest(self):
+        return self.core[MODE_CORE].impl[-1](self)
 
 
 def _finite(v) -> bool:
@@ -561,7 +578,7 @@ def _compile_template(line, labels):
     return parts
 
 
-def _compile_sitting(node, bind0):
+def _compile_sitting(node, bind0, kind_of="sitting"):
     if not isinstance(node, dict) or set(node) != {"op", "args"}:
         raise Refused("malformed", "sitting")
     refs = {}
@@ -571,14 +588,14 @@ def _compile_sitting(node, bind0):
         refs[name] = e
         return e
 
-    entry = bind(node["op"], "sitting")
+    entry = bind(node["op"], kind_of)
     args = node["args"]
     if not isinstance(args, dict) or set(args) != {a for a, _ in entry.args}:
         raise Refused("malformed", "sitting arguments")
     out = {}
     for name, kind in entry.args:
         v = args[name]
-        if kind in ("side", "row", "reporter"):
+        if kind in ("side", "row", "reporter", "mode", "counter"):
             bind(v, kind)
         elif kind == "filters":
             if not isinstance(v, list) or len(set(v)) != len(v):
@@ -601,8 +618,7 @@ def _compile_sitting(node, bind0):
         out[name] = v
     if "window_days" not in out or out["window_days"] <= 0:
         raise Refused("malformed", "window")
-    for mode in ("dirty", "days_back"):
-        entry.impl[0](out, _bound_lookup(refs), mode)
+    entry.impl[0](out, _bound_lookup(refs), "days_back")
     return (entry, out, refs)
 
 
@@ -681,6 +697,9 @@ def compile_rules(doc, bind, data) -> Ruleset:
             days = values[cm.WINDOW_KEY]
             if isinstance(days, bool) or not isinstance(days, int) or not 0 < days <= cm.WINDOW_DAYS_MAX:
                 raise Refused("malformed", "card window")
+        # in a window of one bucket, one bucket beside a lost update would make a step
+        if family == icm.CAD_WINDOW and values[icm.CAD_WINDOW_KEY] < icm.CAD_WINDOW_LEAST:
+            raise Refused("malformed", "update rhythm window below two buckets")
         rs.params[family] = dict(values)
     rules = doc["rules"]
     if not isinstance(rules, list) or len(rules) > _BOUNDS["rules_max"]:
@@ -744,6 +763,18 @@ def compile_rules(doc, bind, data) -> Ruleset:
             if not all(s[1] in outputs for s in show):
                 raise Refused("malformed", "sitting show")
             r.show = [(s[0], s[1]) for s in show]
+        elif r.scope == "mode_sitting":
+            if set(raw) != RULE_KEYS | {"sitting"}:
+                raise Refused("malformed", "rule keys")
+            r.subject = None
+            r.when = None
+            r.sitting = _compile_sitting(raw["sitting"], bind, "mode_sitting")
+            outputs = r.sitting[0].outputs
+            # the last entry names the marked player's place in the last game:
+            # without it a stored finding would not say whom it is about
+            if not all(s[1] in outputs for s in show) or tuple(show[-1]) != MODE_SEAT:
+                raise Refused("malformed", "mode sitting show")
+            r.show = [(s[0], s[1]) for s in show]
         else:
             raise Refused("malformed", "scope")
         r.line = _compile_template(raw["line"], {s[0] for s in show})
@@ -763,6 +794,8 @@ def compile_rules(doc, bind, data) -> Ruleset:
         rs.core[CARD_CORE] = bind(CARD_CORE, "core")
     if rs.combat_rules:
         rs.core[COMBAT_CORE] = bind(COMBAT_CORE, "core")
+    if rs.mode_rules:
+        rs.core[MODE_CORE] = bind(MODE_CORE, "core")
     families = {n for n, k in bind.kinds.items() if k == "params"}
     if not families <= set(rs.params):
         raise Refused("malformed", "measure_params missing a family a measure needs")
@@ -796,10 +829,10 @@ def eval_expr(node, ctx, memo, rs):
     if k == "v":
         return node[1]
     if k == "abs":
-        v = eval_expr(node[1], ctx, memo, rs)
+        v = rm.exact(eval_expr(node[1], ctx, memo, rs))
         return None if v is None else abs(rm._num(v))
-    a = eval_expr(node[1], ctx, memo, rs)
-    b = eval_expr(node[2], ctx, memo, rs)
+    a = rm.exact(eval_expr(node[1], ctx, memo, rs))
+    b = rm.exact(eval_expr(node[2], ctx, memo, rs))
     if a is None or b is None:
         return None
     return rm._num(a) + rm._num(b) if k == "add" else rm._num(a) - rm._num(b)
@@ -828,11 +861,109 @@ def eval_pred(node, ctx, memo, rs, budget):
     return out
 
 
-def evaluate_game(rs, records, match, registry, budget=None):
+def _tally_answers(tally, rule, rows, memo, rs):
+    """How far one check could be tested on one game, into the caller's `tally`
+    (nothing without one): the rows it ranged over and how many of them it
+    answered with true or false. No answered row, or no row at all, is a game
+    the check could not test. The answers are read again from the memo, so no
+    measure runs twice and the work budget is not charged twice."""
+    if tally is None:
+        return
+    answers = [eval_pred(rule.when, ctx, memo, rs, None) for ctx in rows]
+    tally[rule.id] = {"rows": len(answers), "answered": sum(1 for a in answers if a is not None),
+                      "broken": 0}
+
+
+def _tally_broken(tally, rule):
+    """A game this check raised an error on: it answered nothing there."""
+    if tally is not None:
+        tally[rule.id] = {"rows": 0, "answered": 0, "broken": 1}
+
+
+def _about(node, word, turned):
+    """Whom a loaded condition speaks about, in combat_measures' words (`word`
+    gives them for a measure's name): row or other where every part of it that
+    speaks about a player says the same, none where no part does, open in every
+    other case. Under `any` each arm can be the one that fired, so an arm that
+    names nobody opens the whole; under `all` and in one comparison it stands
+    beside the others and is passed over. `not` leaves whom a part is about and
+    exchanges the two (`turned`): not all of them is true when any one of them
+    is false, not any when all are."""
+    if node[0] == "not":
+        return _about(node[1], word, not turned)
+    if node[0] in ("all", "any"):
+        said = {_about(arm, word, turned) for arm in node[1]}
+        one_is_enough = (node[0] == "any") != turned
+    else:
+        said, one_is_enough = {word(name) for name in _names_read(node)}, False
+    if not one_is_enough:
+        said -= {"none"}
+    if not said:
+        return "none"
+    return said.pop() if len(said) == 1 else "open"
+
+
+def rule_about(rule) -> str:
+    """Whom a check judged by the game speaks about on a row: row (the player
+    the row names), other, open or none."""
+    if rule.scope == "combat":
+        return _about(rule.when, lambda name: cbm.measure_about(rule.subject, name), False)
+    words = (cm.MEASURE_ABOUT if rule.scope == "card" else
+             icm.MEASURE_ABOUT if rule.scope == "identity" else rm.MEASURE_ABOUT)
+    return _about(rule.when, lambda name: words.get(name, "open"), False)
+
+
+def row_side(rule, ctx):
+    """Whom `rule` speaks about on one row of its subject, in every lane judged
+    by the game: true, the lower id of the pair; false, the higher; None, the
+    row is about both players or does not say."""
+    about = rule_about(rule)
+    if rule.scope == "combat":
+        return cbm.about_is_lo(ctx, about)
+    is_lo = ctx.is_lo if rule.scope in ("card", "identity") else rm.player_is_lo(ctx)
+    return None if is_lo is None else {"row": is_lo, "other": not is_lo}.get(about)
+
+
+def relayed(rule, account=None) -> bool:
+    """Whether the measures of a check judged by the game show that a value it
+    reads about a player stands in the other player's record. The rows of some
+    combat subjects are of either record: there the row's own word (`account`)
+    shows it, and without it false is no proof of the player's own record
+    (relayed_items says it of each stored item)."""
+    if rule.scope == "combat":
+        return any(cbm.measure_relayed(rule.subject, name, account) for name in _names_read(rule.when))
+    return bool(_names_read(rule.when) & (rm.RELAYED | icm.RELAYED))
+
+
+def relayed_items(rule, details) -> list:
+    """relayed for each item of a stored finding of one game: from the check's
+    measures, or from what evaluate_combat stored beside the items (`relayed`)
+    where the row decides it. False where neither says it."""
+    items = details.get("items") or []
+    held = details.get("relayed")
+    said = isinstance(held, list) and len(held) == len(items)
+    seen = relayed(rule)
+    out = [seen for _it in items]
+    if said:
+        out = [True if h is True else seen for h in held]
+    return out
+
+
+def rows_answered(rs, rule, rows) -> list:
+    """(side, answered) of each row: whom the check speaks about there
+    (row_side), and whether it gave an answer."""
+    memo = {}
+    return [(row_side(rule, ctx), eval_pred(rule.when, ctx, memo, rs, None) is not None) for ctx in rows]
+
+
+def evaluate_game(rs, records, match, registry, budget=None, tally=None):
     """Every game rule of `rs` over one game's records (one or two). Returns
     (findings, fired, errors): findings are (rule, details) for flag rules
     that fired on at least one subject, with the rendered lines of any note
-    rule that fired attached; fired is every rule id that fired."""
+    rule that fired attached; fired is every rule id that fired. `tally`, a dict
+    of the caller, is filled per rule id as _tally_answers and _tally_broken say
+    (the other evaluators the same). A finding's `subject_is_lo` holds one entry
+    per item in the items' order: whom the check speaks about there (row_side)."""
     cache = {}
     seats = [rm.Ctx(records, i, match, registry, rs.params, cache)
              for i in range(len(records))]
@@ -842,20 +973,23 @@ def evaluate_game(rs, records, match, registry, budget=None):
     for rule in rs.game_rules:
         subjects = seats if rule.subject == "seat" else game
         try:
-            items = []
+            items, lows = [], []
             for ctx in subjects:
                 if eval_pred(rule.when, ctx, memo, rs, budget) is True:
                     items.append({label: _measure_value(m, ctx, memo, rs) for label, m in rule.show})
+                    lows.append(row_side(rule, ctx))
         except _WorkExceeded:
             raise
         except Exception:                 # noqa: BLE001 -- one rule cannot stop another
             errors += 1
+            _tally_broken(tally, rule)
             continue
+        _tally_answers(tally, rule, subjects, memo, rs)
         if not items:
             continue
         fired.append(rule.id)
         if rule.effect == "flag":
-            findings.append((rule, {"items": items}))
+            findings.append((rule, _with_bounds({"items": items, "subject_is_lo": lows})))
         else:
             notes.append(rs.render_line(rule, items))
     if notes:
@@ -864,15 +998,24 @@ def evaluate_game(rs, records, match, registry, budget=None):
     return findings, fired, errors
 
 
+def _with_bounds(det):
+    """A finding's details; where an item shows a number that is only a lower
+    bound, also `at_least`: one list per item in the items' order, the labels of
+    such numbers. Stored numbers are plain, so this is where the word is kept."""
+    marks = [[label for label, v in it.items() if isinstance(v, rm.AtLeast)] for it in det["items"]]
+    return dict(det, at_least=marks) if any(marks) else det
+
+
 def _render_value(v, places):
     if v is None:
-        return "None"
+        return "not known"
     if isinstance(v, bool):
         return "1" if v else "0"
+    lead = "at least " if isinstance(v, rm.AtLeast) else ""
     if isinstance(v, int):
-        return str(v)
+        return lead + str(v)
     if isinstance(v, float):
-        return "%.*f" % (places, v)
+        return lead + "%.*f" % (places, v)
     if isinstance(v, str):
         return v
     if isinstance(v, list):
@@ -916,7 +1059,10 @@ def _py(v):
 def sitting_items(rule, rows):
     """Rows of one sitting rule grouped per normalized (pair, UTC day): both
     seats of a sitting can meet a rule and share ONE finding, the lower id's
-    item first. Returns [(dedup_key, last match id, items)]."""
+    item first. An item's `subject_is_lo` says whose games were counted, not
+    whom the check is about: under some operators that is the opponent
+    (review_measures.SITTING_ABOUT). Returns [(dedup_key, last match id,
+    items)]."""
     grouped = {}
     for r in rows:
         lo, hi = norm_pair(r["subject"], r["opponent"])
@@ -930,7 +1076,7 @@ def sitting_items(rule, rows):
             for k in sorted(grouped)]
 
 
-def sitting_statement(rule, mode="dirty"):
+def sitting_statement(rule, mode="days_back"):
     """The bound sitting operator's SQL text and binds for one rule."""
     entry, args, refs = rule.sitting
     sql = entry.impl[0](args, _bound_lookup(refs), mode)
@@ -938,25 +1084,53 @@ def sitting_statement(rule, mode="dirty"):
 
 
 _BIND = re.compile(r"(?<![:\w]):(\w+)")
-# The binds the CALLER supplies per mode: the dirty-set snapshot (worker) and
-# the days back (the tuning tool's literal).
-CALLER_BINDS = {"dirty": {"snap"}, "days_back": {"days_back"}}
+# The one bind the CALLER supplies: how many days back from today a statement
+# returns (the worker's two passes, the tuning tool and its literal).
+CALLER_BINDS = {"days_back"}
 
 
 def sitting_selftest(rs):
-    """Every sitting rule, in both modes, through the bound statement builder
+    """Every sitting rule through the bound statement builder
     and the bound bind builder: the statement's named parameters must be
     exactly the binds built plus the caller's own. A revision whose sitting
     statements and binds disagree is refused at load, before any pass reads
     it."""
     for rule in rs.sitting_rules:
-        for mode, extra in CALLER_BINDS.items():
-            sql, binds = rs.sitting_statement(rule, mode)
-            if set(_BIND.findall(sql)) != set(binds) | extra:
-                raise Refused("selftest", "sitting binds")
+        sql, binds = rs.sitting_statement(rule)
+        if set(_BIND.findall(sql)) != set(binds) | CALLER_BINDS:
+            raise Refused("selftest", "sitting binds")
 
 
-def evaluate_card(rs, subjects, budget=None):
+def mode_word(rule) -> str:
+    """The mode a mode rule judges: the word its mode entry carries."""
+    entry, args, refs = rule.sitting
+    return refs[args["mode"]].data[0]
+
+
+def mode_items(rule, rows):
+    """Rows of one mode rule, one finding each: one per player, mode and UTC
+    day. Returns [(mode, dedup_key, game id, details)]: the shown values
+    with the marked player's place last, the player's id beside them (a place
+    alone needs the game's row to be read), and the other players the rule
+    names that day whom it cannot tell apart from this one."""
+    word, out = mode_word(rule), []
+    for r in rows:
+        item = {label: _py(r[col]) for label, col in rule.show}
+        details = {"items": [item], "player": str(r["subject"]),
+                   "not_separable": sorted(str(p) for p in r.get("not_separable") or [])}
+        out.append((word, "mode %s|%s|%s" % (word, r["subject"], r["d"]), r["last_mid"], details))
+    return sorted(out, key=lambda f: f[1])
+
+
+def mode_selftest(rs):
+    """As sitting_selftest, for every mode rule."""
+    for rule in rs.mode_rules:
+        sql, binds = rs.mode_statement(rule)
+        if set(_BIND.findall(sql)) != set(binds) | CALLER_BINDS:
+            raise Refused("selftest", "mode sitting binds")
+
+
+def evaluate_card(rs, subjects, budget=None, tally=None):
     """Every card rule of `rs` over the card subjects of one game (or of the
     windows of one pass): `subjects` maps a card subject to its rows
     (card_measures.card_subjects). Returns (findings, notes, fired, errors):
@@ -975,7 +1149,9 @@ def evaluate_card(rs, subjects, budget=None):
             raise
         except Exception:                 # noqa: BLE001 -- one rule cannot stop another
             errors += 1
+            _tally_broken(tally, rule)
             continue
+        _tally_answers(tally, rule, subjects.get(rule.subject, ()), memo, rs)
         if not items:
             continue
         fired.append(rule.id)
@@ -1046,9 +1222,11 @@ def run_selftest(rs, cases, deadline):
 CORE_ENTRIES = ("core.game", "core.render", "core.sitting")
 IDENTITY_CORE = "core.identity"
 COMBAT_CORE = "core.combat"
+MODE_CORE = "core.mode_sitting"
+MODE_SEAT = ("seat", "seat")      # the last show entry of every mode rule
 
 
-def evaluate_identity(rs, records, regs, budget=None):
+def evaluate_identity(rs, records, regs, budget=None, tally=None):
     """Every identity rule of `rs` over one game's identity-clock records (one
     or two, of one stable key and one seat pair), with the registries the
     worker read. The rows each rule's subject ranges over come from the
@@ -1059,26 +1237,38 @@ def evaluate_identity(rs, records, regs, budget=None):
     findings, notes, fired, errors = [], [], [], 0
     for rule in rs.identity_rules:
         try:
-            items = []
+            items, lows = [], []
             for ctx in subjects.get(rule.subject, ()):
                 if eval_pred(rule.when, ctx, memo, rs, budget) is True:
                     items.append({label: _measure_value(m, ctx, memo, rs) for label, m in rule.show})
+                    lows.append(row_side(rule, ctx))
         except _WorkExceeded:
             raise
         except Exception:                 # noqa: BLE001 -- one rule cannot stop another
             errors += 1
+            _tally_broken(tally, rule)
             continue
+        _tally_answers(tally, rule, subjects.get(rule.subject, ()), memo, rs)
         if not items:
             continue
         fired.append(rule.id)
         if rule.effect == "flag":
-            findings.append((rule, {"items": items}))
+            findings.append((rule, _with_bounds({"items": items, "subject_is_lo": lows})))
         else:
             notes.append(rs.render_line(rule, items))
     if notes:
         for _rule, det in findings:
             det["notes"] = list(notes)
     return findings, fired, errors
+
+
+def _names_read(node) -> set:
+    """The names of the measures a loaded condition reads."""
+    if not isinstance(node, (list, tuple)) or not node or node[0] == "v":
+        return set()
+    if node[0] == "m":
+        return {node[1].name}
+    return set().union(*(_names_read(x) for x in node))
 
 
 def _identity_regs(raw):
@@ -1124,30 +1314,41 @@ def run_identity_selftest(rs, cases, deadline):
     _check_time(deadline)
 
 
-def evaluate_combat(rs, records, budget=None):
+def evaluate_combat(rs, records, budget=None, tally=None):
     """Every combat rule of `rs` over one game's combat records (one or two,
     of one stable key and one canonical seat pair). The rows each rule's
     subject ranges over come from the public pair view. Returns (findings,
-    fired, errors) exactly as evaluate_game does."""
+    fired, errors) as evaluate_game does; a finding also carries
+    `subject_is_lo`, one entry per item in the items' order: whether the player
+    that the check speaks about on that item's row is the lower id of the pair
+    (the row's own player or the other one, by the measures the check reads),
+    None where that is not decided. Where the rows are of either record
+    (combat_measures.ACCOUNT_SUBJECTS) it also carries `relayed`, one entry per
+    item: whether the value stands in the other player's record."""
     subjects = cbm.combat_subjects(cbm.pair_view(records))
     memo = {}
     findings, notes, fired, errors = [], [], [], 0
     for rule in rs.combat_rules:
         try:
-            items = []
+            items, lows, seen = [], [], []
             for ctx in subjects.get(rule.subject, ()):
                 if eval_pred(rule.when, ctx, memo, rs, budget) is True:
                     items.append({label: _measure_value(m, ctx, memo, rs) for label, m in rule.show})
+                    lows.append(row_side(rule, ctx))
+                    seen.append(relayed(rule, ctx.row.get("account")))
         except _WorkExceeded:
             raise
         except Exception:                 # noqa: BLE001 -- one rule cannot stop another
             errors += 1
+            _tally_broken(tally, rule)
             continue
+        _tally_answers(tally, rule, subjects.get(rule.subject, ()), memo, rs)
         if not items:
             continue
         fired.append(rule.id)
         if rule.effect == "flag":
-            findings.append((rule, {"items": items}))
+            det = {"items": items, "subject_is_lo": lows}
+            findings.append((rule, dict(det, relayed=seen) if rule.subject in cbm.ACCOUNT_SUBJECTS else det))
         else:
             notes.append(rs.render_line(rule, items))
     if notes:
@@ -1170,11 +1371,12 @@ def run_combat_selftest(rs, cases, deadline):
             try:
                 # A stored case is JSON whose key order the store does not
                 # keep; the key SETS (record and omit) must be the layout's,
-                # and the record is checked in the layout's order.
+                # with the keys the record's own caps add, and the record is
+                # checked in the layout's order.
                 rec = r["rec"]
-                if not isinstance(rec, dict) or set(rec) != set(cbm.KEYS):
+                if not isinstance(rec, dict) or set(rec) != set(cbm.wire_keys(rec)):
                     raise cbm.Refusal("record")
-                rec = {k: rec[k] for k in cbm.KEYS}
+                rec = {k: rec[k] for k in cbm.wire_keys(rec)}
                 if isinstance(rec["omit"], dict) and set(rec["omit"]) == set(cbm.OMIT_KEYS):
                     rec["omit"] = {k: rec["omit"][k] for k in cbm.OMIT_KEYS}
                 cbm.check_record(rec)
@@ -1206,6 +1408,8 @@ def _register_core():
     rm._register(rm.Entry("core", COMBAT_CORE, (evaluate_combat, eval_pred, eval_expr,
                                                 _measure_value, cbm.pair_view, cbm.combat_subjects,
                                                 cbm.check_record, run_combat_selftest)))
+    rm._register(rm.Entry("core", MODE_CORE, (mode_items, sitting_statement, mode_word, _py,
+                                              _bound_lookup, mode_selftest)))
 
 
 if __name__ != "__main__" and "core.game" not in rm.REGISTRY:
@@ -1232,7 +1436,7 @@ def _code_files(names, api_dir=None) -> dict:
                 with open(path, "rb") as f:
                     raw = f.read(_BOUNDS["rules_bytes_max"] + 1)
             except OSError as e:
-                raise Refused("unreadable", "code file " + type(e).__name__)
+                raise RefusedForNow("unreadable", "code file " + type(e).__name__)
         else:
             mod, raw = rb.LOADED.get(stem, (None, b""))
             if mod is None or sys.modules.get(stem) is not mod:
@@ -1364,6 +1568,8 @@ def load_dir(rdir: str, *, deadline: float | None = None) -> Ruleset:
     if rs.combat_rules:
         rs.run_combat_selftest(combat_cases, deadline)
     rs.run_sitting_selftest()
+    if rs.mode_rules:
+        rs.run_mode_selftest()
     rs.rev = digest[: _BOUNDS["rev_hex"]]
     rs.digest = digest
     rs.vocabulary = list(binder.vocab)
@@ -1382,8 +1588,37 @@ class State:
         self.reason = reason
 
 
+class _Again:
+    """The loads of one pointer target that were refused for now: how many,
+    and when the target is loaded again. Each pause is longer than the one
+    before. After the last try none is planned and the refusal stands, as
+    every other refusal does from the start."""
+
+    def __init__(self):
+        self.tries_done = 0
+        self.next_try = None
+
+    def try_again(self) -> bool:
+        """Whether the target is to be loaded again now; yes once per try."""
+        due = self.next_try is not None and time.monotonic() >= self.next_try
+        if due:
+            self.next_try = None
+        return due
+
+    def refused(self, cls) -> str:
+        """One more load refused for now: the reason, with the count of tries."""
+        self.tries_done += 1
+        if self.tries_done < _BOUNDS["tries_max"]:
+            self.next_try = time.monotonic() + _BOUNDS["retry_pause_s"] * self.tries_done
+        return "%s: try %d of %d%s" % (
+            cls, self.tries_done, _BOUNDS["tries_max"],
+            ", no further try until the api starts again or the pointer or its target changes"
+            if self.next_try is None else ", tries again")
+
+
 _STATE = State("absent")
 _KEY = None
+_AGAIN = _Again()
 _LOCK = threading.Lock()
 _LOGGED = None
 
@@ -1449,14 +1684,18 @@ def _pointer_key(base) -> tuple:
 def refresh_rules() -> State:
     """Re-read the pointer; when it or its target changed, validate the new
     target completely and publish the outcome in one assignment. A load in
-    progress elsewhere answers the state already published."""
-    global _STATE, _KEY
+    progress elsewhere answers the state already published. A target refused
+    for now is loaded again, by the same checks, when its next try is due
+    (_Again); any other refusal stands until the pointer or its target changes."""
+    global _STATE, _KEY, _AGAIN
     if not _LOCK.acquire(blocking=False):
         return _STATE
     try:
         base = rules_root()
         key, target = _pointer_key(base)
-        if key == _KEY:
+        if key != _KEY:
+            _AGAIN = _Again()
+        elif not _AGAIN.try_again():
             return _STATE
         if key == ("absent",):
             new = State("absent")
@@ -1466,6 +1705,8 @@ def refresh_rules() -> State:
             try:
                 rs = load_dir(os.path.join(base, target))
                 new = State(rs.rev, rs)
+            except RefusedForNow as e:
+                new = State("refused", reason=_AGAIN.refused(e.cls))
             except Refused as e:
                 new = State("refused", reason=e.cls)
             except Exception as e:            # noqa: BLE001 -- any other failure refuses
@@ -1582,14 +1823,14 @@ def build_revision(draft: str, store: str, reason: str) -> str:
 
 
 def literal(rdir: str, rule_id: str, days_back: int) -> str:
-    """One sitting rule as ONE statement with its values written in (no
+    """One sitting or mode rule as ONE statement with its values written in (no
     binds), scoped to the days back from today: the tuning tool's form for
     the read-only wrapper. Its output stays on the seat."""
     rs = load_dir(rdir)
     rule = rs.rule(rule_id)
-    if rule is None or rule.scope != "sitting":
+    if rule is None or rule.scope not in ("sitting", "mode_sitting"):
         raise KeyError(rule_id)
-    sql, binds = rs.sitting_statement(rule, "days_back")
+    sql, binds = rs.sitting_statement(rule, "days_back") if rule.scope == "sitting" else rs.mode_statement(rule)
     binds["days_back"] = int(days_back)
     for k in sorted(binds, key=len, reverse=True):
         v = binds[k]

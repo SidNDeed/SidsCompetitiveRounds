@@ -81,7 +81,7 @@ ACTIONS: dict[str, str] = {
     "operator_key_issue": "Operator key issued",
     "operator_key_revoke": "Operator key revoked",
     "read_gate_mode": "Read gate mode set",
-    "own_test_build": "Our own test build",
+    "own_test_build": "Beta version",
     # Reads (not actions on a player; left out of the log unless asked for)
     "evidence_report": "Evidence report read",
     "cheat_tab_read": "Cheats page read",
@@ -466,7 +466,7 @@ def _sentence(word: str, details, ended=None) -> str:
     if word == "own_test_build":
         verb = "Removed a build from" if d.get("op") == "remove" else "Added a build to"
         n = _num(d.get("finding"))
-        return f"{verb} the list of our own test builds" + (f" (finding {n})." if n else ".")
+        return f"{verb} the list of beta versions" + (f" (finding {n})." if n else ".")
     if word == "evidence_report":
         return "Read an evidence report."
     if word == "cheat_tab_read":

@@ -257,6 +257,8 @@ def ice_parse_envelope(payload) -> dict:
     own byte bound. Raises EvidenceRefused(400/413/422, field)."""
     if not isinstance(payload, dict):
         raise se.EvidenceRefused(400, "body")
+    if isinstance(payload, se.SevTwice):
+        raise se.EvidenceRefused(400, "body_dup")
     want = {"contract", "seat_steam_id", "other_steam_id", "stable_game_key",
             "attach_key", "record", "sig"}
     if set(payload.keys()) != want:
@@ -290,14 +292,12 @@ def ice_parse_envelope(payload) -> dict:
 
 
 def ice_parse_record(env: dict) -> dict:
+    """Parse and check the record of an envelope ice_parse_envelope accepted.
+    Each refusal is a 422: `record_json` from seat_evidence.record_storable;
+    then `record_dup`, `record_number` or `record_json` from the one strict
+    decode, seat_evidence.sev_loads; then the field ice_check_record names."""
     se.record_storable(env["record_text"])
-    try:
-        rec = json.loads(env["record_text"], parse_float=se._refuse_float,
-                         parse_constant=se._refuse_float)
-    except se.EvidenceRefused:
-        raise
-    except ValueError:
-        raise se.EvidenceRefused(422, "record_json")
+    rec = se.sev_loads(env["record_text"])
     ice_check_record(rec)
     return rec
 
@@ -500,18 +500,23 @@ async def ice_registries(db) -> dict:
 
 _ICE_CANDIDATES = text(
     "SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
-    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx "
+    "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
+    "       GREATEST(min(g.processed_at), min(u.t)) seen "
     "  FROM identity_clock_evidence e "
     "  LEFT JOIN identity_clock_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
     "   AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id) "
+    "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+    "    ON u.k = CAST(e.stable_game_key AS text) "
+    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
+    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
     " WHERE g.finalized_at IS NULL "
     "    OR (CAST(:rev AS varchar) IS NOT NULL "
     "        AND g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
     "        AND e.lists_purged_at IS NULL) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id) "
-    " ORDER BY min(g.processed_at) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY seen NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 async def ice_fit_for(db, seat_id, proc) -> tuple:
@@ -567,6 +572,7 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     a revision loaded evaluate the identity rules over the records the
     match's key names, storing findings in shadow and posting what the
     revision arms. Returns (state, fired, rule errors, evaluated)."""
+    await se.judging_limits(db)
     await db.execute(text(
         "INSERT INTO identity_clock_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
@@ -633,18 +639,31 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     fired = errors = 0
     evaluated = None
     if match is not None and named and not purged:
-        findings, _fired, errors = await asyncio.to_thread(rs.evaluate_identity, views, regs)
+        tally = {}
+        findings, _fired, raised = await asyncio.to_thread(rs.evaluate_identity, views, regs, None, tally)
+        errors = raised
         dedup = ice_dedup_key(key, lo, hi)
+        stored = await se.stored_findings(db, dedup)
+        same = se.same_records(g["evaluated_rev"], rev, g["signature"], sig)
+        rows_of = se.row_reader(rs, lambda: icm.icm_subjects(views, regs))
         produced = set()
         for rule, det in findings:
+            det = se.with_unanswered_rows(stored, rule, det, rows_of, rev)
             fid = await se.upsert_finding(db, "game", dedup, rule.id, rev, match["id"], det)
             produced.add(rule.id)
-            await se.post_finding(db, fid, rs)
+            await se.post_finding(db, fid, rs, same)
         fired = len(findings)
-        await db.execute(text(
-            "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
-            "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
-            {"k": dedup, "ids": sorted(produced) or [""]})
+        # A rule that raised gave no answer: then no finding of the game is
+        # removed (seat_evidence.evaluate_one).
+        if not raised:
+            await db.execute(text(
+                "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
+                "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
+                {"k": dedup, "ids": sorted(produced) or [""]})
+        ids = se.flag_rule_ids(rs, "identity")
+        judged = () if raised else se.judged_rules(rs, ids, tally, stored, produced, rows_of)
+        sides = {} if raised else se.judged_sides(rs, ids, stored, produced, judged, rows_of)
+        await se.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev, judged, sides, errors)
         evaluated = rev
     await db.execute(text(
         "UPDATE identity_clock_games SET match_id = :m, signature = :s, processed_at = now(), "
@@ -660,21 +679,26 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
 
 async def ice_games_pass(session_factory, state=None, limit: int = ICE_GAMES_PER_PASS) -> dict:
     """Identity games waiting for work, each in its own transaction so one bad
-    game cannot hold back the rest. `state` is review_rules' published state."""
+    game cannot hold back the rest. `state` is review_rules' published state. A
+    visit that failed sends its game to the end of the queue like any other
+    (seat_evidence.failed_games)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await ice_setting(db, "identity_clock_evidence_worker") != "1":
             return {"off": 1}
-        cands = (await db.execute(_ICE_CANDIDATES, {"lim": limit,
-                                                    "rev": rs.rev if rs else None})).all()
+        cands = (await db.execute(_ICE_CANDIDATES, dict(se.failed_games("identity"), lim=limit,
+                                                        rev=rs.rev if rs else None))).all()
         regs = await ice_registries(db)
-    for key, lo, hi, _rx in cands:
+    se.say_new_alone("identity", cands, limit)
+    for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
                 st, fired, errors, done = await ice_evaluate_one(db, key, lo, hi, regs, rs)
                 await db.commit()
+                se.visit_ended("identity", key, lo, hi)
             except Exception as exc:          # noqa: BLE001 -- counted, next game
+                se.visit_failed("identity", key, lo, hi)
                 await db.rollback()
                 st, fired, errors, done = "error:" + type(exc).__name__, 0, 0, False
         stats[st] = stats.get(st, 0) + 1
@@ -690,7 +714,8 @@ async def ice_purge_pass(session_factory) -> dict:
     stay); records never attached leave after ICE_GAME_EXPIRY_DAYS; game
     rows without records go. Findings follow the seat lane's purge."""
     out = {}
-    async with session_factory() as db:
+    async with se.purge_errors(out), session_factory() as db:
+        await se.purge_limits(db)
         if await ice_setting(db, "identity_clock_evidence_purge") != "1":
             return {"off": 1}
         out["lists"] = (await db.execute(text(

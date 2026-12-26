@@ -123,6 +123,7 @@ TABLE_CLASSES = {
     "matches": (LEFT, "1v1 match records; match history"),
     "mod_release_digests": (NO_LINK, _REG),
     "moderation_cases": (LEFT, "moderation cases; records"),
+    "movement_evidence": (LEFT, _EV),
     "music_album_refund_archive": (LEFT, "a refund archive; a ledger"),
     "music_ratings": (LEFT, "star ratings; preference history"),
     "ovt_lobbies": (LIVE, "an open 1v2 lobby the account hosts"),
@@ -182,6 +183,7 @@ TABLE_CLASSES = {
     "room_exit_leaves": (LEFT, "a seat's confirmed exit from a room (LEAVE-FREE-1); history of what the account "
                                "did, and every reader acts for the room's other seats"),
     "rule_cheat": (NO_LINK, "which cheat each rule of a revision is about"),
+    "rule_pair": (NO_LINK, _REG),
     "runtime_settings": (NO_LINK, _REG),
     "seat_evidence": (LEFT, _EV),
     "seat_evidence_findings": (NO_LINK, "rule findings"),
@@ -204,6 +206,11 @@ TABLE_CLASSES = {
     "stream_channel_posts": (NO_LINK, "stream post state"),
     "team_bets": (LIVE, "an unsettled 2v2 wager on a series the account plays ends with the series (the void "
                         "refunds it); the account's own wager on another's series settles by a game it is not in"),
+    "team_evidence": (LEFT, _EV),
+    "team_evidence_games": (LEFT, "a game's evidence state; no column names an account, but players' ids (players.id, no Steam "
+                                  "id) stand inside its JSON: seen, states, faults, judged. The ban leaves evidence, "
+                                  "and the account deletion leaves these rows as it leaves team_evidence"),
+    "team_evidence_others": (LEFT, _EV),
     "team_lobbies": (LIVE, "an open 2v2 lobby the account hosts"),
     "team_match_cards": (LEFT, _HIST),
     "team_match_telemetry": (LEFT, _HIST),

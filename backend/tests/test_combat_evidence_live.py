@@ -35,6 +35,7 @@ import combat_measures as cm  # noqa: E402
 import main  # noqa: E402
 import review_rules as rr  # noqa: E402
 import review_testkit as tk  # noqa: E402
+import rule_answer as ra  # noqa: E402
 import seat_evidence as se  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
 
@@ -478,7 +479,10 @@ def test_bar12_shadow_then_armed_and_bar11_counted_once_then_paired(live, signin
     (flag,) = flags
     assert flag["flag_reason"] == "review" and flag["auto_invalidated"] is False
     det = ce._jsonv(flag["flag_details"])
-    assert det["rule_id"] == ID_COMBAT and det["line"].startswith("synthetic combat ")
+    assert det["rule_id"] == ID_COMBAT and det["about_steam_ids"] == [a, a]
+    own, seen = det["line"].split("\n")                    # one line an item: the player's own record, the other's
+    assert own.startswith("(about player %s) synthetic combat " % a)
+    assert seen.startswith("(about player %s; a value is from the other player's record) synthetic combat " % a)
 
 
 def test_m1_one_stable_key_under_two_seat_pairs_never_crosses(live, signing, revs):
@@ -574,6 +578,30 @@ def test_a_derivation_fault_keeps_every_record_and_the_game_recovers(live, signi
     assert not _errors(s2) and s2["rule_errors"] == 0
     assert "derive" not in ce._jsonv(g2[0]["record_faults"])
     assert g2[0]["finalized_at"] is not None and n2 == 4
+
+
+@pytest.mark.parametrize("later", ["shadow", "armed"], ids=["same-rules", "other-rules"])
+def test_a_combat_rule_that_raises_keeps_its_earlier_finding(live, signing, revs, monkeypatch, later):
+    a, b = {"shadow": (seat(63), seat(64)), "armed": (seat(65), seat(66))}[later]
+    key = "ranked_cevre%s_000001" % later
+    first, rs = revs.shadow.ruleset, getattr(revs, later).ruleset
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        ta, tb = await _session(sm, a), await _session(sm, b)
+        await _match(sm, ids, a, b, key + "_r8")
+        oa, mb = _pair_bodies(a, b, key)
+        await _post(sm, oa, ta)
+        await _post(sm, mb, tb)
+        lo, hi = se._norm_pair(ids[a], ids[b])
+
+        async def visit(db, rules):
+            return await ce.evaluate_game(db, key, lo, hi, rules)
+        return await ra.walk(sm, monkeypatch, visit, first, rs, ID_COMBAT, key,
+                             reopen="UPDATE combat_games SET readiness_sig = 'stale', finalized_at = NULL ",
+                             like=(ce.DEDUP_PREFIX + key + "|%",))
+    ra.check(live.run(go()), first, rs)
 
 
 # -- the purge and the admin read ---------------------------------------------------------
@@ -898,6 +926,7 @@ CONTRIB_SQL = ("SELECT subject_player_id, source, coverage, match_id, computed_a
 def test_migration_401_applies_after_390_and_a_second_run_writes_nothing(live):
     s = live.snaps
     assert s["m401"] == s["m401_again"]                              # a re-run writes nothing
+    assert s["m472"] == s["m472_again"]
     names = {r[0] for r in s["m401"]["indexes"]}
     assert {"ix_combat_contrib_match", "ix_card_contrib_match"} <= names
     assert not {"ix_combat_contrib_match", "ix_card_contrib_match"} & {

@@ -7,6 +7,7 @@ bound -- and, in range mode, one that lived only in an earlier commit.
 Every planted value is synthetic. Each mutant runs against a copy of the
 review modules, with the unaltered copy as its negative control."""
 
+import ast
 import os
 import shutil
 import subprocess
@@ -51,6 +52,177 @@ def _classes(repo):
 def test_a10_the_real_tree_is_clean():
     findings, n = g.tree_mode(REPO)
     assert findings == [] and n == 1
+
+
+@pytest.mark.parametrize("mod,name", [("team_evidence", "OTHERS_MAX"), ("team_evidence", "CARD_SCHEMAS"),
+                                      ("team_evidence", "SWITCH"), ("seat_evidence", "LIST_RETENTION_DAYS")])
+def test_a_pin_the_guard_does_not_compare_is_the_live_value(mod, name):
+    """The guard compares a pin with the module's text only where the module's
+    own judged code reaches the name. These are read from another module alone."""
+    with open(os.path.join(API, mod + ".py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    live = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+            and name in [t.id for t in n.targets if isinstance(t, ast.Name)]]
+    assert live == [g.PINNED[mod, name]]
+    assert _times_bound(tree, name) == 1                 # a later `+=` or a second value would be the live one
+
+
+def _times_bound(tree, name):
+    """How often a module's text binds `name`, in any form and at any depth."""
+    return sum(getattr(n, "name", None) == name or getattr(n, "asname", None) == name
+               or isinstance(n, ast.Name) and n.id == name
+               and isinstance(n.ctx, ast.Store) for n in ast.walk(tree))
+
+
+def _changed_in_place(tree, names):
+    """The lines that could change a value of `names` without binding the name again: an item or an attribute of it is
+    set or deleted, or an attribute of it is read other than .values() (the module's own one use)."""
+    return sorted(n.lineno for n in ast.walk(tree) if isinstance(n, (ast.Subscript, ast.Attribute))
+                  and isinstance(n.value, ast.Name) and n.value.id in names
+                  and (not isinstance(n.ctx, ast.Load) or isinstance(n, ast.Attribute) and n.attr != "values"))
+
+
+ROW_STEP = ("COMBAT_SELF", "COMBAT_SPLIT", "COMBAT_A1_SELF", "COMBAT_ADDED_SELF", "combat_row")
+
+
+def test_the_pair_lanes_row_step_is_pinned_and_bound_once():
+    assert {n for m, n in g.PINNED_SRC if m == "team_evidence"} == set(ROW_STEP)
+    with open(os.path.join(API, "team_evidence.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    assert [_times_bound(tree, n) for n in ROW_STEP] == [1] * len(ROW_STEP)
+    assert _changed_in_place(tree, ROW_STEP) == []
+
+
+@pytest.mark.parametrize("line", ["COMBAT_SPLIT['b5_tot'] = ()", "COMBAT_SPLIT['b5_tot'] += ()",
+                                  "del COMBAT_SPLIT['b5_tot']", "COMBAT_SPLIT.update({})", "combat_row.__code__ = None"])
+def test_a_change_of_the_row_step_in_place_is_seen(line):
+    control = "for halves in COMBAT_SPLIT.values():\n    COMBAT_SPLIT['b5_tot']\n    OTHER['b5_tot'] = ()\n"
+    assert _changed_in_place(ast.parse(control), ROW_STEP) == []
+    assert _changed_in_place(ast.parse(line), ROW_STEP) == [1]
+
+
+def test_a_name_that_an_import_binds_is_counted():
+    assert _times_bound(ast.parse("import json as combat_row\nfrom json import loads as combat_row\n"), "combat_row") == 2
+    assert _times_bound(ast.parse("import json\ncombat_row\n"), "combat_row") == 0           # control: a read
+
+
+def _decorated(mod, tree):
+    """The pinned definitions of a module that carry a decorator: a pin is of the text from `def` or `class` on, so a
+    decorator above it is outside the pin, and the guard judges a pinned definition by its pin alone."""
+    return [g.top_name(n) for n in tree.body
+            if (mod, g.top_name(n)) in g.PINNED_SRC and getattr(n, "decorator_list", None)]
+
+
+def test_no_pinned_definition_carries_a_decorator():
+    read = set()
+    for mod in sorted({m for m, _n in g.PINNED_SRC}):
+        with open(os.path.join(API, mod + ".py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        read |= {(mod, g.top_name(n)) for n in tree.body} & set(g.PINNED_SRC)
+        assert _decorated(mod, tree) == [], mod
+    assert read == set(g.PINNED_SRC)                                 # every pinned name was found and asked
+    assert _decorated("team_evidence", ast.parse("@staticmethod\ndef combat_row():\n    pass\n")) == ["combat_row"]
+
+
+def test_a_change_of_which_items_are_relayed_is_refused(tmp_path):
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "review_rules", "True if h is True else seen", "seen")
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
+
+
+@pytest.mark.parametrize("old,new", [
+    ("right(%s, 3) = '%s'", "right(%s, 2) = '%s'"),
+    ("THEN CAST(:rev AS varchar) ELSE '' END", "THEN CAST(:rev AS varchar) ELSE 'x' END"),
+    ("if False in who)}", "if True in who)}"),
+    ('UNFOUND_OWN = "~"\n', 'UNFOUND_OWN = "!"\n'),
+    ('{True: "~lo", False: "~hi"}', '{True: "~hi", False: "~lo"}'),
+], ids=["read", "write", "lists", "everybody", "one-player"])
+def test_a_change_of_a_findings_mark_is_refused(tmp_path, old, new):
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "seat_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
+
+
+@pytest.mark.parametrize("name,old,new", [
+    ("missed_sides", "word in (UNFOUND_OWN, one)", "word not in (UNFOUND_OWN, one)"),
+    ("stored_findings", "r[4] == UNFOUND_OWN else", "r[4] != UNFOUND_OWN else"),
+], ids=["sides", "whole"])
+def test_a_turned_comparison_in_a_reader_of_the_mark_is_refused(tmp_path, monkeypatch, name, old, new):
+    """The two definitions that compare a word of a finding's mark are held by a pin of their own."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "seat_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
+    monkeypatch.delitem(g.PINNED_SRC, ("seat_evidence", name))
+    classes, findings = _classes(repo)
+    assert classes == ["select"], findings                           # that pin alone gave the answer above
+
+
+@pytest.mark.parametrize("name,old,new", [
+    ("unfound_under", "split(UNFOUND_OWN)[0] or None", "split(UNFOUND_OWN)[-1] or None"),
+    ("_SITTING_UNFOUND", "own=UNFOUND_OWN))", "own=UNFOUND_SIDE[True]))"),
+], ids=["rule-set", "days"])
+def test_a_changed_cut_of_the_mark_is_refused(tmp_path, monkeypatch, name, old, new):
+    """The two places that cut a finding's mark at its word compare nothing: a pin of their own alone holds them."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "seat_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
+    monkeypatch.delitem(g.PINNED_SRC, ("seat_evidence", name))
+    assert _classes(repo)[0] == []                                   # without that pin the change would pass
+
+
+def _new_use(dst, word):
+    """A comparison with a word of a finding's mark in a judged function that no pin holds."""
+    _edit(dst, "seat_evidence", "missed_sides(r[3]) for r in rows}",
+          "missed_sides(r[3]) for r in rows if r[3] != " + word + "}")
+
+
+@pytest.mark.parametrize("word", ["~", "~lo", "~hi"], ids=["everybody", "lower", "higher"])
+def test_a_word_of_a_mark_written_out_in_a_comparison_is_refused(tmp_path, monkeypatch, word):
+    """The words of a finding's mark are none of the closed public selectors."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _new_use(dst, '"' + word + '"')
+    classes, findings = _classes(repo)
+    assert classes == ["select"], findings
+    monkeypatch.setattr(g, "SELECTORS", g.SELECTORS | {word})
+    assert _classes(repo)[0] == []                                   # with the word in that list it would pass
+
+
+@pytest.mark.parametrize("name,use", [("UNFOUND_OWN", "UNFOUND_OWN"), ("UNFOUND_SIDE", "UNFOUND_SIDE[True]"),
+                                      ("UNFOUND_SIDE", "UNFOUND_SIDE[False]")], ids=["everybody", "lower", "higher"])
+def test_a_word_of_a_mark_compared_by_its_name_is_refused(tmp_path, monkeypatch, name, use):
+    """The words are pinned by their source, so a use of the name is judged; a name pinned by its value is not."""
+    repo, dst = _copy(tmp_path)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _new_use(dst, use)
+    classes, findings = _classes(repo)
+    assert classes == ["select"], findings
+    monkeypatch.setitem(g.PINNED, ("seat_evidence", name), None)
+    assert _classes(repo)[0] == []                                   # with a pin by its value it would pass
+
+
+@pytest.mark.parametrize("old,new", [
+    ("            row[place] = v\n", "            row[place] = v if v > 5 else 0\n"),
+    ('"b5_tot": (("b5_tot_s", (0, 2, 3))', '"b5_tot": (("b5_tot_s", (0, 3, 2))'),
+    ('"b5_r", "push_s", "vchg"', '"b5_r", "vchg"'),
+    ('COMBAT_A1_SELF = ("drop", "cost_a1")', 'COMBAT_A1_SELF = ("drop",)'),
+    ('COMBAT_ADDED_SELF = COMBAT_A1_SELF + ("bsrc",)', "COMBAT_ADDED_SELF = COMBAT_A1_SELF"),
+], ids=["a-number", "split", "self", "a1", "added"])
+def test_a_change_of_the_pair_lanes_row_step_is_refused(tmp_path, old, new):
+    repo, dst = _copy(tmp_path)
+    shutil.copy(os.path.join(API, "team_evidence.py"), dst)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "team_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
 
 
 def test_the_copied_tree_is_clean(tmp_path):
@@ -616,7 +788,8 @@ def test_m2_the_dynamic_exemption_is_per_function_and_per_form(tmp_path):
     assert _classes(repo)[0] == []                                  # control: the real loader
     assert set(g.DYNAMIC_ALLOWED) == {("review_boot", "SourceOnly.exec_module"),
                                       ("review_boot", "SourceOnly.find_spec"),
-                                      ("review_boot", "executed_elsewhere")}
+                                      ("review_boot", "executed_elsewhere"),
+                                      ("mode_evidence", "_was_cut")}
     # an exempt form in ANOTHER method of the same class is refused
     repo3, dst3 = _copy(tmp_path / "three")
     _edit(dst3, "review_boot", "    def create_module(self, spec):\n",
