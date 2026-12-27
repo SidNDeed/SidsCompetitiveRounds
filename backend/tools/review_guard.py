@@ -170,6 +170,8 @@ SELECTORS = frozenset({
     # about, the state words of a record and of a game, a side's own fields
     "2v2", "ffa", "owner", "partner", "given", "twice", "judged", "finding",
     "not_attached", "not_recording", "left_early", "intake_off", "not_known",
+    # the state word of a judged game that is not final yet: a pass's count compares it, so as to count it once
+    "evaluated",
     "result", "end", "clock", "frame_bound", "owner_only", "meas_only", "self", "meas", "ph", "hd",
     "card.hand", "card.pair", "card.record", "card.phase", "combat.block", "combat.refill",
     "sub", "unhonoured", "v", "validate", "window_days", "{", "}",
@@ -257,6 +259,7 @@ PINNED = {
     # the time a judging may wait for a held row and one of its statements may run
     ("seat_evidence", "JUDGING_LOCK_MS"): 5000,
     ("seat_evidence", "JUDGING_STATEMENT_MS"): 60000,
+    ("seat_evidence", "FIRST_READING_MS"): 300000,
     ("seat_evidence", "FINDING_RETENTION_DAYS"): 365,
     ("seat_evidence", "COMPAT_ROWS_SHOWN"): 10,
     # rw (the pairing class): the seat record layout's list cap and count bound, reached through the
@@ -464,7 +467,7 @@ PINNED_SRC = {
     ("seat_evidence", "missed_sides"):
         "2b7c26263f3e65535a870bedb0d00e65e9f6015bac08bff0b460a9d68609ef48",
     ("seat_evidence", "stored_findings"):
-        "f10e172d9412c40f743647fe97f5be30ba19003d054681e80546f972ac807507",
+        "526aafd17e74191b714b553a5e38ba99cdcf6f5bfa0b91ce226ef5567c7a511a",
     ("seat_evidence", "unfound_under"):
         "ec259c1f5c7a7bc08fc5f7f99b65eab32288360b868d76a34fe2f74d047c780c",
     ("seat_evidence", "_SITTING_UNFOUND"):
@@ -515,6 +518,13 @@ DYNAMIC_ALLOWED = {
     ("review_boot", "SourceOnly.find_spec"): frozenset({"importlib"}),
     ("review_boot", "executed_elsewhere"): frozenset({"getattr"}),
     ("mode_evidence", "_was_cut"): frozenset({"getattr"}),
+}
+# What the worker's pass hands, by name, to a call that judges nothing: the sweep of deleted accounts' records
+# (evidence_forget.sweep) takes the account deletion's two tools and the key they need. These names are no reach
+# where they stand as that call's own argument, alone or in a conditional one (whose test then says only whether the
+# tool is handed on); the same name anywhere else, and any other name in that call, is followed (test_review_guard).
+HANDED_ON = {
+    ("main", "_forget.sweep"): frozenset({"_hash_steam_id", "MATCH_HMAC_SECRET", "_modlog_scrub_records"}),
 }
 # A value with no runtime input that the guard cannot evaluate (a closed input
 # into code it does not follow, a comprehension over constants): refused
@@ -2645,6 +2655,7 @@ class _Scan:
                         index_ok.update(id(n) for n in ast.walk(part))
         if top is self.tree or isinstance(top, (ast.Assign, ast.AnnAssign)):
             self._module_bool(top)
+        handed = self.handed_on(top)
         for node in ast.walk(top):
             nid = id(node)
             if nid in skip:
@@ -2657,7 +2668,7 @@ class _Scan:
                         self.add(node.lineno, "number")
                     continue
             if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Call)) \
-                    and not isinstance(getattr(node, "ctx", ast.Load()), (ast.Store, ast.Del)):
+                    and not isinstance(getattr(node, "ctx", ast.Load()), (ast.Store, ast.Del)) and nid not in handed:
                 self._alias(node, parents)
             if isinstance(node, ast.Compare):
                 self._compare(node, parents)
@@ -2915,9 +2926,23 @@ class _Scan:
             self.add(0, "text")
 
     # -- reach --
-    def names_in(self, node):
+    def handed_on(self, node):
+        """The name nodes under `node` that HANDED_ON takes out of the reach."""
+        calls = {call: names for (mod, call), names in HANDED_ON.items() if mod == self.mod}
         out = set()
+        for n in ast.walk(node) if calls else ():
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+                names = calls.get(ast.unparse(n.func), ())
+                for a in n.args if names else ():
+                    parts = (a.test, a.body, a.orelse) if isinstance(a, ast.IfExp) else (a,)
+                    out.update(id(p) for p in parts if isinstance(p, ast.Name) and p.id in names)
+        return out
+
+    def names_in(self, node):
+        out, handed = set(), self.handed_on(node)
         for n in ast.walk(node):
+            if id(n) in handed:
+                continue
             if isinstance(n, ast.Name):
                 out.add(n.id)
             elif isinstance(n, ast.arg):

@@ -325,6 +325,32 @@ def test_the_next_try_loads_a_list_that_was_refused_for_now(fresh, tmp_path, mon
     assert cr.refresh_ranges() is st and len(asked) == 2                   # loaded: never asked again
 
 
+@for_now
+def test_the_list_in_use_stays_in_use_while_a_new_one_is_refused_for_now(fresh, tmp_path, monkeypatch,
+                                                                          cls, cause):
+    """Its classes carry its own name, and the health word says refused. A list
+    that fails a check takes it out of use."""
+    first, _st = _loaded(tmp_path, fresh)
+    second = cr.build_ranges_revision(
+        _draft(tmp_path, ranges=RANGES + "[relay]\n192.0.2.128/25\n", name="d2"), fresh)
+    _point(fresh, "ranges-" + second)
+    now, asked = _tries(monkeypatch)
+    pause = cr._cr_rr._BOUNDS["retry_pause_s"]
+    with monkeypatch.context() as m:
+        cause(m)
+        for _ in range(2):
+            assert cr.refresh_ranges().word == cr.ranges_health_word() == "refused"
+            assert cr.classify_address("203.0.113.9") == ("hosting", first)
+            assert cr.classify_address("192.0.2.200") == ("none", first)
+            now[0] += pause
+    assert len(asked) == 2                                                 # two tries, the same list in use
+    now[0] += pause
+    assert cr.refresh_ranges().word == cr.ranges_health_word() == second
+    assert cr.classify_address("192.0.2.200") == ("relay", second)
+    _rev, st = _staged(tmp_path, fresh, sources="")
+    assert st.reason == "sources" and cr.classify_address("203.0.113.9") == ("unknown", "refused")
+
+
 def test_a_list_that_fails_a_check_is_loaded_once(fresh, tmp_path, monkeypatch):
     now, asked = _tries(monkeypatch)
     _rev, st = _staged(tmp_path, fresh, sources="")

@@ -365,6 +365,7 @@ def _summary_sections_for(body, a, b):
 def test_s4_words_and_header_equal_the_api(bot):
     assert bot["AER_SECTIONS_HEADER"] == ae.SECTIONS_HEADER
     assert bot["AER_SECTIONS_PHASE"] == ae.SECTIONS_PHASE
+    assert (bot["AER_KNOWS_HEADER"], bot["AER_KNOWS"]) == (ae.KNOWS_HEADER, ae.KNOWS)
     assert bot["AER_SECTION_SOURCES"] == ae.SECTION_SOURCES
     assert bot["AER_SECTION_STATES"] == ae.SECTION_STATES
     assert bot["AER_SECTION_SEAT_STATES"] == ae.SECTION_SEAT_STATES
@@ -477,6 +478,50 @@ def old_bot_ns():
     return ns
 
 
+def bots_without(word):
+    """The evidence code of every bot in this clone's history whose text does not have `word`, newest first, each
+    once, as (commit, namespace). The history is read and no commit is named, so the bot that is live at the next
+    landing is one of them, whichever it is."""
+    path, seen, out = "backend/discord_bot.py", set(), []
+    log = subprocess.run(["git", "-C", REPO, "rev-list", "--full-history", "HEAD", "--", path],
+                         capture_output=True, timeout=120)
+    if log.returncode or not log.stdout.split():
+        pytest.fail("the bot's history is not readable here: %s" % log.stderr.decode("utf-8", "replace")[:200])
+    rest = {k: v for k, v in bot_ns().items() if not k.startswith(("_aer_", "AER_", "_AER_"))
+            and k not in ("BotPage", "AerItem", "AerSchemaError")}
+    git = subprocess.Popen(["git", "-C", REPO, "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        for commit in log.stdout.decode("ascii").split():
+            git.stdin.write(("%s:%s\n" % (commit, path)).encode("ascii"))
+            git.stdin.flush()
+            head = git.stdout.readline().split()
+            if head[-1:] == [b"missing"]:                       # the file was taken out there
+                continue
+            src = git.stdout.read(int(head[2]) + 1).decode("utf-8").replace("\r\n", "\n")
+            # The evidence code stands in one piece. Its last function, the drawing one, is not needed.
+            start, end = src.find("\nAER_"), src.rfind("\nasync def _aer_")
+            part = src[start + 1:end + 1]
+            if start < 0 or "async def _aer_fetch" not in part or word in src or part in seen:
+                continue
+            seen.add(part)
+            picked = [node for node in ast.parse(part).body if tbot._wanted(node)]
+            for node in picked:
+                if not isinstance(node, (ast.ClassDef, ast.Assign)):
+                    node.decorator_list = []
+            code = "\n".join(ast.dump(node) for node in picked)  # the part can hold another command, which is not asked
+            if code in seen:
+                continue
+            seen.add(code)
+            ns = dict(rest)
+            exec(compile(ast.Module(body=picked, type_ignores=[]), "bot_%s.py" % commit[:8], "exec"), ns)
+            out.append((commit, ns))
+    finally:
+        git.stdin.close()
+        git.stdout.close()
+        git.wait(timeout=60)
+    return out
+
+
 def test_s5_the_new_bot_decodes_a_1a_page(bot):
     for body in (game_body(), summary_body(), summary_body(shape="pair")):
         page, word = bot["_aer_outcome"](200, copy.deepcopy(body))
@@ -484,14 +529,23 @@ def test_s5_the_new_bot_decodes_a_1a_page(bot):
         assert all(g["sections"] == () for g in page.games)
 
 
+def _names_nothing(body):
+    """The page as the api sends it to a caller without KNOWS_HEADER: without the keys that header names."""
+    for key in ae.KNOWS:
+        body["population"].pop(key, None)
+    return body
+
+
 def test_s5_the_base_bot_decodes_a_1a_page_and_refuses_sections():
+    """That bot does not send KNOWS_HEADER. A page with a key of that header is one it refuses."""
     old = old_bot_ns()
     a, b = _pair()
-    for body in (game_body(), summary_body(shape="pair")):
+    assert old["_aer_outcome"](200, summary_body(shape="pair")) == (None, OLD_SCHEMA)
+    for body in (game_body(), _names_nothing(summary_body(shape="pair"))):
         page, word = old["_aer_outcome"](200, copy.deepcopy(body))
         assert word is None and page is not None
     assert old["_aer_outcome"](200, _sections_for(game_body(), a, b)) == (None, OLD_SCHEMA)
-    assert old["_aer_outcome"](200, _summary_sections_for(summary_body(shape="pair"), a, b)
+    assert old["_aer_outcome"](200, _summary_sections_for(_names_nothing(summary_body(shape="pair")), a, b)
                                ) == (None, OLD_SCHEMA)
 
 
@@ -519,6 +573,7 @@ def test_s5_the_new_bot_asks_for_sections_by_header():
     ns = bot_ns(api=_Session())
     asyncio.run(ns["_aer_fetch"]("/x", 42))
     assert calls[0][ae.SECTIONS_HEADER] == ae.SECTIONS_PHASE
+    assert calls[0][ae.KNOWS_HEADER].split(",") == list(ae.KNOWS)
     assert calls[0]["X-Actor-Discord-Id"] == "42"
 
 

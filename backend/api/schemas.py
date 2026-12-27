@@ -12,7 +12,7 @@ from typing import Annotated, Any, ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
-from pydantic import TypeAdapter, ValidationError, WrapValidator, create_model   # own line: the line above is in every request model's route fingerprint
+from pydantic import PrivateAttr, TypeAdapter, ValidationError, WrapValidator, create_model   # own line: the line above is in every request model's route fingerprint
 
 import log_redaction as _schema_logred   # the credential rule (standard library only); BugReportRequest applies it before its clamps
 import storable_text as _schema_stx   # ZERO-BYTE-2's cleaning (standard library only at import); BugReportRequest applies it first
@@ -2103,11 +2103,21 @@ class HealthResponse(BaseModel):
     # both roles by construction; probed by the release train alone (#306).
     # No default.
     team_evidence_build: int
+    # evidence_mends_build: release-train verification plumbing, not a design
+    # mechanism (main._EVIDENCE_MENDS_BUILD; 1 = this build has the mends of the
+    # fair-play records' judging, posting and pages that came after rule set 5's
+    # server part). Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    evidence_mends_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
     # the file's records. No default.
     ban_region_file: str
+    # evidence_forget: what is owed of deleted accounts' fair-play records, in
+    # numbers (evidence_forget.health_word); "not_run" until this process's
+    # worker ran, so always on the standby. No default.
+    evidence_forget: str
     # Which ROLE answered. Before this, /health was byte-identical on the
     # primary and on the read standby -- same status, same version, same
     # database -- so nothing on the network could tell a box that SKIPS writes
@@ -2790,6 +2800,7 @@ class TeamMatchReport(KeptReport):
         "photon_room_id game_version region match_duration started_at hmac_signature is_ranked "
         "reported_by_steam_id t1a_fps t1b_fps t2a_fps t2b_fps t1a_telemetry t1b_telemetry t2a_telemetry "
         "t2b_telemetry game_id game_id_sig point_timeline point_times t1_game_points t2_game_points").split())
+    _as_sent: tuple | None = PrivateAttr(None)   # main._report_as_sent; in no dump
     series_id: str
     t1a: PlayerMatchData
     t1b: PlayerMatchData
@@ -3163,6 +3174,7 @@ class FfaMatchReport(KeptReport):
     KEPT_BEFORE: ClassVar[frozenset] = frozenset((
         "lobby_id players winner_steam_id photon_room_id game_version region match_duration started_at "
         "hmac_signature is_ranked reported_by_steam_id timeline self_lag").split())
+    _as_sent: tuple | None = PrivateAttr(None)   # main._report_as_sent; in no dump
     lobby_id: str
     players: list[FfaPlayerEntry] = Field(..., min_length=2, max_length=FFA_PLAYERS_MAX)
     winner_steam_id: str = Field(..., max_length=20)

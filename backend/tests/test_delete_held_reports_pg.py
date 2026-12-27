@@ -707,6 +707,156 @@ def test_pg_m5_a_capture_with_a_busy_identity_key_keeps_nothing_and_does_not_wai
 
 # -- M7: the walk ---------------------------------------------------------------------------------
 
+async def _bodies(env):
+    return [r["b"] for r in await env.conn.fetch(
+        "SELECT to_jsonb(q)::text AS b FROM match_report_quarantine q ORDER BY created_at, id")]
+
+
+@pytest.mark.parametrize("walked", [True, False], ids=["behind the walk", "in front of the walk"])
+@pytest.mark.parametrize("planted", [False, True], ids=["as it is", "red without the mend"])
+def test_pg_m7_a_held_report_sent_again_behind_a_deletion_is_not_kept_twice(monkeypatch, walked, planted):
+    """The route puts the deleted seat's new name into the repeat (_ffa_name_deleted_seats), so it no longer equals the
+    row on file: it is known by the text it was sent with. Another report of the game is another report: kept, once."""
+    async def body(env):
+        if planted:
+            monkeypatch.setattr(main, "_quarantine_same_report",
+                                lambda mode, stored, incoming, as_sent: main._quarantine_same_payload(stored, incoming))
+        lob, qid, rep = await held(env, plant=None, keep_rep=True)
+        gone, name = lob.sids[2], token(lob, 2)
+        sent = json.loads(rep.model_dump_json())     # before the route: it renames the seat in the report it is given
+        assert sent["players"][2]["steam_id"] == gone and sent["players"][2]["display_name"] == name, "premise"
+        await delete(env, gone)
+        if walked:
+            assert (await scrub(env))["closed"] == 1 and await stamped(env, gone) is not None
+
+        answers = []
+
+        async def again(report):
+            a = await env.submit(main.FfaMatchReport.model_validate(report))
+            assert a.status == 409, a
+            answers.append(a)
+            return len(await _bodies(env))
+        assert [await again(sent) for _ in range(2)] == ([2, 2] if planted else [1, 1]), "a repeat is a second row"
+        if planted:
+            return
+        other = main.FfaMatchReport.model_validate(dict(sent, match_duration=(sent["match_duration"] or 0) + 1))
+        other.hmac_signature = hmac.new(MSECRET.encode(), main._ffa_hmac_canonical(other, True).encode(),
+                                        hashlib.sha256).hexdigest()
+        other = json.loads(other.model_dump_json())
+        assert [await again(other) for _ in range(2)] == [2, 2], "another report is kept, and once"
+        await scrub(env)
+        assert await again(sent) == 2 and await again(other) == 2, "either one again, behind the walk"
+        assert not [b for b in await _bodies(env) if gone in b or name in b], "a held row names the deleted account"
+        assert not [a for a in answers if gone in str(a) or name in str(a)], "an answer names the deleted account"
+        games = await env.conn.fetchval("SELECT COUNT(*) FROM ffa_matches")
+        for r in await env.conn.fetch("SELECT id FROM match_report_quarantine"):
+            for kind in ("accept", "credit"):
+                a = await act(env, kind, str(r["id"]))
+                assert a.status != 200, ("a held game with a deleted seat was applied", kind, a)
+        assert await env.conn.fetchval("SELECT COUNT(*) FROM ffa_matches") == games
+    run_env(monkeypatch, body)
+
+
+@pytest.mark.parametrize("walks", [(1, 1), (0, 1), (0, 0)], ids=["a walk behind each", "one walk", "no walk"])
+def test_pg_m7_two_deletions_of_one_game_and_the_same_report_again(monkeypatch, walks):
+    """The row on file was rewritten once for each deletion, the repeat is rewritten for both at once: one text. Two
+    repeats at the same time meet under the group's lock and add no row either."""
+    async def body(env):
+        lob, qid, rep = await held(env, plant=None, keep_rep=True)
+        sent = json.loads(rep.model_dump_json())
+        for k, walk in zip((2, 3), walks):
+            await delete(env, lob.sids[k])
+            if walk:
+                assert (await scrub(env))["closed"] >= 1
+        both = await asyncio.gather(*[env.submit(main.FfaMatchReport.model_validate(sent)) for _ in range(2)])
+        assert [a.status for a in both] == [409, 409], both
+        assert len(await _bodies(env)) == 1, "a repeat is a second row"
+        assert not [p for p in ("_as_sent", "as_sent") if p in " ".join(await _bodies(env))]
+    run_env(monkeypatch, body)
+
+
+async def closed_with_report(env, name, card, *, version=None):
+    """A lobby of four with game 1 recorded, closed, and the signed report of game 2 as it is sent: the winner reports,
+    entry 2 is called `name`, entry 0 picked `card`. Nothing is held yet."""
+    lob = await env.lobby(4, gated=False, ranked=True)
+    a, _r = await signed(env, lob, 1, results_with_winner(lob, 1))
+    assert a.status == 200, ("fixture: game 1 recorded", a)
+    await env.conn.execute("UPDATE ffa_lobbies SET status = 'completed' WHERE id = $1", lob.lid)
+    rep = await env.report_req(lob, 2, results_with_winner(lob, 1))
+    for k, p in enumerate(rep.players):
+        p.display_name = name if k == 2 else token(lob, k)
+    rep.players[0].cards = [schemas.CardPick(card_name=card, pick_order=1, round_number=1)]
+    rep.game_version = version
+    rep.hmac_signature = hmac.new(MSECRET.encode(), main._ffa_hmac_canonical(rep, True).encode(),
+                                  hashlib.sha256).hexdigest()
+    return lob, json.loads(rep.model_dump_json())
+
+
+async def send_held(env, lob, report):
+    """Submit a report that the closed lobby cannot take; the payloads held for the lobby after it."""
+    a = await env.submit(main.FfaMatchReport.model_validate(report))
+    assert a.status == 409, a
+    return [json.loads(r["b"]) for r in await env.conn.fetch(
+        "SELECT payload::text AS b FROM match_report_quarantine WHERE group_id = $1 ORDER BY created_at, id", lob.lid)]
+
+
+@pytest.mark.parametrize("name,card,other", [("Poison", "Poison", "Poison+"), ("ann", "Cannon", "Cannoneer")],
+                         ids=["the whole name", "a part of a word"])
+def test_pg_m7_a_report_that_differs_in_a_card_quoting_the_deleted_player_is_kept_beside_the_walked_row(
+        monkeypatch, name, card, other):
+    """The held report has a card named like the player (or a word with the name in it), the player's account is deleted
+    and the walk rewrote the row; then a report comes that differs in that card only. Both are kept."""
+    async def body(env):
+        lob, first = await closed_with_report(env, name, card)
+        assert len(await send_held(env, lob, first)) == 1, "premise: held as it was sent"
+        await delete(env, lob.sids[2])
+        assert (await scrub(env))["closed"] == 1
+        second = json.loads(json.dumps(first))
+        second["players"][0]["cards"][0]["card_name"] = other
+        held_now = await send_held(env, lob, second)
+        assert len(held_now) == 2, "RED BEFORE: the second report was taken for the first and dropped"
+        assert [b["players"][0]["cards"][0]["card_name"] for b in held_now] == [main.QSCRUB_TEXT_GONE] * 2
+    run_env(monkeypatch, body)
+
+
+def test_pg_m7_a_report_that_comes_after_the_walk_is_kept_without_the_texts_that_quote_the_deleted_player(monkeypatch):
+    """The deletion's walk has ended and is stamped; then the first report of the game comes, its card and its version
+    text quoting the player's old name and old id. The row holds neither. All else is as it was sent, under the seat's
+    new name and with a signature that verifies, and every staff output and action answers as for the same report without
+    a quote (Accept and Credit refuse a game with a deleted seat). Without a quote a repeat adds no row."""
+    async def body(env):
+        answers = []
+        for quoted in (False, True):
+            lob, sent = await closed_with_report(env, "Qzxvlate", "by Qzxvlate" if quoted else "Buckshot", version="1.41.0")
+            gone = lob.sids[2]
+            if quoted:
+                sent["game_version"] = "v %s" % gone
+            await delete(env, gone)
+            assert (await scrub(env))["closed"] == 1 and await stamped(env, gone) is not None, "premise: the walk has ended"
+            (kept,) = await send_held(env, lob, sent)
+            text = json.dumps(kept).casefold()
+            assert gone not in text and "qzxvlate" not in text, "RED BEFORE: the row quotes the deleted player"
+            tomb = await env.conn.fetchval("SELECT steam_id FROM players WHERE id = $1", lob.pids[2])
+            want = json.loads(json.dumps(sent))
+            want["players"][2].update(steam_id=tomb, display_name=main.QSCRUB_DELETED_NAME)
+            want["hmac_signature"] = kept["hmac_signature"]
+            if quoted:
+                want["game_version"] = want["players"][0]["cards"][0]["card_name"] = main.QSCRUB_TEXT_GONE
+            assert main._quarantine_same_payload(json.dumps(want), json.dumps(kept)), (want, kept)
+            assert main._verify_ffa_hmac(main.FfaMatchReport.model_validate(kept)) == "v2"
+            qid = str(await env.conn.fetchval("SELECT id FROM match_report_quarantine WHERE group_id = $1", lob.lid))
+            word = await verdict(env, qid)
+            out = await outputs(env, lob, qid)
+            assert_hidden(out, [gone, "Qzxvlate"])
+            if not quoted:
+                assert len(await send_held(env, lob, sent)) == 1, "a repeat is a second row"
+            a = await act(env, "discard", qid)
+            assert a.status == 200, a
+            answers.append((word, out["accept"], out["credit"]))
+        assert answers[0] == answers[1] and json.loads(answers[0][1])[0] != 200, answers
+    run_env(monkeypatch, body)
+
+
 def test_pg_m7_stamp_is_final_capture_after_deletion_refused(monkeypatch):
     """After the walk stamped a deletion, no held row can name it: a capture
     of a report naming the deleted id keeps nothing ("deleted"), whether it
@@ -719,9 +869,10 @@ def test_pg_m7_stamp_is_final_capture_after_deletion_refused(monkeypatch):
         res = await scrub(env)
         assert res["closed"] == 1 and await stamped(env, gone) is not None, res
         n0 = await env.conn.fetchval("SELECT COUNT(*) FROM match_report_quarantine")
+        pl = json.loads(rep.model_dump_json())     # before the route: it renames the seat in the report it is given
         a = await env.submit(rep)
         assert a.status != 200, a
-        pl = json.loads(rep.model_dump_json())
+        assert gone in [p["steam_id"] for p in pl["players"]], "premise: the new body names the deleted id"
         pl["photon_room_id"] = pl["photon_room_id"] + "_c"
         assert await capture(env, lob, pl) == "deleted"
         assert await env.conn.fetchval("SELECT COUNT(*) FROM match_report_quarantine") == n0

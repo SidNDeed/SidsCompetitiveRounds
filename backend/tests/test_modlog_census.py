@@ -676,6 +676,7 @@ CLOSED = {
             ('POST', '/api/v1/chat/moderate/spam-patterns/revoke'),
             ('POST', '/api/v1/i18n/revert'),
             ('POST', '/api/v1/i18n/review'),
+            ('POST', '/api/v1/internal/beta-build'),
             ('POST', '/api/v1/internal/chat/lockdown'),
             ('POST', '/api/v1/internal/moderation-cases/{case_id}/notified'),
         ),
@@ -948,7 +949,8 @@ CLOSED = {
 # The team evidence store (A1): gameplay 93 -> 98 by its five routes.
 # The 1v1 movement record's store: gameplay 98 -> 99 by its one route.
 # The podium titles are written by the janitor (23 Dec 2026): read_upkeep 64 -> 45, nineteen reads wrote nothing else and are 'read' now.
-CLOSED_LENGTHS = {'automatic': 1, 'config': 26, 'gameplay': 99, 'own': 66, 'read_upkeep': 45, 'service': 27}
+# The drop tool's mark: config 26 -> 27 by its one route.
+CLOSED_LENGTHS = {'automatic': 1, 'config': 27, 'gameplay': 99, 'own': 66, 'read_upkeep': 45, 'service': 27}
 
 
 def closed_failures(census=None, closed=None):

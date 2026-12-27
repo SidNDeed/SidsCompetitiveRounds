@@ -290,7 +290,7 @@ def summary_body(page=1, pages=3, shape="player"):
     body = game_body(page, pages, shape)
     body["catalog"] = [ae._catalog_row(w)]
     body["games"] = []
-    body["population"]["win_computed_at"] = "2026-10-16T00:00:00+00:00"
+    body["population"].update(win_computed_at="2026-10-16T00:00:00+00:00", win_truncated=[w.base])
     basis = "player" if shape == "player" else "pair"
     plan = [(0, None)] if shape == "player" else [(0, 1), (1, 0)]
     body["windows"] = [
@@ -398,7 +398,11 @@ def test_the_1a_decoder_accepts_a_served_page_and_refuses_every_break(bot):
     assert [next(iter(p.catalog.values()))["kind"] for p in kind_pages] == ["R", "T", "D"]
     assert set(page.population) == {"key", "days", "lag_s", "games", "computed_at",
                                     "truncated"}
-    assert set(s.population) == set(page.population) | {"win_computed_at"}
+    assert set(s.population) == set(page.population) | {"win_computed_at", "win_truncated"}
+    assert len(s.population["win_truncated"]) == 1
+    whole = summary_body(shape="pair")                      # nothing was cut: the api leaves the key out
+    whole["population"].pop("win_truncated")
+    assert "win_truncated" not in dec(whole, "1a").population
 
     def broken(mutate, maker=game_body):
         b = maker()
@@ -414,6 +418,9 @@ def test_the_1a_decoder_accepts_a_served_page_and_refuses_every_break(bot):
     assert broken(lambda b: b["registry"].update(legend={}))
     assert broken(lambda b: b["population"].update(win_computed_at="now"))
     assert broken(lambda b: b["population"].pop("win_computed_at"), summary_body)
+    assert broken(lambda b: b["population"].update(win_truncated=[]))             # a page of games
+    assert broken(lambda b: b["population"].update(win_truncated=[True]), summary_body)
+    assert broken(lambda b: b["population"].update(win_truncated="1"), summary_body)
     assert broken(lambda b: b["population"].update(games=True))
     assert broken(lambda b: b["baseline"].update(scan=True))
     assert broken(lambda b: b["registry"]["census"].update(M=[True, 1]))

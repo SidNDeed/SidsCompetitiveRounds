@@ -1548,7 +1548,7 @@ async def _h5_delete_active_seat(env, *, queue_row):
     the gone rule is sent while deletion is paused after its readmission
     sweep.  queue_row=False first removes the seat's ffa_queue row, so the
     seat-row discovery is deletion's only route to the lobby (the queue-row
-    route also closes a played lobby, which fences the hold by itself).
+    route records the departure once more and leaves the lobby active).
     Returns (lobby, seat, readmission rows, departed ids)."""
     lob = await _rdm_lobby(env)
     await _present(env, lob, 1, 50.0)
@@ -1592,9 +1592,9 @@ def test_h5_deletion_locks_an_active_seat_before_hold_creation(monkeypatch):
 
 
 def test_h5_deletion_records_the_departure_of_an_active_seat(monkeypatch):
-    """H5 departure side: with the seat's queue row in place (deletion closes
-    the played lobby through it), the seat-row discovery still appends the
-    departure before the lobby closes, and no hold is recreated."""
+    """H5 departure side: with the seat's queue row in place (deletion reaches
+    the started lobby through it too, and leaves it active for the others),
+    the departure is recorded and no hold is recreated."""
     async def body(env):
         lob, seat, rows, departed = await _h5_delete_active_seat(env, queue_row=True)
         assert lob.pids[1] in departed, ("H5 active departed", departed)
@@ -1765,7 +1765,10 @@ def test_h5_report_repeats_participant_lookup_below_the_lobby_lock(monkeypatch):
     key cannot be taken exclusive (55P03 under a 2 s lock_timeout of its
     own). Part B keeps the rule with the pause at the gate's entry, where the
     report holds no identity key: the deletion lands first, the report is
-    answered 404 and journals nothing of the deleted member."""
+    answered 404 and journals nothing of the deleted member. 404 because this
+    case runs with no secret set, so the ledger of deletions cannot name the
+    id; with one, the seat counts as one who left and nothing raw is stored
+    either (test_ffa_deleted_left_pg.py)."""
     async def body(env):
         remove_bound = _bound_route_sessions(env)
         try:

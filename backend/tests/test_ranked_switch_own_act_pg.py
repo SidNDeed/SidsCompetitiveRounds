@@ -229,6 +229,7 @@ PLACES = {
     ("main.py", "toggle_ranked"): 1,            # the player's own switch
     ("main.py", "queue_join"): 1,               # the 1v1 queue's button
     ("main.py", "delete_player_data"): 1,       # the deletion: off
+    ("main.py", "_nameless_player"): 1,         # the row that stands in for deleted accounts: off
     ("models.py", "Player"): 1,                 # the column
 }
 

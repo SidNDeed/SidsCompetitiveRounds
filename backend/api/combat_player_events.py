@@ -147,7 +147,7 @@ def _lane(rec, own, only_met):
                                    "contacts": 0})
         entry["contacts"] += 1
     lines = sorted(met.values(), key=lambda m: m["tc"])[:PRESSES_MAX]
-    out = {"cut": cut,
+    out = {"cut": cut or len(met) > PRESSES_MAX,
            "contacts": {"listed": len(tcs), "active": active,
                         "no_press": sum(1 for j in matched if j is None)},
            "presses": [{"offset_ms": m["offset_ms"], "active": m["active"],

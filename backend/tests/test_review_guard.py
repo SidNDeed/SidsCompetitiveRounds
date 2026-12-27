@@ -225,6 +225,36 @@ def test_a_change_of_the_pair_lanes_row_step_is_refused(tmp_path, old, new):
     assert classes == ["pinned"], findings
 
 
+@pytest.mark.parametrize("call,followed", [
+    ("_forget.sweep(f, _hash_steam_id if MATCH_HMAC_SECRET else None, _modlog_scrub_records)", set()),
+    ("_forget.sweep(f, _other)", {"_other"}),                              # another name in that call
+    ("_forget.sweep(f, _hash_steam_id(f))", {"_hash_steam_id"}),           # called, not handed on
+    ("_forget.sweep(f, scrub=_modlog_scrub_records)", {"_modlog_scrub_records"}),
+    ("_sev.sweep(f, _hash_steam_id)", {"_hash_steam_id"}),                 # another call
+    ("_forget.sweep(f, _hash_steam_id) or _hash_steam_id", {"_hash_steam_id"})])
+def test_what_the_pass_hands_to_the_sweep_is_no_reach_and_nothing_else_is_let_out(call, followed):
+    names = ("_hash_steam_id", "_modlog_scrub_records", "_other")
+    src = "MATCH_HMAC_SECRET = None\n" + "".join("def %s(s):\n    return s\n" % n for n in names)
+    s = g._Scan("main", "synthetic", src + "async def review_worker_pass(f):\n    await (%s)\n" % call)
+    assert s.reach({"review_worker_pass"}) == {"review_worker_pass"} | followed
+    # in any other module the same call hands nothing on
+    t = g._Scan("seat_evidence", "synthetic", src + "async def review_worker_pass(f):\n    await (%s)\n" % call)
+    assert t.reach({"review_worker_pass"}) >= followed | ({"_hash_steam_id"} if "_hash_steam_id" in call else set())
+    assert set(g.HANDED_ON) == {("main", "_forget.sweep")}
+
+
+@pytest.mark.parametrize("line,classes", [
+    ("await _forget.sweep(f, _hash_steam_id if MATCH_HMAC_SECRET else None)", []),
+    ("await _sev.sweep(f, _hash_steam_id if MATCH_HMAC_SECRET else None)", ["unresolved"]),
+    ("await _forget.sweep(f, _hash_steam_id if MATCH_HMAC_SECRET > 7 else None)", ["number", "unresolved"])])
+def test_the_test_of_a_handed_on_argument_is_no_decision_and_any_other_is(line, classes):
+    src = ('import os\n\nMATCH_HMAC_SECRET = os.getenv("MATCH_HMAC_SECRET", "")\n\n\ndef _hash_steam_id(s):\n    return s\n'
+           "\n\nasync def review_worker_pass(f):\n    %s\n" % line)
+    s = g._Scan("main", "synthetic", src)
+    s.check_nodes([s.defs["review_worker_pass"]])
+    assert sorted(c for _l, _line, c in s.findings) == classes
+
+
 def test_the_copied_tree_is_clean(tmp_path):
     repo, _dst = _copy(tmp_path)
     assert _classes(repo)[0] == []

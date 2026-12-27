@@ -820,9 +820,10 @@ def test_each_purge_removes_its_own_findings_alone(world, make_state):
     assert len(world.findings()) == 1
 
 
-def test_a_deleted_accounts_finding_stays_and_names_nobody(world, make_state, monkeypatch):
-    """The finding holds the internal player id alone, never a Steam id or a name, so the deletion has nothing to
-    change in it; what a reader shows for that id is the anonymised row."""
+def test_a_deletion_takes_the_accounts_own_finding_and_leaves_another_players(world, make_state, monkeypatch):
+    """A finding of a mode is about one player. The deletion of another player of its games leaves it as it is: it
+    holds internal ids alone, never a Steam id or a name. The deletion of the player it is about takes it. Neither
+    is judged again: a day with a deleted player is closed, and the next pass changes nothing."""
     import cf_asm
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", SECRET)
     own_records(world, "ffa")
@@ -832,18 +833,16 @@ def test_a_deleted_accounts_finding_stays_and_names_nobody(world, make_state, mo
     assert len(before) == 1
     raw = json.dumps(se._jsonv(before[0]["details"])) + before[0]["dedup_key"]
     assert not any(s in raw for s in STEAM.values()) and "Made-up" not in raw
-    sig = hmac.new(SECRET.encode(), ("delete:%s" % STEAM["C"]).encode(), hashlib.sha256).hexdigest()
+    assert se._jsonv(before[0]["details"])["player"] == str(world.ids["C"])
 
-    async def delete():
+    async def delete(name):
+        sig = hmac.new(SECRET.encode(), ("delete:%s" % STEAM[name]).encode(), hashlib.sha256).hexdigest()
         async with world.sm() as db:
-            return await main.delete_player_data(STEAM["C"], cf_asm.FakeRequest(), sig=sig, _slot=None, db=db)
-    world.live.run(delete())
-    assert world.findings() == before
-    (p,) = world.rows("SELECT steam_id, display_name, deleted_at FROM players WHERE id = :i",
-                      i=se._jsonv(before[0]["details"])["player"])
-    assert p["steam_id"].startswith("deleted_") and p["deleted_at"] is not None and "C" != p["display_name"][-1]
-    # judged again after the deletion: the same finding on the same player, his place read from the new order
-    world.run_pass(make_state(mk.block_rule("ffa")))
-    (after,) = world.findings()
-    assert (after["id"], se._jsonv(after["details"])["player"]) == (
-        before[0]["id"], se._jsonv(before[0]["details"])["player"])
+            return await main.delete_player_data(STEAM[name], cf_asm.FakeRequest(), sig=sig, _slot=None, db=db)
+    for name, left in (("D", before), ("C", [])):                 # D played one of the two games of C's day
+        world.live.run(delete(name))
+        (p,) = world.rows("SELECT steam_id, display_name, deleted_at FROM players WHERE id = :i", i=world.ids[name])
+        assert p["steam_id"].startswith("deleted_") and p["deleted_at"] is not None and name != p["display_name"][-1]
+        assert world.findings() == left, name
+        world.run_pass(make_state(mk.block_rule("ffa")))
+        assert world.findings() == left, name

@@ -82,6 +82,30 @@ def test_a_reviewed_flag_keeps_the_details_its_verdict_was_given_on(world, make_
 
 
 @both
+def test_the_open_flag_follows_its_finding_to_a_newer_last_game(world, make_state, posting, mode):  # noqa: F811
+    """A newer game with the same counts takes the place of the day's last one,
+    which is made invalid: the finding says the same and names the newer game,
+    and so does its open flag, one revision on and due to be posted again. A
+    reviewed flag stays on the game its verdict was given on."""
+    st = make_state(mk.hit_rule(mode, post=True))
+    one = _raised(world, mode, st)
+    games, said = [str(one["game_id"])], []
+    for column in ("discord_posted_at", "reviewed_at"):
+        games.append(world.game(mode, 3, [("A", 20, 20), ("B", 20, 20), ("C", 60, 20), ("D", 20, 20)]))
+        world.do("UPDATE %s SET invalidated_at = now() WHERE id = CAST(:g AS uuid)" % SEATS[mode][1], g=games[-2])
+        world.do("UPDATE flagged_matches SET %s = now() WHERE id = :i" % column, i=one["flag_id"])
+        out = world.run_pass(st)
+        assert (out["fired"], out["rule_errors"]) == (1, 0), out
+        (f,) = world.findings()
+        assert (f["id"], f["flag_id"], f["details"]) == (one["id"], one["flag_id"], one["details"])
+        (flag,) = world.rows(
+            "SELECT %s AS game, discord_posted_at AS posted, discord_evidence_revision AS revision "
+            "FROM flagged_matches WHERE id = :i" % me.FLAG_COLUMN[mode], i=one["flag_id"])
+        said.append((str(f["game_id"]), str(flag["game"]), flag["posted"], flag["revision"]))
+    assert said == [(games[1], games[1], None, 2), (games[2], games[1], None, 2)]
+
+
+@both
 @pytest.mark.parametrize("own,other,state", [
     (20, 20, "not_found"),
     (20, None, "not_found"),                   # the player the flag names is known, another one is not

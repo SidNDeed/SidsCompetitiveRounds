@@ -25,7 +25,9 @@ combat record, cards from the card record.
 The games are the tab's own: the player's ranked 1v1 games that ended in the
 window and stand (admin_cheat_page._PLAYER_WINDOW), the newest PL_GAMES_MAX of
 them (`games_capped` says when there were more). A record is a game's by the
-lane's own attachment, as _records_sql of that module states it. Two blocks
+lane's own attachment, as _records_sql of that module states it. One that is
+stored and waits for its lane's pass (a page opened right after the game) gives
+no value yet, and no cause either: it is not "lost" (PL_BUILDS_SQL). Two blocks
 have another window and say so: `build.all_time`, and `findings_daily` (the
 cheats read's fixed days). `luck` reads the per-day sums of every UTC day the
 window touches, whatever clock the read's own days go by (admin_cheat_page.cp_clock);
@@ -75,11 +77,19 @@ SELECT m.id, m.ended_at, """ + _pl_cp.GAME_DAY + """ AS day,
 
 # Both players of each game: `never` when the mod never signed in for the account (not
 # said of a deleted one), `filed` when it sent the match report, and the report's build.
+# `seat_stored`, `combat_stored`, `card_stored`: a record of that player about the other one
+# is stored for the game's room, attached to the game or not. Each table has an index on
+# attach_key.
+PL_RECORD_LANES = ("seat", "combat", "card")
 PL_BUILDS_SQL = """
 SELECT m.id AS match_id, (p.id = CAST(:pid AS uuid)) own,
        (p.mod_seen_at IS NULL AND p.mod_version IS NULL AND p.steam_auth_seen_at IS NULL
         AND p.deleted_at IS NULL) never,
-       (m.reported_by IS NOT DISTINCT FROM p.id) filed, m.reporter_mod_version ver
+       (m.reported_by IS NOT DISTINCT FROM p.id) filed, m.reporter_mod_version ver,
+       """ + ",\n       ".join(
+    "EXISTS (SELECT 1 FROM %s_evidence e WHERE e.attach_key = m.photon_room_id AND e.seat_player_id = p.id "
+    "AND e.other_player_id IN (m.player1_id, m.player2_id)) %s_stored" % (lane, lane)
+    for lane in PL_RECORD_LANES) + """
   FROM matches m JOIN players p ON p.id IN (m.player1_id, m.player2_id)
  WHERE m.id = ANY(CAST(:ids AS uuid[]))
  ORDER BY m.id, p.id LIMIT CAST(:lim AS int)"""
@@ -202,13 +212,14 @@ def pl_one_word(words):
     return ws.pop() if len(ws) == 1 else None
 
 
-def _pl_record_word(lane, records, known, lists=False):
+def _pl_record_word(lane, records, stored, known, lists=False):
     """play_why's word for a value of the record `lane` of one seat of one
-    game. `records`: {lane: that seat's record or None}; `lists`: the value is
-    one of the lists that are removed after the keeping time."""
+    game. `records`: {lane: that seat's record as it was read, or None};
+    `stored`: {lane: whether that record is stored, read or not}; `lists`: the
+    value is one of the lists that are removed after the keeping time."""
     r = records[lane]
-    return _pl_pw.pw_record(came=r is not None, purged=bool(lists and r and r["purged"]),
-                            sibling=any(x is not None for k, x in records.items() if k != lane), **known)
+    return _pl_pw.pw_record(came=stored[lane], purged=bool(lists and r and r["purged"]),
+                            sibling=any(there for k, there in stored.items() if k != lane), **known)
 
 
 def pl_causes(games, builds, shots, combat, hands):
@@ -223,17 +234,18 @@ def pl_causes(games, builds, shots, combat, hands):
             k = (m, seat == "self")
             p, told = who.get(k) or {}, (shot_of.get((m, seat != "self")) or {}).get("told")
             known = {"never": bool(p.get("never")), "build": _pl_pw.pw_game_build(p.get("filed"), p.get("ver"), told)}
-            # the opponent's combat record is not read: only the player's own is
+            # the opponent's combat record is not read, only whether it is stored
             records = {"seat": shot_of.get(k), "combat": combat_of.get(k), "card": card_of.get(k)}
-            out[seat][m] = _pl_record_word("card", records, known, lists=True)
+            stored = {lane: r is not None or bool(p.get(lane + "_stored")) for lane, r in records.items()}
+            out[seat][m] = _pl_record_word("card", records, stored, known, lists=True)
             if seat != "self":
                 continue
-            out["shots"][m] = _pl_record_word("seat", records, known)
-            out["refused"][m] = out["aim"][m] = _pl_record_word("combat", records, known)
-            out["gun"][m] = _pl_record_word("combat", records, known, lists=True)
+            out["shots"][m] = _pl_record_word("seat", records, stored, known)
+            out["refused"][m] = out["aim"][m] = _pl_record_word("combat", records, stored, known)
+            out["gun"][m] = _pl_record_word("combat", records, stored, known, lists=True)
             fired = _pl_counts(records["combat"]["totals"], len(_pl_combat.TOT)) if records["combat"] else None
             out["used"][m] = _pl_pw.pw_counter(
-                record=any(x is not None for x in records.values()),
+                record=any(stored.values()),
                 own_volleys=fired[_pl_combat.TOT["volleys"]] if fired else None, **known)
     return out
 

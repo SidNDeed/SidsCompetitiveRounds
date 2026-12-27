@@ -420,7 +420,25 @@ def _top_constants(mod):
     module's fresh code objects (_fresh: compiled once per path, size and
     md5), never from an AST kept in memory (round 11: main.py's AST held
     for this outgrew the seats' memory bound). Memoised by the identity of
-    the fresh code list."""
+    the fresh code list.
+
+    An alias of an int is in the table too (`NAME = SOURCE`), with
+    SOURCE's constant, by ONE step and no more. Both names keep the rule
+    above: one binding in the module's top-level code, none in nested
+    code. NAME's one store is reached only from a load of the bare name
+    SOURCE; SOURCE's one store is reached only from the load of its
+    constant, whose type is int exactly (no bool). Refused, so not in the
+    table: an alias of an alias, an alias of a value of any other type or
+    of anything computed, and either name bound a second time by any form
+    (an assignment, an augmented one, del, a loop, a with, an import, a
+    `global` in a function).
+
+    "Reached only from": no jump lands on the store, so the instruction
+    before it is the one that made the value (`A if c else B` and `c and
+    B` are ONE store two arms reach). A jump to an argument prefix of the
+    store (EXTENDED_ARG, there for every name past the module's 256th) is
+    a jump to the store, and is carried over the skipped prefixes. A jump
+    to the load before the store is no other way in: the load still runs."""
     codes = _fresh(mod)
     if not codes:
         return {}
@@ -430,7 +448,9 @@ def _top_constants(mod):
     import dis as _dis
     top = codes[0]
     stores, out, prev = {}, {}, None
+    straight, alias, landed = set(), {}, False
     for ins in _dis.get_instructions(top):
+        landed = landed or ins.is_jump_target
         if ins.opname in ("EXTENDED_ARG", "CACHE", "NOP"):
             continue                       # an argument prefix, not a step
         if ins.opname in ("STORE_NAME", "DELETE_NAME", "STORE_GLOBAL",
@@ -439,7 +459,12 @@ def _top_constants(mod):
             if (ins.opname == "STORE_NAME" and prev is not None
                     and prev.opname == "LOAD_CONST"):
                 out.setdefault(ins.argval, []).append(prev.argval)
-        prev = ins
+                if not landed:
+                    straight.add(ins.argval)
+            elif (ins.opname == "STORE_NAME" and prev is not None
+                    and prev.opname == "LOAD_NAME" and not landed):
+                alias[ins.argval] = prev.argval
+        prev, landed = ins, False
     nested = set()
     for c in codes[1:]:
         for ins in _dis.get_instructions(c):
@@ -447,6 +472,12 @@ def _top_constants(mod):
                 nested.add(ins.argval)
     table = {k: v[0] for k, v in out.items()
              if len(v) == 1 and stores.get(k) == 1 and k not in nested}
+    # the sources an alias may have: fixed before the first alias is added,
+    # so no alias is one
+    ints = {k for k in straight if type(table.get(k)) is type(0)}
+    for k, source in alias.items():
+        if stores.get(k) == 1 and k not in nested and source in ints:
+            table[k] = table[source]
     _CONSTS[id(codes)] = (codes, table)
     return table
 
@@ -454,8 +485,9 @@ def _top_constants(mod):
 def trusted_constant(v, mod, name):
     """Whether data value `v` is the literal module `mod`'s own source binds
     `name` to: exactly one binding of `name` in the module's code, a
-    constant stored straight into it, of exactly v's type and equal to it,
-    and no function of the module writes `name` (_top_constants)."""
+    constant stored straight into it (or, one step and no more, the bare
+    name of an int so bound), of exactly v's type and equal to it, and no
+    function of the module writes `name` (_top_constants)."""
     origin = _origin(mod)
     if origin is None or origin == "frozen":
         return False

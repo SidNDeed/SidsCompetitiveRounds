@@ -2623,6 +2623,12 @@ def test_s28_every_closer_writes_its_record(monkeypatch):
         for games, path, status in ((0, "member_deleted", "canceled"),
                                     (1, "member_deleted_played", "completed")):
             lob = await env.lobby(5, t=30.0, games_played=games)
+            if games:
+                # A played lobby ends with the deletion only when it leaves at most
+                # one member and no game runs; the others otherwise play on
+                # (test_ffa_deleted_left_pg.py).
+                await env.conn.execute("UPDATE ffa_lobbies SET departed_ids = $2 WHERE id = $1",
+                                       lob.lid, [lob.pids[0], lob.pids[1], lob.pids[3]])
             a = await _delete_member(env, lob.sids[2])
             assert a.status == 200, ("S28 delete", path, a)
             row = await env.lobby_row(lob)
@@ -2899,8 +2905,9 @@ def test_s36_every_closer_on_a_started_lobby(monkeypatch):
         assert row["status"] == "completed" and row["dissolve_path"] == "quiet_close", \
             ("S36 c", row["status"], row["dissolve_path"])
         assert all(b["settled_at"] is not None for b in await env.bets(c_lob)), "S36 c reconcile"
-        # (d) member deletion with zero games does not cancel it; (e) the
-        # played-or-started row closes it completed with the reconcile.
+        # (d) member deletion with zero games does not cancel it; (e) it is a leave:
+        # the seat is recorded as departed, the lobby stays active for the others
+        # and the bet stays open for their report.
         lob = await env.lobby(5, t=30.0)
         await _full_grant(env, lob, 30.0)
         bid, _ = await env.bettor()
@@ -2909,9 +2916,9 @@ def test_s36_every_closer_on_a_started_lobby(monkeypatch):
         assert a.status == 200, ("S36 d delete", a)
         row = await env.lobby_row(lob)
         assert row["status"] != "canceled", ("S36 d", row["status"])
-        assert row["status"] == "completed" and row["dissolve_path"] == "member_deleted_played", \
-            ("S36 e", row["status"], row["dissolve_path"])
-        assert all(b["settled_at"] is not None for b in await env.bets(lob)), "S36 e reconcile"
+        assert row["status"] == "active" and list(row["departed_ids"]) == [lob.pids[2]], \
+            ("S36 e", row["status"], row["dissolve_path"], row["departed_ids"])
+        assert all(b["settled_at"] is None for b in await env.bets(lob)), "S36 e bets stay open"
         # (f) the leave dissolve does not match: the departure path. Twice:
         # gated, and with assembly_v1 cleared so the statement's own grant
         # term is the only guard.

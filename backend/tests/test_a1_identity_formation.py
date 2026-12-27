@@ -3213,7 +3213,7 @@ def test_the_lease_gate_is_never_wrapped_in_a_swallowing_scope(site):
 # commitment point by definition, whether or not anyone remembered to list it.
 #
 # The walk is interprocedural because the code is: team_lobby_start and
-# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:66546, ovt_lobby_start's at main.py:66690) while the gate
+# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:66548, ovt_lobby_start's at main.py:66692) while the gate
 # that covers them lives in _lobby_start_common, which they call. A per-function
 # pass calls those two ungated and is simply wrong, which is the kind of
 # false positive that gets a test deleted rather than fixed.
@@ -4944,8 +4944,8 @@ def _r7_src(name):
     return _textwrap.dedent(_inspect.getsource(getattr(main, name)))
 
 
-# Round 9 (G2, G3): queue_poll's admission refusal (main.py:23602), its
-# success commit (:23604) and the lease acquire both stand under.
+# Round 9 (G2, G3): queue_poll's admission refusal (main.py:23604), its
+# success commit (:23606) and the lease acquire both stand under.
 _R9_Q_ADMISSION = ("            await db.rollback()\n"
                    "            raise HTTPException(status_code=503, "
                    "detail=\"admission_contended\")\n")
@@ -5069,7 +5069,7 @@ def _r7_programs():
              "        return None\n\n\n"
              "class Evil(tuple, metaclass=Meta):\n    __new__ = _Nt.__new__\n",))),
         # round 9 (ruling REHEARSAL-R8-A1, G2): the reviewer's live mutant, a
-        # commit in place of the admission refusal's rollback (main.py:23602)
+        # commit in place of the admission refusal's rollback (main.py:23604)
         ("r8 grammar_shapes_a1:2106 a commit in place of the admission "
          "refusal's rollback", "return",
          _r7_put(q, _R9_Q_ADMISSION, _R9_Q_ADMISSION.replace(
@@ -5476,8 +5476,8 @@ def test_r9_the_gate_receiver_chain_is_checked():
 def test_r9_queue_poll_refusals_roll_back():
     """Production conformation (round 9, ruling REHEARSAL-R8-A1, G2; finding
     grammar_shapes_a1:2106). queue_poll's two committing refusals, the
-    pair-inversion give-up (main.py:23109) and the formation loop's
-    status re-read (:23496), each `await db.commit()` then `raise
+    pair-inversion give-up (main.py:23111) and the formation loop's
+    status re-read (:23498), each `await db.commit()` then `raise
     HTTPException(503, "queue_contended")`, now roll back: their
     transactions hold only reads and locks since the last end (the
     discovery and identity locks of the inversion loop; the loop's own
@@ -5749,7 +5749,7 @@ def test_r8_frozen_callee_picks_one_name_of_a_frozen_statement():
 # --- round 8, M1: the static S analysis retired; a frozen execute lookup ----
 # Ruling REHEARSAL-FOUR-R7-A1 M1 and W30b's rulings (a) and (b): an execute
 # is 'read' only at a ro_covered.COVERED position whose OUTCOME is 'ok';
-# WRITERS (main.py:19644 and :58759 included: grammar/lookup writers, not
+# WRITERS (main.py:19646 and :58761 included: grammar/lookup writers, not
 # role-bound), the covered positions the role did not reach, and every
 # position in neither table are 'write'.
 
@@ -5764,7 +5764,7 @@ _SR_RETIRED = ("SqlLists", "_SQL_END_WORDS", "_SQL_OTHER_COMMANDS", "_DML",
 def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     """The lookup, position by position (ruling R-A): every COVERED
     position whose OUTCOME is green reads; every WRITERS position locks
-    (main.py:19644 and :58759 named: 'ok' under the role, so the walk's lock
+    (main.py:19646 and :58761 named: 'ok' under the role, so the walk's lock
     rule alone bounds them); every other COVERED position (the reads the
     role did not reach) and a real execute in no table is a write; the key
     holds the file (a WRITERS line under another file's name is a write)."""
@@ -5791,15 +5791,15 @@ def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     ok = {e[1:4] for e in _ro.COVERED if _ro.green(_ro.OUTCOME[e])}
     assert _A1_READS == ok, sorted(_A1_READS ^ ok)
     locks = {e[1:4] for e in _ro.WRITERS}
-    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:49849)
-    # and its identity-key try-lock (main.py:49857)
+    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:49851)
+    # and its identity-key try-lock (main.py:49859)
     assert len(locks) == 16 and {k for p, k in _A1_TABLE.items() if p in locks} == {"lock"}
     assert set(_A1_TABLE) == ok | locks
     for e in _ro.COVERED + _ro.WRITERS:
         b, c = _sr_placed(e)
         want = "read" if e[1:4] in ok else "lock" if e[1:4] in locks else "write"
         assert b.execute_kind(c, _A1_TABLE) == want, (e, want)
-    for ln in (19644, 58759):
+    for ln in (19646, 58761):
         e = [w for w in _ro.WRITERS if w[1] == "main.py" and w[2] == ln][0]
         b, c = _sr_placed(e)
         assert b.execute_kind(c, _A1_TABLE) == "lock", e
@@ -6396,6 +6396,128 @@ def test_r11_f10_unions_scalar_results_and_nested_scopes():
     mod = _r11_planted("f10more", _R11_F10_MORE_SRC)
     assert _cw.plain_effects(mod.planted_scoped, _r11_policy(
         mod, grammar=False)) == frozenset({"receiver:rules:row"})
+
+
+# An alias of an int as a proven constant (identity_binder._top_constants):
+# `ALIAS = TARGET` where TARGET is bound once, straight to an int literal,
+# and ALIAS once, to that bare name. main reads one so
+# (REGION_PINGS_ISSUANCE_MAX_AGE_S). Each text is a module of its own. The
+# names in front of a `wide` text put ALIAS past the module's 256th name,
+# where its store has an argument prefix, as main's has. The names behind a
+# text with a branch keep its join one block: the compiler copies a short last
+# block into both arms, and then there are two stores (`conditional_last`).
+_R11_WIDE = "".join(f"WIDE_{i} = 0\n" for i in range(300))
+_R11_MORE = "".join(f"MORE_{i} = 0\n" for i in range(8))
+_R11_ALIAS_PROVEN = {
+    "one_step": "TARGET = 900\nALIAS = TARGET\n",
+    "wide": _R11_WIDE + "TARGET = 900\nALIAS = TARGET\n",
+    # a jump lands on the load of TARGET, which then still runs
+    "behind_a_block": ("TARGET = 900\nif TARGET:\n    FIRST = 1\n"
+                       "ALIAS = TARGET\n" + _R11_MORE),
+}
+_R11_ALIAS_REFUSED = {
+    "alias_of_a_call": "TARGET = 900\nALIAS = max(TARGET, 0)\n",
+    "target_is_a_call": "TARGET = max(900, 0)\nALIAS = TARGET\n",
+    "alias_bound_twice": "TARGET = 900\nALIAS = TARGET\nALIAS = TARGET\n",
+    "target_bound_twice": "TARGET = 900\nTARGET = 900\nALIAS = TARGET\n",
+    "alias_global_in_a_function": (
+        "TARGET = 900\nALIAS = TARGET\n\n\ndef writer():\n"
+        "    global ALIAS\n    ALIAS = 900\n"),
+    "target_global_in_a_function": (
+        "TARGET = 900\nALIAS = TARGET\n\n\ndef writer():\n"
+        "    global TARGET\n    TARGET = 900\n"),
+    "alias_of_an_alias": "TARGET = 900\nMIDDLE = TARGET\nALIAS = MIDDLE\n",
+    "alias_of_a_list": "TARGET = [900]\nALIAS = TARGET\n",
+    "alias_of_a_dict": "TARGET = {'s': 900}\nALIAS = TARGET\n",
+    # TARGET has a value before the text runs (see the test)
+    "circle": "ALIAS = TARGET\nTARGET = ALIAS\n",
+    "conditional": ("WAY = 1\nOTHER = 900\nTARGET = 900\n"
+                    "ALIAS = OTHER if WAY else TARGET\n" + _R11_MORE),
+    "conditional_last": ("WAY = 1\nOTHER = 900\nTARGET = 900\n"
+                         "ALIAS = OTHER if WAY else TARGET\n"),
+    "conditional_wide": (_R11_WIDE + "WAY = 1\nOTHER = 900\nTARGET = 900\n"
+                         "ALIAS = OTHER if WAY else TARGET\n" + _R11_MORE),
+    "either_or": ("WAY = 0\nTARGET = 900\nALIAS = WAY or TARGET\n"
+                  + _R11_MORE),
+    "target_conditional": ("WAY = 0\nTARGET = 1 if WAY else 900\n"
+                           "ALIAS = TARGET\n" + _R11_MORE),
+    "alias_augmented": "TARGET = 900\nALIAS = TARGET\nALIAS += 0\n",
+    "target_augmented": "TARGET = 900\nTARGET += 0\nALIAS = TARGET\n",
+    "alias_del_and_bind": ("TARGET = 900\nALIAS = TARGET\ndel ALIAS\n"
+                           "ALIAS = TARGET\n"),
+    "target_del_and_bind": ("TARGET = 900\ndel TARGET\nTARGET = 900\n"
+                            "ALIAS = TARGET\n"),
+    "alias_is_a_loop_target": ("TARGET = 900\nALIAS = TARGET\n"
+                               "for ALIAS in (900,):\n    pass\n"),
+    "target_is_a_loop_target": ("for TARGET in (900,):\n    pass\n"
+                                "ALIAS = TARGET\n"),
+    "alias_is_a_with_target": (
+        "import contextlib\nTARGET = 900\nALIAS = TARGET\n"
+        "with contextlib.nullcontext(900) as ALIAS:\n    pass\n"),
+    "target_is_a_with_target": (
+        "import contextlib\n"
+        "with contextlib.nullcontext(900) as TARGET:\n    pass\n"
+        "ALIAS = TARGET\n"),
+    "alias_is_an_import": ("TARGET = 6\nALIAS = TARGET\n"
+                           "from stat import ST_SIZE as ALIAS\n"),
+    "target_is_an_import": ("from stat import ST_SIZE as TARGET\n"
+                            "ALIAS = TARGET\n"),
+    "alias_of_a_bool": "TARGET = True\nALIAS = TARGET\n",
+    "alias_of_a_str": "TARGET = '900'\nALIAS = TARGET\n",
+    "alias_of_a_float": "TARGET = 900.0\nALIAS = TARGET\n",
+}
+_R11_ALIAS_CALL = "def planted():\n    return _rules_normalize(ALIAS)\n\n\n"
+
+
+@pytest.mark.parametrize("form", sorted(_R11_ALIAS_PROVEN))
+def test_r11_an_alias_of_an_int_is_proven(form):
+    """One step from a name to an int literal, each name bound once: the
+    binder proves the alias with the literal's value and with no other, and
+    the walk takes it as a receiver argument (_name_provenance), as it
+    takes the literal's own name."""
+    mod = _r11_planted("alias_" + form,
+                       _R11_ALIAS_CALL + _R11_ALIAS_PROVEN[form])
+    assert mod.ALIAS == mod.TARGET == 900
+    assert _a1_ib.trusted_constant(mod.TARGET, mod, "TARGET") is True
+    assert _a1_ib.trusted_constant(mod.ALIAS, mod, "ALIAS") is True
+    assert _a1_ib.trusted_constant(901, mod, "ALIAS") is False
+    assert _cw.plain_effects(mod.planted, _r11_policy(
+        mod, grammar=False)) == frozenset()
+    mod.ALIAS = 901             # a value the module's source does not give
+    with pytest.raises(Unclassified) as e:
+        _cw.plain_effects(mod.planted, _r11_policy(mod, grammar=False))
+    assert "is ALIAS, which the walk cannot prove builtin" in (
+        e.value.args[0][1]), e.value.args
+
+
+@pytest.mark.parametrize("form", sorted(_R11_ALIAS_REFUSED))
+def test_r11_any_other_alias_is_not_proven(form):
+    """Every other way to the same value: the binder does not prove the
+    name with the very value it holds, and the walk refuses it as a
+    receiver argument."""
+    text = _R11_ALIAS_CALL + _R11_ALIAS_REFUSED[form]
+    if form == "circle":
+        # neither name has a literal; what TARGET holds comes from outside
+        # the module's text, as a name main holds does
+        text = text.replace("TARGET", "REGION_PINGS_MAX_AGE_S")
+    mod = _r11_planted("no_alias_" + form, text)
+    assert _a1_ib.trusted_constant(mod.ALIAS, mod, "ALIAS") is False
+    with pytest.raises(Unclassified) as e:
+        _cw.plain_effects(mod.planted, _r11_policy(mod, grammar=False))
+    assert "is ALIAS, which the walk cannot prove builtin" in (
+        e.value.args[0][1]), e.value.args
+
+
+def test_r11_mains_own_alias_is_proven():
+    """The group picker's window (main.py): the name the gather walks pass
+    to pick_region_for_group is an alias of the acceptance bound's literal,
+    and the binder proves it from main's own file."""
+    assert _a1_ib.trusted_constant(
+        main.REGION_PINGS_ISSUANCE_MAX_AGE_S, main,
+        "REGION_PINGS_ISSUANCE_MAX_AGE_S") is True
+    assert _a1_ib.trusted_constant(
+        main.REGION_PINGS_ISSUANCE_MAX_AGE_S + 1, main,
+        "REGION_PINGS_ISSUANCE_MAX_AGE_S") is False
 
 
 def test_r11_supplied_helper_bound_by_the_function():

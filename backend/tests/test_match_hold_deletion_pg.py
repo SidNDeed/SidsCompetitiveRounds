@@ -205,7 +205,9 @@ def test_fix1_h4_beat_deletion_orders_and_survivors(monkeypatch, mode, order, ca
         monkeypatch.setattr(AsyncSession, "commit", commit)
         await hold_test.beat(env, s, 0, seen=[(11, s.steam(victim)), (10, s.steam(0))])
         report = await reports_test.post_report(mode, s, 0, g)
-        assert report.status_code in (400, 403, 404, 202), ("FIX1 H4 survivor report", report.text)
+        # 200: a 1v2 game with a deleted seat is recorded (test_series_deleted_left_pg.py)
+        assert report.status_code in ((200, 202) if mode == "ovt" else (400, 202)), (
+            "FIX1 H4 survivor report", report.text)
         await _fix1_h4_clean(env, s, victim)
         seen = await env.conn.fetchval(
             "SELECT seen FROM match_seat_presence WHERE room_name=$1 AND player_id=$2",
@@ -485,10 +487,16 @@ def test_fix1_h4_deletion_terminalizes_hold_without_journal(monkeypatch, mode):
             "SELECT count(*) FROM match_report_journal WHERE room_name=$1", s.room) == 0
         await _fix1_h4_delete(env, s, 1, monkeypatch)
         win = await env.conn.fetchrow(
-            "SELECT settled_at,superseded_at,settled_reporter_id"
+            "SELECT settled_at,superseded_at,settled_reporter_id,"
+            "       settle_after <= clock_timestamp() + interval '31 seconds' AS armed"
             " FROM match_report_windows WHERE room_name=$1 AND game_id=$2::uuid", s.room, g)
-        assert win is not None and win["superseded_at"] is not None, (
-            "FIX1 H4 deleted hold terminal", dict(win) if win is not None else None)
+        # Changed on purpose, 23 Dec 2026: a game with a hold of the deleted account counts
+        # for the others, so the deletion leaves its window open and running (it was marked
+        # superseded here). The hold itself is gone, so nothing keeps that window waiting.
+        assert win is not None and win["superseded_at"] is None and win["armed"], (
+            "FIX1 H4 deleted hold leaves the window running", dict(win) if win is not None else None)
+        assert await env.conn.fetchval(
+            "SELECT count(*) FROM match_seat_holds WHERE room_name=$1", s.room) == 0
         assert win["settled_at"] is None and win["settled_reporter_id"] is None
         await _fix1_h4_clean(env, s, 1)
     hold_test.run_env(monkeypatch, body, prefix="fix1h4closed")

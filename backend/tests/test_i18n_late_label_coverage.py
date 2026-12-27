@@ -404,9 +404,13 @@ TEXT_HOLES = {
 # ban is answered it. Label rows come with the next client;
 # test_ban_answers_unlabelled_are_reachable keeps this list to what the
 # routes can send.
+# And one that is no ban: the block route takes the identity key of the account it
+# names (main._refuse_deleted_target), and a key that another request holds past the
+# bound is answered 503. Nothing is written then; the released client shows the bare word.
 BAN_ANSWERS_UNLABELLED = {
     (409, "template", "Banned: {0}"): "the acting account's own ban, its reason as written",
     (409, "exact", "Banned: participant"): "a ban of another account the request names",
+    (503, "exact", "queue_contended"): "the named account is held by another request, for the moment",
 }
 
 
@@ -841,6 +845,25 @@ COMPOSED = {
     ('tournaments.py', 'label', 'tournament'):
         'an internal cache, limit or room key, never shown',
     ('tournaments.py', 'reason', 'tournament rank'):
+        'an internal cache, limit or room key, never shown',
+    # card_evidence.py _CARD_WIN: 'card win ' || the sitting || source is the finding's dedup key, compared inside the statement
+    ('card_evidence.py', 'sql', 'card win'):
+        'an internal cache, limit or room key, never shown',
+    # main.py, the deletion's lock on a tournament match: the same key as tournaments.py's
+    ('main.py', 'sql', 'tournament match'):
+        'a SQL advisory-lock key, never shown',
+    # main.py, the deletion's list of texts that name an account: 'discord:' || id is compared with the stored moderator id
+    ('main.py', 'sql', 'discord'):
+        'an internal cache, limit or room key, never shown',
+    # the same list: a gift's stored detail, 'to ID (NAME)', compared, and written again without the name; the artist's record, as the first writer composed it
+    ('main.py', 'sql', 'to'):
+        'a stored record line, written again without the deleted name',
+    ('main.py', 'sql', 'Deleted User'):
+        'a stored record line, written again without the deleted name',
+    # mode_evidence.py: 'mode 2v2|' and 'mode ffa|' || id || day are the findings' dedup keys
+    ('mode_evidence.py', 'sql', 'mode'):
+        'an internal cache, limit or room key, never shown',
+    ('mode_evidence.py', 'sql', 'mode ffa'):
         'an internal cache, limit or room key, never shown',
 }
 

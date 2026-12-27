@@ -676,7 +676,7 @@ def test_small_a_json_body_is_refused_naming_the_leaf_before_the_route():
 
 def test_small_lib_a_bounded_field_with_a_surrogate_is_a_500_without_the_edge():
     """(lib) pydantic refuses a lone surrogate in a bounded str as string_unicode and FastAPI's 422 echoes
-    the input, which cannot be written out (main.py:92066-92069): the edge's own 422 replaces that 500."""
+    the input, which cannot be written out (main.py:92068-92071): the edge's own 422 replaces that 500."""
     c, _ = _small(gated=False)
     assert c.post("/model", content=b'{"name":"\\ud800"}', headers=JSON).status_code == 500
     c, _ = _small()
@@ -1324,18 +1324,72 @@ def _route(method, template):
     return found[0]
 
 
-def test_every_table_entry_is_a_route_and_names_its_line():
+_DEFINED = {}                                            # an api module's stem -> the names it defines
+
+
+def _defined(stem):
+    """The functions and classes at the top of an api module, and the functions of each class as Class.name; empty
+    when there is no such file."""
+    path = os.path.join(API_DIR, stem + ".py")
+    if stem not in _DEFINED:
+        names = set()
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
+                for top in ast.parse(fh.read()).body:
+                    if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        names.add(top.name)
+                    if isinstance(top, ast.ClassDef):
+                        names |= {top.name + "." + n.name for n in top.body
+                                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        _DEFINED[stem] = names
+    return _DEFINED[stem]
+
+
+def _misplaced(why):
+    """What is wrong with the place an entry names, [] when nothing is. A place is `file.py function`, `file.py
+    Class.function` or, of an api module, `module.function`; each must stand in its file, and a module that is not
+    there defines nothing. An entry names at least one file, no line, and no function with a leading underscore
+    without its file."""
+    wrong = ["a line: " + n for n in re.findall(r"\.py:\d*|\b\d{3,}\b", why)]
+    places = re.findall(r"\b(\w+)\.py (\w+(?:\.\w+)?)", why)
+    if not places:
+        wrong.append("no file and function")
+    rest = re.sub(r"\b\w+\.py \w+(?:\.\w+)?", "", why)
+    places += [(stem, name) for stem, name in re.findall(r"\b(\w+)\.(\w+)\b", rest) if name != "py"]
+    wrong += ["no file: " + name for name in re.findall(r"(?<![\w.])_\w+", rest)]
+    return wrong + ["%s.py has no %s" % p for p in places if p[1] not in _defined(p[0])]
+
+
+def test_every_table_entry_is_a_route_and_names_a_function_that_stands_in_its_file():
     for method, template, field, why in stx.STX_EXEMPT:
         _route(method, template)
-        assert re.search(r"\.py:\d+", why), why
+        assert _misplaced(why) == [], why
         assert (method, template) not in stx.STX_OWN_BODY, template
     for (method, template), why in stx.STX_OWN_BODY.items():
         _route(method, template)
-        assert re.search(r"\.py:\d+", why), why
+        assert _misplaced(why) == [], why
     for method, template in stx.STX_MENDED:
         _route(method, template)
         assert (method, template) not in stx.STX_OWN_BODY, template
         assert (method, template) not in {(m, t) for m, t, _field, _why in stx.STX_EXEMPT}, template
+
+
+@pytest.mark.parametrize("why,wrong", [
+    ("main.py admin_ban by its own check, then seat_evidence.check_compat", []),
+    ("schemas.py BugReportRequest._clamp_log cleans", []),
+    ("main.py:123 admin_ban", ["a line: .py:123", "no file and function"]),
+    ("main.py admin_ban, then 4567", ["a line: 4567"]),
+    ("the route's own check", ["no file and function"]),
+    ("main.py no_such_function", ["main.py has no no_such_function"]),
+    ("schemas.py BugReportRequest._no_such", ["schemas.py has no BugReportRequest._no_such"]),
+    ("no_such_file.py admin_ban", ["no_such_file.py has no admin_ban"]),
+    ("main.py admin_ban, then seat_evidence.no_such", ["seat_evidence.py has no no_such"]),
+    ("main.py admin_ban by _modlog_text(x)", ["no file: _modlog_text"]),
+    ("main.py admin_ban, then no_such_module.check_compat", ["no_such_module.py has no check_compat"]),
+    ("schemas.py BugReportRequest._clamp_log, then BugReportRequest._clamp_text",
+     ["BugReportRequest.py has no _clamp_text"])])
+def test_a_place_that_is_a_line_or_does_not_stand_in_its_file_is_named(why, wrong):
+    assert _misplaced(why) == wrong
 
 
 def _keywords_spelled(fn, spelled):

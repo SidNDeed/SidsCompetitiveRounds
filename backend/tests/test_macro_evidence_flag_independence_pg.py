@@ -53,6 +53,7 @@ import hmac
 import inspect
 import json
 import os
+import re
 import sys
 import textwrap
 import time
@@ -230,6 +231,10 @@ class Rig:
         for table in TABLES:
             await self.conn.execute(text(str(
                 CreateTable(table, include_foreign_key_constraints=[]).compile(dialect=dialect))))
+        # the ledger of deleted ids has no model; the attach asks it, and migration 018 is its one text
+        ledger = (HERE.parent / "sql" / "018_deleted_steam_ids.sql").read_text(encoding="utf-8")
+        await self.conn.execute(text(re.search(
+            r"CREATE TABLE IF NOT EXISTS deleted_steam_ids \(.*?\n\)", ledger, re.S).group(0)))
         ids = {P1: uuid.uuid4(), P2: uuid.uuid4()}
         await self._insert("players", [
             dict(PLAYER_REQUIRED, id=ids[s], steam_id=s, display_name="Macro %s" % s[-1])

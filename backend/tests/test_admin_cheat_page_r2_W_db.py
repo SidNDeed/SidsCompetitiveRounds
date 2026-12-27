@@ -53,6 +53,30 @@ def test_r2_28_a_game_that_ends_after_now_is_in_no_window(live):
     assert _get(live, "player", id=live.ids["slo"])["games_played"] == 2
 
 
+def test_the_overviews_windows_each_count_their_own_games(live):
+    """`coverage`: "1" is today from its first moment, as a read's days=1 is; "7" and "30" count back from today."""
+    s = Seed(live)
+    midnight = s.now.replace(hour=0, minute=0, second=0)
+    for name, ended, records in (("today", midnight, 2), ("yesterday", midnight - timedelta(seconds=1), 0),
+                                 ("three", midnight - timedelta(days=3), 1),
+                                 ("twenty", midnight - timedelta(days=20), 1)):
+        room = "windowroom_" + name
+        mid = s.match(ended=ended, room=room)
+        for seat, other in ((s.lo, s.hi), (s.hi, s.lo))[:records]:
+            s.ident(name, room, seat, other)
+        if name != "yesterday":
+            s.ident_game(name, mid, records)
+    n0 = len(live.stmts)
+    cov = _get(live, "overview")["coverage"]
+    assert {k: (c["games"], c["judged_any"], c["lanes"]["identity_clock"]) for k, c in cov.items()} == {
+        "1": (1, 1, {"one": 1, "both": 1, "judged": 1}),
+        "7": (3, 2, {"one": 2, "both": 1, "judged": 2}),
+        "30": (4, 3, {"one": 3, "both": 1, "judged": 3})}
+    assert set(cov["1"]) == set(cov["30"]) and set(cov["1"]["lanes"]) == set(cp.LANES)
+    # the three windows are one statement
+    assert sum("games_recent" in q or "games_today" in q for q in live.stmts[n0:]) == 1
+
+
 # -- R2 27: the player view has one clock --------------------------------------------------------------
 
 def test_r2_27_a_flag_counts_by_its_games_end_time_and_says_when_the_game_is_invalid(live):

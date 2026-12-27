@@ -568,9 +568,11 @@ def test_r1_22_every_answer_carries_the_rule_set_state(live):
             tried.append(again.refused("work"))
         stands = "They stay off at least until the api starts again or a changed rule set is put in place."
         for reason, short, rest in (
-                ("malformed", "malformed", stands), (tried[-1], "work: try %d of %d" % (most, most), stands),
-                (tried[0], "work: try 1 of %d" % most, "The server tries again by itself."),
-                ("pointer", "pointer", "They stay off until the server's pointer names a rule set it can read.")):
+                ("malformed", "its content is not in the expected form", stands),
+                (tried[-1], "checking it took too long; try %d of %d" % (most, most), stands),
+                (tried[0], "checking it took too long; try 1 of %d" % most, "The server tries again by itself."),
+                ("pointer", "the server's pointer to it cannot be used",
+                 "They stay off until the server's pointer names a rule set it can read.")):
             live.state["rules"] = ("refused", None, reason)
             assert _get(live, "overview")["judging"]["summary"] == (
                 "The checks are NOT running: this server could not load the rule set (%s). %s"

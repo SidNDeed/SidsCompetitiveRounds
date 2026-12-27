@@ -332,15 +332,18 @@ ROWS = [
                   '        "SELECT lobby_id FROM ffa_assembly_seats"\n'
                   '        " WHERE player_id = :pid AND hold_n IS NOT NULL"),\n', 1)]},
     # Gate repair D6: the departure append is its own route. With the queue
-    # row in place deletion closes the played lobby, so no hold can return and
-    # only the departure record observes a deletion that discovered the seat
-    # but wrote nothing.
+    # row in place the deletion records the departure a second time
+    # (_ffa_deletion_closes), so both appends go in this mutant and the
+    # departure record alone observes a deletion that wrote nothing.
     {"row": "F1.H5.DEPARTED",
      "node": RP + "test_h5_deletion_records_the_departure_of_an_active_seat",
      "tag": "H5 active departed",
      "mutant": [(MAIN,
                   '    for lid in sorted(set(active_lobbies), key=str):\n',
-                  '    for lid in []:\n', 1)]},
+                  '    for lid in []:\n', 1),
+                 (MAIN,
+                  '        {"lid": lobby_id, "pid": pid})).scalar()\n    if last_one and not live:\n',
+                  '        {"lid": lobby_id, "pid": None})).scalar()\n    if last_one and not live:\n', 1)]},
     {"row": "F1.H5.READMIT",
      "node": RP + "test_h5_readmit_revalidates_identity_below_the_lobby_lock",
      "tag": "H5 readmit identity",
@@ -369,7 +372,7 @@ ROWS = [
     # id, which keeps its raw steam_id; this test makes none.)
     # The row below removes both account checks of the report. Either one
     # alone is masked by the other here; with both gone, the deleted
-    # member's closed lobby answers the roster check's 403, not the 404.
+    # member's lobby answers the roster check's 403, not the 404.
     {"row": "F1.H5.REPORT.ACCOUNTS",
      "node": RP + "test_h5_report_repeats_participant_lookup_below_the_lobby_lock",
      "tag": "H5 report identity",

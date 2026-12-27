@@ -772,12 +772,21 @@ def test_a_foreign_key_the_deletion_s_own_function_checks_is_a_wait(src, monkeyp
     without its key. Since the ban gate, the route keys the linking player
     before it holds any row, so the class is KEY and the READ the switch makes
     stands as the fallback. The control: with the switch off, step 1 has no
-    such wait and the site's class and fallback are CLEAR."""
+    such wait and the site's class and fallback are CLEAR.
+    One function beside it gives step 1 the same wait, and no switch of its own:
+    _deletion_end_team_series writes the leaver into a 2v2 series (dc_player_id).
+    It is named here and set apart for the control, so that the control asks for
+    the two hosts and the reporter alone; a third function would be a red here."""
     site = "link_discord | ORM player.discord_id = | 0"
     assert ("players", mc.KS) in mc.step1(src)["A"]
     _s1, got = mc.sites(src, entries=["link_discord"])
     assert got[site]["class"] == "KEY" and got[site]["fallback"] == "READ" \
         and "A" in got[site]["phases"], got[site]
+    beside = {e[4][0] for e in src.events(mc.DELETION) if e[0] == "L" and e[1] == "players"
+              and mc._deletion_wait(e, src.covering_keys) == ("players", mc.KS)} - mc.OWN_ROW_FNS
+    assert beside == {"_deletion_end_team_series"}, beside
+    monkeypatch.setattr(mc, "GUARDED_FNS", mc.GUARDED_FNS | beside)
+    assert ("players", mc.KS) in mc.step1(src)["A"]     # with it apart the deletion's own function still waits
     monkeypatch.setattr(mc, "OWN_FK_WAITS", False)
     assert ("players", mc.KS) not in mc.step1(src)["A"]
     _s1, off = mc.sites(src, entries=["link_discord"])

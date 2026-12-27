@@ -128,6 +128,17 @@ def test_cut_names_a_cut_press_or_contact_list():
     assert cpe.player_block_aim(records(rec_with()), P)["cut"] is False
 
 
+def test_cut_is_said_when_more_presses_met_a_shot_than_are_listed():
+    def met(n):
+        at = [1000 * (i + 1) for i in range(n)]
+        rec = rec_with([press(t) for t in at], [contact(t + 50) for t in at])
+        return cpe.player_block_aim(records(rec), P)
+    full, over = met(cpe.PRESSES_MAX), met(cpe.PRESSES_MAX + 1)
+    assert (len(full["presses"]), full["cut"]) == (cpe.PRESSES_MAX, False)
+    assert (len(over["presses"]), over["cut"]) == (cpe.PRESSES_MAX, True)
+    assert over["contacts"]["active"] == cpe.PRESSES_MAX + 1
+
+
 def test_without_the_reaction_bit_the_reactions_are_not_collected_and_show_no_rows():
     r = rec_with(rx=False)
     r["rx_s"] = [cfx.named_row("rx_s", onset=10, aim_on=100, first=200, err=5)]

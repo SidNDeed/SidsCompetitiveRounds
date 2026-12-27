@@ -1498,6 +1498,8 @@ LEASE_READERS = frozenset({
     "main.py:queues_escape",
     # the minute sweep: which holds of a finished series it may delete; no admission reads it
     "main.py:queue_cleanup_loop",
+    # the deletion of an account: the two leases it takes away, locked in id order first; no admission reads it
+    "main.py:_ffa_deletion_frees_last",
 })
 
 

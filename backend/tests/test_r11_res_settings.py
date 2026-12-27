@@ -16,7 +16,7 @@ sweep of every production statement that sets a setting, and, on the
 cluster CF_TEST_PG_DSN names (never skipped), the pg_settings answer itself,
 the GREEN control (a transaction-local set_config inside an ended
 transaction leaves nothing) and its session-scope counterpart. The driver
-controls (the report's case at main.py:19633 and one control per route) are
+controls (the report's case at main.py:19635 and one control per route) are
 in test_r8_ro_covered_pg.py.
 """
 
@@ -268,7 +268,7 @@ def test_r11_res_sweep_production_settings_statements():
     # so the transaction, and the setting with it, ends at the session's
     # close. statement_timeout and lock_timeout are literal names with
     # pg_settings rows, already measured, so `names` does not move.
-    # admin_overview.py:693 and :701 (take_reading and prune) stand in the
+    # admin_overview.py:696 and :701 (take_reading and prune) stand in the
     # seat's failing list because the list is printed whole: they are two of
     # the 34 (ADMIN-OVERVIEW-1 part B above), at the lines they held on main
     # 98926126, and admin_overview.py is unchanged. The count moves from 34
@@ -358,9 +358,18 @@ def test_r11_res_sweep_production_settings_statements():
     # measured, so `names` does not move; none of the four holds
     # synchronous_commit or a bind, so the two lists below do not move. The
     # count moves from 45 to 49 for these four and no other reason.
+    # From 49 to 50: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ in the
+    # lease sweep of queue_cleanup_loop, the first statement on the session
+    # opened for it; it sets its own transaction's characteristic, reads no
+    # setting's name, and ends with that session's commit or its close.
+    # From 50 to 51: main._NAMES_LIMITS, two set_config calls with is_local the literal true, literal names and literal
+    # values, for the work a deletion leaves. In _names_read, _names_take and _deletion_names_pass it is the first
+    # statement of a session of its own, which ends at its commit or its close. In _end_team_series_of_deleted it is
+    # sent anew for each series, behind the commit or rollback of the one before, and the commit behind the loop ends
+    # the last. Both names have pg_settings rows and are measured, so `names` does not move.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 49, got
+    assert len(got) == 51, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got

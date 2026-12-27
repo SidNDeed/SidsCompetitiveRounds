@@ -21,7 +21,9 @@ player more per cause, each with one game: S_BARE (the mod never signed in), S_O
 names 1.40.3), S_TOLD (the opponent sent the report, and a seat record that names S_TOLD's build,
 1.40.3), S_GONE (records whose lists were removed), S_LOST (the seat record came, the other records
 never did), S_SEEN (seen with the mod, no build on the game: no cause is proved), S_AUTH (the same,
-known only by the mod's sign-in).
+known only by the mod's sign-in), S_WAIT (the report names 1.41.0, and all three records are stored and
+not attached yet), S_PART (the same with the combat record alone; a seat record of S_PART against a player
+who was not in the game names its room, and a card record of S_PART stands in another room).
 
 Live cases FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1.
 """
@@ -46,6 +48,7 @@ from test_admin_cheat_tab_db import _sig, _tab, held  # noqa: F401 (held: the ta
 S_P, S_O, S_NONE, S_BARE = "1000000000009501", "1000000000009502", "1000000000009503", "1000000000009504"
 S_OLD, S_GONE, S_LOST, S_SEEN = "1000000000009505", "1000000000009506", "1000000000009507", "1000000000009508"
 S_AUTH, S_TOLD = "1000000000009509", "1000000000009510"
+S_WAIT, S_PART = "1000000000009514", "1000000000009515"
 S_BAND = ("1000000000009511", "1000000000009512", "1000000000009513")
 MILLION = 1000000
 
@@ -86,9 +89,9 @@ async def _seed(live):
     noon = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
     d1, d2 = noon - timedelta(days=3), noon - timedelta(days=1)
     async with sm() as db:
-        for s in (S_P, S_O, S_NONE, S_BARE, S_OLD, S_GONE, S_LOST, S_SEEN, S_AUTH, S_TOLD) + S_BAND:
+        for s in (S_P, S_O, S_NONE, S_BARE, S_OLD, S_GONE, S_LOST, S_SEEN, S_AUTH, S_TOLD, S_WAIT, S_PART) + S_BAND:
             ids[s] = (await main.get_or_create_player(db, s, "Made-up " + s[-2:])).id
-        for s in (S_P, S_O, S_OLD, S_GONE, S_LOST, S_SEEN, S_TOLD):
+        for s in (S_P, S_O, S_OLD, S_GONE, S_LOST, S_SEEN, S_TOLD, S_WAIT, S_PART):
             await db.execute(text("UPDATE players SET mod_seen_at = now() WHERE id = :i"), {"i": ids[s]})
         await db.execute(text("UPDATE players SET steam_auth_seen_at = now() WHERE id = :i"), {"i": ids[S_AUTH]})
         await db.commit()
@@ -110,8 +113,10 @@ async def _seed(live):
             out.games[name] = (row["id"], room)
             return row["id"]
 
-        async def record(lane, name, seat, other, payload, room=None, key=None, ver=None, purged=False, hours_ago=0):
-            """One record of `lane`, attached to the game `name` as its lane's pass attaches it."""
+        async def record(lane, name, seat, other, payload, room=None, key=None, ver=None, purged=False, hours_ago=0,
+                         attached=True):
+            """One record of `lane`, attached to the game `name` as its lane's pass attaches it (`attached`), or as
+            it stands before that pass."""
             mid, own_room = out.games[name]
             key, body = key or "pl" + lane[:2] + name, json.dumps(payload)
             extra = {"card": ("deal_profile", "made_up_profile"), "combat": ("consts_version", 1)}.get(lane)
@@ -126,6 +131,8 @@ async def _seed(live):
                 "THEN now() END, received_at = now() - make_interval(hours => CAST(:ago AS int)) "
                 "WHERE stable_game_key = :k AND seat_player_id = :s" % lane),
                 {"v": ver, "g": purged, "ago": hours_ago, "k": key, "s": seat})
+            if not attached:
+                return
             a, b = sorted((seat, other), key=str)
             await db.execute(text(
                 "INSERT INTO %s (stable_game_key, pair_lo, pair_hi, match_id, processed_at, evaluated_rev) "
@@ -153,6 +160,14 @@ async def _seed(live):
         await match("seen", d2, ids[S_SEEN], ids[S_BAND[0]], (None, None))
         await match("auth", d2, ids[S_AUTH], ids[S_BAND[0]], (None, None))
         await match("told", d2, ids[S_BAND[0]], ids[S_TOLD], (None, None), ver="1.41.0")
+        for name, s in (("wait", S_WAIT), ("part", S_PART)):
+            await match(name, d2, ids[s], ids[S_BAND[0]], (None, None), ver="1.41.0")
+            await record("combat", name, ids[s], ids[S_BAND[0]], _combat({3: 8}, refused=1), attached=False)
+        await record("seat", "wait", ids[S_WAIT], ids[S_BAND[0]], {"imp": [3, 0, 3]}, attached=False)
+        await record("card", "wait", ids[S_WAIT], ids[S_BAND[0]], _cards((0, [0, 1])), attached=False)
+        await record("seat", "part", ids[S_PART], ids[S_BAND[1]], {"imp": [3, 0, 3]}, attached=False)
+        await record("card", "part", ids[S_PART], ids[S_BAND[0]], _cards((0, [0, 1])), room="plroom_of_no_game",
+                     attached=False)
         await record("seat", "told", ids[S_BAND[0]], ids[S_TOLD],
                      {"imp": [2, 0, 2], "other_build": "1.40.3|STANDALONE|abc"}, ver="1.41.0")
         gone = _combat({3: 8}, refused=1)
@@ -586,11 +601,26 @@ def _whys(body):
               "luck_self": "gone", "shown_self": "gone"}),
     # the player's seat record came: a build that sends it sends the others. No record shows that the player fired
     (S_LOST, dict(dict.fromkeys(("refused", "aim", "gun", "luck", "luck_self", "shown_self"), "lost"), used=None, shots=None)),
+    # all three records are stored and wait for their passes; of S_PART only the combat record is
+    (S_WAIT, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"))),
+    (S_PART, dict(dict.fromkeys(("shots", "luck", "luck_self", "shown_self"), "lost"),
+                  used=None, refused=None, aim=None, gun=None)),
     (S_AUTH, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"))),
     (S_SEEN, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"))),
     (S_NONE, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self")))])
 def test_each_missing_part_names_its_cause_from_the_stored_columns(weighed, play, steam, want):
     assert _whys(_play(weighed, steam=steam)) == want
+
+
+def test_the_game_read_calls_no_stored_record_lost_either(weighed, play):
+    def whys(name):
+        st, body, _raw = weighed.run(_tab("game", match_id=str(play.games[name][0])))
+        assert st == 200, body
+        return [(x["blocks"].get("shots_why"), x["blocks"].get("refused_why"), x["aim"].get("why"))
+                for x in body["play"]["players"]]
+    # the opponent, of whom nothing is stored: the mod never signed in
+    assert whys("wait") == [(None, None, None), ("nomod",) * 3]
+    assert whys("part") == [("lost", None, None), ("nomod",) * 3]
 
 
 def test_the_other_seats_cause_is_that_seats_own(weighed, play):

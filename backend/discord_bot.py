@@ -13544,6 +13544,10 @@ def _mode_flag_embed(f):
     )
     embed.add_field(name="Marked player", value="\n".join(who(p) for p in marked) or "not recorded", inline=False)
     embed.add_field(name="Also in the game", value="\n".join(who(p) for p in rest[:15]) or "not recorded", inline=False)
+    # As in a 1v1 flag's embed. The api names four players at most, and four of
+    # the longest names fit, escaped.
+    if f.get("beta_words"):
+        embed.add_field(name="Build", value=_escape_md(f.get("beta_words"), 600), inline=False)
     embed.add_field(name="Detector evidence", value=_flag_embed_text(_review_flag_line(f.get("flag_details")), 700),
                     inline=False)
     return embed
@@ -13641,11 +13645,13 @@ async def poll_anticheat_flags():
                 f"Suspect(s): {_flag_embed_text(f.get('suspect_steam_text') or 'not attributable', 200)}"
             )
             embed.add_field(name="Steam IDs / suspect", value=ids, inline=False)
-            # The api's own words, in a field of their own so that they take no
-            # room from the evidence; an api from before the field sends none.
+            # The api's own words around the players' names, so the name helper:
+            # one line, and an address in a name is no link. In a field of their
+            # own so that they take no room from the evidence; an api from before
+            # the field sends none.
             if f.get("beta_words"):
                 # two names of 64 characters, each of them escaped, with the words around them: 282
-                embed.add_field(name="Build", value=_flag_embed_text(f.get("beta_words"), 300), inline=False)
+                embed.add_field(name="Build", value=_escape_md(f.get("beta_words"), 300), inline=False)
             evidence = (_review_flag_line(f.get("flag_details"))
                         if f.get("flag_reason") == "review" else f.get("evidence_summary"))
             embed.add_field(name="Detector evidence", value=_flag_embed_text(evidence, 700), inline=False)
@@ -18746,6 +18752,10 @@ _AER_FLAG_KEYS = frozenset({"reason", "subject", "reviewed", "current", "created
 # The words and the header equal the api's under an equality test.
 AER_SECTIONS_HEADER = "X-Evidence-Sections"
 AER_SECTIONS_PHASE = "2"
+# The keys this reader knows that not every bot does: the api sends such a key
+# only to a caller that names it, and an api of before passes over the header.
+AER_KNOWS_HEADER = "X-Evidence-Knows"
+AER_KNOWS = ("win_truncated",)
 AER_SECTION_SOURCES = ("card", "combat", "identity_clock")
 AER_SECTION_STATES = ("ok", "no_record", "unavailable")
 AER_SECTION_SEAT_STATES = ("ok", "no_record", "conflict", "purged")
@@ -18956,7 +18966,8 @@ def _aer_decode_response(body, phase="1a", *, expected=None):
     population_keys = frozenset({"key", "days", "lag_s", "games", "computed_at", "truncated"})
     if summary_page:
         population_keys |= {"win_computed_at"}
-    population = _aer_keys(body["population"], population_keys)
+    population = _aer_keys(body["population"], population_keys,
+                           frozenset({"win_truncated"}) if summary_page else frozenset())
     if population["key"] != "all":
         raise AerSchemaError("population key")
     for key in ("days", "lag_s", "games"):
@@ -18964,10 +18975,10 @@ def _aer_decode_response(body, phase="1a", *, expected=None):
     if not isinstance(population["computed_at"], str) or (summary_page and not isinstance(
             population["win_computed_at"], str)):
         raise AerSchemaError("population timestamp")
-    if not isinstance(population["truncated"], list) or any(
-            isinstance(ki, bool) or not isinstance(ki, int) or ki < 0
-            for ki in population["truncated"]):
-        raise AerSchemaError("population truncated")
+    for cut in (population["truncated"], population.get("win_truncated", [])):
+        if not isinstance(cut, list) or any(
+                isinstance(ki, bool) or not isinstance(ki, int) or ki < 0 for ki in cut):
+            raise AerSchemaError("population truncated")
     baseline = _aer_keys(body["baseline"], frozenset({"own_games", "scan"}))
     for key in ("own_games", "scan"):
         _aer_check_int(baseline[key], 0)
@@ -19298,7 +19309,8 @@ async def _aer_fetch(path, actor_id):
                 API_BASE_URL + path,
                 headers={"X-Internal-Key": API_SECRET_KEY,
                          "X-Actor-Discord-Id": str(actor_id),
-                         AER_SECTIONS_HEADER: AER_SECTIONS_PHASE},
+                         AER_SECTIONS_HEADER: AER_SECTIONS_PHASE,
+                         AER_KNOWS_HEADER: ",".join(AER_KNOWS)},
                 timeout=aiohttp.ClientTimeout(total=AER_TIMEOUT_S)) as resp:
             raw = await resp.read()
             headers = {str(k): str(v) for k, v in resp.headers.items()}

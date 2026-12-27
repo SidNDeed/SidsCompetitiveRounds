@@ -41,6 +41,8 @@ import team_evidence_fixtures as fx  # noqa: E402
 M440 = os.path.join(cf_pg.SQL_DIR, "440_team_evidence.sql")
 R440 = os.path.join(cf_pg.SQL_DIR, "rollback_440_team_evidence.sql")
 M475 = os.path.join(cf_pg.SQL_DIR, "475_team_evidence_games.sql")
+M522 = os.path.join(cf_pg.SQL_DIR, "522_team_evidence_on.sql")
+R522 = os.path.join(cf_pg.SQL_DIR, "rollback_522_team_evidence_on.sql")
 TABLES = ("team_evidence", "team_evidence_others")
 SWITCH_SQL = "SELECT value FROM runtime_settings WHERE key = 'team_evidence_accept'"
 
@@ -565,6 +567,42 @@ def test_the_routes_store_only_while_the_switch_reads_1(live, signing, value, st
         live.run(_set("1"))
     assert got == ((200, {"status": "stored"}) if stores else (503, {"error": "team_evidence_off"}))
     assert live.run(_scalar(live.sm, _count_key(key))) == (1 if stores else 0)
+
+
+def test_522_opens_the_store_and_its_rollback_closes_it_and_keeps_the_record(live, signing):
+    """Migration 522 and its rollback, each run whole over the row as 440 lands
+    it. A signed 2v2 record gets 503 and no row before 522, and the same record
+    is stored behind it. Behind the rollback another one gets 503 and no row
+    again, and the stored one stays."""
+    seat, *others = _ids(27, 4)
+    live.run(_players(live.sm, seat, *others))
+    token = live.run(_session(live.sm, seat))
+    first, later = "room_tev_y_000101", "room_tev_y_010101"
+
+    async def _set(v):
+        async with live.sm() as db:
+            await db.execute(text("UPDATE runtime_settings SET value = :v WHERE key = :k"),
+                             {"k": te.SWITCH, "v": v})
+            await db.commit()
+
+    def send(key):
+        body = fx.body("movement", "2v2", fx.record_for("movement", "2v2", 3), seat=seat,
+                       others_=others, key=key)
+        return (*live.run(_post(live.sm, "movement", body, token)),
+                live.run(_scalar(live.sm, _count_key(key))))
+    live.run(_set("0"))
+    try:
+        got = [send(first)]
+        live.run(live.case.conn.execute(_read(M522)))
+        got.append(send(first))
+        live.run(live.case.conn.execute(_read(R522)))
+        got.append(send(later))
+        kept = live.run(_scalar(live.sm, _count_key(first)))
+    finally:
+        live.run(_set("1"))
+    off = (503, {"error": "team_evidence_off"}, 0)
+    assert got == [off, (200, {"status": "stored"}, 1), off]
+    assert kept == 1
 
 
 def test_a_bad_signature_is_403_and_a_seat_in_others_is_422(live, signing):

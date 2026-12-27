@@ -513,6 +513,9 @@ class _WindowDb:
         self.daily, self.rev = daily, rev
 
     async def execute(self, stmt, b):
+        if stmt is ce._CLOSED_DAYS:                       # no player of these days has deleted the account
+            assert b == {"rev": self.rev, "ids": sorted({k[0] for k in self.daily})}
+            return FakeResult([])
         assert "FROM card_player_daily" in str(stmt) and b["rev"] == self.rev
         rows = []
         for (s, d, src, cov, p), r in sorted(self.daily.items(), key=str):
@@ -1176,7 +1179,7 @@ def test_a_combat_game_whose_fault_rebuild_raises_is_not_evaluated_as_the_pass_d
         planted, monkeypatch, fn):
     """The combat pass rebuilds every record's fault rows before it
     evaluates, in one try, and evaluates nothing when a rebuild raises
-    (combat_evidence.py:380-387). The tool counts that game under its own
+    (combat_evidence.py:379-386). The tool counts that game under its own
     word and evaluates no rule on it; the other domains are unaffected."""
     _path, rs = planted
     assert rc.cev.cm is rc.cbm               # the tool calls the pass's own rebuild functions

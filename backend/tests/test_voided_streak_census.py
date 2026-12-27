@@ -77,6 +77,7 @@ CLASSIFIED = {
     ("main.py", "_h2h_series_streak_and_net"): (NOT, "folds rows _h2h_modes_block selected"),
     ("main.py", "health_check"): (NOT, "passes build-marker constants"),
     ("main.py", "submit_match"): (NOT, "writes stored counters; calls get_ranked_streak"),
+    ("main.py", "_complete_series_for_the_one_who_stays"): (NOT, "calls get_ranked_streak for the achievements"),
     ("main.py", "get_recent_series"): (NOT, "passes get_ranked_streak's value through"),
     ("main.py", "get_recent_multimode_series"): (NOT, "docstring mention only"),
     ("main.py", "get_player_rating_history"): (NOT, "docstring mention only"),

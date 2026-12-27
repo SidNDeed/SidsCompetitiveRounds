@@ -337,8 +337,9 @@ SQL_USUAL = (
 
 # The player's bans (every one; an active one's how is "active" and its end
 # null), chat mutes and the player reports that name them, of every status as in
-# the signed report list, newest first, at most FILE_ROWS of each. A report's
-# row holds its time, its reason (in `how`) and its text, never its reporter.
+# the signed report list, newest first, at most FILE_ROWS of each; `total` counts
+# all there are of the kind. A report's row holds its time, its reason (in `how`)
+# and its text, never its reporter.
 SQL_FILE_RECORD = (
     "SELECT r.*, n.display_name AS by_name FROM ("
     "(SELECT 'ban' AS kind, pb.id::text AS rid, pb.banned_at AS at, pb.expires_at AS until,"
@@ -346,15 +347,16 @@ SQL_FILE_RECORD = (
     "             ELSE " + _ENDED_AT_SQL.format(a="pb") + " END AS ended_at,"
     "        CASE WHEN " + player_ban_active_sql("pb") + " THEN 'active'"
     "             ELSE " + _ENDED_HOW_SQL.format(a="pb") + " END AS how,"
-    "        pb.reason AS reason, pb.banned_by_steam_id AS by_id"
+    "        pb.reason AS reason, pb.banned_by_steam_id AS by_id, COUNT(*) OVER () AS total"
     "   FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text)"
     "  ORDER BY pb.banned_at DESC, pb.id DESC LIMIT CAST(:lim AS integer))"
     " UNION ALL "
-    "(SELECT 'mute', m.id::text, m.created_at, m.expires_at, m.revoked_at, NULL, m.reason, m.muted_by_steam_id"
+    "(SELECT 'mute', m.id::text, m.created_at, m.expires_at, m.revoked_at, NULL, m.reason, m.muted_by_steam_id,"
+    "        COUNT(*) OVER ()"
     "   FROM chat_mutes m WHERE m.steam_id = CAST(:sid AS text)"
     "  ORDER BY m.created_at DESC, m.id DESC LIMIT CAST(:lim AS integer))"
     " UNION ALL "
-    "(SELECT 'report', pr.id::text, pr.created_at, NULL, NULL, pr.reason, pr.details, NULL"
+    "(SELECT 'report', pr.id::text, pr.created_at, NULL, NULL, pr.reason, pr.details, NULL, COUNT(*) OVER ()"
     "   FROM player_reports pr"
     "  WHERE pr.reported_id = (SELECT rd.id FROM players rd WHERE rd.steam_id = CAST(:sid AS text))"
     "  ORDER BY pr.created_at DESC, pr.id DESC LIMIT CAST(:lim AS integer))) r"
@@ -638,7 +640,8 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
     this file's own counts. The keys of a live account are null for one that
     is deleted or never was. `online` is whether the presence map of the
     process that answers holds the id, None where it holds none. Writes
-    nothing.
+    nothing. bans_total, mutes_total, reports_total and log_total count all
+    there are of the four lists, of which the newest FILE_ROWS are given.
 
     For a live account the route sends 9 statements on a warm process: its
     timeout, the gate's roster and ban reads, SQL_FILE_PLAYER,
@@ -697,6 +700,9 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
     answer = await log(db, _log_filter(FILE_ROWS, sid))
     out["log"] = [{"at": x["at"], "actor": x["actor_name"] or "", "action": x["action_label"],
                    "why": x["reason"] or ""} for x in answer["rows"]]
+    for kind in ("ban", "mute", "report"):
+        out[kind + "s_total"] = next((int(r["total"]) for r in rows if r["kind"] == kind), 0)
+    out["log_total"] = answer["total"]
     return out
 
 

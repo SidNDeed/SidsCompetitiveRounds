@@ -11,6 +11,7 @@ import datetime
 import inspect
 import json
 import os
+import re
 import sys
 import types
 import uuid
@@ -453,14 +454,41 @@ def test_the_whole_summary_stays_inside_the_clients_cut(full, load):
     """The longest text there is: a revision word of the one length the loader takes, all four workers on, a count of
     ten digits; the same with the count that failed; and with a second sentence about the other mode."""
     src = inspect.getsource(cp.build_overview)
-    head = "Judging is ON: rule set %s is loaded; %d of 4 evidence workers run (%s)."
     off = "Judging is OFF: rule set %s is loaded but every evidence worker is switched off."
-    assert src.count(head) == src.count(off) == 1
+    assert src.count("judging_on_words(rev, running)") == src.count(off) == 1
     rev = "f" * rr._BOUNDS["rev_hex"]
     assert rr._REV_DIR.fullmatch("rules-" + rev) and not rr._REV_DIR.fullmatch("rules-" + rev + "f")
-    for first in (head % (rev, 4, ", ".join(cp.LANES)), off % rev):
+    for first in (cp.judging_on_words(rev, cp.LANES), off % rev):
         for rows in ([{"total": 9999999999}], RuntimeError("made up")):
             assert len(first + sign(full, rows)[0]) <= SUMMARY_CUT
         for rows, games in (([{"total": 9999999999}], {"ffa": 0}), ([], None), (RuntimeError("made up"), {"ffa": 0})):
             said = sign(load(mk.hit_rule("2v2")), rows, listed={"ffa"}, judged=games)[0]
             assert "FFA" in said and len(first + said) <= SUMMARY_CUT
+
+
+# -- what the overview's sentences call the workers and a refusal -----------------------------------------------------
+
+def test_every_worker_has_the_plain_name_the_tab_gives_it():
+    """Red when a worker is added without a name, or one is named by its key."""
+    assert tuple(cp.LANE_NAMES) == cp.LANES
+    # the tab's own four, in its order (plugin/CheatCardRules.cs, PartNames)
+    assert list(cp.LANE_NAMES.values()) == ["Game totals", "Cards", "Aim and shots", "Client and clock"]
+    assert cp.judging_on_words("made-up", cp.LANES) == (
+        "Judging is ON with rule set made-up; 4 of 4 workers run: Game totals, Cards, Aim and shots, Client and clock.")
+    assert cp.judging_on_words("made-up", ["identity_clock"]) == (
+        "Judging is ON with rule set made-up; 1 of 4 workers run: Client and clock.")
+
+
+def test_every_reason_of_a_refusal_has_plain_words():
+    """Red when the loader refuses for a reason the page has no words for."""
+    with open(os.path.join(HERE, "..", "api", "review_rules.py"), encoding="utf-8") as f:
+        src = f.read()
+    classes = set(re.findall(r'(?:Refused(?:ForNow)?\(|State\("refused", reason=)"(\w+)', src))
+    assert {"malformed", "unreadable", "pointer", "error"} <= classes == set(cp.REFUSED_WORDS)
+    assert not re.search(r'raise Refused(?:ForNow)?\((?!")', src)          # each names its class where it is raised
+    for cls in classes:
+        assert cp.refused_words(cls) == cp.REFUSED_WORDS[cls]
+        assert cls not in re.findall(r"\w+", cp.REFUSED_WORDS[cls]) or cls in ("pointer", "error"), cls
+    assert cp.refused_words("error:KeyError") == "an unexpected error"
+    assert cp.refused_words("work: try 1 of 4, tries again") == "checking it took too long; try 1 of 4"
+    assert cp.refused_words(None) == cp.refused_words("made_up") == "the reason is not known"

@@ -5299,9 +5299,9 @@ def test_fix10_m24_summary_ranks_each_subject_in_shared_distribution(shape, reve
     async def request(accounts):
         report = ns["_Report"](None, cache, 1.0)
         try:
-            windows, summaries, computed_at = await ns["_summary_page"](
+            windows, summaries, computed_at, cut = await ns["_summary_page"](
                 report, shape, rows, 2, subjects, accounts)
-            assert computed_at == source.computed_at == 12.0
+            assert computed_at == source.computed_at == 12.0 and cut == []
             assert source.leases == 1 and report.leases == [source]
             assert len(windows) == len(summaries) == (2 if shape == "pair" else 1)
             result = {}
@@ -5434,9 +5434,9 @@ def test_fix9_summary_preserves_cells_list_effect():
     report = ns["_Report"](None, cache, 1.0)
     rows = [{"id": "game", "ended_at": 0.0}]
     subjects = {"subject": {"i": 0, "steam_id": None}}
-    windows, summary, computed_at = ns["asyncio"].run(
+    windows, summary, computed_at, cut = ns["asyncio"].run(
         ns["_summary_page"](report, "player", rows, 1, subjects, ("subject",)))
-    assert len(windows) == len(summary) == 1 and computed_at == source.computed_at
+    assert len(windows) == len(summary) == 1 and computed_at == source.computed_at and cut == []
     assert all("comparability" not in cell for cell in cells)
     assert all(cells[0][key] == value for key, value in population.items())
     assert cells[1]["state"] == "not_recorded" and cells[1]["n"] == 0

@@ -45,8 +45,8 @@ def _keys(v):
 
 def test_rz_a_value_goes_out_as_stored():
     assert _shown("ic.seat.chk_runs", 32, scope="identity") == {
-        "name": "v", "label": cp.measure_info("ic.seat.chk_runs")[0], "measure": "ic.seat.chk_runs", "value": 32,
-        "unit": "count", "unreadable": False}
+        "name": "v", "label": cp.measure_info("ic.seat.chk_runs")[0], "measure": "ic.seat.chk_runs",
+        "column": None, "value": 32, "unit": "count", "unreadable": False}
     # null and an unreadable number: no value, told apart by `unreadable` alone
     for raw, want in ((None, (None, False)), (10 ** 400, (None, True))):
         n = _shown("b2.cycle.units", raw)

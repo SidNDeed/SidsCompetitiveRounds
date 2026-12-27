@@ -716,6 +716,45 @@ def check_a_held_row_is_visited_in_its_own_time_and_after_the_others(w):
     assert _asked("attach_game", w.attach) == [first, second]               # visited since: the row's own order
 
 
+def check_games_that_fail_keep_no_other_out(w):
+    """Three games that fail in every round and leave nothing on their row, a younger one that does not, and two
+    games a round: all four have their turn within two rounds, in the visiting and in the judging."""
+    bad = [w.game("ffa", "ffa_%s_r1" % c, days=n) for c, n in (("a", 3), ("b", 2), ("c", 1))]
+    good = w.game("ffa", "ffa_d_r1")
+    for c in "abcd":
+        w.combat("ffa", "ffa_%s_000001" % c, HIT)
+    w.listed(ttp.AIM)
+    asked = []
+
+    def failing(fn):
+        async def run(db, mode, game_id):
+            asked.append(str(game_id))
+            if str(game_id) in bad:
+                raise RuntimeError("made up")
+            return await fn(db, mode, game_id)
+        return run
+
+    async def no_date(*_a):
+        return False
+
+    def two_rounds(work, **stand_ins):
+        real = {k: getattr(ta, k) for k in ("GAMES_PER_PASS", *stand_ins)}
+        asked.clear()
+        for k, v in dict(stand_ins, GAMES_PER_PASS=2).items():
+            setattr(ta, k, v)
+        try:
+            work(), work()
+        finally:
+            for k, v in real.items():
+                setattr(ta, k, v)
+        return list(asked)
+    visited = two_rounds(w.attach, attach_game=failing(ta.attach_game))
+    assert visited[:2] == bad[:2] and set(visited) == {good, *bad}, visited
+    assert w.attach()["errors"] == 0                         # all four have their records now
+    judged = two_rounds(w.judge, load_game=failing(ta.load_game), _put_off=no_date)
+    assert judged[:2] == bad[:2] and set(judged) == {good, *bad}, judged
+
+
 def check_the_attaching_leaves_the_judging_its_part(w):
     left, real = {}, {n: getattr(ta, n) for n in ("purge_pass", "attach_pass", "judge_pass")}
 
@@ -791,7 +830,8 @@ PLANS = {
     "records_of_a_2v2_room": ("RECORDS_2V2", {"mode": "2v2", "room": "fill_77"}, "ix_team_evidence_room"),
     "records_of_an_ffa_game": ("RECORDS_FFA", {"mode": "ffa", "room": "fill_78", "key": "fill_78_000002"},
                                "ix_team_evidence_room"),
-    "games_with_work": ("ATTACH_CANDIDATES", {"late": 7, "days": 14, "margin": 300, "lim": 500}, "ix_team_evidence_"),
+    "games_with_work": ("ATTACH_CANDIDATES", {"late": 7, "days": 14, "margin": 300, "lim": 500, "fk": [], "ft": []},
+                        "ix_team_evidence_"),
 }
 
 
@@ -894,13 +934,17 @@ MUTANTS = [
      "    except Exception:                         # noqa: BLE001 -- counted by the caller,",
      "    except ZeroDivisionError:                 #",
      "a_held_row_of_an_invalid_game_holds_up_no_other"),
-    ("failed-game-first-again", "sorted(games, key=lambda g: g in _LATER[step])", "games",
+    ("failed-game-first-again", "GREATEST(g.judged_at, u.t)", "g.judged_at",
      "a_game_without_a_date_is_judged_after_the_others"),
+    ("failed-judgings-shut-out", "        se.visit_failed(JUDGINGS, *game)\n", "",
+     "games_that_fail_keep_no_other_out"),
+    ("failed-visits-shut-out", "GREATEST(g.processed_at, u.t)", "g.processed_at",
+     "games_that_fail_keep_no_other_out"),
     ("visit-takes-the-step", "min(end, me._clock() + VISIT_S)", "end",
      "a_held_row_is_visited_in_its_own_time_and_after_the_others"),
-    ("failed-visit-first-again", "        _LATER[\"attach\"].add(game)\n", "",
+    ("failed-visit-first-again", "        se.visit_failed(VISITS, *game)\n", "",
      "a_held_row_is_visited_in_its_own_time_and_after_the_others"),
-    ("visited-stays-last", "        _LATER[\"attach\"].discard(game)\n", "",
+    ("visited-stays-last", "        se.visit_ended(VISITS, *game)\n", "",
      "a_held_row_is_visited_in_its_own_time_and_after_the_others"),
     ("attaching-takes-the-step", "min(end, me._clock() + ATTACH_S)", "end",
      "the_attaching_leaves_the_judging_its_part"),

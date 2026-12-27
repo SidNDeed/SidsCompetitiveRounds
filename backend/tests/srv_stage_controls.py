@@ -270,17 +270,18 @@ ROWS.append({'row': 'F1.H4.RECEIPT',
  'node': 'test_match_hold_deletion_pg.py::test_fix1_h4_report_writers_guard_before_their_first_lock[route]',
  'tag': 'FIX1 H4 report guard',
  'mutant': [('backend/api/main.py',
-             '        by_steam = await _match_hold._guard_identities(db, keys)\n',
-             '        by_steam = {key: pid for key in keys if (pid := await _match_hold._player_id(db, '
+             '        by_steam = await _match_hold._guard_identities(db, taken := keys | await _series_deleted_names(db, members))\n',
+             '        taken = keys | await _series_deleted_names(db, members)\n'
+             '        by_steam = {key: pid for key in taken if (pid := await _match_hold._player_id(db, '
              'key)) is not None}\n',
              1)],
  'twin': [('backend/api/main.py',
-           '        by_steam = await _match_hold._guard_identities(db, keys)\n',
-           '        by_steam = await _match_hold._guard_identities(db, (keys))\n',
+           '        by_steam = await _match_hold._guard_identities(db, taken := keys | await _series_deleted_names(db, members))\n',
+           '        by_steam = await _match_hold._guard_identities(db, (taken := keys | await _series_deleted_names(db, members)))\n',
            1)]})
 ROWS.append({'row': 'F1.H4.DELETE_WINDOW',
  'node': 'test_match_hold_deletion_pg.py::test_fix1_h4_deletion_terminalizes_hold_without_journal[team]',
- 'tag': 'FIX1 H4 deleted hold terminal',
+ 'tag': 'FIX1 H4 deleted hold leaves the window running',
  'mutant': [('backend/api/main.py',
              '        if row["close_hold"] and not mrw._window_terminal(window):\n',
              '        if False and row["close_hold"] and not mrw._window_terminal(window):\n',
@@ -311,7 +312,7 @@ ROWS.append({'row': 'F1.H4.RETRY',
            1)]})
 
 
-ROWS.append({'row': 'F1.H4.RECEIPT_BOUND', 'node': 'test_match_hold_deletion_pg.py::test_fix1_h4_receipt_identity_wait_is_bounded', 'tag': 'FIX1 H4 receipt bound', 'mutant': [('backend/api/main.py', '    async with _match_hold.database_deadline(db):\n        by_steam = await _match_hold._guard_identities(db, keys)\n', '    by_steam = await _match_hold._guard_identities(db, keys)\n', 1)], 'twin': [('backend/api/main.py', '    async with _match_hold.database_deadline(db):\n        by_steam = await _match_hold._guard_identities(db, keys)\n', '    async with _match_hold.database_deadline((db)):\n        by_steam = await _match_hold._guard_identities(db, keys)\n', 1)]})
+ROWS.append({'row': 'F1.H4.RECEIPT_BOUND', 'node': 'test_match_hold_deletion_pg.py::test_fix1_h4_receipt_identity_wait_is_bounded', 'tag': 'FIX1 H4 receipt bound', 'mutant': [('backend/api/main.py', '    async with _match_hold.database_deadline(db):\n        by_steam = await _match_hold._guard_identities(db, taken := keys | await _series_deleted_names(db, members))\n', '    by_steam = await _match_hold._guard_identities(db, taken := keys | await _series_deleted_names(db, members))\n', 1)], 'twin': [('backend/api/main.py', '    async with _match_hold.database_deadline(db):\n        by_steam = await _match_hold._guard_identities(db, taken := keys | await _series_deleted_names(db, members))\n', '    async with _match_hold.database_deadline((db)):\n        by_steam = await _match_hold._guard_identities(db, taken := keys | await _series_deleted_names(db, members))\n', 1)]})
 
 ROWS.extend([{'row': 'FIX2.M3.MEMBER',
   'node': 'test_match_hold_wiring_pg.py::test_t1_3_team_issue_relock_and_continuation',

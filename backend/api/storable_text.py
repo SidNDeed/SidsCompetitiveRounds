@@ -92,64 +92,73 @@ STX_MENDED = frozenset({
     ("POST", "/api/v1/matches/macro-evidence"),
 })
 
-# Routes whose body the edge leaves alone, each with the place of its own check (lines at batch 2's join). What they
-# declare of their path and query is checked as everywhere.
+# Routes whose body the edge leaves alone, each with the place of its own check: a file and a function of it, never
+# a line, because lines move with every change. test_storable_text_gate.py holds that each function named as
+# `file.py function` or `module.function` stands there, and that no name with a leading underscore stands without
+# its file. What they declare of their path and query is checked as everywhere.
 STX_OWN_BODY = {
     ("POST", "/api/v1/internal/chat/bridge"):
-        "main.py:26781 _storable_body_or_422(payload), before the replay entry (26797) and every bind",
+        "main.py bridge_stream_chat by main.py _storable_body_or_422(payload), before the replay entry and every bind",
     ("POST", "/api/v1/logs/auto"):
-        "auto_logs.py:1069 AutoLogRequest._clamp_short and _clamp_log clean (stx_clean, stx_clean_kept); "
-        "steam_id is compared with the session row's id (auto_logs.py:2212, main.py:18787) before any bind",
+        "auto_logs.py AutoLogRequest._clamp_short and auto_logs.py AutoLogRequest._clamp_log clean (stx_clean, "
+        "stx_clean_kept); steam_id is compared with the session row's id (auto_logs.py upload_auto_log, by "
+        "main.py _seat_attestation_verdict) before any bind",
     ("POST", "/api/v1/bug-reports"):
-        "schemas.py BugReportRequest._clamp_short, _clamp_text and _clamp_log clean (stx_clean, "
-        "stx_clean_kept); steam_id is refused at main.py:52064 before the first bind",
+        "schemas.py BugReportRequest._clamp_short, schemas.py BugReportRequest._clamp_text and "
+        "schemas.py BugReportRequest._clamp_log clean (stx_clean, stx_clean_kept); steam_id is refused in "
+        "main.py submit_bug_report before the first bind",
     ("POST", "/api/v1/pc/prints/discard-batch"):
-        "main.py:35224 the key by its pattern, 35233 each print id as a UUID, both before any bind",
+        "main.py pc_discard_batch: the key by its pattern, then each print id as a UUID, both before any bind",
     ("POST", "/api/v1/admin/card-pool-census"):
-        "main.py:10770 _storable_body_or_422(doc), after the admin check and before the insert",
+        "main.py admin_register_card_census by main.py _storable_body_or_422(doc), after the admin check and before "
+        "the insert",
     ("POST", "/api/v1/client/compat-outcome"):
-        "main.py:10640 the session check compares the seat with the session row's id, then "
+        "main.py submit_compat_outcome: the session check compares the seat with the session row's id, then "
         "seat_evidence.check_compat holds each text to its pattern, before any bind",
     ("POST", "/api/v1/matches/seat-evidence"):
-        "main.py:10603 the session check as above, then seat_evidence.parse_envelope holds each text to its "
-        "pattern and parse_record the record (record_storable), before any bind",
+        "main.py submit_seat_evidence: the session check as above, then seat_evidence.parse_envelope holds each text "
+        "to its pattern and seat_evidence.parse_record the record (seat_evidence.record_storable), before any bind",
     ("POST", "/api/v1/matches/card-evidence"):
-        "main.py:10696 as seat-evidence, by card_evidence.parse_envelope and parse_record",
+        "main.py submit_card_evidence as seat-evidence, by card_evidence.parse_envelope and card_evidence.parse_record",
     ("POST", "/api/v1/matches/combat-evidence"):
-        "main.py:10790 as seat-evidence, by combat_evidence.parse_envelope and parse_record",
+        "main.py submit_combat_evidence as seat-evidence, by combat_evidence.parse_envelope and "
+        "combat_evidence.parse_record",
     ("POST", "/api/v1/matches/identity-clock-evidence"):
-        "main.py:10886 as seat-evidence, by identity_clock_evidence.ice_parse_envelope and ice_parse_record",
-    # the line of the body's one reader. The route's own file is not named here: its name is the table's, and
+        "main.py submit_identity_clock_evidence as seat-evidence, by identity_clock_evidence.ice_parse_envelope and "
+        "identity_clock_evidence.ice_parse_record",
+    # the body's one reader. The route's own file is not named here: its name is the table's, and
     # test_player_report_rules.py lists every module that spells that one
     ("POST", "/api/v1/player-reports"):
-        "player_report_rules.py:222 parse_submit: each name from a closed list, as a UUID, or compared with the "
-        "reporter's own listed games; the two free texts cleaned there and by prepare_log (stx_clean, stx_clean_kept); "
-        "each before its first bind",
-    # The five team kinds (slice A1): one reader and one intake, lines at batch 2's join.
+        "player_report_rules.py parse_submit: each name from a closed list, as a UUID, or compared with the "
+        "reporter's own listed games; the two free texts cleaned there and by player_report_rules.prepare_log "
+        "(stx_clean, stx_clean_kept); each before its first bind",
+    # The five team kinds (slice A1): one reader and one intake.
     ("POST", "/api/v1/matches/team-evidence/seat"):
-        "main.py:96334 _tev_claimed_seat (team_evidence.read_body: the byte cap, one strict decode, the "
-        "seat's spelling), then main.py:96349 _team_evidence_intake: the session check (96373), "
-        "team_evidence.parse_team_envelope (96378) and parse_team_record (96381), before any bind",
-    ("POST", "/api/v1/matches/team-evidence/card"): "main.py:96334 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:96334 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:96334 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/movement"): "main.py:96334 as team-evidence/seat",
+        "main.py _tev_claimed_seat (team_evidence.read_body: the byte cap, one strict decode, the "
+        "seat's spelling), then main.py _team_evidence_intake: the session check, "
+        "team_evidence.parse_team_envelope and team_evidence.parse_team_record, before any bind",
+    ("POST", "/api/v1/matches/team-evidence/card"): "main.py _tev_claimed_seat as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/combat"): "main.py _tev_claimed_seat as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py _tev_claimed_seat as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/movement"): "main.py _tev_claimed_seat as team-evidence/seat",
     ("POST", "/api/v1/matches/movement-evidence"):
-        "main.py:96468 as seat-evidence, by movement_evidence.mve_parse_envelope and team_evidence.parse_team_record",
+        "main.py submit_movement_evidence as seat-evidence, by movement_evidence.mve_parse_envelope and "
+        "team_evidence.parse_team_record",
 }
 
 # The fields that clean such text on purpose, by (method, route template, field); each is a name of the root
 # object. An exempt field passes; every other field of the same body is still checked. Each entry names where
-# its text is cleaned (lines at batch 2's join); test_storable_text_gate.py holds each against that cleaning.
+# its text is cleaned, as above; test_storable_text_gate.py holds each against that cleaning.
 STX_EXEMPT = (
     ("POST", "/api/v1/admin/ban", "reason",
-     "main.py:54797 _ban_nul_and_lone_surrogates_out for the ban row; its records by _modlog_text 27404"),
+     "main.py admin_ban by main.py _ban_nul_and_lone_surrogates_out for the ban row; its records in "
+     "main.py _modlog_write by main.py _modlog_text"),
     ("POST", "/api/v1/admin/ban/details", "details",
-     "main.py:92476 the model's validator, _ban_nul_and_lone_surrogates_out"),
+     "main.py _AdminBanDetailsReq, the model's validator, by main.py _ban_nul_and_lone_surrogates_out"),
     ("POST", "/api/v1/admin/ban/details", "name",
-     "main.py:92476 the model's validator, _ban_nul_and_lone_surrogates_out"),
+     "main.py _AdminBanDetailsReq, the model's validator, by main.py _ban_nul_and_lone_surrogates_out"),
     ("POST", "/api/v1/tournaments/{tournament_id}/signup", "region",
-     "tournaments.py:4708 _signup_region, which drops both at 5864"),
+     "tournaments.py signup, by tournaments.py _signup_region, which drops both"),
 )
 _STX_EXEMPT_INDEX = {
     route: frozenset(f for m, t, f, _why in STX_EXEMPT if (m, t) == route)

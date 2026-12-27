@@ -802,13 +802,13 @@ def test_a_card_game_whose_failure_cannot_be_recorded_does_not_keep_the_others_o
     assert first in later and se.failed_games("card")["fk"] == []
 
 
-@pytest.mark.parametrize("look", ["feed", "list"])
+@pytest.mark.parametrize("look", ["feed", "list", "marks"])
 @pytest.mark.parametrize("held", [True, False], ids=["held", "free"])
 def test_a_look_beside_the_flags_ends_in_its_own_time_and_leaves_no_limit_behind(live, monkeypatch, look,  # noqa: F811
                                                                                  held):
     """Another session holds a table the look reads. The flags come as they were read, and in both cases the
-    transaction has the limits it had before."""
-    monkeypatch.setattr(fn, "FN_FEED_MS" if look == "feed" else "FN_LIST_MS", 300)     # each has a limit of its own
+    transaction has the limits it had before. "marks": the list's look for beta versions."""
+    monkeypatch.setattr(fn, "FN_LIST_MS" if look == "list" else "FN_FEED_MS", 300)     # each has a limit of its own
     flag = {"id": "made-up flag", "match_id": "made-up game", "flag_reason": "review",
             "flag_details": {"line": "made-up line"}, "p1_steam_id": "1", "p1_name": "One", "p2_steam_id": "2",
             "p2_name": "Two"}
@@ -824,8 +824,12 @@ def test_a_look_beside_the_flags_ends_in_its_own_time_and_leaves_no_limit_behind
     async def now(run, _ids, _rs, _today, shown=None):
         return await read(run, {"made-up flag": said})
     monkeypatch.setattr(fn._fn_ob, "ob_beta", beta)
-    monkeypatch.setattr(fn, "fn_read", now)
-    monkeypatch.setattr(fn, "_fn_flag_payload", lambda r: {"id": r["id"], "evidence_summary": "made-up text"})
+    payload = {"id": flag["id"], "evidence_summary": "made-up text"}
+    if look == "marks":                          # with no rule set the other look sends nothing
+        payload = dict(flag, evidence_summary="made-up text", suspect_steam_ids=["2"])
+    else:
+        monkeypatch.setattr(fn, "fn_read", now)
+    monkeypatch.setattr(fn, "_fn_flag_payload", lambda r: dict(payload))
     limits = text("SELECT current_setting('lock_timeout') lt, current_setting('statement_timeout') st")
 
     async def go():
@@ -842,6 +846,9 @@ def test_a_look_beside_the_flags_ends_in_its_own_time_and_leaves_no_limit_behind
     (out,), as_before = live.run(go())
     if look == "feed":
         assert out == (flag if held else dict(flag, beta_words="Beta version, run by Two"))
+    elif look == "marks":
+        mark = {"who": "player", "words": "beta version, run by Two", "steam_ids": ["2"]}
+        assert out == dict(payload, now=None, **({} if held else {"beta": mark}))
     else:
         assert (out["now"], out["evidence_summary"]) == (
             (None, "made-up text") if held else (said, "made-up words\nmade-up text"))
@@ -981,6 +988,25 @@ def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair,
     assert (second[old]["rules_rev"], second[old]["unfound_rev"]) == (REVS[0], REVS[1])
     assert (again["evaluated"], again["fired"], again["rule_errors"]) == (1, 1, 1), again
     assert third[old] == second[old]
+
+
+def test_a_first_reading_that_is_too_slow_costs_the_pass_one_rule(live, monkeypatch):  # noqa: F811
+    """The rule whose reading runs into the limit is counted, and the one after it is judged."""
+    monkeypatch.setattr(se, "FIRST_READING_MS", 1000)
+    monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
+    monkeypatch.setattr(se, "setting", _switched_on)
+    slow, quick = (types.SimpleNamespace(id="r478d00%d" % n, scope="sitting", effect="flag", post=False,
+                                         sitting=(types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7}))
+                   for n in (4, 5))
+
+    class Slow(_DayRS):
+        def sitting_statement(self, rule, _name):
+            return ("SELECT pg_sleep(CAST(:wait AS float)) AS s WHERE CAST(:days_back AS int) >= 0",
+                    {"wait": 5.0 if rule is slow else 0.0})
+    rs = Slow(REVS[1], slow)
+    rs.sitting_rules = [slow, quick]
+    got = live.run(se.sitting_pass(live.sm, types.SimpleNamespace(ruleset=rs)))
+    assert (got["evaluated"], got["rule_errors"]) == (1, 1), got
 
 
 def test_a_reading_that_is_too_slow_leaves_a_mark_with_both_answers_as_it_is(live, pair, monkeypatch):  # noqa: F811

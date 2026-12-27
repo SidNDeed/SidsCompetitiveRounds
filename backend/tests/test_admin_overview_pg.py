@@ -663,7 +663,8 @@ async def pfile(db, sid, **kw):
 
 
 FILE_KEYS = set("""steam_id display_name account presence last_seen first_seen mod_version rating rank level
-games_ranked games_casual dc_share dc_share_usual reports_by_players held reversed bans mutes reports log""".split())
+games_ranked games_casual dc_share dc_share_usual reports_by_players held reversed bans mutes reports log
+bans_total mutes_total reports_total log_total""".split())
 
 
 async def _file_world(db):
@@ -785,8 +786,11 @@ async def check_file_record(db):
     assert a["mutes"][-1]["at"] == ao.iso(now - 77 * d)
     assert [x["why"] for x in a["log"]] == ["r%d" % k for k in range(20)]
     assert all(set(x) == {"at", "actor", "action", "why"} and x["actor"] == "Mod Alpha" for x in a["log"])
+    totals = ("bans_total", "mutes_total", "reports_total", "log_total")   # every row, those not listed too
+    assert [a[k] for k in totals] == [3, 24, 0, 22], [a[k] for k in totals]
     run_out = await pfile(db, w["osid"])
     assert [x["how"] for x in run_out["bans"]] == ["ended"]
+    assert [run_out[k] for k in totals] == [1, 1, 0, 1], [run_out[k] for k in totals]
 
 
 async def check_file_accounts(db):
@@ -810,6 +814,7 @@ async def check_file_accounts(db):
                                           "held", "reversed", "last_seen", "first_seen", "mod_version",
                                           "reports_by_players")) and a["reports"] == []
         assert [x["how"] for x in a["bans"]] == ["ended"]
+        assert (a["bans_total"], a["mutes_total"], a["reports_total"], a["log_total"]) == (1, 0, 0, 0), s
     assert await pfile(db, _sid(), purged=purged) is None              # another account's ban names no one else
 
 
@@ -964,6 +969,7 @@ async def check_file_reports(db):
     assert len(mine) == 27 and {r["reporters_30d"] for r in mine} == {a["reports_by_players"]}, len(mine)
     assert a["reports"] == [{"at": ao.iso(r["created_at"]), "kind": r["reason"], "text": r["details"][:200]}
                             for r in mine[:20]]
+    assert a["reports_total"] == 27, a["reports_total"]
     assert a["mutes"] == a["bans"] == [], "a report stands among the bans or the mutes"
     assert not any(x in repr(a) for pid, sid in by for x in (sid, str(pid))) and "Reporter" not in repr(a)
     counts = (await db.execute(text(player_reports.COUNTS_SQL))).mappings().one()
@@ -1153,6 +1159,12 @@ MUTANTS = [
         ("ORDER BY pr.created_at DESC", "ORDER BY pr.created_at ASC"),
         ("pr.reason, pr.details", "pr.game_kind, pr.details"))],
     _m(check_file_reports, "REPORT_TEXT", 200, 201),
+    # the totals beside the file's lists (last too, for the same reason)
+    _m(check_file_record, "SQL_FILE_RECORD", "COUNT(*) OVER () AS total", "1 AS total"),
+    _m(check_file_record, "SQL_FILE_RECORD", "m.muted_by_steam_id,        COUNT(*) OVER ()",
+       "m.muted_by_steam_id, 20"),
+    _m(check_file_reports, "SQL_FILE_RECORD", "pr.details, NULL, COUNT(*) OVER ()",
+       "pr.details, NULL, 20"),
 ]
 
 
@@ -1235,19 +1247,19 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 # window. A refresh that falls due inside a counted call adds its statement to that call's count:
 # - the rank colours, main._rank_colors_cache (main.py:389), refreshed by main._rank_colors (main.py:409, due at
 #   :411) through main._rank_info (main.py:456), which admin_overview.player_file calls for a live account
-#   (admin_overview.py:674): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:388; a failed read is kept the same
+#   (admin_overview.py:677): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:388; a failed read is kept the same
 #   300 s, main.py:427). On the file's and the route's paths. Its read reaches Counted as one statement
 #   (_whole_colours_read); its savepoint and release go through the session's begin_nested, which Counted does
 #   not see (the engine's observer test holds them).
-# - the usual share, admin_overview._usual (admin_overview.py:600), refreshed by dc_share_usual
-#   (admin_overview.py:615, called for every answer at :663): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
+# - the usual share, admin_overview._usual (admin_overview.py:602), refreshed by dc_share_usual
+#   (admin_overview.py:617, called for every answer at :663): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
 #   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
 #   test's own reset, never by the clock.
-# - the kept overview, admin_overview._kept (admin_overview.py:527): 20 s (KEEP_S, admin_overview.py:48). Read by
-#   shared_overview alone (the overview route, main.py:95358 since _activity_online_count, 90654 at a0c73376); the
+# - the kept overview, admin_overview._kept (admin_overview.py:529): 20 s (KEEP_S, admin_overview.py:48). Read by
+#   shared_overview alone (the overview route, main.py:95360 since _activity_online_count, 90654 at a0c73376); the
 #   measure calls build directly, so no measured path reads it.
-# The log's read (main._modlog_answer, main.py:29005), the admin check (main._require_admin, main.py:53539) and
-# build (admin_overview.py:457) keep nothing by time.
+# The log's read (main._modlog_answer, main.py:29007), the admin check (main._require_admin, main.py:53541) and
+# build (admin_overview.py:459) keep nothing by time.
 # THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
 # and one whole call of the same shape, the other player's where the call names one, runs through the same path
 # on the uncounted session, so the counted call a moment later finds every time-kept state of its path fresh, a

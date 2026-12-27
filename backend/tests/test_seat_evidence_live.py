@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
@@ -432,6 +433,172 @@ def test_m3_both_seats_and_two_passes_racing_on_separate_connections(live, signi
         assert not _errors(res[2]) and not _errors(res[3]) and not _errors(settle)
         assert n == 2 and len(g) == 1 and g[0]["match_id"] == mid and g[0]["finalized_at"] is not None
         assert f and all(r["n"] == 1 for r in f), f
+
+
+# -- a final game is judged again when something new is stored for it -----------
+
+async def final_again(sm, key, table, days, visit, first, late):
+    """A game that is final after `first` and its visits, then `late` twice: the
+    game's row when it was final, after `late`, after the next visit and after
+    the second `late`; and the two answers of `late`. A game with one record is
+    final by its age alone, so that is given to it (`days`)."""
+    async def row():
+        return (await _rows(sm, "SELECT signature, finalized_at FROM %s WHERE stable_game_key = :k" % table,
+                            k=key))[0]
+    await first()
+    await visit()
+    if (await row())["finalized_at"] is None:
+        async with sm() as db:
+            await db.execute(text(
+                "UPDATE %s SET first_seen_at = now() - make_interval(days => CAST(:d AS int)) "
+                "WHERE stable_game_key = :k" % table), {"d": days + 1, "k": key})
+            await db.commit()
+        await visit()
+    rows = [await row()]
+    said = [await late()]
+    rows.append(await row())
+    await visit()
+    rows.append(await row())
+    said.append(await late())
+    rows.append(await row())
+    return rows, said
+
+
+def check_final_again(out, status, before, after):
+    """`before` and `after`: per record of the game's signature, in id order, its
+    conflict mark and whether it names the match."""
+    rows, said = out
+    marks = [[e.split(":")[1:] for e in r["signature"].split("|")[1].split(",")] for r in rows]
+    assert [s[0] for s in said] == [status, status], said
+    assert [r["finalized_at"] is None for r in rows] == [False, True, False, False], rows
+    assert rows[3]["finalized_at"] == rows[2]["finalized_at"]       # the second `late` takes nothing back
+    assert (marks[0], marks[2]) == (before, after), rows
+
+
+async def visited_upload(sm, table, games, key, ids, send):
+    """`send`, an upload, while another session holds the game's row as a visit
+    does, and again when it is free: the first answer and whether both players'
+    rows were free as it waited, what is stored then, the second answer, and
+    what is stored after it (records, conflict marks)."""
+    async def stored():
+        r = (await _rows(sm, "SELECT count(*) n, count(conflict_at) marks FROM %s "
+                             "WHERE stable_game_key = :k" % table, k=key))[0]
+        return r["n"], r["marks"]
+    async with sm() as holder:
+        assert (await holder.execute(text(
+            "SELECT 1 FROM %s WHERE stable_game_key = :k FOR UPDATE" % games), {"k": key})).scalar() == 1
+        sent, free = asyncio.ensure_future(send()), None
+        for _ in range(400):
+            if sent.done():
+                break
+            async with sm() as db:
+                if free is None and (await db.execute(text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                        "AND starts_with(query, :q)"), {"q": "UPDATE %s SET finalized_at" % games})).scalar():
+                    try:
+                        await db.execute(text("SELECT id FROM players WHERE id = ANY(CAST(:i AS uuid[])) "
+                                              "FOR UPDATE NOWAIT"), {"i": list(ids.values())})
+                        free = True
+                    except DBAPIError:
+                        free = False
+            await asyncio.sleep(0.02)
+        await holder.rollback()
+    return (await sent, free), await stored(), await send(), await stored()
+
+
+def check_visited_upload(out, what):
+    held, before, again, after = out
+    assert held == ((429, {"error": "rate_limited", "field": "game_in_work"}), True)
+    assert before == (1, 0)                                          # nothing of it is stored
+    # the status alone: the seat route's accept answer also names what it takes, the clock route's does not
+    assert ((again[0], {"status": again[1]["status"]}), after) == {
+                              "record": ((200, {"status": "recorded"}), (2, 0)),
+                              "conflict": ((409, {"status": "conflict"}), (1, 1))}[what]
+
+
+async def purged_upload(sm, table, games, key, send):
+    """A final game of which one record has lost its lists, then `send`: when the
+    game was final before it, its answer, and when the game is final after it."""
+    sql = "SELECT finalized_at FROM %s WHERE stable_game_key = :k" % games
+    before = await _scalar(sm, sql, k=key)
+    async with sm() as db:
+        await db.execute(text(
+            "UPDATE %s SET lists_purged_at = now() WHERE id = "
+            "(SELECT min(id) FROM %s WHERE stable_game_key = :k)" % (table, table)), {"k": key})
+        await db.commit()
+    return before, await send(), await _scalar(sm, sql, k=key)
+
+
+@pytest.mark.parametrize("what", ["record", "conflict"])
+def test_a_final_game_is_judged_again_for_a_new_record_and_a_first_conflict(live, signing, revs, what):
+    a, b = {"record": ("1000000000000665", "1000000000000666"),
+            "conflict": ("1000000000000667", "1000000000000668")}[what]
+    key = "ranked_sevagain%s_000001" % what
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        ta, tb = await _session(sm, a), await _session(sm, b)
+        await _match(sm, ids, a, b, key + "_r8")
+
+        async def other():
+            return await _post(sm, _body(b, a, key, rounds=[3, 5]), tb)
+
+        async def first():
+            await _post(sm, _body(a, b, key), ta)
+            if what == "conflict":
+                await other()
+
+        async def conflict():
+            return await _post(sm, _body(a, b, key, fire_floor=7), ta)
+        return await final_again(sm, key, "seat_evidence_games", se.GAME_EXPIRY_DAYS,
+                                 lambda: se.games_pass(sm, revs.shadow), first,
+                                 other if what == "record" else conflict)
+    plain, marked = ["0", "1"], ["1", "1"]
+    check_final_again(live.run(go()), *{
+        "record": (200, [plain], [plain, plain]),
+        "conflict": (409, [plain, plain], [marked, plain])}[what])
+
+
+@pytest.mark.parametrize("what", ["record", "conflict"])
+def test_an_upload_waits_for_a_visit_no_longer_than_a_judging_does(live, signing, monkeypatch, what):
+    """It then stores nothing, says to come again, and has held no player's row."""
+    monkeypatch.setattr(se, "JUDGING_LOCK_MS", 1500)
+    a, b = {"record": ("1000000000000677", "1000000000000678"),
+            "conflict": ("1000000000000679", "1000000000000680")}[what]
+    key = "ranked_sevheld%s_000001" % what
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        ta, tb = await _session(sm, a), await _session(sm, b)
+        await _post(sm, _body(a, b, key), ta)
+        await se.games_pass(sm)                                      # the game has its row
+
+        async def late():
+            if what == "record":
+                return await _post(sm, _body(b, a, key, rounds=[3, 5]), tb)
+            return await _post(sm, _body(a, b, key, fire_floor=7), ta)
+        return await visited_upload(sm, "seat_evidence", "seat_evidence_games", key, ids, late)
+    check_visited_upload(live.run(go()), what)
+
+
+def test_a_final_game_that_lost_lists_to_the_purge_stays_final(live, signing, revs):
+    a, b = "1000000000000683", "1000000000000684"
+    key = "ranked_sevlost_000001"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        ta, tb = await _session(sm, a), await _session(sm, b)
+        await _match(sm, ids, a, b, key + "_r8")
+        await _post(sm, _body(a, b, key), ta)
+        await _post(sm, _body(b, a, key, rounds=[3, 5]), tb)
+        await se.games_pass(sm, revs.shadow)
+        return await purged_upload(sm, "seat_evidence", "seat_evidence_games", key,
+                                   lambda: _post(sm, _body(a, b, key, fire_floor=7), ta))
+    before, said, after = live.run(go())
+    assert before is not None and said[0] == 409 and after == before
 
 
 # -- M10 / B11: the match path never waits on, or fails with, this lane ---------
@@ -1334,6 +1501,59 @@ def test_a_posted_finding_and_its_flag_stay_when_the_rule_no_longer_fires(live, 
     assert [dict(r) for r in flag_after] == [dict(r) for r in flag]
 
 
+def test_the_flag_of_a_sitting_that_went_on_names_the_same_game_as_the_finding(live, revs):
+    """The game a posted finding names is made invalid and a newer one joins the
+    sitting: the rule says the same and names the next game, and the open flag
+    names it too, with its series, one revision on and due to be posted again. So
+    it is where an earlier rule set wrote its details. Once reviewed, the flag
+    stays on the game its verdict was given on."""
+    a, b = "1000000000000645", "1000000000000646"
+    before = {4: "discord_posted_at = now()",
+              5: "discord_posted_at = now(), flag_details = jsonb_set(flag_details, '{rules_rev}', '\"earlier\"')",
+              6: "reviewed_at = now()"}
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "mv")
+        await se.sitting_pass(sm, revs.posting)
+
+        async def named():
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+            (g,) = await _rows(sm, "SELECT match_id, series_id, discord_posted_at, discord_evidence_revision "
+                                   "FROM flagged_matches WHERE id = :i", i=f["flag_id"])
+            return (f["flag_id"], f["match_id"], *dict(g).values())
+        out = [await named()]
+        # the two games after the step: it stands at the first, which the finding names
+        mids = [r["id"] for r in await _rows(sm, "SELECT id FROM matches WHERE player1_id = :a "
+                                                 "ORDER BY ended_at", a=ids[a])][2:]
+        async with sm() as db:
+            series = (await lh._insert(db, "ranked_series", {
+                "player1_id": ids[a], "player2_id": ids[b], "status": "active"}))["id"]
+            await db.commit()
+        for g in sorted(before):
+            mids.append(await _match(sm, ids, a, b, "ranked_sevcumv_00000%d_r%d" % (g, g), duration_seconds=40,
+                                     p1_obs_batches=120, series_id=series))
+            async with sm() as db:
+                await db.execute(text(
+                    "UPDATE matches SET ended_at = t.stamp, created_at = t.stamp FROM ("
+                    "  SELECT max(ended_at) + interval '1 minute' AS stamp FROM matches "
+                    "  WHERE player1_id = :a AND player2_id = :b AND id <> :i) t WHERE id = :i"),
+                    {"a": ids[a], "b": ids[b], "i": mids[-1]})
+                await db.execute(text("UPDATE matches SET invalidated_at = now() WHERE id = :i"), {"i": mids[-3]})
+                await db.execute(text("UPDATE flagged_matches SET " + before[g] + " WHERE id = :i"), {"i": out[0][0]})
+                await db.commit()
+            await se.sitting_pass(sm, revs.posting)
+            out.append(await named())
+        return series, mids, out
+    series, mids, (first, newer, other_rules, reviewed) = live.run(go())
+    flag = first[0]
+    assert flag is not None and first == (flag, mids[0], mids[0], None, None, 1)
+    assert newer == (flag, mids[1], mids[1], None, None, 2)                # named anew, and due again
+    assert other_rules[:-1] == (flag, mids[2], mids[2], series, None)      # the first game of that series
+    assert reviewed == (flag, mids[3], *other_rules[2:])
+
+
 @pytest.mark.parametrize("n,ran,ended,wrote_row,completed,due", [
     (0, None, None, None, None, False),
     (1, None, 60, 60, None, True),
@@ -1661,6 +1881,55 @@ def test_who_is_new_on_a_day_is_the_same_on_a_table_without_the_mark(live, revs,
     assert out == [(True, [True]), (False, [True]), (True, [False]), (False, [False])]
 
 
+@pytest.mark.parametrize("n", [0, 1, 2], ids=["still-of-the-day", "made-invalid", "of-another-day"])
+def test_a_posted_day_that_names_another_game_is_posted_again_where_the_one_before_counts_no_more(
+        live, revs, trigger, n):  # noqa: F811
+    """Eight games of one day, four reported by A, then four by B. The step rule takes each reporter's games for
+    themselves: A's step is the third game, B's the seventh. The day is posted with A's, and with B's when that one is
+    there instead. Then A's comes back in its place, a player and a game that the day has named: the flag goes to
+    that game and stays posted, and so once more at B's. But where the seventh game was made invalid, or put on
+    another day, before A's came back, the flag names a game that is none of the day: posted again, and once."""
+    a, b = "100000000000584%d" % n, "100000000000585%d" % n
+
+    async def go():
+        sm, mids, out = live.sm, [], []
+        ids = await _players(sm, a, b)
+        for g in range(8):
+            mids.append(await _match(sm, ids, a, b, "ranked_sevog%d_00000%d_r8" % (n, g), duration_seconds=40,
+                                     reported_by=ids[a if g < 4 else b], p1_obs_batches=40, p2_obs_batches=40))
+            await _exec_scalar(sm, "UPDATE matches SET ended_at = t.at, created_at = t.at FROM ("
+                                   "  SELECT (date_trunc('day', now() AT TIME ZONE 'UTC') - interval '2 days' "
+                                   "    + make_interval(hours => 12, mins => CAST(:g AS int))) AT TIME ZONE 'UTC' AS at"
+                                   ") t WHERE id = :i RETURNING 1", g=g, i=mids[-1])
+
+        async def run(seat):
+            """One run with a step in the games `seat` reported, and none in the other's."""
+            for g in (2, 3, 6, 7):
+                obs = 120 if (g < 4) == (seat == a) else 40
+                await _exec_scalar(sm, "UPDATE matches SET p1_obs_batches = CAST(:o AS int), "
+                                       "  p2_obs_batches = CAST(:o AS int) WHERE id = :i RETURNING 1", o=obs, i=mids[g])
+            s = await se.sitting_pass(sm, revs.posting)
+            assert s["rule_errors"] == 0, s
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+            (flag,) = await _rows(sm, "SELECT match_id, discord_posted_at AS at FROM flagged_matches WHERE id = :i",
+                                  i=f["flag_id"])
+            assert flag["match_id"] == f["match_id"]                # the flag names the finding's game each time
+            out.append((mids.index(flag["match_id"]), flag["at"] is None))
+            if flag["at"] is None:
+                await _exec_scalar(sm, "UPDATE flagged_matches SET discord_posted_at = now() WHERE id = :i "
+                                       "RETURNING 1", i=f["flag_id"])
+        await run(a)
+        await run(b)
+        if n:
+            await _exec_scalar(sm, "UPDATE matches SET " + (
+                "invalidated_at = now()" if n == 1 else "ended_at = ended_at - interval '1 day'") +
+                " WHERE id = :i RETURNING 1", i=mids[6])
+        await run(a)
+        await run(a if n else b)
+        return out
+    assert live.run(go()) == [(2, True), (6, True)] + ([(2, True), (2, False)] if n else [(2, False), (6, False)])
+
+
 def test_a_day_that_was_not_found_keeps_no_item_when_the_other_player_is_found(live, revs, trigger):  # noqa: F811
     """A's day against B is flagged for A. The next run answers for both and finds neither; in the one behind it A
     cannot be judged and B is found: the finding names B alone, and no line says that an item was kept."""
@@ -1781,7 +2050,8 @@ def test_a_stored_finding_of_a_game_that_its_rule_set_did_not_find_again_has_no_
     answered since for everybody it names and did not find it, whatever judging came behind (the closing ~); and
     the players it has judged since and not found, both or the one that the mark names.
     A finding that was found since, one judged under another rule set,
-    one the last judging gave no answer for, and a table without the columns: as it was written."""
+    one the last judging gave no answer for, and a table without the columns: as it was written.
+    The time it was last found is told in every case."""
     key = "ranked_sevstored_000001|a|b"
 
     async def go():
@@ -1801,12 +2071,16 @@ def test_a_stored_finding_of_a_game_that_its_rule_set_did_not_find_again_has_no_
             out.append((await se.stored_findings(db, key))["r0000q001"][2:])
             await db.execute(text("ALTER TABLE seat_evidence_findings DROP COLUMN unfound_rev, DROP COLUMN unfound_at"))
             out.append((await se.stored_findings(db, key))["r0000q001"][2:])
+            at = (await db.execute(text("SELECT computed_at FROM seat_evidence_findings WHERE dedup_key = :k"),
+                                   {"k": key})).scalar_one()
             await db.rollback()                             # the columns and the row with it
-        return out
+        return out, at
     whole, both = ("r0000one", frozenset()), (None, frozenset({True, False}))
-    assert live.run(go()) == [whole, both, whole, whole, whole, both, both, whole,
-                              ("r0000one", frozenset({True})), ("r0000one", frozenset({False})), whole,
-                              both, whole]
+    out, at = live.run(go())
+    assert [one[:2] for one in out] == [whole, both, whole, whole, whole, both, both, whole,
+                                        ("r0000one", frozenset({True})), ("r0000one", frozenset({False})), whole,
+                                        both, whole]
+    assert at is not None and [one[2:] for one in out] == [(at,)] * len(out)
 
 
 def test_other_domains_scopes_and_rules_are_not_removed(live, revs):

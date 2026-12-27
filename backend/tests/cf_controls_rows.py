@@ -1033,8 +1033,12 @@ row("S36c", _S36, [
 
 _MD0 = (L(16, "WHERE id=:lid AND status='active' AND games_played = 0")
         + L(18, 'AND start_granted_at IS NULL"""),'))
+# A started lobby reaches the deletion's two closing statements only when
+# _ffa_deletion_closes does not see the grant: its live line goes in both rows.
+_MDL = L(4, 'live = row["started"] or row["held"] or unheard or _group_game_positively_live(str(lobby_id))')
+_MDL_GONE = E(MAIN, _MDL, _MDL.replace('row["started"] or ', ""))
 row("S36d", _S36, [
-    M("drop_the_grant_term", "S36 d",
+    M("drop_the_grant_term", "S36 d", _MDL_GONE,
       E(MAIN, _MD0, L(16, "WHERE id=:lid AND status='active' AND games_played = 0\"\"\"),"))),
 ], T("not_is_not_null",
      E(MAIN, _MD0, _MD0.replace("AND start_granted_at IS NULL",
@@ -1042,7 +1046,7 @@ row("S36d", _S36, [
 
 _MD1 = L(18, 'AND (games_played > 0 OR start_granted_at IS NOT NULL)"""),')
 row("S36e", _S36, [
-    M("drop_the_started_term", "S36 e", E(MAIN, _MD1, L(18, 'AND (games_played > 0)"""),'))),
+    M("drop_the_started_term", "S36 e", _MDL_GONE),
 ], T("not_is_null",
      E(MAIN, _MD1, _MD1.replace("OR start_granted_at IS NOT NULL",
                                 "OR NOT (start_granted_at IS NULL)"))))
@@ -1107,7 +1111,7 @@ def _n37(case):
 _RESOLVE = ('    by_steam = {s["seat_steam_id"]: s for s in ctx.seats}\n'
             '    resolved, anon = [], 0\n'
             '    for e in req.census:\n'
-            '        s = by_steam.get(e.s) if e.s else None\n'
+            '        s = (by_steam.get(e.s) if e.s else None) or _asm_deleted_seat(ctx.seats, e.a, req.region)\n'
             '        if s is None:\n'
             '            anon += 1\n'
             '            continue\n'
@@ -1148,7 +1152,8 @@ row("S37", ["test_s37_identity_and_substitution[%s]" % c for c in ("i", "ii", "i
 ], T("comprehension",
      E(MAIN, _RESOLVE,
        '    by_steam = {s["seat_steam_id"]: s for s in ctx.seats}\n'
-       '    _pairs = [(by_steam.get(e.s) if e.s else None, e) for e in req.census]\n'
+       '    _pairs = [((by_steam.get(e.s) if e.s else None)\n'
+       '               or _asm_deleted_seat(ctx.seats, e.a, req.region), e) for e in req.census]\n'
        '    resolved = [(int(s["slot"]), int(e.a), int(e.b), int(e.k))\n'
        '                for s, e in _pairs if s is not None]\n'
        '    anon = sum(1 for s, _e in _pairs if s is None)\n'),

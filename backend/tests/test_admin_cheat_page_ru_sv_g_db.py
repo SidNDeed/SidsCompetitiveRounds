@@ -90,7 +90,8 @@ def test_ru_40_compat_rows_of_one_time_are_listed_by_id_newest_first(live):
     import seat_evidence as se
     s, _mid, key = _game(live, "seat")
     s._do("DELETE FROM client_compat_events WHERE player_id IN (:a, :b)", {"a": s.lo, "b": s.hi})
-    n = se.COMPAT_ROWS_SHOWN + 6
+    shown = 2 * se.COMPAT_ROWS_SHOWN            # the newest of each of the two
+    n = shown + 6
     for i in range(n):
         s._do("INSERT INTO client_compat_events (player_id, mod_version, hour_bucket, received_at) "
               "VALUES (:p, :v, :h, :t)", {"p": s.lo if i % 2 else s.hi, "v": "ru.%02d" % i,
@@ -100,4 +101,20 @@ def test_ru_40_compat_rows_of_one_time_are_listed_by_id_newest_first(live):
         async with live.sm() as db:
             return await se.admin_view(db, stable_game_key=key)
     got = [c["mod_version"] for c in live.run(view())["games"][0]["compat"]]
-    assert got == ["ru.%02d" % i for i in range(n - 1, n - 1 - se.COMPAT_ROWS_SHOWN, -1)], got
+    assert got == ["ru.%02d" % i for i in range(n - 1, n - 1 - shown, -1)], got
+
+
+def test_one_players_plugin_checks_do_not_push_out_the_other_players(live):
+    import seat_evidence as se
+    s, _mid, key = _game(live, "seat")
+    s._do("DELETE FROM client_compat_events WHERE player_id IN (:a, :b)", {"a": s.lo, "b": s.hi})
+    n = se.COMPAT_ROWS_SHOWN + 2
+    for i, who in enumerate([s.hi] + [s.lo] * n):                 # the other player's one check is the oldest
+        s._do("INSERT INTO client_compat_events (player_id, mod_version, hour_bucket, received_at) "
+              "VALUES (:p, :v, :h, :h)", {"p": who, "v": "ru.%02d" % i, "h": s.ended + timedelta(hours=i)})
+
+    async def view():
+        async with live.sm() as db:
+            return await se.admin_view(db, stable_game_key=key)
+    got = [c["mod_version"] for c in live.run(view())["games"][0]["compat"]]
+    assert got == ["ru.%02d" % i for i in range(n, n - se.COMPAT_ROWS_SHOWN, -1)] + ["ru.00"], got

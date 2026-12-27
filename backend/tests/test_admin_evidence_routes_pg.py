@@ -209,10 +209,10 @@ class Rig:
         await self.conn.commit()
         return [dict(r) for r in rows]
 
-    async def get(self, path, key=KEY, actor=None):
+    async def get(self, path, key=KEY, actor=None, extra=None):
         import httpx
         import main
-        headers = {}
+        headers = dict(extra or {})
         if key is not None:
             headers["X-Internal-Key"] = key
         if actor is not None:
@@ -574,6 +574,104 @@ def test_p9_pair_summary_ttl_boundary_uses_one_window_generation(rig, monkeypatc
     assert body["population"]["win_computed_at"] == ae._iso(window_leases[0][1])
     print("GATE p9 pair TTL boundary: two orientations use window generation %d at %s"
           % window_leases[0])
+
+
+def test_the_summary_names_the_window_keys_its_source_was_cut_in(rig, monkeypatch):
+    """Two units of one value each and room for one value: the key is cut,
+    and `win_truncated` names it, while the game population's own
+    `truncated` stays empty. With the room the api has, the page has no such key."""
+    whole = ae.AER_CONTRACT_BOUNDS["WIN_VALUES_MAX"]
+
+    async def go():
+        admin = await _admin(rig)
+        a, sa, _d = await rig.player()
+        b, sb, _d = await rig.player()
+        await rig.match(a, b, NOW - dt.timedelta(hours=1), reporter=a,
+                        p1_net_hitch50=10)
+        await rig.match(b, a, NOW - dt.timedelta(hours=2), reporter=b,
+                        p1_net_hitch50=20)
+        await rig.commit()
+        out = []
+        for room in (1, whole):
+            monkeypatch.setattr(ae, "_CACHE", [ae.PopulationCache()])
+            monkeypatch.setitem(ae.AER_CONTRACT_BOUNDS, "WIN_VALUES_MAX", room)
+            status, content, _headers = await rig.get(
+                "%s/pair?a=%s&b=%s&games=2" % (ROOT, sa, sb), actor=admin,
+                extra={ae.KNOWS_HEADER: "other, win_truncated"})
+            assert status == 200, content[:300]
+            out.append(_body(content)["population"])
+        return out
+
+    small, usual = rig.run(go())
+    cut = small["win_truncated"]
+    assert cut == sorted(set(cut)) and small["truncated"] == [], small
+    named = [(ae.REPORT_REGISTRY[ki].var, ae.REPORT_REGISTRY[ki].prov) for ki in cut]
+    assert named == [("net.hitch50", "SELF")], cut
+    assert not any(ae.REPORT_REGISTRY[ki].is_window for ki in cut), cut
+    assert "win_truncated" not in usual and usual["truncated"] == [], usual
+
+
+def test_every_bot_of_before_reads_the_summary_whose_window_was_cut(rig, monkeypatch):
+    """The api is live before its bot. Every bot of the history that does not name what it knows asks this api by its
+    own request, and reads the page of a cut window as it reads the page of a whole one. The present bot gets the
+    name of what was cut, and reads the page of an api that passes over its header as well."""
+    from test_admin_evidence_sections import bot_ns, bots_without
+    whole = ae.AER_CONTRACT_BOUNDS["WIN_VALUES_MAX"]
+
+    class Direct:
+        """The bot's http session with this api behind it."""
+
+        def __init__(self, drop=(), add=None):
+            self.drop, self.add = drop, add or {}
+
+        def get(self, url, headers=None, timeout=None):
+            self.url = url
+            self.sent = {**{k: v for k, v in headers.items() if k not in self.drop}, **self.add}
+            return self
+
+        async def __aenter__(self):
+            self.status, self.raw, self.headers = await rig.get(
+                self.url[len("http://api:8000"):], key=None, extra=self.sent)
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def read(self):
+            return self.raw
+
+    async def go():
+        admin = await _admin(rig)
+        a, sa, _d = await rig.player()
+        b, sb, _d = await rig.player()
+        await rig.match(a, b, NOW - dt.timedelta(hours=1), reporter=a, p1_net_hitch50=10)
+        await rig.match(b, a, NOW - dt.timedelta(hours=2), reporter=b, p1_net_hitch50=20)
+        await rig.commit()
+        req = {"shape": "pair", "a": sa, "b": sb, "games": 2, "page": 1}
+
+        async def asked(ns, room, **kw):
+            monkeypatch.setattr(ae, "_CACHE", [ae.PopulationCache()])
+            monkeypatch.setattr(ae, "_RATE", {})
+            monkeypatch.setitem(ae.AER_CONTRACT_BOUNDS, "WIN_VALUES_MAX", room)
+            ns.update(http_session=Direct(**kw), API_SECRET_KEY=KEY)
+            status, body, headers = await ns["_aer_fetch"](ns["_aer_path"](req), admin)
+            assert status == 200, (status, body)
+            read = ns["_aer_outcome"]                 # the first ones were not told what had been asked
+            page, word = read(status, body, headers,
+                              **({"expected": req} if "expected" in read.__code__.co_varnames else {}))
+            return word if page is None else page.population
+        named = {ae.KNOWS_HEADER: ",".join(ae.KNOWS)}
+        old = [(commit[:12], await asked(ns, whole), await asked(ns, 1), await asked(ns, 1, add=named))
+               for commit, ns in bots_without(ae.KNOWS_HEADER)]
+        new = bot_ns()
+        return old, await asked(new, 1), await asked(new, whole), await asked(new, 1, drop=(ae.KNOWS_HEADER,))
+    old, cut, usual, unheard = rig.run(go())
+    # a version that never read this api's page, from while the report was being made, is no bot of before
+    readers = [o for o in old if not isinstance(o[1], str)]
+    assert readers and readers[0] == old[0], "the newest bot of before does not read the page: %r" % (old[:1],)
+    assert [(c, got) for c, _whole, got, _named in readers if isinstance(got, str)] == []
+    assert any(isinstance(told, str) for _c, _whole, _got, told in readers), "no bot refuses the name: this proves nothing"
+    assert cut["win_truncated"] and "win_truncated" not in usual and "win_truncated" not in unheard
 
 
 def test_p6_a_failed_audit_insert_is_503_with_no_body_and_no_row(rig, monkeypatch):

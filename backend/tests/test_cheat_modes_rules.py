@@ -263,14 +263,15 @@ class PassSession:
         if isinstance(got, Exception):
             raise got
         return types.SimpleNamespace(
-            scalar=lambda: got, first=lambda: got, rowcount=got,
+            scalar=lambda: got, first=lambda: got, rowcount=got, scalars=lambda: types.SimpleNamespace(all=list),
             mappings=lambda: types.SimpleNamespace(all=lambda: got, first=lambda: got))
 
 
 def test_what_one_pass_sends(tmp_path, monkeypatch):
-    """One look at the switch; then per rule its own statement, the look for the flag's columns (this session has none),
-    two for each finding (its row, and the look at whether it may be posted) and the removal, in one transaction, a
-    time limit before each. A rule that fails is undone alone."""
+    """One look at the switch; then per rule the days with a deleted player (none here), its own statement, the look
+    for the flag's columns (this session has none), two for each finding (its row, and the look at whether it may be
+    posted), the removal, and at the end whether a deletion runs and those days again, in one transaction, a time
+    limit before each. A rule that fails is undone alone."""
     import asyncio
 
     import mode_evidence as me
@@ -296,7 +297,7 @@ def test_what_one_pass_sends(tmp_path, monkeypatch):
         return 1
     answers = (("set_config('statement_timeout'", None), ("WITH gm AS", judged), ("INSERT INTO", put),
                ("FOR UPDATE", lambda p: {"rule_id": stored[-1], "mode": rr.mode_word(rs.rule(stored[-1]))}),
-               ("DELETE FROM", gone), ("FROM pg_attribute", False), ("SELECT", "1"))
+               ("DELETE FROM", gone), ("FROM pg_attribute", False), ("pg_try_advisory", True), ("SELECT", "1"))
     log = []
 
     def run():
@@ -304,11 +305,11 @@ def test_what_one_pass_sends(tmp_path, monkeypatch):
         del log[:], asked[:]
         return asyncio.run(me.mode_pass(lambda: PassSession(log, answers), rr.State(rev, rs)))
     limit = "set_config('statement_timeout'"
-    one = [limit, "WITH gm AS"]
+    one = [limit, "SELECT", limit, "WITH gm AS"]
     kept = one + [limit, "FROM pg_attribute"] + [limit, "INSERT INTO", limit, "FOR UPDATE"] * 2 + [
-        limit, "DELETE FROM", "commit"]
+        limit, "DELETE FROM", limit, "pg_try_advisory", limit, "SELECT", "commit"]
     order = [one if r.effect == "note" else kept for r in rs.mode_rules]
-    assert sorted(map(len, order)) == [2, 15, 15]
+    assert sorted(map(len, order)) == [4, 21, 21]
     assert run() == {"evaluated": 3, "fired": 4, "notes": 2, "removed": 2, "rule_errors": 0, "cut": 0, "not_run": 0,
                      "posts_refused": 2}
     assert log == [limit, "SELECT"] + [w for part in order for w in part] and asked == [39] * 3
@@ -325,7 +326,7 @@ class Cut(Exception):
 
 class SlowSession:
     """A session whose statements take the seconds `took` says, on a clock of the test's own; the server ends a
-    statement at the limit set before it."""
+    statement at the limit set before it. No day has a deleted player and no deletion runs."""
 
     def __init__(self, world):
         self.w, self.limit, self.rule = world, None, None
@@ -357,7 +358,8 @@ class SlowSession:
         if took > self.limit:
             raise Cut("made up")
         got = [] if rule else 1
-        return types.SimpleNamespace(first=lambda: "1", scalar=lambda: 0, rowcount=got,
+        return types.SimpleNamespace(first=lambda: "1", scalar=lambda: "pg_try_advisory" in sql, rowcount=got,
+                                     scalars=lambda: types.SimpleNamespace(all=list),
                                      mappings=lambda: types.SimpleNamespace(all=lambda: got))
 
 

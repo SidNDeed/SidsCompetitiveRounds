@@ -17,7 +17,7 @@ import os
 import re
 import sys
 import textwrap
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -620,6 +620,9 @@ def test_no_statement_of_the_api_assigns_the_first_found_time():
         cols = assigned_columns(src).get("seat_evidence_findings") if "seat_evidence_findings" in src else None
         if cols:
             writers[name] = cols
+    # an account's deletion cuts what a finding says of that account and judges nothing: the time it was last found
+    # and the time its retention runs from stay as they were
+    assert writers.pop("evidence_forget.py", None) == {"details"}, writers
     assert set(writers) == {"seat_evidence.py", "card_evidence.py", "combat_evidence.py", "mode_evidence.py",
                             "team_attach.py"}, sorted(writers)
     assert not [n for n, cols in writers.items() if "first_found_at" in cols], writers
@@ -687,6 +690,37 @@ def test_a_pass_whose_purge_failed_is_followed_by_one_that_purges_again(monkeypa
     assert asked == [True, True, True, False, False]
 
 
+@pytest.mark.parametrize("broken", ("seat", "sittings", "identity", "card", "combat"))
+def test_an_error_of_one_lanes_pass_does_not_end_the_round(broken, monkeypatch, capsys):
+    """Its line names the error, and every later lane has its turn."""
+    import types
+    main, ran = _main(), []
+    steps = {"seat": (main._sev, "games_pass"), "sittings": (main._sev, "sitting_pass"),
+             "identity": (main._ice, "ice_games_pass"), "card": (main._cev, "games_pass"),
+             "combat": (main._cbev, "games_pass"), "movement": (main._mev, "mve_retention_pass"),
+             "modes": (main._mode, "worker_step"), "pairs": (main._tatt, "worker_step")}
+
+    def step(name):
+        async def run(*_args):
+            ran.append(name)
+            if name == broken:
+                raise RuntimeError("made up")
+            return {}
+        return run
+    for name, (mod, attr) in steps.items():
+        monkeypatch.setattr(mod, attr, step(name))
+    monkeypatch.setattr(main._review_rules, "refresh_rules",
+                        lambda: types.SimpleNamespace(word="absent", reason=None))
+    asyncio.run(main.review_worker_pass(None, False))
+    assert ran == list(steps)
+    lines = capsys.readouterr().out.splitlines()
+    named = [ln.split("]")[0] for ln in lines if "'error:RuntimeError': 1" in ln]
+    assert named == [{"seat": "[SEAT-EVIDENCE", "sittings": "[SEAT-EVIDENCE", "identity": "[IDENTITY-CLOCK",
+                      "card": "[CARD-EVIDENCE", "combat": "[COMBAT"}[broken]], lines
+    counted = int(broken in ("seat", "sittings"))                # the pass line counts its own two
+    assert "[REVIEW] pass rev=absent evaluated=0 fired=0 errors=%d" % counted in lines, lines
+
+
 def test_the_branch_check_sees_a_worker_on_the_replica():
     src = ("async def f():\n    if IS_REPLICA:\n        go(review_worker_loop)\n"
            "    else:\n        go(review_worker_loop)\n")
@@ -710,6 +744,61 @@ def test_the_pass_line_names_the_revision_and_counts():
                                                    "error:ValueError": 1},
                                   {"evaluated": 3, "fired": 1, "rule_errors": 0})
     assert line == "[REVIEW] pass rev=0123456789ab evaluated=7 fired=3 errors=2"
+
+
+@pytest.mark.parametrize("module,run,visit,switch", [
+    ("seat_evidence", "games_pass", "evaluate_one", "setting"),
+    ("combat_evidence", "games_pass", "evaluate_game", "setting"),
+    ("identity_clock_evidence", "ice_games_pass", "ice_evaluate_one", "ice_setting"),
+    ("card_evidence", "games_pass", "evaluate_card_game", "setting")])
+def test_a_pass_counts_each_judged_game_once(module, run, visit, switch, monkeypatch):
+    """Three games: judged and final, judged and not final yet, and waiting for
+    its match. The pass and the visits are the module's; no database."""
+    import importlib
+    mod = importlib.import_module(module)
+    answers = iter([("final", 1, 0, True), ("evaluated", 2, 1, True), ("waiting", 0, 0, False)])
+
+    class Answer:
+        def all(self):
+            return [("key%d" % i, "lo", "hi", None) for i in range(3)]
+
+        def one(self):                                        # the card pass's parked games
+            return (0, 0)
+
+        def scalars(self):                                    # nobody's account is deleted (gone_ids)
+            return type("Nobody", (), {"all": staticmethod(list)})
+
+    class Db:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def execute(self, *_a):
+            return Answer()
+
+        async def commit(self):
+            pass
+
+    async def on(_db, _key):
+        return "1"
+
+    async def answer(*_a):
+        return next(answers)
+
+    async def nothing(_db):
+        return {}
+    monkeypatch.setattr(mod, switch, on)
+    monkeypatch.setattr(mod, visit, answer)
+    for name in ("_registry", "ice_registries"):
+        if hasattr(mod, name):
+            monkeypatch.setattr(mod, name, nothing)
+    if hasattr(mod, "_PARKED"):
+        monkeypatch.setattr(mod, "_PARKED", dict(mod._PARKED))
+    stats = asyncio.run(getattr(mod, run)(Db, None))
+    assert {k: stats[k] for k in ("final", "evaluated", "waiting", "fired", "rule_errors")} == {
+        "final": 1, "evaluated": 2, "waiting": 1, "fired": 3, "rule_errors": 1}, stats
 
 
 # -- the health words -----------------------------------------------------------
@@ -1058,3 +1147,40 @@ def test_what_a_visit_knows_of_a_games_records(was_rev, was, now, want):
     (None, "r-old", True)])
 def test_which_rewritten_flag_stays_posted(same, wrote, want):
     assert se.keeps_its_post(same, {"rules_rev": wrote}, "r-new") is want
+
+
+@pytest.mark.parametrize("came,found,want", [
+    ((1, 2), 3, "the game's word"), ((1, 4), 3, False), ((4, 1), 3, False), ((3,), 3, "the game's word"),
+    ((), 3, "the game's word"), ((9,), None, "the game's word"),
+], ids=["both-before", "second-after", "first-after", "at-the-same-time", "no-record", "not-stored"])
+def test_a_record_after_the_judging_that_last_found_it_is_new_to_a_finding(came, found, want):
+    """Whatever the game's last judging knew. The finding of another rule says nothing about this one."""
+    at = [datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(hours=n) for n in range(10)]
+    stored = {"r000another": ("{}", None, "r-was", frozenset(), at[0])}
+    if found is not None:
+        stored["r000this"] = ("{}", "made-up flag", "r-was", frozenset(), at[found])
+    rows = [{"received_at": at[n]} for n in came]
+    for word in (True, None, False):
+        got = se.same_for_finding(stored, "r000this", rows, word)
+        assert got is (word if want == "the game's word" else want)
+
+
+@pytest.mark.parametrize("ids,want", [((1, 2), "the game's word"), ((2,), "the game's word"), ((), "the game's word"),
+                                      ((1, 2, 3), False)])
+def test_a_finding_that_says_what_it_was_judged_with_goes_by_that_and_not_by_the_times(ids, want):
+    early, late = (datetime(2026, 1, d, tzinfo=timezone.utc) for d in (1, 2))
+    det = se.judged_with({"items": [{"n": 1}]}, [{"id": 2}, {"id": 1}])
+    assert det == {"items": [{"n": 1}], se.JUDGED_WITH: [1, 2]}
+    for found, came in ((early, late), (late, early)):
+        stored = {"r": (json.dumps(det), None, "r-was", frozenset(), found)}
+        for word in (True, None, False):
+            got = se.same_for_finding(stored, "r", [{"id": i, "received_at": came} for i in ids], word)
+            assert got is (word if want == "the game's word" else want)
+
+
+def test_the_records_of_a_finding_stay_when_it_is_cut_and_no_page_shows_them():
+    det = se.judged_with({"items": [{"n": "x" * 400} for _ in range(400)], "subject_is_lo": [True] * 400}, [{"id": 7}])
+    cut = se.bounded_details(det)
+    assert cut["truncated"] and len(cut["items"]) < 400 and cut[se.JUDGED_WITH] == [7]
+    assert se._shown_details({"details_text": json.dumps(cut)}) == {
+        "details": {k: v for k, v in cut.items() if k != se.JUDGED_WITH}}

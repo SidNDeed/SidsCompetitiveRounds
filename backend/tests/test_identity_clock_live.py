@@ -340,6 +340,36 @@ def test_s4_no_revision_attaches_pairs_and_opens_nothing(live, signing):
     assert after == before                                  # no finding, no flag
 
 
+def test_with_no_rule_set_an_attached_game_is_not_taken_again(live, signing, revs):
+    """It is a candidate until it is attached, and again once a revision is
+    loaded: then for as long as it is not final, judged or not."""
+    key, rev = "ranked_icw4_000002", revs.shadow.ruleset.rev
+
+    async def go():
+        sm = live.sm
+        ids = await sl._players(sm, W_A, W_B)
+        await _post(sm, _body(W_A, W_B, key), await sl._session(sm, W_A), fx.clock())
+
+        async def taken(rev):
+            async with sm() as db:
+                rows = (await db.execute(ice._ICE_CANDIDATES,
+                                         dict(se.failed_games("identity"), lim=10000, rev=rev))).all()
+            return key in {r[0] for r in rows}
+        out = [await taken(None)]
+        assert not _errors(await ice.ice_games_pass(sm, None))
+        out.append(await taken(None))                        # visited, and no match yet
+        mid = await sl._match(sm, ids, W_A, W_B, key + "_r8")
+        assert not _errors(await ice.ice_games_pass(sm, None))
+        assert (await sl._rows(sm, GAME_SQL, k=key))[0]["match_id"] == mid
+        out += [await taken(None), await taken(rev)]
+        assert not _errors(await ice.ice_games_pass(sm, revs.shadow))
+        g = (await sl._rows(sm, GAME_SQL, k=key))[0]          # one record of two: judged, not final
+        assert (g["evaluated_rev"], g["finalized_at"]) == (rev, None)
+        return out + [await taken(rev)]
+    out = live.run(go())
+    assert out == [True, True, False, True, True], out
+
+
 def test_shadow_then_posting_advisory_only(live, signing, revs):
     new, quiet = "ranked_icw8_000001", "ranked_icw8_000002"
 
@@ -381,6 +411,38 @@ def test_shadow_then_posting_advisory_only(live, signing, revs):
     assert g[0]["evaluated_rev"] == revs.armed.ruleset.rev and g[0]["finalized_at"] is not None
 
 
+def test_a_seat_record_stored_while_the_game_is_judged_is_judged_at_the_next_visit(live, signing, revs,
+                                                                                  monkeypatch):
+    a, b = "1000000000000771", "1000000000000772"
+    key = "ranked_iclate_000001"
+    read, saw = ice.ice_views, []
+
+    async def go():
+        sm = live.sm
+        ids = await sl._players(sm, a, b)
+        ta = await sl._session(sm, a)
+        await sl._match(sm, ids, a, b, key + "_r8")
+        await _post(sm, _body(a, b, key), ta)                    # one record: the game stays open
+        lo, hi = se._norm_pair(ids[a], ids[b])
+
+        async def views(db, of_key, rows):
+            got = await read(db, of_key, rows)
+            saw.append(got[0]["seat_build"] is not None)
+            if len(saw) == 1:
+                await sl._post(sm, sl._body(a, b, key), ta)      # stored after the views read the seat records
+            return got
+        monkeypatch.setattr(ice, "ice_views", views)
+        judged = []
+        for _visit in range(3):
+            async with sm() as db:
+                out = await ice.ice_evaluate_one(db, key, lo, hi, await ice.ice_registries(db), revs.shadow.ruleset)
+                await db.commit()
+            judged.append(out[3])
+        return judged
+    assert live.run(go()) == [True, True, False]                 # the third visit finds nothing new
+    assert saw == [False, True, True]
+
+
 @pytest.mark.parametrize("later", ["shadow", "armed"], ids=["same-rules", "other-rules"])
 def test_an_identity_rule_that_raises_keeps_its_earlier_finding(live, signing, revs, monkeypatch, later):
     a, b = {"shadow": ("1000000000000751", "1000000000000752"),
@@ -405,6 +467,80 @@ def test_an_identity_rule_that_raises_keeps_its_earlier_finding(live, signing, r
                              reopen="UPDATE identity_clock_games SET signature = 'stale', finalized_at = NULL ",
                              like=("identity " + key + "|%",))
     ra.check(live.run(go()), first, rs)
+
+
+@pytest.mark.parametrize("what", ["record", "conflict"])
+def test_a_final_game_is_judged_again_for_a_new_record_and_a_first_conflict(live, signing, revs, what):
+    """test_seat_evidence_live's case of the same name, for the identity records."""
+    a, b = {"record": ("1000000000000755", "1000000000000756"),
+            "conflict": ("1000000000000757", "1000000000000758")}[what]
+    key = "ranked_icagain%s_000001" % what
+
+    async def go():
+        sm = live.sm
+        ids = await sl._players(sm, a, b)
+        ta, tb = await sl._session(sm, a), await sl._session(sm, b)
+        await sl._match(sm, ids, a, b, key + "_r8")
+
+        async def other():
+            return await _post(sm, _body(b, a, key, proc=fx.PROC_B), tb)
+
+        async def first():
+            await _post(sm, _body(a, b, key), ta)
+            if what == "conflict":
+                await other()
+
+        async def conflict():
+            return await _post(sm, _body(a, b, key, consts=2), ta)
+        return await sl.final_again(sm, key, "identity_clock_games", ice.ICE_GAME_EXPIRY_DAYS,
+                                    lambda: ice.ice_games_pass(sm, revs.shadow), first,
+                                    other if what == "record" else conflict)
+    plain, marked = ["0", "1"], ["1", "1"]
+    sl.check_final_again(live.run(go()), *{
+        "record": (200, [plain], [plain, plain]),
+        "conflict": (409, [plain, plain], [marked, plain])}[what])
+
+
+@pytest.mark.parametrize("what", ["record", "conflict"])
+def test_an_upload_waits_for_a_visit_no_longer_than_a_judging_does(live, signing, monkeypatch, what):
+    """test_seat_evidence_live's case of the same name, for the identity records."""
+    monkeypatch.setattr(se, "JUDGING_LOCK_MS", 1500)
+    a, b = {"record": ("1000000000000781", "1000000000000782"),
+            "conflict": ("1000000000000783", "1000000000000784")}[what]
+    key = "ranked_icheld%s_000001" % what
+
+    async def go():
+        sm = live.sm
+        ids = await sl._players(sm, a, b)
+        ta, tb = await sl._session(sm, a), await sl._session(sm, b)
+        await _post(sm, _body(a, b, key), ta)
+        await ice.ice_games_pass(sm)
+
+        async def late():
+            if what == "record":
+                return await _post(sm, _body(b, a, key, proc=fx.PROC_B), tb)
+            return await _post(sm, _body(a, b, key, consts=2), ta)
+        return await sl.visited_upload(sm, "identity_clock_evidence", "identity_clock_games", key, ids, late)
+    sl.check_visited_upload(live.run(go()), what)
+
+
+def test_a_final_game_that_lost_lists_to_the_purge_stays_final(live, signing, revs):
+    """test_seat_evidence_live's case of the same name, for the identity records."""
+    a, b = "1000000000000785", "1000000000000786"
+    key = "ranked_iclost_000001"
+
+    async def go():
+        sm = live.sm
+        ids = await sl._players(sm, a, b)
+        ta, tb = await sl._session(sm, a), await sl._session(sm, b)
+        await sl._match(sm, ids, a, b, key + "_r8")
+        await _post(sm, _body(a, b, key), ta)
+        await _post(sm, _body(b, a, key, proc=fx.PROC_B), tb)
+        await ice.ice_games_pass(sm, revs.shadow)
+        return await sl.purged_upload(sm, "identity_clock_evidence", "identity_clock_games", key,
+                                      lambda: _post(sm, _body(a, b, key, consts=2), ta))
+    before, said, after = live.run(go())
+    assert before is not None and said[0] == 409 and after == before
 
 
 # -- C12: the server-measured fit ------------------------------------------------------
@@ -436,6 +572,36 @@ def test_c12_the_fit_of_one_process_tracks_a_scaled_stopwatch(live, signing):
     assert n == 8 and abs(fit["sw"][0] - 500) < 1 and abs(fit["unity"][0]) < 1
     assert fit["sw"][2] == 8 and fit["sw"][3] == 7 * 60_000
     assert n0 == 0 and none == {"sw": None, "unity": None, "photon": None}
+
+
+# -- the seat records beside an identity record --------------------------------------------
+
+def test_a_build_is_read_only_from_a_seat_record_of_the_same_two_seats(live, signing):
+    """Under one stable key and room a seat's record can name a third account. It
+    then states no build for this pair, and relays none."""
+    a, b, c = "1000000000000761", "1000000000000762", "1000000000000763"
+
+    async def go():
+        sm = live.sm
+        await sl._players(sm, a, b, c)
+        ta, tb = await sl._session(sm, a), await sl._session(sm, b)
+        out = {}
+        for tag, a_names, b_names in (("own", b, a), ("third", c, c)):
+            key = "ranked_icpair%s_000001" % tag
+            await sl._post(sm, sl._body(a, a_names, key), ta)
+            await sl._post(sm, sl._body(b, b_names, key), tb)
+            await _post(sm, _body(a, b, key), ta)
+            async with sm() as db:
+                rows = (await db.execute(text(
+                    "SELECT * FROM identity_clock_evidence WHERE stable_game_key = :k"),
+                    {"k": key})).mappings().all()
+                (view,) = await ice.ice_views(db, key, rows)
+            out[tag] = (view["seat_build"], view["relayed_build"])
+        return out
+    out = live.run(go())
+    rec = sl.fx.base_record()
+    assert out["own"] == ((*rec["build"], rec["dll"][0]), rec["other_build"])      # control
+    assert out["third"] == (None, None)
 
 
 # -- registries, admin read, purge ----------------------------------------------------------
@@ -479,6 +645,45 @@ def test_the_admin_read_shows_both_seats_side_by_side_and_no_address(live, signi
     assert {r["post_clock"] for r in game["records"]} == {"ok"}
     text_ = json.dumps(view, default=str)
     assert "client" not in text_ and "host" not in text_
+
+
+def test_a_final_game_is_judged_again_once_for_a_seat_record_it_did_not_see(live, signing, revs):
+    """Not for one stored after its own lists are purged: nothing could be judged."""
+    a, b = "1000000000000793", "1000000000000794"
+    key, rs = "ranked_icseat_000001", revs.shadow.ruleset
+
+    async def go():
+        sm = live.sm
+        ids = await sl._players(sm, a, b)
+        ta, tb = await sl._session(sm, a), await sl._session(sm, b)
+        await sl._match(sm, ids, a, b, key + "_r8")
+        await _post(sm, _body(a, b, key), ta)
+        await _post(sm, _body(b, a, key, proc=fx.PROC_B), tb)
+        lo, hi = se._norm_pair(ids[a], ids[b])
+
+        async def visit():
+            """Is the game a candidate; the visit's state and whether it judged;
+            the seat records in the signature it leaves."""
+            async with sm() as db:
+                taken = {r[0] for r in (await db.execute(
+                    ice._ICE_CANDIDATES, dict(se.failed_games("identity"), lim=10000, rev=rs.rev))).all()}
+                out = await ice.ice_evaluate_one(db, key, lo, hi, await ice.ice_registries(db), rs)
+                await db.commit()
+            sig = await sl._scalar(sm, "SELECT signature FROM identity_clock_games WHERE stable_game_key = :k", k=key)
+            seats = [x for x in sig.split("|")[2].split(",") if x != "-"]
+            return key in taken, out[0], out[3], len(seats)
+        out = [await visit(), await visit()]
+        await sl._post(sm, sl._body(a, b, key), ta)
+        out += [await visit(), await visit()]
+        async with sm() as db:
+            await db.execute(text("UPDATE identity_clock_evidence SET lists_purged_at = now() "
+                                  "WHERE stable_game_key = :k"), {"k": key})
+            await db.commit()
+        await sl._post(sm, sl._body(b, a, key, rounds=[3, 5]), tb)
+        return out + [await visit()]
+    assert live.run(go()) == [(True, "final", True, 0), (False, "final", False, 0),
+                              (True, "final", True, 1), (False, "final", False, 1),
+                              (False, "final", False, 2)]
 
 
 def test_purge_drops_old_lists_and_old_unattached_records_only(live, signing):

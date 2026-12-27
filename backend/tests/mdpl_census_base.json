@@ -53,6 +53,7 @@
   "_apply_series_rating_pass | RatingHistory(...) | 0": {
    "class": "CLEAR",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
    "held": [],
@@ -62,6 +63,7 @@
   "_apply_series_rating_pass | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
    "class": "READ",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
    "held": [
@@ -284,6 +286,29 @@
     "A"
    ]
   },
+  "_complete_series_for_the_one_who_stays | GoldTransaction(...) | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "get_active_series"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_complete_series_for_the_one_who_stays | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 0": {
+   "class": "READ",
+   "entries": [
+    "get_active_series"
+   ],
+   "held": [
+    "players",
+    "queue_leases"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
   "_complete_team_series_with_ratings | GlickoRating2v2(...) | 0": {
    "class": "CLEAR",
    "entries": [
@@ -397,6 +422,7 @@
     "admin_reverse_team_series",
     "ffa_queue_leave",
     "ffa_queue_poll",
+    "get_active_series",
     "internal_moderation_case_act",
     "queue_cleanup_loop",
     "submit_ffa_match",
@@ -434,6 +460,7 @@
     "admin_reverse_team_series",
     "ffa_queue_leave",
     "ffa_queue_poll",
+    "get_active_series",
     "internal_moderation_case_act",
     "queue_cleanup_loop",
     "submit_ffa_match",
@@ -559,6 +586,7 @@
     "_ffa_readmit_janitor",
     "admin_accept_quarantine",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -575,6 +603,7 @@
     "_ffa_readmit_janitor",
     "admin_accept_quarantine",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -591,6 +620,7 @@
     "_ffa_readmit_janitor",
     "admin_accept_quarantine",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -632,6 +662,7 @@
     "admin_accept_quarantine",
     "admin_grant_achievement",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -1820,7 +1851,7 @@
     "B"
    ]
   },
-  "_settle_ffa_bets_for_game | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
+  "_settle_ffa_bets_for_game | SELECT deleted_at FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
    "class": "READ",
    "entries": [
     "_ffa_readmit_janitor",
@@ -1990,6 +2021,7 @@
   "_settle_series_bets | GoldTransaction(...) | 0": {
    "class": "CLEAR",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
    "held": [],
@@ -1997,12 +2029,14 @@
    "phases": []
   },
   "_settle_series_bets | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -3769,6 +3803,7 @@
    "ban_sessions / UPDATE",
    "chat_messages / NO KEY UPDATE",
    "chat_mutes / NO KEY UPDATE",
+   "deleted_steam_ids / NO KEY UPDATE",
    "ffa_assembly_seats / NO KEY UPDATE",
    "ffa_bets / NO KEY UPDATE",
    "ffa_lobbies / NO KEY UPDATE",

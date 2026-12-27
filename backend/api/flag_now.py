@@ -68,12 +68,15 @@ FN_WORDS = {
     FN_NO_ANSWER: "The last judging holds no answer of the current rules for this flag.",
 }
 # One statement of a look that only adds to flags already read runs this long, a
-# wait for a held table in it. The bot's feed makes three of them, two for the marks
-# and one for the 2v2 and FFA flags, four and a half seconds together, and the bot
+# wait for a held table in it. The bot's feed makes four of them, three for the marks
+# and one for the 2v2 and FFA flags, six seconds together, and the bot
 # waits ten for the whole answer; the admin list makes one, and the client waits
-# twenty.
+# twenty. The list's marks are the feed's look, two statements.
 FN_FEED_MS = 1500
 FN_LIST_MS = 5000
+# More players than this who ran a beta version are said by their number alone:
+# four names of 64 characters fit the bot's field of a 2v2 or FFA flag.
+FN_BETA_NAMES = 4
 _FN_LIMIT_SQL = "SELECT set_config('statement_timeout', CAST(:ms AS text), true)"
 # Said after the last two, and only when the flag's evidence is of another rule set.
 FN_EARLIER = "This flag is from earlier rules."
@@ -262,25 +265,31 @@ async def _fn_look(db, what, ms, read):
 
 def _fn_beta_flag(flag, ran):
     """The flag with the mark in a field of its own, `beta_words`, beside its evidence, which stays as it is; the
-    flag as it came when nobody in `ran` played its game."""
-    mark = _fn_ob.ob_beta_block([{"steam_id": flag[p + "_steam_id"], "name": flag[p + "_name"], "marked": None}
-                                 for p in ("p1", "p2")], ran)
+    flag as it came when nobody in `ran` played its game. A 2v2 or FFA flag brings its players
+    (flag_evidence.mode_flag_payload); past FN_BETA_NAMES of them the mark says how many and no names."""
+    mark = _fn_ob.ob_beta_block(flag["players"] if flag.get("mode") else [
+        {"steam_id": flag[p + "_steam_id"], "name": flag[p + "_name"], "marked": None} for p in ("p1", "p2")], ran)
     if mark is None:
         return flag
-    return dict(flag, beta_words=mark["words"][:1].upper() + mark["words"][1:])
+    n = len(mark["steam_ids"])
+    words = mark["words"] if n <= FN_BETA_NAMES else "beta version, run by %d of its players" % n
+    return dict(flag, beta_words=words[:1].upper() + words[1:])
 
 
 async def fn_beta_feed(db, flags) -> list:
-    """The Discord feed's 1v1 flags, a flag raised by the review rules with `beta_words` where a player of its game
-    ran a beta version (own_builds.ob_beta). The bot prints that apart from the flag's evidence; a bot that does not
-    know the field prints the evidence alone. The flags as they came when the look was not answered (_fn_look)."""
-    asked = [f["match_id"] for f in flags if f["flag_reason"] == "review"]
+    """The Discord feed's flags, those of 2v2 and FFA games (`mode`, `game_id`) too: a flag raised by the review rules
+    with `beta_words` where a player of its game ran a beta version (own_builds.ob_beta). The bot prints that apart
+    from the flag's evidence; a bot that does not know the field prints the evidence alone. The flags as they came
+    when the look was not answered (_fn_look)."""
+    asked = [f for f in flags if f["flag_reason"] == "review"]
     if not asked:
         return flags
 
     async def marked(run):
-        ran = await _fn_ob.ob_beta(run, asked) or {}
-        return [_fn_beta_flag(f, ran.get(f["match_id"], ())) if f["flag_reason"] == "review" else f for f in flags]
+        ran = await _fn_ob.ob_beta(run, [f["match_id"] for f in asked if not f.get("mode")],
+                                   [f["game_id"] for f in asked if f.get("mode")]) or {}
+        return [_fn_beta_flag(f, ran.get(f["game_id"] if f.get("mode") else f["match_id"], ()))
+                if f["flag_reason"] == "review" else f for f in flags]
     return await _fn_look(db, "beta marks of the flag feed", FN_FEED_MS, marked) or flags
 
 
@@ -298,7 +307,13 @@ async def fn_admin_payloads(db, rows, rs) -> list:
     the same words as the first line of its evidence text, which is what a
     released client prints beside the verdict buttons. The Discord feed does
     not come through here. Without an answer of that look (_fn_look) the list is
-    the same with `now` null and the evidence text as it is stored."""
+    the same with `now` null and the evidence text as it is stored.
+
+    `beta` (own_builds.ob_beta_block) is the mark of a flag whose game a beta
+    version was played in, whatever raised the flag. It says who ran it and
+    changes nothing else of the flag. None: no record of the game states such
+    a build. The key is absent when that could not be read. It stands last,
+    because a released client takes a key at the first place it finds it."""
     out = [_fn_flag_payload(r) for r in rows]
     shown = {p["id"]: r["flag_details"] for p, r in zip(out, rows)}
     today = _fn_dt.datetime.now(_fn_dt.timezone.utc).date()
@@ -308,4 +323,12 @@ async def fn_admin_payloads(db, rows, rs) -> list:
         p["now"] = said.get(p["id"])
         if p["now"] is not None:
             p["evidence_summary"] = "%s\n%s" % (p["now"]["words"], p["evidence_summary"])
+    ran = await _fn_look(db, "beta marks of the flag list", FN_FEED_MS,
+                         lambda run: _fn_ob.ob_beta(run, [p["match_id"] for p in out])) if out else None
+    if ran is not None:
+        for p in out:
+            p["beta"] = _fn_ob.ob_beta_block([
+                {"steam_id": p[s + "_steam_id"], "name": p[s + "_name"],
+                 "marked": p[s + "_steam_id"] in p["suspect_steam_ids"]} for s in ("p1", "p2")],
+                ran.get(p["match_id"], ()))
     return out
