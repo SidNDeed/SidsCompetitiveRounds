@@ -2265,7 +2265,8 @@ def test_pg_k9b_a_reviewed_twin_at_position_230_is_found(monkeypatch):
             q_k = await env.ffa_capture(lid, r3, ACC_B, 2, 2, 1)
             rows, twin_pl, twin_id = [], None, None
             for n in range(250):
-                pl = report(lid, r3, steam(3), steam(3), players_of(ACC_C), timeline=f"k9b-{n}")
+                # a scoring timeline of its own for each row: the report model empties a text that is none
+                pl = report(lid, r3, steam(3), steam(3), players_of(ACC_C), timeline=f"{n}R")
                 qid = uuid.uuid4()
                 if n == 229:
                     twin_pl, twin_id = pl, qid
@@ -2389,9 +2390,17 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
     _QAPPLY_SQL_CREDITED (status 'credited' and the review columns; only
     from _qapply_credit). Both key on the row's id alone: their status test
     is _qapply_held's, made under that row's FOR UPDATE lock, and both
-    callers run only after it."""
+    callers run only after it. The points total adds the capture's two fills
+    (_quarantine_on_file): they write the payload alone, of a row whose
+    payload is still the one that was read."""
     upd = r"update\s+match_report_quarantine"
-    assert [w for w in _writes_to(upd) if w is not None] == ["admin_discard_quarantine"]
+    assert [w for w in _writes_to(upd) if w is not None] == ["_quarantine_on_file"] * 2 + ["admin_discard_quarantine"]
+    fills = [" ".join(n.value.split()) for f in TREE.body if getattr(f, "name", None) == "_quarantine_on_file"
+             for n in ast.walk(f) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+             and n.value.startswith("UPDATE match_report_quarantine")]
+    assert len(fills) == 2 and all(
+        f.startswith("UPDATE match_report_quarantine SET payload = CAST(:pl AS JSONB) WHERE id = ANY(ARRAY(SELECT id ")
+        and "AND payload = CAST(:old AS JSONB)" in f for f in fills), fills
     consts = _module_writer_constants(upd)
     assert sorted(consts) == ["_QAPPLY_SQL_ACCEPTED", "_QAPPLY_SQL_CREDITED", "_QDIG_SQL_JANITOR_FILE",
                               "_QDIG_SQL_POSTED_NEW", "_QDIG_SQL_POSTED_REMINDER", "_QSCRUB_SQL_WRITE"]

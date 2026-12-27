@@ -1247,6 +1247,301 @@ def test_s8_deletion_clears_the_readmission_tables(monkeypatch):
     run_env(monkeypatch, body)
 
 
+# -- S8 in a closed lobby: the deletion and a writer meet at the row alone ----
+#
+# _rdm_delete_player removes the player's rows in every lobby, but the
+# deletion locks only active lobbies and those a queue row of the player
+# names. In a closed lobby it therefore meets another seat's census, or the
+# player's own entered step, without a common earlier lock, and neither side
+# may wait for something the other holds. Two sessions of the api run against
+# each other here. The case sees each wait itself, in pg_stat_activity; every
+# step that can wait is measured and held against the lock_timeout this very
+# session of the api has set for itself, which is read from the server and not
+# written down here.
+
+_S8_DELETE = "DELETE FROM ffa_seat_readmissions"
+_S8_CLOSE = "UPDATE ffa_seat_readmissions SET entered_at"
+_S8_ATTEMPT = "INSERT INTO ffa_readmit_attempts"
+_S8_SLACK_S = 0.5   # the other statements of a measured step, and the scheduler
+
+
+async def _closed_returned(env, own_row):
+    """_returned, and the lobby is closed. Slot 1's own queue row decides
+    whether the two can meet at all: "gone", or "searching" (he queues again),
+    leads a deletion to no lobby; "named" still names the closed lobby, so the
+    deletion comes to the lobby row first. The other seats' queue rows go, as
+    the janitor leaves them."""
+    lob = await _returned(env)
+    await env.set_lobby(lob, status="completed")
+    await env.conn.execute("DELETE FROM ffa_queue WHERE series_id = $1 AND player_id <> $2",
+                           lob.lid, lob.pids[1])
+    if own_row == "gone":
+        await env.conn.execute("DELETE FROM ffa_queue WHERE player_id = $1", lob.pids[1])
+    elif own_row == "searching":
+        await env.conn.execute(
+            "UPDATE ffa_queue SET status = 'searching', series_id = NULL, slot = NULL,"
+            "  room_name = NULL, room_region = NULL, matched_at = NULL"
+            " WHERE player_id = $1", lob.pids[1])
+    return lob
+
+
+async def _s8_writer(env, lob, writer):
+    """A task that closes slot 1's absence: "census", slot 2's through the
+    route, or "own step", slot 1's entered step. All it needs of the case's
+    second session is read here: the task never uses it, _lock_waits polls it."""
+    if writer == "own step":
+        await env.census_row(lob, 2, _all_seats(lob), game=1)      # its one witness
+        return asyncio.create_task(_readmit(env, lob, 1, "entered", 1, actor=_RET, game=1))
+    age = int(round((env.now - await env.ts(lob, 0)).total_seconds() * 1000))
+    entries = [env.entry(lob, s, nr, b=b, k=k) for s, nr, b, k in _all_seats(lob)]
+    return asyncio.create_task(env.assembly(lob, 2, 3, entries, game=1, seen_age_ms=age))
+
+
+async def _lock_waits(env, statement, *, there=True, task=None, bound_s=15.0):
+    """Polled for bound_s at most: True once a session of this database waits
+    for a lock in a statement that begins with `statement`; with there=False,
+    once none does. With `task`, False as soon as that task has ended."""
+    loop = asyncio.get_running_loop()
+    stop = loop.time() + bound_s
+    while loop.time() < stop:
+        ended = task is not None and task.done()
+        n = await env.conn.fetchval(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+            "   AND wait_event_type = 'Lock' AND strpos(query, $1) = 1", statement)
+        if (n > 0) is there:
+            return True
+        if ended:
+            return False
+        await asyncio.sleep(0.01)
+    return False
+
+
+async def _timed(steps, name, db, call):
+    """Runs one step of the api and keeps (name, its seconds, the lock_timeout
+    of its session in seconds). A deletion arms every statement with its own
+    bound, this read included."""
+    limit = (await db.execute(main.text(
+        "SELECT CAST(setting AS integer) FROM pg_settings"
+        " WHERE name = 'lock_timeout'"))).scalar() / 1000.0
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    try:
+        return await call()
+    finally:
+        steps.append((name, round(loop.time() - began, 3), limit))
+
+
+class _Met:
+    """What one meeting gave: both outcomes, the measured steps, and whether
+    the writer waited for a lock behind the row it had written."""
+
+    def __init__(self):
+        self.lob, self.writer, self.deletion = None, None, None
+        self.steps, self.blocked = [], None
+
+
+async def _meet(env, *, first, writer="census", own_row="gone", until=None):
+    """A writer closes slot 1's absence in a closed lobby while slot 1's
+    account is deleted. `first` ("writer" or "deletion") has the readmission
+    row and stands, not committed: the writer between that write and its
+    attempt row (behind the attempt row it would hold the lock in question
+    already), the deletion behind its sweep. It goes on once the other is seen
+    waiting there; with until="given up" only once the deletion has ended that
+    wait; with until="apart" once the deletion has not come there for 0.4 s."""
+    m = _Met()
+    m.lob = lob = await _closed_returned(env, own_row)
+    real = {n: getattr(main, n)
+            for n in ("_rdm_close_absence", "_rdm_attempt", "_rdm_delete_player")}
+    there, release = asyncio.Event(), asyncio.Event()
+
+    async def close(ctx, *args, **kwargs):
+        if first == "writer":
+            return await real["_rdm_close_absence"](ctx, *args, **kwargs)
+        return await _timed(m.steps, writer, ctx.db,
+                            lambda: real["_rdm_close_absence"](ctx, *args, **kwargs))
+
+    async def attempt(db, *args, **kwargs):
+        if first == "writer":
+            there.set()
+            await release.wait()
+        return await _timed(m.steps, "attempt row", db,
+                            lambda: real["_rdm_attempt"](db, *args, **kwargs))
+
+    async def sweep(db, *args, **kwargs):
+        got = await _timed(m.steps, "deletion", db,
+                           lambda: real["_rdm_delete_player"](db, *args, **kwargs))
+        if first == "deletion":
+            there.set()
+            await release.wait()
+        return got
+
+    env.mp.setattr(main, "_rdm_close_absence", close)
+    env.mp.setattr(main, "_rdm_attempt", attempt)
+    env.mp.setattr(main, "_rdm_delete_player", sweep)
+    tasks = {}
+    try:
+        if first == "writer":
+            tasks["writer"] = await _s8_writer(env, lob, writer)
+            await asyncio.wait_for(there.wait(), 10)
+            tasks["deletion"] = asyncio.create_task(A._delete_member(env, lob.sids[1]))
+            if until == "apart":
+                assert not await _lock_waits(env, _S8_DELETE, bound_s=0.4), \
+                    ("S8 closed apart: the deletion does not come to the table",)
+            else:
+                assert await _lock_waits(env, _S8_DELETE), \
+                    ("S8 closed setup: the deletion waits at the row",)
+            if until == "given up":
+                assert await _lock_waits(env, _S8_DELETE, there=False), \
+                    ("S8 closed kept open: the deletion gives the wait up",)
+            release.set()
+            m.blocked = await _lock_waits(env, _S8_ATTEMPT, task=tasks["writer"])
+        else:
+            tasks["deletion"] = asyncio.create_task(A._delete_member(env, lob.sids[1]))
+            await asyncio.wait_for(there.wait(), 10)
+            tasks["writer"] = await _s8_writer(env, lob, writer)
+            assert await _lock_waits(env, _S8_CLOSE), \
+                ("S8 closed setup: the writer waits at the row",)
+    finally:
+        release.set()
+        done = await asyncio.wait_for(
+            asyncio.gather(*tasks.values(), return_exceptions=True), 40)
+        for name, fn in real.items():
+            env.mp.setattr(main, name, fn)
+    m.writer, m.deletion = (dict(zip(tasks, done))[k] for k in ("writer", "deletion"))
+    return m
+
+
+def _said(outcome):
+    """A task's outcome for an assertion: its status, or the error it raised."""
+    return getattr(outcome, "status", None) or repr(outcome)
+
+
+def _new_starts(env):
+    """The deletion's own lines about an attempt that ended early."""
+    return [ln for ln in env.lines if ln.startswith("[PRIVACY] deletion attempt")]
+
+
+def _ended(env, name, m, deletion=200):
+    """Both sessions ended as wanted, PostgreSQL ended neither as the victim
+    of a circle, and no measured step lasted longer than the lock_timeout of
+    its own session."""
+    starts = _new_starts(env)
+    assert _said(m.writer) == 200 and _said(m.deletion) == deletion, \
+        ("S8 closed %s: both end" % name, _said(m.writer), _said(m.deletion), starts, m.steps)
+    assert not [ln for ln in env.lines if "40P01" in ln or "deadlock" in ln.lower()], \
+        ("S8 closed %s: no circle" % name, starts)
+    assert m.steps and all(limit > 0 and s <= limit + _S8_SLACK_S for _n, s, limit in m.steps), \
+        ("S8 closed %s: no wait over the api's own lock_timeout" % name, m.steps)
+
+
+async def _rows_gone(env, name, m):
+    rows = await _rows(env, "ffa_seat_readmissions", m.lob, 1)
+    assert rows == [], ("S8 closed %s: the deleted player's rows are gone" % name, rows)
+
+
+def _show(capsys, name, env_lines, m):
+    """The measured numbers, in the log of a green run too."""
+    with capsys.disabled():
+        print("\n[S8-CLOSED] %s: %s; new starts of the deletion: %d" % (
+            name, ", ".join("%s %.3f s (lock_timeout %.3f s)" % st for st in m.steps),
+            len(env_lines)))
+
+
+@pytest.mark.parametrize("writer,own_row", [("census", "gone"), ("own step", "searching")],
+                         ids=["census", "own-step"])
+def test_s8_closed_lobby_the_writer_has_the_row_and_the_deletion_waits(capsys, monkeypatch,
+                                                                       writer, own_row):
+    """Behind the row the writer needs only its attempt row, whose foreign key
+    passes the lock the deletion holds on the player's row: it never waits, it
+    ends, and the deletion goes on."""
+    kept = []
+
+    async def body(env):
+        m = await _meet(env, first="writer", writer=writer, own_row=own_row)
+        assert m.blocked is False, \
+            ("S8 closed writer first: the writer waits for the deletion behind its row",
+             _said(m.writer), _said(m.deletion), _new_starts(env), m.steps)
+        _ended(env, "writer first", m)
+        await _rows_gone(env, "writer first", m)
+        kept.extend((_new_starts(env), m))
+    run_env(monkeypatch, body)
+    _show(capsys, writer + " first", *kept)
+
+
+def test_s8_closed_lobby_a_census_that_stays_open_does_not_hold_the_deletion(capsys, monkeypatch):
+    """A census that stays open holds the deletion for one lock_timeout of the
+    deletion's own and no longer: it gives all it holds back, starts again and
+    ends once the census has."""
+    kept = []
+
+    async def body(env):
+        m = await _meet(env, first="writer", until="given up")
+        starts = _new_starts(env)
+        _ended(env, "kept open", m)
+        await _rows_gone(env, "kept open", m)
+        assert m.blocked is False and starts \
+            and all("met a held " + main._DELETION_WAIT_WHAT in ln for ln in starts), \
+            ("S8 closed kept open: the deletion starts again", m.blocked, starts, m.steps)
+        name, waited, limit = m.steps[0]
+        assert name == "deletion" and waited >= limit, \
+            ("S8 closed kept open: the wait lasted the api's own lock_timeout", m.steps)
+        kept.extend((starts, m))
+    run_env(monkeypatch, body)
+    _show(capsys, "census kept open", *kept)
+
+
+def test_s8_closed_lobby_the_deletion_has_the_row_and_a_census_waits(capsys, monkeypatch):
+    """The census waits at the row, holding the lobby row and its own seat;
+    the deletion wants neither, ends in one attempt, and the census goes on."""
+    kept = []
+
+    async def body(env):
+        m = await _meet(env, first="deletion")
+        _ended(env, "deletion first", m)
+        await _rows_gone(env, "deletion first", m)
+        assert _new_starts(env) == [], \
+            ("S8 closed deletion first: one attempt", _new_starts(env), m.steps)
+        kept.extend(([], m))
+    run_env(monkeypatch, body)
+    _show(capsys, "deletion first", *kept)
+
+
+def test_s8_closed_lobby_the_deletion_gives_way_to_the_players_own_step(capsys, monkeypatch):
+    """The player queues again and his own entered step waits at the row. It
+    holds his queue row, which the deletion takes behind the table: the
+    deletion passes over the held row, answers 503 and has written nothing;
+    the step ends as entered; a second deletion ends with 200."""
+    kept = []
+
+    async def body(env):
+        m = await _meet(env, first="deletion", writer="own step", own_row="searching")
+        _ended(env, "own step", m, deletion=503)
+        assert m.deletion.body == "account_cleanup_contended" \
+            and m.writer["status"] == "entered" and await _entered_at(env, m.lob) is not None, \
+            ("S8 closed own step: the deletion gave way", m.deletion.body, m.writer.body)
+        kept.extend((_new_starts(env), m))
+        a = await A._delete_member(env, m.lob.sids[1])
+        assert a.status == 200, ("S8 closed own step: a second deletion", a.status, a.body)
+        await _rows_gone(env, "own step", m)
+    run_env(monkeypatch, body)
+    _show(capsys, "deletion first, own step", *kept)
+
+
+def test_s8_closed_lobby_a_queue_row_that_names_it_keeps_them_apart(monkeypatch):
+    """The control of the cases above: while the player's queue row names the
+    closed lobby, the deletion finds the lobby row held, gives way there and
+    never comes to the table before the census has ended."""
+    async def body(env):
+        m = await _meet(env, first="writer", own_row="named", until="apart")
+        starts = _new_starts(env)
+        assert _said(m.writer) == 200 and _said(m.deletion) == 200, \
+            ("S8 closed apart: both end", _said(m.writer), _said(m.deletion), starts)
+        assert starts and all("met a held ffa_lobbies row" in ln for ln in starts), \
+            ("S8 closed apart: it gave way at the lobby row", starts)
+        await _rows_gone(env, "apart", m)
+    run_env(monkeypatch, body)
+
+
 async def _h5_delete_active_seat(env, *, queue_row):
     """An active readmit seat (present at 50, omitted by one stored census at
     70, no hold yet) whose account is deleted; a census that would complete
@@ -1602,4 +1897,399 @@ def test_fin_a_late_admitted_seat_kept_in_finished_it(monkeypatch):
             ("FIN late unrated", rows[3])
         absent, out = calls[-1]
         assert absent == set() and out == (4, 4, 4), ("FIN late present", absent, out)
+    run_env(monkeypatch, body)
+
+
+# -- a returned seat's absence is closed by the server itself ------------------
+
+_RET = 9   # the actor the returned seat is bound to
+
+
+async def _returned(env):
+    """Slot 1 dropped in game 1 and is claimed and bound to actor _RET at 80 s;
+    no entered step was sent. The one census that lists it kept is the one the
+    bind read: 15 s later nobody is a fresh witness."""
+    lob = await _held(env)
+    await env.at(lob, 80.0)
+    _a, b = await _claim_bind(env, lob, 1, 1, _RET)
+    assert b["status"] == "admitted_late", ("RET bind", b.body)
+    await env.at(lob, 95.0)
+    return lob
+
+
+def _all_seats(lob, *, actor=_RET, k=1):
+    """Census entries of every seat, slot 1 as `actor`, kept unless k=0."""
+    return [(s, actor if s == 1 else 1 + s, 1, k if s == 1 else 1) for s in range(lob.n)]
+
+
+async def _sees(env, lob, witness, game, *, actor=_RET):
+    """A census of `witness` through the route, sent in `game`, that lists
+    slot 1 as `actor` and kept."""
+    entries = [env.entry(lob, s, nr, b=b, k=k) for s, nr, b, k in _all_seats(lob, actor=actor)]
+    a = await env.assembly(lob, witness, _RET if witness == 1 else 1 + witness, entries, game=game)
+    assert a.status == 200, ("RET census", witness, game, a.status, a.body)
+
+
+async def _game(env, lob, g, k=0):
+    """Slot 0's report of game g settles at its receipt: its own fresh census
+    elects it. That census lists the returned seat as not kept (k=0), so it
+    speaks against the return, or as kept (k=1). Returns slot 1's row of that
+    game."""
+    await env.census_row(lob, 0, _all_seats(lob, k=k), game=g)
+    results = {lob.sids[0]: (5, 10), lob.sids[1]: (3, 7),
+               lob.sids[2]: (2, 5), lob.sids[3]: (1, 2)}
+    a = await env.submit(await env.report_req(lob, g, results, reporter=lob.sids[0]))
+    assert a.status == 200, ("RET report", g, a.status, a.body)
+    return (await A._mp(env, lob, g))[1]
+
+
+async def _entered_at(env, lob):
+    return (await _rows(env, "ffa_seat_readmissions", lob, 1))[-1]["entered_at"]
+
+
+def test_ret_another_seats_census_closes_the_absence(monkeypatch):
+    """A bound seat whose entered step never came. Slot 0's fresh census lists
+    it as not kept: slot 2's alone, which lists it kept, closes nothing beside
+    it. Slot 3's is the second one and stamps entered_at at that write, with
+    its attempt row and its line, and the next game rates the seat, also when
+    those censuses are old by then."""
+    async def body(env):
+        lob = await _returned(env)
+        row = await _game(env, lob, 1)
+        assert A._rated(row) and await _entered_at(env, lob) is None, ("RET census game 1", row)
+        await env.at(lob, 100.0)
+        await _sees(env, lob, 2, 2)
+        assert await _entered_at(env, lob) is None, ("RET census one of two",)
+        await _sees(env, lob, 3, 2)
+        assert await _entered_at(env, lob) is not None, ("RET census write closes",)
+        att = await _attempts(env, lob, 1)
+        assert att[-1] == (1, "entered", "ok", "census"), ("RET census attempt", att)
+        assert len(_rdm_lines(env, "entered slot=1 n=1 game=1 by=census")) == 1, \
+            ("RET census line", _rdm_lines(env, "entered"))
+        await env.at(lob, 130.0)
+        row = await _game(env, lob, 2)
+        assert A._rated(row) and not row["exclusion_reasons"], ("RET census game 2", row)
+    run_env(monkeypatch, body)
+
+
+def test_ret_the_next_report_closes_the_absence(monkeypatch):
+    """The latest place: no census write closed it. The report of game 2 finds
+    slot 2's stored fresh census, which lists the actor kept, and slot 0's,
+    which lists it as not kept: the seat stays absent. At the report of game 3
+    both list it kept: it is rated for that very game, and the line is printed
+    behind the report's commit. The report of game 4 closes nothing again."""
+    async def body(env):
+        early = []
+        real = main._ffa_advance_lobby_slot
+
+        async def advance(*args, **kw):
+            # env.lines is filled when the call is over: read its buffer
+            early.append(cf_asm._OUT.get().getvalue().count("by=report"))
+            return await real(*args, **kw)
+
+        env.mp.setattr(main, "_ffa_advance_lobby_slot", advance)
+        lob = await _returned(env)
+        await _game(env, lob, 1)
+        await env.at(lob, 110.0)
+        await env.census_row(lob, 2, _all_seats(lob), game=2)
+        row = await _game(env, lob, 2)
+        assert A._unrated(row) and row["exclusion_reasons"] == ["asm_d"] \
+            and await _entered_at(env, lob) is None, ("RET report one of two", row)
+        await env.at(lob, 125.0)
+        await env.census_row(lob, 2, _all_seats(lob), game=3)
+        row = await _game(env, lob, 3, k=1)
+        assert A._rated(row) and not row["exclusion_reasons"], ("RET report game 3", row)
+        att = await _attempts(env, lob, 1)
+        assert await _entered_at(env, lob) is not None \
+            and att[-1] == (1, "entered", "ok", "report"), ("RET report attempt", att)
+        assert early[-1] == 0 \
+            and len(_rdm_lines(env, "entered slot=1 n=1 game=1 by=report")) == 1, \
+            ("RET report line behind the commit", early, _rdm_lines(env, "entered"))
+        await env.at(lob, 140.0)
+        await env.census_row(lob, 2, _all_seats(lob), game=4)
+        row = await _game(env, lob, 4, k=1)
+        assert A._rated(row) and await _attempts(env, lob, 1) == att, \
+            ("RET report closes once", row, await _attempts(env, lob, 1))
+    run_env(monkeypatch, body)
+
+
+def test_ret_one_is_enough_when_two_are_left(monkeypatch):
+    """The seats that are gone cannot speak for the returned one: their fresh
+    censuses, which list it as not kept, hold slot 2's back while they are
+    granted seats of the sitting, and no longer once their gone record
+    stands."""
+    async def body(env):
+        lob = await _returned(env)
+        for slot in (0, 3):
+            await env.census_row(lob, slot, _all_seats(lob, k=0), game=1)
+        await _sees(env, lob, 2, 1)
+        assert await _entered_at(env, lob) is None, ("RET two left: before",)
+        for slot in (0, 3):
+            await env.set_seat(lob, slot, gone_game=1, gone_path="witness")
+        await env.at(lob, 100.0)   # a seat's next census is taken 5 s behind its last
+        await _sees(env, lob, 2, 1)
+        assert await _entered_at(env, lob) is not None, ("RET two left: one is enough",)
+    run_env(monkeypatch, body)
+
+
+def test_ret_its_own_request_and_one_witness(monkeypatch):
+    """The seat asked once and was refused for want of a witness. Behind that
+    request one listing closes the absence, at a census and at a report,
+    although slot 0's fresh census lists the seat as not kept. The request
+    without a listing closes nothing, and neither a bind that was refused for
+    want of a witness nor a step that named another game is such a request."""
+    async def body(env):
+        for place in ("census", "report"):
+            lob = await _held(env)
+            await env.at(lob, 80.0)
+            await _readmit(env, lob, 1, "claim", 1)
+            b = await _readmit(env, lob, 1, "bind", 1, actor=_RET)
+            assert b["reason"] == "uncorroborated", ("RET asked: bind refused", b.body)
+            _a, b = await _claim_bind(env, lob, 1, 1, _RET)
+            assert b["status"] == "admitted_late", ("RET asked: bind", b.body)
+            await env.at(lob, 95.0)
+            await _game(env, lob, 1)
+            e = await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=2)
+            assert e["reason"] == "entered_mismatch", ("RET asked: mismatch", e.body)
+            await _sees(env, lob, 2, 2)
+            assert await _entered_at(env, lob) is None, ("RET asked: no such request", place)
+            await env.at(lob, 106.0)
+            await env.census_row(lob, 0, _all_seats(lob, k=0), game=2)
+            e = await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=1)
+            assert e["reason"] == "uncorroborated", ("RET asked: refused", e.body)
+            await _sees(env, lob, 1, 2)
+            assert await _entered_at(env, lob) is None, ("RET asked: no listing", place)
+            if place == "census":
+                await _sees(env, lob, 2, 2)
+            else:
+                await env.census_row(lob, 2, _all_seats(lob), game=2)
+                row = await _game(env, lob, 2)
+                assert A._rated(row) and not row["exclusion_reasons"], ("RET asked: rated", row)
+            att = await _attempts(env, lob, 1)
+            assert await _entered_at(env, lob) is not None \
+                and att[-1] == (1, "entered", "ok", place), ("RET asked: one listing", place, att)
+    run_env(monkeypatch, body)
+
+
+def test_ret_nobody_else_saw_it_and_it_stays_absent(monkeypatch):
+    """The control: the seat's own census, sent through the route and fresh at
+    the report, closes nothing; the next game leaves it out as before."""
+    async def body(env):
+        lob = await _returned(env)
+        await _game(env, lob, 1)
+        await env.at(lob, 110.0)
+        await _sees(env, lob, 1, 2)
+        assert await _entered_at(env, lob) is None, ("RET own census",)
+        row = await _game(env, lob, 2)
+        assert A._unrated(row) and row["exclusion_reasons"] == ["asm_d"], ("RET alone game 2", row)
+        assert await _entered_at(env, lob) is None, ("RET own census at the report",)
+    run_env(monkeypatch, body)
+
+
+def test_ret_the_client_that_asks_once_with_an_empty_region(monkeypatch):
+    """1.41.0 asks once and leaves the region out when it knows none: taken,
+    and an empty one reads the same way. A malformed region is 422 as before
+    in this step, and an empty one in bind. The same step again is answered
+    entered, stamps nothing new and leaves its attempt row."""
+    async def body(env):
+        lob = await _returned(env)
+        await env.census_row(lob, 2, _all_seats(lob), game=1)
+        bare = main._AsmReadmitReq(steam_id=lob.sids[1], step="entered", n=1, actor=_RET,
+                                   game=1, client_ms=100)
+
+        async def without():
+            async with env.sm() as db:
+                return await main.ffa_lobby_readmit(lob.lid, bare, None, db=db)
+
+        a = _fields(await env._call(without))
+        assert bare.region is None and a.status == 200 and a["status"] == "entered", \
+            ("RET no region", a.status, a.body)
+        lob = await _returned(env)
+        await env.census_row(lob, 2, _all_seats(lob), game=1)
+        for bad in ("e", "EU", "eu1", "eu\n"):
+            a = await _readmit(env, lob, 1, "entered", 1, actor=_RET, region=bad, game=1)
+            assert a.status == 422, ("RET malformed region", bad, a.status, a.body)
+        a = await _readmit(env, lob, 1, "bind", 1, actor=_RET, region="")
+        assert a.status == 422, ("RET bind with no region", a.status, a.body)
+        assert await _entered_at(env, lob) is None, ("RET refused steps",)
+        a = await _readmit(env, lob, 1, "entered", 1, actor=_RET, region="", game=1)
+        assert a.status == 200 and a["status"] == "entered", ("RET empty region", a.status, a.body)
+        first = await _entered_at(env, lob)
+        a = await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=1)
+        assert a.status == 200 and a["status"] == "entered" and a["n"] == 1, \
+            ("RET entered again", a.status, a.body)
+        att = await _attempts(env, lob, 1)
+        assert first is not None and await _entered_at(env, lob) == first \
+            and att[-2:] == [(1, "entered", "ok", None), (1, "entered", "ok", "again")], \
+            ("RET entered again rows", first, att)
+    run_env(monkeypatch, body)
+
+
+def test_ret_a_late_report_finds_it_absent_in_the_game_it_dropped_in(monkeypatch):
+    """The room is in game 2 and game 1's report is still out. A witness that
+    names game 2 closes nothing yet, not at its census, not at the entered
+    step (asked again, retry) and not at the report of game 1, whose finishing
+    count leaves the seat out. The report of game 2, whose reporter lists it
+    kept too, closes it: four of four."""
+    async def body(env):
+        calls = []
+        real = main._ffa_finishing_count
+
+        def finishing(member_ids, departed_ids, report, effective_absent=None):
+            out = real(member_ids, departed_ids, report, effective_absent)
+            calls.append((None if effective_absent is None else set(effective_absent), out))
+            return out
+
+        env.mp.setattr(main, "_ffa_finishing_count", finishing)
+        lob = await _returned(env)
+        await _sees(env, lob, 2, 2)
+        assert await _entered_at(env, lob) is None, ("RET late census",)
+        e = await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=1)
+        assert e["reason"] == "uncorroborated" and e["retry"] == 1, ("RET late entered", e.body)
+        row = await _game(env, lob, 1)
+        assert A._rated(row) and calls[-1] == ({lob.pids[1]}, (3, 3, 3)), \
+            ("RET late game 1", row, calls[-1])
+        assert await _entered_at(env, lob) is None, ("RET late report",)
+        await env.at(lob, 103.0)
+        row = await _game(env, lob, 2, k=1)
+        assert A._rated(row) and calls[-1] == (set(), (4, 4, 4)), \
+            ("RET late game 2", row, calls[-1])
+    run_env(monkeypatch, body)
+
+
+def test_ret_who_counts_as_a_witness(monkeypatch):
+    """Each condition of the witness by itself, asked through the entered
+    step: another seat, granted, not gone, not held, not released, a fresh
+    census, from the bound region, naming no later game, that lists the bound
+    actor, and lists it kept. With all of them the step is taken."""
+    async def body(env):
+        lob = await _returned(env)
+
+        async def asks():
+            return await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=1)
+
+        async def no_witness(name, entries=None, **census):
+            await env.census_row(lob, 2, entries or _all_seats(lob), **{"game": 1, **census})
+            e = await asks()
+            assert e["reason"] == "uncorroborated", ("RET witness " + name, e.body)
+
+        # First: without the fresh rule slot 0's census of the bind, 15 s old,
+        # would answer for slot 2 in every case below.
+        await no_witness("fresh", t_at=84.0)
+        for name, cols in (
+                ("granted", {"verdict": "excluded"}),
+                ("gone", {"gone_game": 1, "gone_path": "witness"}),
+                ("held", {"hold_n": 1, "hold_anchor_at": 90.0,
+                          "hold_until": await env.ts(lob, 200.0)}),
+                ("released", {"released_at": 94.0, "release_why": "join_timeout"})):
+            await env.set_seat(lob, 2, **cols)
+            await no_witness(name)
+            await env.set_seat(lob, 2, **{c: "granted" if c == "verdict" else None for c in cols})
+        await no_witness("region", region="us")
+        await no_witness("game", game=2)
+        await no_witness("actor", _all_seats(lob, actor=8))
+        await no_witness("kept", _all_seats(lob, k=0))
+        await env.census_row(lob, 1, _all_seats(lob), game=1)
+        await no_witness("own", _all_seats(lob, k=0))
+        await env.census_row(lob, 2, _all_seats(lob), game=1)
+        e = await asks()
+        assert e["status"] == "entered", ("RET witness control", e.body)
+    run_env(monkeypatch, body)
+
+
+def test_ret_which_readmissions_a_census_closes(monkeypatch):
+    """A refused row, a lapsed row and a row whose actor is not the one the
+    seat holds stay open under a full witness, the only seat that can speak
+    just now; the untouched row is closed. A census that names no game closes
+    nothing by itself, and is taken behind the seat's own entered step."""
+    async def body(env):
+        for name, sets, actor, game in (
+                ("refused", "refused_at = now(), refused_reason = 'entry_failed'", _RET, 1),
+                ("lapsed", "lapsed_at = now()", _RET, 1),
+                ("actor", "actor_nr = 8", 8, 1),
+                ("no game", "n = n", _RET, 0),
+                (None, "n = n", _RET, 1)):
+            lob = await _returned(env)
+            await env.conn.execute(
+                "UPDATE ffa_seat_readmissions SET " + sets + " WHERE lobby_id = $1", lob.lid)
+            await _sees(env, lob, 2, game, actor=actor)
+            got = await _entered_at(env, lob)
+            assert (got is None) == (name is not None), ("RET row %s" % (name or "control"), got)
+            if name == "no game":
+                e = await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=1)
+                assert e["status"] == "entered", ("RET no game at the entered step", e.body)
+    run_env(monkeypatch, body)
+
+
+def test_ret_a_released_or_left_seat_stays_absent(monkeypatch):
+    """Behind the bind the seat gives the game up: two seats still list its
+    actor kept, by a census and at the next report, and it stays absent and
+    unrated. So does a seat whose leave was received behind the bind, until
+    its own census comes again: then the two listings close the absence."""
+    async def body(env):
+        lob = await _returned(env)
+        await _game(env, lob, 1)
+        await env.at(lob, 110.0)
+        a = await env.release(lob, 1, "fence_expired")
+        assert a.status == 200 and (await env.seat(lob, 1))["released_at"] is not None, \
+            ("RET released", a.status, a.body)
+        await _sees(env, lob, 2, 2)
+        await _sees(env, lob, 3, 2)
+        row = await _game(env, lob, 2, k=1)
+        assert A._unrated(row) and row["exclusion_reasons"] == ["asm_d"] \
+            and await _entered_at(env, lob) is None, ("RET released game 2", row)
+
+        lob = await _returned(env)
+        await _game(env, lob, 1)
+        await env.at(lob, 110.0)
+        await env.set_seat(lob, 1, left_at=109.0)
+        await _sees(env, lob, 2, 2)
+        await _sees(env, lob, 3, 2)
+        assert await _entered_at(env, lob) is None, ("RET left",)
+        await env.at(lob, 116.0)
+        await _sees(env, lob, 1, 2)
+        att = await _attempts(env, lob, 1)
+        assert await _entered_at(env, lob) is not None \
+            and att[-1] == (1, "entered", "ok", "census"), ("RET left and back", att)
+    run_env(monkeypatch, body)
+
+
+def test_ret_a_seat_that_is_a_game_ahead_is_not_waited_for(monkeypatch):
+    """The report of game 2 lists the returned seat kept; slot 2's fresh census
+    is of game 3 already, so it can say nothing about game 2. Slot 0 is then
+    the only one that can speak: the absence closes and game 2 is rated."""
+    async def body(env):
+        lob = await _returned(env)
+        await _game(env, lob, 1)
+        await env.at(lob, 110.0)
+        await env.census_row(lob, 2, _all_seats(lob), game=3)
+        row = await _game(env, lob, 2, k=1)
+        att = await _attempts(env, lob, 1)
+        assert A._rated(row) and not row["exclusion_reasons"] \
+            and att[-1] == (1, "entered", "ok", "report"), ("RET a game ahead", row, att)
+    run_env(monkeypatch, body)
+
+
+def test_ret_entered_again_behind_a_second_return(monkeypatch):
+    """The answer to the entered step of n = 1 was lost and the seat has
+    dropped and is bound again, to another actor. The step of n = 1 sent again
+    is answered entered; it does not touch n = 2, whose absence stays open."""
+    async def body(env):
+        lob = await _returned(env)
+        await env.census_row(lob, 2, _all_seats(lob), game=1)
+        a = await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=1)
+        assert a["status"] == "entered", ("RET first entered", a.body)
+        await env.at(lob, 100.0)
+        await _sees(env, lob, 1, 1)
+        await env.at(lob, 120.0)
+        await env.census_row(lob, 2, [(0, 1, 1, 1), (2, 3, 1, 1), (3, 4, 1, 1)])
+        await env.census_of(lob, 0, [0, 2, 3])
+        assert (await env.seat(lob, 1))["hold_n"] == 2, ("RET second drop",)
+        _a, b = await _claim_bind(env, lob, 1, 2, 10)
+        assert b["status"] == "admitted_late", ("RET second bind", b.body)
+        a = await _readmit(env, lob, 1, "entered", 1, actor=_RET, game=1)
+        assert a["status"] == "entered" and a["n"] == 1, ("RET entered again", a.body)
+        att = [x for x in await _attempts(env, lob, 1) if x[1] == "entered"]
+        assert att == [(1, "entered", "ok", None), (1, "entered", "ok", "again")] \
+            and await _entered_at(env, lob) is None, ("RET entered again rows", att)
     run_env(monkeypatch, body)

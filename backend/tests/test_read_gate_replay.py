@@ -10,11 +10,14 @@ the same request with `read_gate` replaced by a no-op through
 `app.dependency_overrides`.
 
 The pair runs override-first. A route that writes (presence/ping) is first
-called once so both halves of the pair start from the same state.
+called once so both halves of the pair start from the same state, over a
+presence map of the pair's own.
 """
 from __future__ import annotations
 
+import json
 import subprocess
+import time
 import uuid
 
 import pytest
@@ -89,12 +92,25 @@ def _once(client, url):
 
 def _pair(client, monkeypatch, url):
     if url in WRITERS:
+        # The process keeps who is online for PRESENCE_TTL_SEC: an account that
+        # an earlier file left there can run out between the two answers.
+        monkeypatch.setattr(main, "_presence_seen", {})
         _once(client, url)
     with monkeypatch.context() as m:
         m.setitem(main.app.dependency_overrides, read_gate.read_gate, _noop_gate)
         baseline = _once(client, url)
     gated = _once(client, url)
     return baseline, gated
+
+
+def test_the_ping_pair_counts_no_account_of_an_earlier_file(client, monkeypatch):
+    """An account that another case left in the presence map is in neither
+    answer of the pair: both count the one player who asks."""
+    monkeypatch.setattr(main, "_presence_seen", {ME[:-1] + "2": time.monotonic()})
+    for url in WRITERS:
+        baseline, gated = _pair(client, monkeypatch, url)
+        assert baseline == gated
+        assert json.loads(baseline[1])["online"] == 1, baseline
 
 
 def test_replay_list_is_the_tags_own():

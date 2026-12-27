@@ -2134,10 +2134,12 @@ B2_BASE_STMTS = (
     "\n        DELETE FROM ffa_queue\n         WHERE series_id = ? AND status = 'lobby'\n           AND NOT (last_polled > clock_timestamp() - INTERVAL '75 seconds')\n        RETURNING player_id\n    ",
     "\n        SELECT player_id, steam_id, display_name, rating, games_played,\n               fallback_rating, region, joined_at\n          FROM ffa_queue\n         WHERE series_id = ? AND status = 'lobby'\n           AND last_polled > clock_timestamp() - INTERVAL '75 seconds'\n         ORDER BY joined_at, player_id::text\n    ",
 )
+# The two 2v2 queue joins are the record without the store of ranked_enabled (statement 8), which
+# that join no longer makes; every other statement of theirs is as recorded.
 B2_BASE_SITES = {
     "21233 queue join": (0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 9, 6),
-    "53465 team queue join": (0, 1, 2, 3, 4, 5, 6, 8, 4, 9, 6),
-    "53486 team queue join": (0, 1, 2, 3, 4, 5, 6, 8, 4, 9, 6, 10, 4, 9, 6),
+    "53465 team queue join": (0, 1, 2, 3, 4, 5, 6, 4, 9, 6),
+    "53486 team queue join": (0, 1, 2, 3, 4, 5, 6, 4, 9, 6, 10, 4, 9, 6),
     "57909 ovt queue join": (0, 1, 2, 4, 9, 6),
     "61796 ffa queue join": (0, 1, 2, 11, 4, 9, 6),
     "62214 ovt create": (0, 1, 2, 12, 4, 9, 6, 13, 14, 4, 9, 6),

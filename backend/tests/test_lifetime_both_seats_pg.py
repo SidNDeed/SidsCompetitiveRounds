@@ -375,6 +375,34 @@ def test_pg_a_side_not_recorded_is_null_in_the_match_and_adds_nothing(opened):
     assert totals == {P1: (80, 20, 12, 8), P2: (30, 12, 5, 2)}
 
 
+# One half of a rate without the other: what the report holds, and the reporter's six counters of the match row behind
+# it (shots, hits, blocks, successful blocks, keys, seconds). The last is a player who did nothing: not recorded.
+ALONE = [(dict(local_bullets_hit=1), (None, 1, None, None, None, None)),
+         (dict(local_blocks_successful=2), (None, None, None, 2, None, None)),
+         (dict(local_active_seconds=90.0), (None, None, None, None, None, 90.0)),
+         (dict(dict.fromkeys(LOCAL, 0), local_active_seconds=90.0), (None,) * 6)]
+
+
+def test_pg_a_half_sent_alone_is_stored_and_adds_to_no_total(opened):
+    """A half that was not sent leaves the other as sent, in the match row. A lifetime total takes whole pairs only."""
+    live._require_live_pg()
+
+    async def go():
+        async with live._case() as (schema, sm):
+            await live._seed(sm, wear={}, plain=(P1, P2))
+            async with live._app(schema) as client:
+                for i, (fields, _want) in enumerate(ALONE, 1):
+                    r = await client.post("/api/v1/matches", json=_body("qp_r226H_00000%d" % i, **fields),
+                                          headers={"X-Mod-Version": NEW})
+                    assert (r.status_code, r.json()["series_status"]) == (200, "none"), (fields, r.text)
+            return (await _totals(schema, (P1, P2)), await _rows(
+                schema, "SELECT p1_bullets_fired, p1_bullets_hit, p1_blocks_activated, p1_blocks_successful, "
+                        "p1_keys_pressed, p1_active_seconds FROM matches ORDER BY photon_room_id"))
+    totals, stored = live._run(go())
+    assert stored == [want for _fields, want in ALONE]
+    assert totals == {P1: (0, 0, 0, 0), P2: (0, 0, 0, 0)}
+
+
 def test_pg_a_2v2_room_on_the_1v1_route_is_refused_and_adds_nothing(opened):
     live._require_live_pg()
     answers, totals, _pays, won = live._run(_send([_body("team_r226M_000001", **BOTH)]))
@@ -422,8 +450,14 @@ async def _no_game_key(conn, schema):
     await conn.execute("ALTER TABLE matches DROP CONSTRAINT unique_match")
 
 
-def test_pg_control_without_the_game_key_the_repeat_counts_twice(opened):
+def test_pg_control_without_the_game_key_the_repeat_counts_twice(opened, monkeypatch):
+    """Two things keep a repeat out: the read of the stored game, and behind
+    it the table's key. Here both are gone."""
     live._require_live_pg()
+
+    async def _none(*_a, **_k):
+        return None
+    monkeypatch.setattr(main._game_identity, "recorded_game", _none)
     b = _body("qp_r226C_000001", **BOTH)
     answers, totals, _pays, _won = live._run(_send([b, b], extra_ddl=_no_game_key))
     assert [a[0] for a in answers] == [200, 200]
@@ -461,7 +495,7 @@ def test_pg_nothing_that_pays_or_ranks_moves_with_the_other_seats_counters(opene
     live._require_live_pg()
 
     def games(tag, fields):
-        return [_body("ranked_r226%s_000001_r%d" % (tag, i), ranked=True, **fields) for i in (1, 2)]
+        return [_body("ranked_r226%s_00000%d_r%d" % (tag, i, i), ranked=True, **fields) for i in (1, 2)]
     a_with, t_with, pays_with, won_with = live._run(_send(games("F", BOTH)))
     a_out, t_out, pays_out, won_out = live._run(_send(games("G", LOCAL)))
     assert a_with == a_out and [a[0] for a in a_with] == [200, 200], (a_with, a_out)

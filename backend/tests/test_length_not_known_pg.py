@@ -1,6 +1,6 @@
 """A game report whose length makes no sense is recorded with no length, on each
-of the four report routes, over HTTP against a real PostgreSQL. A length that
-is no number is refused, with no table changed.
+of the four report routes, over HTTP against a real PostgreSQL. So is one whose
+length is no whole number: a text, a fraction (schemas.null_scalars_over_bound).
 
     LADDER_TEST_PG_DSN = the lane database
 """
@@ -148,13 +148,13 @@ def test_the_log_line_does_not_repeat_a_long_number(capsys):
             f"[REPORT-LENGTH] 1v1 room='ranked_lnlong_000001_r1' sent={said}: taken as not known\n")
 
 
-def test_a_fraction_is_refused_by_the_report():
-    """90000.5 is above one day and still refused, not "not known". No database.
-    Control: green with and without the change."""
+def test_a_fraction_is_not_recorded_and_refuses_no_report(capsys):
+    """90000.5 and 59.5 are no whole number: not recorded, without the line,
+    which names a length the clock gave. No database."""
     body = lh._report_1v1("ranked_lnfrac_000001_r1", a="1", b="2").model_dump(mode="json")
-    with pytest.raises(ValidationError) as refused:
-        schemas.MatchReport.model_validate({**body, "match_duration": 90000.5})
-    assert [(e["loc"], e["type"]) for e in refused.value.errors()] == [(("match_duration",), "int_from_float")]
+    for sent in (90000.5, 59.5):
+        assert schemas.MatchReport.model_validate({**body, "match_duration": sent}).match_duration is None, sent
+    assert capsys.readouterr().out == ""
 
 
 def _plain(mode):
@@ -173,25 +173,19 @@ def _plain(mode):
 
 
 @pytest.mark.parametrize("mode", list(ROUTES))
-def test_a_length_sent_as_a_text_is_held_to_the_same_bound(capsys, mode):
-    """The field reads the text as a number, and that number is asked too. The
-    strict form, in which held reports are read, refuses any text. No database."""
+def test_a_length_sent_as_a_text_is_not_recorded(capsys, mode):
+    """A text is no number, whatever stands in it: the report is taken without
+    a length, and no line is printed. The strict form, in which held reports
+    are read, refuses any text. No database."""
     report = _plain(mode)
     model, body = type(report), report.model_dump(mode="json")
-
-    def refused(sent, **how):
-        with pytest.raises(ValidationError) as ex:
-            model.model_validate_json(json.dumps({**body, "match_duration": sent}), **how)
-        return [e["type"] for e in ex.value.errors() if e["loc"] == ("match_duration",)]
     capsys.readouterr()
-    assert model.model_validate({**body, "match_duration": "86400"}).match_duration == 86400
+    for sent in ("86400", "86401", "-5"):
+        assert model.model_validate({**body, "match_duration": sent}).match_duration is None, sent
+        with pytest.raises(ValidationError) as ex:
+            schemas.held_report_strict(model, json.dumps({**body, "match_duration": sent}))
+        assert [e["type"] for e in ex.value.errors() if e["loc"] == ("match_duration",)] == ["int_type"], sent
     assert capsys.readouterr().out == ""
-    # red before this change: 86401
-    assert model.model_validate({**body, "match_duration": "86401"}).match_duration is None
-    assert capsys.readouterr().out == (
-        f"[REPORT-LENGTH] {mode} room={report.photon_room_id!r} sent=86401: taken as not known\n")
-    assert refused("-5") == ["greater_than_equal"]
-    assert refused("86401", strict=True) == refused("86400", strict=True) == ["int_type"]
 
 
 def _held(mode, **over):
@@ -202,35 +196,34 @@ def _held(mode, **over):
 
 @pytest.mark.parametrize("mode", ["ffa", "2v2", "1v2"])
 def test_the_held_report_reader_reads_a_length_as_the_report_does(capsys, mode):
-    """Through _qdig_read_body, which picks the mode's own model. A whole number
-    outside the bounds is taken as not known however it is written (86401.0 and
-    -3000.0: red without the change); a fraction, and a whole number inside the
-    bounds written with a point, are refused. No database."""
-    for sent in (86401.0, -3000.0, 2147483648.0, 86401, 900, None):
+    """Through _qdig_read_body, which picks the mode's own model. A held body
+    is a report's own dump: its length is a whole number from 0 on, or null. One
+    above a day (held before this rule) is taken as not known; any other form
+    is refused by the strict types of the fields (schemas.held_report_strict).
+    No database."""
+    for sent in (86401, 2147483648, 900, None):
         got = main._qdig_read_body(_held(mode, match_duration=sent))
         assert got["ok"] is True and got["shape"] == mode, (sent, got)
         if mode == "ffa":
             assert got["report"].match_duration == (900 if sent == 900 else None), sent
     lines = capsys.readouterr().out.splitlines()
     assert [ln.split(" sent=")[1] for ln in lines if ln.startswith(f"[REPORT-LENGTH] {mode} ")] == [
-        f"{n}: taken as not known" for n in (86401, -3000, 2147483648, 86401)]
-    for sent in (90000.5, 900.0, "900", "86401", True):
+        f"{n}: taken as not known" for n in (86401, 2147483648)]
+    for sent in (86401.0, -3000.0, 2147483648.0, -3000, 90000.5, 900.0, "900", "86401", True):
         got = main._qdig_read_body(_held(mode, match_duration=sent))
         assert (got["ok"], got["why"]) == (False, "schema"), (sent, got)
 
 
 @pytest.mark.parametrize("mode", list(ROUTES))
-def test_a_length_that_is_no_number_is_refused(case, opened, own_podium, mode):
+def test_a_length_that_is_no_number_costs_no_report(case, opened, own_podium, capsys, mode):
     async def body(sm):
         report = await _report(sm, mode, uuid.uuid4().hex[:8])
-        before = await L._digest(sm)
         ans = await _post(sm, mode, report, "long")
-        return ans, before, await L._digest(sm)
-    ans, before, after = L._with_sm(case, body)
-    assert ans.status_code == 422, ans.text
-    assert [(e["loc"], e["type"]) for e in ans.json()["detail"]] == [
-        (["body", "match_duration"], "int_parsing")]
-    assert before == after, sorted(t for t in before if before[t] != after.get(t))
+        return ans, await _stored(sm, mode, report.photon_room_id)
+    ans, stored = L._with_sm(case, body)
+    assert ans.status_code == 200, ans.text
+    assert stored == [(None, None) if mode == "1v1" else (None,)], stored
+    assert "[REPORT-LENGTH]" not in capsys.readouterr().out
 
 
 def test_a_series_reported_with_no_usable_length_rates_as_one_with_a_length(case, opened, own_podium):

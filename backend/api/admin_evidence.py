@@ -541,13 +541,14 @@ def aer_reporter_seat(row):
 
 def _timeline_display(text):
     """`macro.timeline`: at most TIMELINE_WINDOWS_MAX `second:keys:clicks`
-    windows, highest key rate first (design 2.10); unparsable items dropped."""
-    windows = []
-    for pos, item in enumerate(str(text).split(",")):
-        parts = item.strip().split(":")
-        if len(parts) != 3 or not all(p.strip().lstrip("-").isdigit() for p in parts):
-            continue
-        windows.append((-int(parts[1]), pos, item.strip()))
+    windows, highest key rate first (design 2.10); None (not recorded) when the
+    stream fails the sample rule (schemas.sample_rows) or is not three parts."""
+    from schemas import sample_rows, sample_tokens   # SR-CEIL: the one parse rule
+    rows = sample_rows(str(text))
+    if not rows or len(rows[0]) != 3:
+        return None
+    toks = sample_tokens(str(text))
+    windows = [(-row[1], pos, toks[pos]) for pos, row in enumerate(rows)]
     windows.sort()
     return ",".join(w[2] for w in windows[:AER_CONTRACT_BOUNDS["TIMELINE_WINDOWS_MAX"]])
 
@@ -558,6 +559,11 @@ def _display_value(entry, raw):
     if entry.kind == "D":
         if entry.var == "macro.timeline":
             return _timeline_display(raw)
+        if entry.var.endswith("_timeline"):
+            # SR-CEIL: a stored stream (conn.fps_timeline, conn.ping_timeline)
+            # under the one parse rule; one that fails is not recorded.
+            from schemas import sample_field_arity, sample_stream_out
+            return sample_stream_out(str(raw), sample_field_arity(entry.var))
         return str(raw)
     return raw
 
@@ -587,7 +593,8 @@ def seat_value(entry, row, subject_seat, current_flag=None):
         raw = (current_flag.get("details") or {}).get(decl.flag_field)
         if raw is None or raw == "":
             return None, "not_recorded"
-        return _display_value(entry, raw), "flag_only"
+        shown = _display_value(entry, raw)
+        return (None, "not_recorded") if shown is None else (shown, "flag_only")
     rep = aer_reporter_seat(row)
     if rep is None:
         return None, "not_recorded"
@@ -605,7 +612,8 @@ def seat_value(entry, row, subject_seat, current_flag=None):
     raw = row.get(decl.column.format(s=col_seat))
     if raw is None:
         return None, "not_recorded"
-    return _display_value(entry, raw), "ok"
+    shown = _display_value(entry, raw)
+    return (None, "not_recorded") if shown is None else (shown, "ok")
 
 
 # FLAG rows: the write path's current-record ordering (main.py, the signed

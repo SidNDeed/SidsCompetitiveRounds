@@ -25,6 +25,7 @@ clean.
 """
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -116,8 +117,87 @@ def test_a_changed_file_is_actually_detected(tmp_path, monkeypatch):
         "like a size or an mtime rather than a digest")
 
 
+# What one pass may read, and how much of it may be other than text. Both reasons
+# and the day to look again: test_one_pass_stays_affordable.
+PASS_CEILING = 112 * 1024 * 1024
+PICTURES_CEILING = 16 * 1024 * 1024
+
+
+def _volume(paths):
+    """(bytes of the text files, bytes of the others), the same on every checkout.
+
+    A core.autocrlf=true checkout writes each line end as two bytes. The size on
+    disk therefore says where a tree was checked out, and a ceiling on it was
+    crossed on one checkout and kept on the other by the same commit. Here CRLF
+    counts as LF. A file with a NUL byte in its first 8000 is not text, which is
+    git's own rule, and counts as it is.
+
+    Counted from the files, not from git's blob sizes: a pass reads the working
+    files, and a planted change or an untracked directory is in no commit.
+    """
+    text = other = 0
+    for path in paths:
+        data = Path(path).read_bytes()
+        if b"\0" in data[:8000]:
+            other += len(data)
+        else:
+            text += len(data) - data.count(b"\r\n")
+    return text, other
+
+
+def test_the_volume_is_the_same_on_every_checkout(tmp_path, monkeypatch):
+    """One small made-up tree, checked out with LF and with CRLF line ends."""
+    picture = b"\x89PNG\r\n\x1a\n\0\0\r\n\0"     # its line ends are data, on both
+    volume, on_disk = {}, {}
+    for name, end in (("lf", b"\n"), ("crlf", b"\r\n")):
+        root = tmp_path / name
+        (root / "nested").mkdir(parents=True)
+        (root / "a.py").write_bytes(b"x = 1" + end + end + b"y = 2" + end)
+        (root / "nested" / "b.sql").write_bytes(b"SELECT 1;" + end)
+        (root / "nested" / "c.png").write_bytes(picture)
+        monkeypatch.setattr(ct, "_SOURCE_TREES", ((root, (".py", ".sql", ".png")),))
+        monkeypatch.setattr(ct, "_SOURCE_FILES_IN", ())
+        stamps = ct._source_stamps()
+        assert len(stamps) == 3, stamps
+        volume[name] = _volume(stamps)
+        on_disk[name] = sum(size for size, _digest in stamps.values())
+    assert volume["lf"] == volume["crlf"] == (23, len(picture)), volume
+    # The two trees do differ on disk, by their four line ends.
+    assert on_disk["crlf"] - on_disk["lf"] == 4, on_disk
+
+
 def test_one_pass_stays_affordable():
-    """The number the removed comment used to assert, measured instead.
+    """What one pass costs, held by the bytes it reads.
+
+    WHAT THE NUMBERS ARE FOR. The walk runs twice in every pytest session, and
+    the shortest sessions on a test seat last one to three seconds. One pass may
+    cost a second and a half there, so three seconds a session: more, and the
+    check is what people wait for. Seconds are not asserted, because the seats
+    share one machine and a clock would turn red by its load; the bytes that fit
+    into them are. Measured on the tree of 24 Dec 2026 (77.99 MiB across 1738
+    files): a session of 30 cases ended after 0.99 s, its closing pass within
+    it, so a pass reads at least 78 MiB a second. A second and a half of that is
+    118 MiB, rounded down: PASS_CEILING, 112 MiB.
+
+    PICTURES_CEILING is for the other fault, a directory of binaries added to a
+    root, which would fit under the first number unseen. The Player Cards art is
+    8.6 MiB, the same in every note below; 16 MiB is a little less than twice
+    that, and the 29 MiB of fonts that the walk leaves out would cross it.
+
+    BOTH COUNT CRLF AS LF (_volume). Until 24 Dec 2026 the sum was the size on
+    disk: one tree had 80.6 MiB on a core.autocrlf=true checkout, over the 80 MiB
+    of that day, and 79.4 MiB on an LF one, under it.
+
+    WHEN TO LOOK AGAIN: when it is red, and not before. The side batch of 27 Dec
+    2026 stands at 79.5 MiB; the tree has grown by 16 MiB in the 37 days before
+    it, so that is about March 2027. The message then says how long the pass
+    took. Under a second and a half on a test seat: raise the number by the rate
+    measured that day. Over it: take something out of the walk, first of all
+    what no gate reads. A raise without the seconds is not an answer.
+
+    The measurements below are the older ceiling's, as sizes on disk.
+
+    The number the removed comment used to assert, measured instead.
 
     A ceiling rather than an equality: the walk is meant to grow with the
     repo. It is here so that adding a directory of binaries to one of the
@@ -228,13 +308,16 @@ def test_one_pass_stays_affordable():
     # function called outside pytest; the 2026-10-19 rehearsal (lane 520d5d31 with
     # main ca00e375) measured 42.74 MiB over 788. The trunk's 46 MiB ceiling holds
     # it with about 3 MiB of headroom and stands; the lane's 44 MiB is not carried.
+    start = time.perf_counter()
     stamps = ct._source_stamps()
-    # No CR byte is counted: a checkout with CRLF line ends gives the same number.
-    total = sum(size - Path(path).read_bytes().count(b"\r")
-                for path, (size, _digest) in stamps.items())
-    assert total < 80 * 1024 * 1024, (
-        "one tree-movement pass now reads %.1f MiB across %d files, CR bytes not "
-        "counted, and it runs twice per session" % (total / 1048576.0, len(stamps)))
+    seconds = time.perf_counter() - start
+    text, pictures = _volume(stamps)
+    said = ("one tree-movement pass now reads %.1f MiB across %d files, line ends "
+            "counted as LF, %.1f MiB of it not text; it took %.2f s here and runs "
+            "twice per session" % ((text + pictures) / 1048576.0, len(stamps),
+                                   pictures / 1048576.0, seconds))
+    assert text + pictures < PASS_CEILING, said
+    assert pictures < PICTURES_CEILING, said
 
 
 def test_font_binaries_are_out_of_the_walk():

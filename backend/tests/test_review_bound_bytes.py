@@ -127,6 +127,10 @@ import importlib, os, sys
 API = sys.argv[1]
 CLOSURE = ("review_boot", "review_measures", "review_rules", "identity_clock_measures", "card_measures",
            "combat_measures")
+# The halt stands at main.py's next own import behind seat_evidence: by then every closure module is in, and nothing
+# in front of review_boot loads it. (storable_text held this place until flag_evidence.py took schemas.py's parse
+# rule: schemas.py loads storable_text, so it is in the module table before review_boot and is never looked up again.)
+HALT = "card_evidence"
 SNAP = {}
 class Stop(BaseException):
     pass
@@ -138,7 +142,7 @@ class Spy:
             while f is not None and ("importlib" in f.f_code.co_filename or f.f_code.co_filename.startswith("<")):
                 f = f.f_back
             SNAP["by"] = os.path.basename(f.f_code.co_filename)
-        elif "first" in SNAP and name == "storable_text":   # seat_evidence's import after the closure's own
+        elif "first" in SNAP and name == HALT:
             rb = sys.modules["review_boot"]
             print("prior", ",".join(sorted(rb.PRIOR)) or "none")
             print("finder_first", sys.meta_path[0] is rb.FINDER)
@@ -152,6 +156,8 @@ try:
     importlib.import_module("main")          # what uvicorn main:app does with the app directory on sys.path
 except Stop:
     pass
+else:
+    print("halt never reached: nobody looked up", HALT, "behind review_boot")
 root = os.path.normcase(os.path.abspath(API)) + os.sep
 def _file(m):
     p = getattr(m, "__file__", None)
@@ -170,9 +176,11 @@ def test_m2_the_api_entry_point_runs_no_closure_module_before_review_boot():
     of review_boot, asked for by seat_evidence.py (main.py imports flag_now
     one line before its own import of review_boot, and flag_now imports
     seat_evidence, whose first repository import is review_boot), the
-    repository modules already run are exactly main, database, flag_evidence,
-    flag_now, identity_order, own_builds and the head of seat_evidence, and no
-    module in the table is a closure module by name or by file; install() then
+    repository modules already run are exactly main, database, flag_evidence
+    with schemas and the three modules it loads (log_redaction, sample_rule,
+    storable_text), flag_now, identity_order, own_builds and the head of
+    seat_evidence, and no module in the table is a closure module by name or by
+    file; install() then
     recorded nothing and put the source-only finder first, and every closure
     module seat_evidence then imports was executed by that finder. The modules
     uvicorn itself imports before the app are third-party and are not in this
@@ -181,13 +189,18 @@ def test_m2_the_api_entry_point_runs_no_closure_module_before_review_boot():
     out = subprocess.run([sys.executable, "-B", "-c", ENTRY, API], cwd=API, capture_output=True, text=True,
                          timeout=300, env=env)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.splitlines() == ["prior none", "finder_first True",
-                                       "executed card_measures,combat_measures,identity_clock_measures,"
-                                       "review_measures,review_rules",
-                                       "elsewhere none", "by seat_evidence.py",
-                                       "repository database,flag_evidence,flag_now,identity_order,main,own_builds,"
-                                       "seat_evidence",
-                                       "closure none"]
+    lines = out.stdout.splitlines()
+    assert not [ln for ln in lines if ln.startswith("halt never reached")], (
+        "the halt behind the closure was never reached, so prior, finder_first, executed and elsewhere were not "
+        "measured: some module in front of review_boot loads the module of the halt already, or main.py asks for it no more. "
+        "Loaded there: "
+        + "; ".join(ln for ln in lines if ln.startswith(("halt ", "by ", "repository ", "closure "))))
+    assert lines == ["prior none", "finder_first True",
+                     "executed card_measures,combat_measures,identity_clock_measures,review_measures,review_rules",
+                     "elsewhere none", "by seat_evidence.py",
+                     "repository database,flag_evidence,flag_now,identity_order,log_redaction,main,own_builds,"
+                     "sample_rule,schemas,seat_evidence,storable_text",
+                     "closure none"]
 
 
 # -- in this process ---------------------------------------------------------------------

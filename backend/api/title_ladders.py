@@ -488,20 +488,12 @@ def _norm_card(name) -> str:
 
 def parse_timeline(raw):
     """`point_timeline` -> [(a, b), ...] cumulative points, or None when it is
-    absent or malformed (a malformed timeline answers no condition)."""
-    pts = []
-    for tok in str(raw or "").split(","):
-        tok = tok.strip()
-        if not tok:
-            continue
-        a, sep, b = tok.partition(":")
-        if not sep:
-            return None
-        try:
-            pts.append((int(a), int(b)))
-        except ValueError:
-            return None
-    return pts or None
+    absent or malformed (a malformed timeline answers no condition). Read
+    under THE stream rule (sample_rule.sample_values): one "v2|" marker is
+    stripped there and nowhere else (SR-CEIL5)."""
+    from sample_rule import sample_values
+    rows = sample_values(raw, 2)
+    return [(a, b) for a, b in rows] if rows else None
 
 
 def raw_points(pts):

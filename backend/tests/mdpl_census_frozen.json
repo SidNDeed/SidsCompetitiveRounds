@@ -1671,6 +1671,7 @@
    "fallback": "READ",
    "held": [
     "ffa_lobbies",
+    "ffa_seat_readmissions",
     "players"
    ],
    "keys": [
@@ -1689,6 +1690,7 @@
    "fallback": "READ",
    "held": [
     "ffa_lobbies",
+    "ffa_seat_readmissions",
     "players"
    ],
    "keys": [
@@ -1783,8 +1785,11 @@
    "class": "READ",
    "entries": [
     "_ffa_readmit_janitor",
+    "admin_accept_quarantine",
+    "admin_credit_quarantine",
     "ffa_queue_leave",
-    "ffa_readmit_offer"
+    "ffa_readmit_offer",
+    "submit_ffa_match"
    ],
    "fallback": "READ",
    "held": [
@@ -1794,7 +1799,7 @@
    "phases": [
     "B"
    ],
-   "why": "phase B: after the tombstone it inserts a row naming a player (FOR KEY SHARE on that players row) while it holds inbox-revision or recipient rows from ending or bumping invites earlier in the same transaction; when the player is P the insert waits for the deletion, which afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a lobby action of a co-member and P's deletion meet on one lobby's invites; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish"
+   "why": "phase B: after the tombstone it inserts a row naming a player (FOR KEY SHARE on that players row) while it holds inbox-revision or recipient rows from ending or bumping invites earlier in the same transaction; when the player is P the insert waits for the deletion, which afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a lobby action of a co-member and P's deletion meet on one lobby's invites; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish; the report's way here (submit_ffa_match and the two routes that settle a held report) runs behind the lobby row's lock, which a deletion of P takes before it locks P's row, so the two wait in line and not in a circle"
   },
   "_reconcile_team_series_bets | GoldTransaction(...) | 0": {
    "class": "READ",
@@ -4845,25 +4850,6 @@
    "phases": [
     "B"
    ]
-  },
-  "team_queue_join | ORM player.ranked_enabled = | 0": {
-   "class": "KEY",
-   "entries": [
-    "team_queue_join"
-   ],
-   "fallback": "READ",
-   "held": [
-    "players",
-    "queue_leases"
-   ],
-   "judged": "READ",
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
-   "phases": [
-    "A"
-   ],
-   "why": "phase A, no circle through the lease: the reader ignores commits. _left_room_free, the route's first step, takes the caller's identity key, deletes the caller's own lease and commits before the route takes any lock, so neither that key nor the lease is held here. What is held is what this site held before that step was there, a FOR KEY SHARE on the caller's own players row, the UPGRADE case, bound (iii); judged at its class without the key, READ, because the key is gone with that commit and covers nothing"
   },
   "team_queue_poll | INSERT INTO team_series (id, t1a_id, t1b_id, t2a_id, t2b_id, status, was | 0": {
    "class": "CLEAR",

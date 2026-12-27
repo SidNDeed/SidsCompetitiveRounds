@@ -58,7 +58,7 @@ ROWS = [
     {"row": "F1.H1.GAME", "node": RT + "test_fix1_h1_recorded_game_never_touches_the_next_window",
      "tag": "F1.H1 physical game",
      "mutant": [(MAIN,
-                 '    recorded = await _recorded_physical_report(db, mode, series_id, report, by_steam)\n    if recorded is not None:\n',
+                 '    recorded = await _game_identity.recorded_game(db, mode, report, by_steam, game=named, window=True)\n    if recorded is not None:\n',
                  '    recorded = None\n    if recorded is not None:\n', 1)]},
     # NX1: the 1v2 Start issues its room without latching the hold flag.
     {"row": "M1.5", "node": WT + "test_t1_3_ovt_start_and_poll_carry_the_latched_flag",

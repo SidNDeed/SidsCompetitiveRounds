@@ -82,7 +82,7 @@ def match_row(mid, p1, p2, *, minute, series_id=None, session_uuid=None, ranked=
         "p1_fps_timeline": "60,58,61", "p2_fps_timeline": "30,31,29",
         "p1_ping_timeline": "40,42,41", "p2_ping_timeline": "80,82,79",
         "p1_hit_timeline": "10:4,20:9,30:15", "p2_hit_timeline": "12:3,24:8,36:10",
-        "p1_block_timeline": "2:1,4:3,6:4", "p2_block_timeline": "1:0,2:1,3:1",
+        "p1_block_timeline": "v2|2:1,4:3,6:4", "p2_block_timeline": "v2|1:0,2:1,3:1",
         "p1_damage_timeline": "0,100,250", "p2_damage_timeline": "0,60,120",
         "p1_end_stats": END_STATS, "p2_end_stats": END_STATS,
         "p1_bullets_fired": 30, "p1_bullets_hit": 15, "p1_blocks_activated": 6,
@@ -233,7 +233,7 @@ def ffa_player(pid, slot, placement, **over):
 FFA_PLAYERS = [
     ffa_player(PID_A, 0, 1, rounds_won=5, points_total=5, rating_before=1500.0, rating_after=1520.0,
                rating_change=20.0, gold_gained=30, fps_timeline="60,60", ping_timeline="30,31",
-               hit_timeline="4:1,8:3", block_timeline="1:1,2:2", damage_dealt_timeline="0,400,900",
+               hit_timeline="4:1,8:3", block_timeline="v2|1:1,2:2", damage_dealt_timeline="0,400,900",
                kill_timeline="0,2,4", damage_dealt=900, end_stats=END_STATS, color_hex="#FF8800",
                bullets_fired=8, bullets_hit=3, blocks_activated=2, blocks_successful=2,
                keys_pressed=50, active_seconds=300.0, kills=4),
@@ -327,6 +327,11 @@ class FakeDb:
             # the series record the games statement LEFT JOINs (migration 306):
             # None unless the fixture row carries one
             r.setdefault("rules", None)
+            # a game's own points total per side (migration 441): NULL unless
+            # the fixture row carries one, as every row stored before 441 reads
+            for col in ("p1_game_points", "p2_game_points", "t1_game_points", "t2_game_points",
+                        "solo_game_points", "duo_game_points"):
+                r.setdefault(col, None)
             out.append(r)
         return out
 
@@ -1340,7 +1345,7 @@ def _worst_1v1_world(n_games=30, card_prefix=None):
             row[f"{side}_ping_timeline"] = _big_stream(300, 333)
             row[f"{side}_damage_timeline"] = _big_stream(300, 3333)
             row[f"{side}_hit_timeline"] = _big_pairs(300, 3333)
-            row[f"{side}_block_timeline"] = _big_pairs(300, 3333)
+            row[f"{side}_block_timeline"] = "v2|" + _big_pairs(300, 3333)
             row[f"{side}_end_stats"] = BIG_END_STATS
         row["point_times"] = ",".join(str(t * 18) for t in range(1, 201))
         row["point_timeline"] = ",".join(f"{(t + 1) // 2}:{t // 2}" for t in range(1, 201))
@@ -1374,7 +1379,7 @@ def _worst_team_world():
         for pid in (PID_A, PID_B, PID_C, PID_X):
             tele.append({"match_id": mid, "player_id": pid, "fps_timeline": _big_stream(300, 333),
                          "ping_timeline": _big_stream(300, 333), "hit_timeline": _big_pairs(300, 3333),
-                         "block_timeline": _big_pairs(300, 3333), "damage_dealt_timeline": _big_stream(300, 3333),
+                         "block_timeline": "v2|" + _big_pairs(300, 3333), "damage_dealt_timeline": _big_stream(300, 3333),
                          "bullets_fired": 999999, "bullets_hit": 999999, "blocks_activated": 999999,
                          "blocks_successful": 999999, "keys_pressed": 9999999, "active_seconds": 3599.9,
                          "damage_dealt": 9999999, "kills": 1999, "deaths": 1999,
@@ -1395,7 +1400,7 @@ def _worst_ffa_world(card_prefix=None):
         fps.append(ffa_player(pid, slot, slot + 1, rounds_won=5 - min(slot, 5), points_total=5,
                               rating_before=1500.0, rating_after=1520.0, rating_change=20.0, gold_gained=30,
                               fps_timeline=_big_stream(300, 333), ping_timeline=_big_stream(300, 333),
-                              hit_timeline=_big_pairs(300, 3333), block_timeline=_big_pairs(300, 3333),
+                              hit_timeline=_big_pairs(300, 3333), block_timeline="v2|" + _big_pairs(300, 3333),
                               damage_dealt_timeline=_big_stream(300, 3333), kill_timeline=_big_stream(300, 33),
                               damage_dealt=999999, end_stats=BIG_END_STATS, color_hex="#FF8800",
                               bullets_fired=999999, bullets_hit=999999, blocks_activated=999999,
@@ -1420,9 +1425,8 @@ def _picks(resp):
 def test_envelope_stays_under_the_documented_bound_for_worst_case_shapes(session_ok):
     """MEDIUM (size): the bound is a literal here on purpose — widening a cap
     in main.py must fail THIS line, not move it (#391). The shapes are the
-    largest and their counters ordinary: the last game is never dropped, so one
-    game of extreme samples can exceed the bound (measured with the other
-    stated sizes, test_the_stated_worst_sizes_are_the_measured_ones)."""
+    largest and their counters ordinary: the last game is never dropped, and
+    one game still over the bound is refused (main._report_fit_last)."""
     assert main._REPORT_MAX_BYTES == 512 * 1024
     assert main._REPORT_MAX_GAMES == 24
     assert main._REPORT_SAMPLE_PAIRS_BUDGET == 13824 and main._REPORT_SAMPLES_MAX == 128 and main._REPORT_SAMPLES_MIN == 16
@@ -1491,24 +1495,24 @@ def test_samples_are_index_stamped_over_the_duration():
     assert main._report_samples("0,100,250", 120) == [[40.0, 0], [80.0, 100], [120.0, 250]]
     assert main._report_samples("10:4,20:9", 90, 0) == [[45.0, 10], [90.0, 20]]
     assert main._report_samples("10:4,20:9", 90, 1) == [[45.0, 4], [90.0, 9]]
-    assert main._report_samples("5,x,7", 30) == [[10.0, 5], [30.0, 7]], "malformed token skipped, index kept"
+    assert main._report_samples("5,x,7", 30) is None, "SR-CEIL: one failing part fails the whole stream"
     assert main._report_samples("", 120) is None
     assert main._report_samples(None, 120) is None
     assert main._report_samples("1,2,3", 0) is None, "no duration -> no timeline, never a fake grid"
 
 
-def test_a_non_finite_sample_is_skipped_and_the_report_renders(session_ok):
-    """Landing 2 fix R11: a stored timeline token that parses to a non-finite
-    float (inf, -inf, nan, 1e999) is skipped like a malformed one, before the
-    integer conversion; its index is kept, and the report renders."""
-    assert main._report_samples("5,inf,7", 30) == [[10.0, 5], [30.0, 7]]
-    assert main._report_samples("5,-inf,nan,1e999,7", 50) == [[10.0, 5], [50.0, 7]]
-    assert main._report_samples("10:inf,20:9", 90, 1) == [[90.0, 9]]
-    assert main._report_samples("inf,-inf", 30) is None
-    rows = [dict(MATCHES[0], p1_fps_timeline="60,inf,61", p1_damage_timeline="0,-inf,250")]
+def test_a_stream_with_a_non_finite_sample_is_not_read_and_the_report_renders(session_ok):
+    """Landing 2 fix R11 under the one sample rule (SR-CEIL): a token such as
+    inf, nan or 1e999 is no sample, so the whole stored stream is not read, as
+    with any other token that fails; the report renders without it."""
+    assert main._report_samples("5,6,7", 30) == [[10.0, 5], [20.0, 6], [30.0, 7]]
+    for csv in ("5,inf,7", "5,-inf,nan,1e999,7", "inf,-inf"):
+        assert main._report_samples(csv, 30) is None, csv
+    assert main._report_samples("10:inf,20:9", 90, 1) is None
+    rows = [dict(MATCHES[0], p1_fps_timeline="60,inf,61", p1_damage_timeline="0,100,250")]
     g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
-    assert g["timelines"][CALLER]["fps"] == [[40.0, 60], [120.0, 61]]
-    assert g["timelines"][CALLER]["damage"] == [[40.0, 0], [120.0, 250]]
+    assert not g["timelines"][CALLER].get("fps")
+    assert g["timelines"][CALLER]["damage"] == [[40.0, 0], [80.0, 100], [120.0, 250]]
 
 
 def test_decimation_keeps_first_and_last_and_the_true_positions():
@@ -1567,7 +1571,7 @@ def test_ffa_half_point_grammar():
     assert main._report_ffa_scores("0,0R", [0, 1], 0) == {}, "no duration -> no timeline"
     assert main._report_ffa_scores("", [0], 100) == {}
     assert main._report_ffa_scores("7,7R", [0, 1], 100) == {}, "events of an unknown slot are ignored"
-    assert main._report_ffa_scores("x,0R", [0], 100)[0] == [[100.0, 1.0]]
+    assert main._report_ffa_scores("x,0R", [0], 100) == {}, "SR-CEIL: a token outside the grammar fails the whole timeline"
 
 
 def test_parse_uuid():
@@ -1748,24 +1752,25 @@ def _sizing_comment():
     return " ".join(" ".join(line.lstrip("#") for line in lines).split())
 
 
-def _extreme_streams():
-    """A seat's stored streams, each of as many tokens of 1e308 as its column
+def _longest_streams():
+    """A seat's stored streams, each of as many ten-digit samples as its column
     takes: 512 characters, or 1,024 for damage, hits and blocks. A token of
     the hits or the blocks has two sides."""
     def full(token, width):
         return ",".join([token] * ((width + 1) // (len(token) + 1)))
-    single, longer, sides = full("1e308", 512), full("1e308", 1024), full("1e308:1e308", 1024)
-    assert single.count("1e308") == 85 and len(single) <= 512 < min(len(longer), len(sides)) <= 1024
+    ten = str(2 ** 31 - 1)
+    single, longer, sides = full(ten, 512), full(ten, 1024), full(ten + ":" + ten, 1024)
+    assert single.count(ten) == 46 and len(single) <= 512 < min(len(longer), len(sides)) <= 1024
     return dict(fps_timeline=single, ping_timeline=single, kill_timeline=single,
                 damage_dealt_timeline=longer, hit_timeline=sides, block_timeline=sides)
 
 
-def _games_of_extreme_samples(n_games):
+def _games_of_longest_samples(n_games):
     """2v2 games of one series whose four seats carry such streams. The intake
     keeps them as they are sent."""
-    sent = _extreme_streams()
+    sent = _longest_streams()
     kept = TeamPlayerTelemetry(**sent).model_dump()
-    assert {k: kept[k] for k in sent} == sent, "the intake bounds a stream's text, not its values"
+    assert {k: kept[k] for k in sent} == sent, "a stream of whole numbers is stored as it is sent"
     db, series = _worst_team_world()
     db.team_matches = db.team_matches[-n_games:]
     for t in db.team_tele:
@@ -1773,34 +1778,26 @@ def _games_of_extreme_samples(n_games):
     return db, series
 
 
-def _ffa_game_of_extreme_samples():
-    """One FFA game whose ten seats carry such streams."""
-    db = _worst_ffa_world()
-    for p in db.ffa_players:
-        assert set(_extreme_streams()) <= set(p)
-        p.update(_extreme_streams())
-    return db
-
-
-def test_a_sample_pair_has_no_byte_ceiling_and_the_texts_name_what_holds_the_bytes(session_ok):
-    """A pair carries int(float(token)) whole: 21 digits for 1e20, 309 for the
-    largest finite token. So a budget of pairs is no budget of bytes: one game
-    of such tokens is inside the pair budget and over the byte bound.
-    _report_fit holds the byte bound by dropping games, and never drops the
-    last one. The comment over the caps and _report_fit's docstring say so."""
-    assert main._report_samples("1e20", 3600) == [[3600.0, 10 ** 20]] and len(str(10 ** 20)) == 21
-    [[_t, value]] = main._report_samples("1e308", 3600)
-    assert value == int(1e308) and len(str(value)) == 309 == len(str(int(sys.float_info.max)))
+def test_a_sample_has_at_most_ten_digits_and_the_texts_name_what_holds_the_bytes(session_ok):
+    """A value is an int of at most ten digits (schemas.sample_part), at the
+    intake and in the report: "1e20" and "1e308" are no samples, so no stored
+    token can put one game over the byte bound by its length. _report_fit
+    holds the bound by dropping games, never the last one; one game still over
+    it is refused. The comment over the caps and _report_fit's docstring say so."""
+    for token in ("1e20", "1e308", "9" * 11):
+        assert main._report_samples("60," + token, 3600) is None, token
+        blob = TeamPlayerTelemetry(fps_timeline="60," + token, kill_timeline="0,1")
+        assert (blob.fps_timeline, blob.kill_timeline) == (None, "0,1"), token
     for n_games in (1, 3):
-        db, series = _games_of_extreme_samples(n_games)
+        db, series = _games_of_longest_samples(n_games)
         resp = _call(db, CALLER, series=series)
-        assert len(resp["games"]) == 1 and resp["games_omitted"] == n_games - 1, "the last game is never dropped"
-        assert _pairs(resp) <= main._REPORT_SAMPLE_PAIRS_BUDGET and _wire_bytes(resp) > main._REPORT_MAX_BYTES
+        assert len(resp["games"]) == n_games and resp["games_omitted"] == 0
+        assert _pairs(resp) <= main._REPORT_SAMPLE_PAIRS_BUDGET and _wire_bytes(resp) <= main._REPORT_MAX_BYTES
     said = _sizing_comment()
-    for words in ('"1e20" gives 21 digits', '"1e308" gives 309', "except that the LAST game is never dropped",
-                  "one game of extreme samples can exceed the bound"):
+    for words in ("A value is an int of at most ten digits and a sign", "a stream with any other token is not read",
+                  "one game still over the bound is refused"):
         assert words in said, "the comment over the caps does not say: %s" % words
-    assert "The LAST game is kept whatever it weighs" in " ".join(main._report_fit.__doc__.split())
+    assert "the answer is a refusal (_report_fit_last: HTTP 404)" in " ".join(main._report_fit.__doc__.split())
 
 
 def test_the_stated_picks_bound_is_the_caps_own_arithmetic():
@@ -1821,24 +1818,16 @@ def test_the_stated_picks_bound_is_the_caps_own_arithmetic():
 
 def test_the_stated_worst_sizes_are_the_measured_ones(session_ok, monkeypatch):
     """Every size the comment over the caps states, measured again on the
-    world it names: each is within two per cent, the games kept by the fit
-    step are the stated number, and the two games it puts over the bound are
-    over it."""
+    world it names: each is within two per cent, and the games kept by the fit
+    step are the stated number."""
     wide = "\U0001F600" * 60
     team, series = _worst_team_world()
-    extreme, extreme_series = _games_of_extreme_samples(1)
-    over = [_call(extreme, CALLER, series=extreme_series),
-            _call(_ffa_game_of_extreme_samples(), CALLER, match=FFA1)]
-    assert min(_wire_bytes(resp) for resp in over) > main._REPORT_MAX_BYTES
     wide_1v1 = _worst_1v1_world(card_prefix=wide)
     fitted = _call(wide_1v1, CALLER, session=BIG_SESSION)
     sizes = [(r"24-game 1v1 ([\d,]+) B", _call(_worst_1v1_world(), CALLER, session=BIG_SESSION)),
              (r"24-game 2v2 ([\d,]+) B", _call(team, CALLER, series=series)),
              (r"10-player FFA ([\d,]+) B", _call(_worst_ffa_world(), CALLER, match=FFA1)),
              (r"an ordinary BO3 ([\d,]+) B", _call(FakeDb(), CALLER, series=SERIES)),
-             (r'Over the bound: one game of "1e308" samples as long as each column takes \(512 characters; 1,024 '
-              r"for hits, blocks, damage\): ([\d,]+) B in 2v2", over[0]),
-             (r"B in 2v2, ([\d,]+) B in an FFA of ten\.", over[1]),
              (r"keeps \d+ games \(([\d,]+) B\) after it", fitted),
              (r"one maximal FFA game is ([\d,]+) B", _call(_worst_ffa_world(card_prefix=wide), CALLER, match=FFA1))]
     monkeypatch.setattr(main, "_report_fit", lambda env: env)
@@ -3058,7 +3047,7 @@ def _sat_value(k):
     if k == "point_timeline":
         return "1:0,1:1,2:1"
     if k.endswith("timeline"):
-        return "0:0,5:3,9:6" if ("hit" in k or "block" in k) else "0,10,20"
+        return ("v2|0:0,5:3,9:6" if "block" in k else "0:0,5:3,9:6") if ("hit" in k or "block" in k) else "0,10,20"
     if k.endswith("end_stats"):
         return END_STATS
     if k == "rules":
@@ -3226,7 +3215,7 @@ OVT_MATCH_ROW = {
     **_room_cols(),
 }
 OVT_TELE_ROW = {"match_id": OVT1, "player_id": PID_A, "fps_timeline": "60,61", "ping_timeline": "20,22",
-                "hit_timeline": "4:2,8:5", "block_timeline": "1:1,2:1", "damage_dealt_timeline": "0,100",
+                "hit_timeline": "4:2,8:5", "block_timeline": "v2|1:1,2:1", "damage_dealt_timeline": "0,100",
                 "bullets_fired": 8, "bullets_hit": 5, "blocks_activated": 2, "blocks_successful": 1,
                 "keys_pressed": 40, "active_seconds": 150.0,
                 "damage_dealt": 100, "kills": 1, "deaths": 2, "kill_timeline": "0,1", "death_times": "30,210"}
@@ -3274,6 +3263,7 @@ def test_a_1v2_game_fills_the_same_slot_shape(session_ok):
     tl = g["timelines"][CALLER]
     assert tl["fps"] == [[150.0, 60], [300.0, 61]] and tl["ping"] == [[150.0, 20], [300.0, 22]]
     assert tl["shots"] == [[150.0, 4], [300.0, 8]] and tl["blocks_ok"] == [[150.0, 1], [300.0, 1]]
+    assert g["block_era"] == {CALLER: "v2"}, "only the marked dialect is block counts, in this mode as in the others"
     assert tl["damage"] == [[150.0, 0], [300.0, 100]], "the telemetry row's stream wins over the match row's"
     assert tl["kills"] == [[150.0, 0], [300.0, 1]]
     assert tl["score"] == [[30.0, 0], [120.0, 1], [210.0, 1]]
@@ -3336,9 +3326,9 @@ def test_recorded_death_marks_are_time_ordered_and_capped():
     # Codex ASK9-R1 M3: "nan"/"inf"/"1e999" parse as floats strict JSON cannot carry
     assert main._report_death_events([{"pid": "a", "death_times": "nan,inf,-inf,1e999,5"}], sid_of) \
         == [{"t": 5.0, "id": "1"}]
-    sa, sb, d = main._report_points("nan,47,inf,1e999", "1:0,1:1,2:1,2:2", "1", "2")
-    assert sa == [[47.0, 1]] and sb == [[47.0, 1]]
-    assert len(d) == 2 and all(e["t"] == 47.0 for e in d), d
+    # the point columns stand under the one sample rule: such a token and the game's points are not read
+    assert main._report_points("nan,47,inf,1e999", "1:0,1:1,2:1,2:2", "1", "2") == (None, None, [])
+    assert main._report_points("30,47", "1:0,1:1", "1", "2")[:2] == ([[30.0, 1], [47.0, 1]], [[30.0, 0], [47.0, 1]])
 
 
 def test_a_class_r_blob_keeps_the_seats_own_telemetry_and_drops_the_reporters_observations():
@@ -3379,8 +3369,8 @@ def test_every_mode_builds_the_same_slot_keys():
     mode lacks is None, never a missing key, and a full totals strip has the
     same nine counters whichever mode recorded them."""
     assert set(main._report_slot("p", 1, 2).keys()) == {
-        "pid", "rounds", "points", "fps", "ping", "hit", "block", "dmg", "killtl",
-        "end_stats", "totals", "xp", "death_times"}
+        "pid", "rounds", "points", "fps", "ping", "hit", "block", "block_legacy", "dmg", "killtl",
+        "end_stats", "totals", "xp", "game_points", "death_times"}
     assert set(main._report_totals(1, 1, 1, 1, 1, 1.0, 1, 1, 1).keys()) == {
         "shots", "hits", "blocks", "blocks_ok", "keys", "active_s", "damage", "deaths", "kills"}
 

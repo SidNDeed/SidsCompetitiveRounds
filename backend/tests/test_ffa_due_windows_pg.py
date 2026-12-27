@@ -3,8 +3,10 @@ a window that does not settle keeps no later one from being looked at. Against
 a local PostgreSQL through cf_pg (CF_TEST_PG_DSN), with the lobbies, reports
 and janitor tick of test_ffa_report_journal_pg.py.
 
-The windows nobody can settle hold one report each of a seat the server does
-not class ('u'), which _rdm_choose passes over.
+The windows nobody can settle hold one report each of a continuous seat ('c')
+whose kept body is no report ('{}'): it is chosen, cannot be read, and stays
+held. A window whose reports are all of a class that never counts ('u') stands
+in no list at all (test_game_points_ffa_pg.py).
 """
 import datetime as _dt
 import os
@@ -25,7 +27,7 @@ import test_ffa_report_journal_pg as J  # noqa: E402
 
 async def _stuck(env, count):
     """`count` windows of one lobby, games 2 and up, due for a day and more, the
-    oldest first; every report in them is one that never counts."""
+    oldest first; the one report in each cannot be read, so none settles."""
     lob = await J._lobby(env)
     await env.conn.execute(
         "INSERT INTO ffa_report_windows (lobby_id, game, opened_at, settle_after)"
@@ -33,7 +35,7 @@ async def _stuck(env, count):
         "   FROM generate_series(2, $2::int + 1) g", lob.lid, count)
     await env.conn.execute(
         "INSERT INTO ffa_report_journal (lobby_id, game, reporter_id, cls, received_at, payload)"
-        " SELECT $1::uuid, g, $2::uuid, 'u', now() - interval '3 days', '{}'::jsonb"
+        " SELECT $1::uuid, g, $2::uuid, 'c', now() - interval '3 days', '{}'::jsonb"
         "   FROM generate_series(2, $3::int + 1) g", lob.lid, lob.pids[0], count)
     return lob
 
@@ -116,7 +118,7 @@ def test_windows_that_fall_due_meanwhile_keep_no_pass_from_the_front(monkeypatch
                 stuck.lid, game, env.now)
             await env.conn.execute(
                 "INSERT INTO ffa_report_journal (lobby_id, game, reporter_id, cls, received_at, payload)"
-                " VALUES ($1::uuid, $2::int, $3::uuid, 'u', now(), '{}'::jsonb)", stuck.lid, game, stuck.pids[0])
+                " VALUES ($1::uuid, $2::int, $3::uuid, 'c', now(), '{}'::jsonb)", stuck.lid, game, stuck.pids[0])
         assert seen == [(stuck.lid, g) for g in (2, 3, 2, 3, 10)], seen
         await _untouched(env, stuck, 8)
     J.run_env(monkeypatch, body)

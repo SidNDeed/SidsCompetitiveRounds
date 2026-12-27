@@ -8,9 +8,9 @@ built from the migrations.
       queue issued, or a bracket match's own room, records a ranked game of
       exactly the pair it names, whatever the report says; a report that names
       anyone else is refused with 409. No record: as before.
-  K3  a second delivery of the game that closed a bracket match answers
-      "already recorded" and writes nothing; another game in that room is
-      refused as before.
+  K3  a second delivery of the game that closed a bracket match, and the
+      other seat's report of it, answer "already recorded" and write nothing;
+      another game in that room is refused as before.
   K4  an OPEN bracket match of exactly this pair makes that match's games
       ranked in a private room, one player's Ranked setting off or not, in the
       report and in the preflight; nothing else does.
@@ -397,9 +397,10 @@ def test_pg_k2_control_a_private_room_with_one_setting_off_is_casual(opened):
 
 # -- K3: the repeat of the game that closed the match ---------------------------
 
-async def _closed_by_play():
-    """A timed match played to its end, then its last game delivered again and
-    a further game reported from the same room."""
+async def _closed_by_play(suffix="_120500_r2", **seat):
+    """A timed match played to its end, then its last game delivered again (by
+    `seat`, its room string ending in `suffix`) and a further game reported from
+    the same room."""
     async with live._case() as (schema, sm):
         ids = await _players(sm)
         tour = await _bracket(sm, "sync", ids[P1], ids[P2])
@@ -408,7 +409,7 @@ async def _closed_by_play():
         assert (_verdict(first), _verdict(last)) == ((200, "active"), (200, "completed")), (first, last)
         assert (await _match_row(sm, tour))[0] == "completed"
         before = await _tables(schema)
-        again = await _report(sm, tour["room"] + "_120500_r2", ranked=True)
+        again = await _report(sm, tour["room"] + suffix, ranked=True, **seat)
         changed = _changed(before, await _tables(schema))
         other = await _report(sm, tour["room"] + "_121000_r3", ranked=True)
         return last[0], again, changed, _verdict(other), _changed(before, await _tables(schema))
@@ -423,6 +424,21 @@ def test_pg_k3_a_repeat_of_the_game_that_closed_the_match_is_already_recorded(op
     assert (again[0].winner_steam_id, again[0].series_score) == (P1, "2-0"), again
     assert (again[0].xp_gained, again[0].gold_gained) == (0, 0) and changed == {}, (again, changed)
     assert len(hook_calls) == 2, hook_calls
+
+
+@pytest.mark.parametrize("suffix, a, b, a_wins", [
+    ("_120500_r2", P2, P1, False),   # the players the other way round
+    ("_120500_r3", P2, P1, False),   # and another round total
+    ("_120500_r3", P1, P2, True),    # the total alone
+    ("_120500_r2", P2, P1, True),    # it names the other winner: the stored result stands
+])
+def test_pg_k3_the_other_seats_report_of_that_game_is_already_recorded(opened, suffix, a, b, a_wins):
+    """RED BEFORE: 409 "Tournament match is closed", though the game stands."""
+    live._require_live_pg()
+    last, again, changed, other, _c = live._run(_closed_by_play(suffix, a=a, b=b, a_wins=a_wins))
+    assert _verdict(again) == (200, "duplicate") and again[0].match_id == last.match_id, again
+    assert (again[0].winner_steam_id, again[0].series_score) == (P1, "2-0" if a == P1 else "0-2"), again
+    assert changed == {} and other == CLOSED, (changed, other)
 
 
 def test_pg_k3_control_another_game_in_the_closed_room_is_refused(opened):

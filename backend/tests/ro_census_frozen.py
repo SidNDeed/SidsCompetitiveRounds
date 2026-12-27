@@ -522,14 +522,6 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '             WHERE 1=1 '),
                  ('dsntext',
                   '\n'
-                  '        SELECT id, solo_id FROM ovt_matches\n'
-                  '         WHERE photon_room_id = :room\n'
-                  '           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])\n'
-                  '           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])\n'
-                  '         LIMIT 1\n'
-                  '    '),
-                 ('dsntext',
-                  '\n'
                   '    Poll queue status. Handles searching, matching, mutual ready-up, and '
                   'timeouts.\n'
                   '    Uses SELECT FOR UPDATE SKIP LOCKED for race-safe matching.\n'
@@ -710,10 +702,6 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   'Return players who joined the queue within the last N seconds. v1.34.1:\n'
                   "    also carries the searcher's Discord display name (opt-out honored) so the\n"
                   '    Search-Ranked beacon can name who to @ — plain text, never a real ping.'),
-                 ('dsntext',
-                  'SELECT id, series_id FROM ovt_matches WHERE photon_room_id = :room AND '
-                  'ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[]) AND ARRAY[solo_id, '
-                  'duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[]) LIMIT 1'),
                  ('dsntext',
                   'Take FOR UPDATE locks on the given queue rows in a deterministic GLOBAL\n'
                   '    order (ascending player_id), one statement per row.\n'
@@ -2168,8 +2156,9 @@ for _k, _v in R11_COARSE_FROZEN.items():
 # edit. The FROZEN_COUNT figures that the later blocks' comments give (855, 856, 860,
 # 867, with the coarse 365; 865, 873, 890 and 898, with the coarse 361) are
 # the figures at those blocks' own edits. With MDPL's block at the end, the
-# total is 904.
-COARSE_COUNT = 365
+# total is 904. The report intake batch took two more out of the coarse list by
+# hand, 365 to 363; its block at the end names them.
+COARSE_COUNT = 363
 COMPLETE_COUNT = 219
 # Hand edit at the round-9 merge (W30b; the ro child's question 1; reviewed
 # in the round-9 notes): two dynamic forms the gr child's G2/G3 code adds,
@@ -3943,7 +3932,7 @@ FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
 # re-derivation; FROZEN_COUNT is 898 after the stack's block above (890 on the lane alone).
 MDPL_FROZEN = {
     'api/main.py': [
-        # main.py:49338, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
+        # main.py:49587, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
         #  it holds no DSN
         ('dsntext', ('MDPL r1, the hold-time figure; r2 HIGH 1, one armed path. For the\n'
                      "    length of one attempt, every statement the attempt's connection sends\n"
@@ -3984,7 +3973,7 @@ MDPL_FROZEN = {
                      '    most until its deadline (at most _DELETION_BUDGET_S after arrival)\n'
                      "    plus one arming's round trip, then its rollback. Returns the undo,\n"
                      '    which the bound runs when the attempt ends.')),
-        # main.py:49623, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
+        # main.py:49872, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
         #  DSN
         ('dsntext', ("The account deletion's bound (MDPL R6). The whole transaction runs\n"
                      '    again from fresh reads when PostgreSQL ends it as a deadlock victim or\n'
@@ -4001,7 +3990,7 @@ MDPL_FROZEN = {
                      '    round trip. Used up: 503 account_cleanup_contended with nothing written;\n'
                      '    the client\'s line reads "Deletion failed", which is true, and a second\n'
                      "    click starts afresh. FastAPI reads the wrapped function's signature.")),
-        # main.py:49304, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
+        # main.py:49553, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
         #  no DSN
         ('dsntext', ("The deletion's signal for a PostgreSQL error inside an attempt, or\n"
                      '    None when the error is not one of its two timeouts: a 57014\n'
@@ -4009,20 +3998,20 @@ MDPL_FROZEN = {
                      '    deadline has passed, is _DeletionPastDeadline; a 55P03 before it is a\n'
                      '    lock wait that reached _DELETION_WAIT_CAP_S, a held row or key\n'
                      '    (_DeletionRowHeld).')),
-        # main.py:49328, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
+        # main.py:49577, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
         #  listener that arms one attempt's statements on that attempt's own connection
         ('import', 'from sqlalchemy import event'),
-        # main.py:49333, _deletion_unlisten: the same module, to remove that listener
+        # main.py:49582, _deletion_unlisten: the same module, to remove that listener
         ('import', 'from sqlalchemy import event'),
     ],
     'api/main.py#complete': [
-        # main.py:49501, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
+        # main.py:49750, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
         #  attributes, so that only the methods the attempt set are taken back
         ('alias', 'str __dict__'),
-        # main.py:49504, the undo removes a method the attempt set, only while the session still holds that
+        # main.py:49753, the undo removes a method the attempt set, only while the session still holds that
         #  same function
         ('dynamic', 'delattr(db, name)'),
-        # main.py:49498, puts the attempt's armed flush, commit and begin_nested on the session
+        # main.py:49747, puts the attempt's armed flush, commit and begin_nested on the session
         ('dynamic', 'setattr(db, name, fn)'),
     ],
     'tests/closed_walk.py#complete': [
@@ -4191,7 +4180,7 @@ FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
 # FROZEN_COUNT is 911 after this block (908 before it).
 REPORT_OBS_FROZEN = {
     'api/main.py': [
-        # main.py:61508, the docstring of _report_obs_after_answer (def at 60290): prose on when the REPORT-OBS
+        # main.py:61981, the docstring of _report_obs_after_answer (def at 60555): prose on when the REPORT-OBS
         #  line is written; it holds no DSN
         ('dsntext', ('The decorator each report route that takes an observation blob carries,\n'
                      '    directly under its @app.post. The REPORT-OBS line is written after the\n'
@@ -4205,7 +4194,7 @@ REPORT_OBS_FROZEN = {
                      '    registers is this wrapper; _keep_route_body, above @app.post, leaves the\n'
                      '    module name bound to the route function itself. The line is written by\n'
                      '    the total helper inside its own guard, so it never changes the answer.')),
-        # main.py:61541, the docstring of _keep_route_body (def at 60323): prose on which function the module
+        # main.py:62014, the docstring of _keep_route_body (def at 60588): prose on which function the module
         #  name stays bound to; it holds no DSN
         ('dsntext', ('Stands ABOVE @app.post on each route that carries\n'
                      '    _report_obs_after_answer: FastAPI has registered the wrapper, and the\n'
@@ -4216,7 +4205,7 @@ REPORT_OBS_FROZEN = {
                      '    writes no REPORT-OBS line, as before the wrapper.')),
     ],
     'api/main.py#complete': [
-        # main.py:61548, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
+        # main.py:62021, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
         #  functools.wraps sets on the wrapper, read to reach the route function itself
         ('alias', 'str __wrapped__'),
     ],
@@ -4425,3 +4414,62 @@ SET5_CALLS_COUNT = 4
 for _k, _v in SET5_CALLS_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + SET5_CALLS_COUNT
+# The report intake batch at its join (22 Dec 2026): twenty-one complete forms of api/schemas.py and api/main.py, admitted
+# by name; the judgement, form by form, stands beside each one below. In short: fifteen are a pydantic validator bound to
+# a class body (a rule function of the module over the model's own fields), two read the members of a field's type
+# annotation, one reads the cause of a refused insert, and three read an attribute whose name is no constant: a bound of
+# a field's own metadata, a field of the same report, and a column of a stored match row. None names a database address, a user or a role, none opens a
+# connection, and none reads a setting.
+# Taken out where they stood in the coarse list above: two dsntext forms under 'api/main.py', the reads of ovt_matches
+# by room and the three players in _recorded_physical_report, which is gone, and in _settle_ovt_report (the census reads
+# the @ of "@>"). _report_window_receive and _settle_ovt_report ask api/game_identity.py's recorded_game for the stored
+# game now, on the session they hold; that module is not in CENSUS_FILES. COARSE_COUNT went from 365 to 363 for that reason.
+# Frozen by hand, not by a re-derivation; FROZEN_COUNT is 951 after this block (932 before it, less two, and twenty-one).
+REPORT_INTAKE_FROZEN = {
+    'api/main.py#complete': [
+        # _team_turned: a 2v2 report's or answer's own field, by the name of the same field of the other team; the names
+        # come from the model's model_fields
+        ('dynamic', 'getattr(model, _team_sides_swapped(f))'),
+        # _AsSentRow.__getattr__: a column of the stored 1v1 match row the view was made over, for a reader that scores
+        # the game (_as_sent_1v1_row makes the only one)
+        ('dynamic', 'getattr(self._row, name)'),
+        # _settle_ovt_report: the cause of an insert the database refused (the driver's own exception), for the name of the
+        # constraint in the log line
+        ('alias', 'str __cause__'),
+    ],
+    'api/schemas.py#complete': [
+        # _numeric_field and _int_field: the members of a field's type annotation, () when it has none, to tell a
+        # number field from any other
+        ('alias', 'str __args__'),
+        ('alias', 'str __args__'),
+        # MatchHistoryEntry: a stored stream that fails the sample rule is answered as absent
+        ('constructed', "field_validator('point_timeline', 'point_times', 'player_fps_timeline', 'opp_fps_timeline', 'player_ping_timeline', 'opp_ping_timeline', 'player_hit_timeline', 'opp_hit_timeline', 'player_block_timeline', 'opp_block_timeline', 'player_damage_timeline', 'opp_damage_timeline', mode='after')(_stream_out_rule)"),
+        # FfaMatchReport: the report's timeline under its own rule
+        ('constructed', "field_validator('timeline', mode='before')(_ffa_timeline_rule)"),
+        # FfaPlayerEntry, MatchReport, OvtMatchReport and TeamPlayerTelemetry: the sample rule over the class's stream
+        # fields, a constant tuple of field names of this module
+        ('constructed', "field_validator(*FFA_SAMPLE_FIELDS, mode='before')(_sample_stream_ceiling)"),
+        ('constructed', "field_validator(*MATCH_SAMPLE_FIELDS, mode='before')(_sample_stream_ceiling)"),
+        ('constructed', "field_validator(*OVT_SAMPLE_FIELDS, mode='before')(_sample_stream_ceiling)"),
+        # TeamMatchReport and OvtMatchReport: the same rule over point_timeline and point_times
+        ('constructed', "field_validator(*POINT_SAMPLE_FIELDS, mode='before')(_sample_stream_ceiling)"),
+        ('constructed', "field_validator(*POINT_SAMPLE_FIELDS, mode='before')(_sample_stream_ceiling)"),
+        ('constructed', "field_validator(*TEAM_SAMPLE_FIELDS, mode='before')(_sample_stream_ceiling)"),
+        # MatchReport, TeamPlayerTelemetry, TeamMatchReport, OvtMatchReport, FfaPlayerEntry and FfaMatchReport: an
+        # advisory number that does not fit its field is taken as None
+        ('constructed', "model_validator(mode='before')(null_scalars_over_bound)"),
+        ('constructed', "model_validator(mode='before')(null_scalars_over_bound)"),
+        ('constructed', "model_validator(mode='before')(null_scalars_over_bound)"),
+        ('constructed', "model_validator(mode='before')(null_scalars_over_bound)"),
+        ('constructed', "model_validator(mode='before')(null_scalars_over_bound)"),
+        ('constructed', "model_validator(mode='before')(null_scalars_over_bound)"),
+        # FfaPlayerEntry: a game_points_at_leave that does not fit is taken as None on an entry that did not leave
+        ('constructed', "model_validator(mode='before')(null_unused_leave_figure)"),
+        # _numeric_bounds: a bound of a field's own metadata; the name runs over "ge", "gt", "le" and "lt"
+        ('dynamic', 'getattr(m, attr, None)'),
+    ],
+}
+REPORT_INTAKE_COUNT = 21
+for _k, _v in REPORT_INTAKE_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + REPORT_INTAKE_COUNT

@@ -139,6 +139,8 @@ async def _attempt(sm, call):
 @pytest.mark.parametrize("room_kind", ROOMS)
 @pytest.mark.parametrize("state", STATES)
 def test_i_a_1v1_result_of_a_ban_ended_sitting_is_refused(case, soft, monkeypatch, state, room_kind, form):
+    """A report under the very string of a stored game is no further game but that one delivered again (the unique key
+    of matches holds one game for it): behind the ban it is answered from the stored row, and nothing is written."""
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
 
     async def body(sm):
@@ -146,11 +148,17 @@ def test_i_a_1v1_result_of_a_ban_ended_sitting_is_refused(case, soft, monkeypatc
         await _set_state(sm, b, state)
         before = await _counts(sm, pa, pb)
         got = await _attempt(sm, _submit(a, b, _form(room, form)))
-        return got, before, await _counts(sm, pa, pb)
+        async with sm() as db:
+            stored = (await db.execute(text("SELECT id FROM matches WHERE photon_room_id = :r"), {"r": room})).scalar()
+        return got, before, await _counts(sm, pa, pb), stored
 
-    got, before, after = L._with_sm(case, body)
+    got, before, after, stored = L._with_sm(case, body)
+    assert after == before, (got, before, after)
+    if (room_kind, form) == ("recorded", "bare") and state != "active":
+        assert got[0] == "admitted" and "match_id=UUID('%s')" % stored in got[1], (got, stored)
+        return
     want = "Banned: participant" if state == "active" else "series_ended_by_ban"
-    assert got == (409, want) and after == before, (got, before, after)
+    assert got == (409, want), (got, before, after)
 
 
 @pytest.mark.parametrize("ranked", (True, False))
@@ -616,8 +624,9 @@ def _rule_mutant(old, new):
     return ns["_pair_sitting_ended_by_ban"]
 
 
-# Each cell under the bare room name and, beside it, under the id a client sends.
-_RULE_CELLS = [(c, "bare") for c in sorted(_RULE_MUTANTS)] + [
+# Each cell under the bare room name and, beside it, under the id a client sends. The recorded rule under the sent id
+# alone: a report under the stored game's own string is that game again and is answered before any rule is asked.
+_RULE_CELLS = [(c, "bare") for c in sorted(_RULE_MUTANTS) if c != "recorded"] + [
     (c, "sent") for c in sorted(_RULE_MUTANTS)]
 
 
@@ -650,8 +659,7 @@ def test_i_a_mutant_per_rule_its_cell_is_admitted(case, soft, monkeypatch, cell,
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
     monkeypatch.setattr(main, "_pair_sitting_ended_by_ban", _rule_mutant(*_RULE_MUTANTS[cell]))
     got, before, after = L._with_sm(case, _rule_cell(cell, form))
-    # admitted: the refusal of the fixed rule is gone (in the recorded cell the
-    # route answers with the game already recorded in that room, no new row)
+    # admitted: the refusal of the fixed rule is gone
     assert got[0] == "admitted", (got, before, after)
 
 

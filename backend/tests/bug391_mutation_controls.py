@@ -36,6 +36,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 MAIN_PY = BACKEND / "api" / "main.py"
 TOURNAMENTS_PY = BACKEND / "api" / "tournaments.py"
+IDENTITY_PY = BACKEND / "api" / "game_identity.py"
 TESTS = "tests/test_ovt_abandoned_horizon.py"
 SUITE_PY = BACKEND / TESTS
 RUNNER_PY = Path(__file__).resolve()
@@ -44,6 +45,7 @@ RUNNER_PY = Path(__file__).resolve()
 FILES = {
     "main": MAIN_PY,
     "tournaments": TOURNAMENTS_PY,
+    "identity": IDENTITY_PY,
     "suite": SUITE_PY,
     "runner": RUNNER_PY,
 }
@@ -804,9 +806,10 @@ MUTATIONS = [
         "seats instead of as a set, so a second report of a recorded game "
         "naming another solo is recorded again (the key cannot see it "
         "either), and so is a room on record with its pair in the other order",
-        [("           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])\n"
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])\n",
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] = CAST(:trio AS uuid[])\n"
+        [("identity",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:who AS uuid[])\n"
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:who AS uuid[])\n",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] = CAST(:who AS uuid[])\n"
           "           AND TRUE\n")],
         ["test_every_slot_pair_comparison_in_the_report_and_void_paths_is_accounted_for",
          "test_a_room_on_record_in_any_seat_order_is_answered_as_already_recorded",
@@ -815,10 +818,11 @@ MUTATIONS = [
     (
         "M41-TWIN-set-halves-in-the-other-order",
         "inert twin at the M41 site: the two containment halves swapped",
-        [("           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])\n"
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])\n",
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])\n"
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])\n")],
+        [("identity",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:who AS uuid[])\n"
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:who AS uuid[])\n",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:who AS uuid[])\n"
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:who AS uuid[])\n")],
         [ALL_GREEN],
     ),
     (
@@ -832,9 +836,10 @@ MUTATIONS = [
         "it green): the joint-carrier shape of DEV-R2-5, recorded as DEV-R3-1",
         [("    report = _ovt_canonical_duo(report)\n",
           "    # report = _ovt_canonical_duo(report)\n"),
-         ("           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])\n"
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])\n",
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] = CAST(:trio AS uuid[])\n"
+         ("identity",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:who AS uuid[])\n"
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:who AS uuid[])\n",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] = CAST(:who AS uuid[])\n"
           "           AND TRUE\n")],
         ["test_a_reversed_pair_replay_after_a_void_is_recorded_and_paid_once"],
     ),
@@ -844,10 +849,11 @@ MUTATIONS = [
         "halves swapped; both still carry it",
         [("    report = _ovt_canonical_duo(report)\n",
           "    report = _ovt_canonical_duo(report=report)\n"),
-         ("           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])\n"
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])\n",
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:trio AS uuid[])\n"
-          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:trio AS uuid[])\n")],
+         ("identity",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:who AS uuid[])\n"
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:who AS uuid[])\n",
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] <@ CAST(:who AS uuid[])\n"
+          "           AND ARRAY[solo_id, duo_a_id, duo_b_id] @> CAST(:who AS uuid[])\n")],
         [ALL_GREEN],
     ),
     (

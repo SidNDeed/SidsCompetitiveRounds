@@ -32,6 +32,7 @@ import admin_cheat_page as _cgp_cp
 import admin_cheat_play as _cgp_pl
 import aim_normal as _cgp_an
 import play_why as _cgp_pw
+from schemas import sample_stream_out as _sample_out, sample_values  # the one rule of a stored line: all of it or none
 
 CGP_BLOCK_KINDS = ("own", "effects", "echo", "other")
 CGP_KIND_OF = {0: 0, 1: 1, 3: 2}        # the record's kind of a block -> its place in CGP_BLOCK_KINDS
@@ -113,8 +114,8 @@ def cgp_ping(avg, top, samples, word):
         return out
     if _cgp_pl._pl_count(top):
         return dict(out, max_ms=top, max_from="counter")
-    kept = [int(x) for x in (samples or "").split(",") if x.strip().isascii() and x.strip().isdigit()]
-    return dict(out, max_ms=max(kept), max_from="samples") if any(kept) else out
+    kept = [ms for (ms,) in sample_values(samples, 1) or () if ms > 0]
+    return dict(out, max_ms=max(kept), max_from="samples") if kept else out
 
 
 def cgp_block_at(row, word):
@@ -146,15 +147,11 @@ def cgp_rounds(points, times, won):
     result, both players'. Only the ends are stored, so the seconds of a round
     hold the card picks before it."""
     out = {"rounds_state": "missing", "rounds_reason": "not_recorded", "rounds": None, "rounds_partial": False}
-    try:
-        line = [tuple(int(x) for x in p.split(":")) for p in points.split(",")]
-        ends = [int(x) for x in times.split(",")]
-    except (AttributeError, ValueError):
-        return out
-    if len(line) != len(ends) or any(len(p) != 2 for p in line):
+    line, ends = sample_values(points, 2), sample_values(times, 1)
+    if line is None or ends is None or len(line) != len(ends):
         return out
     rounds, had, since, whole = [], (0, 0), 0, True
-    for (a, b), end in zip(line, ends):
+    for (a, b), (end,) in zip(line, ends):
         now = (a // CGP_ROUND, b // CGP_ROUND)
         step = (now[0] - had[0], now[1] - had[1])
         if step == (0, 0):
@@ -203,7 +200,7 @@ def cgp_player(g, side, seats, combat, hands, builds, luck_off, luck, picks, pic
         "aim": {k: v for k, v in aim.items() if k != "edges_mrad" and not k.startswith("games_")},
         "luck": _cgp_pl.pl_luck_of(luck_off, luck, causes, hands),
         "build": dict(build["window"], partial=picks_cut),
-        "ping": cgp_ping(col("ping_avg"), col("ping_max"), col("ping_timeline"), said["used"])}
+        "ping": cgp_ping(col("ping_avg"), col("ping_max"), _sample_out(g[f"{side}_ping_timeline"], 1), said["used"])}
 
 
 def cgp_no_play(reason):
@@ -235,7 +232,8 @@ async def build_game_play(db, match_id, now=None):
     return dict({"state": "ok", "reason": None, "edges_mrad": list(_cgp_an.AN_EDGES),
                  "build_buckets": _cgp_pl.pl_build([])["buckets"], "block_kinds": list(CGP_BLOCK_KINDS),
                  "players": players},
-                **cgp_rounds(g["point_timeline"], g["point_times"], (g["p1_rounds_won"], g["p2_rounds_won"])),
+                **cgp_rounds(_sample_out(g["point_timeline"], 2), _sample_out(g["point_times"], 1),
+                             (g["p1_rounds_won"], g["p2_rounds_won"])),
                 usual=await _cgp_pl.pl_games_usual(db, now or _cgp_cp._cp_now()))
 
 

@@ -27,6 +27,11 @@ the id of the EXISTING match -- and keep nothing of the repeated request.
       with U+FFFD in its place, and its repeat is the duplicate: the client
       deletes a report that is answered with a 422 (storable_text.STX_MENDED).
 
+GAME-IDENTITY: the report asks for the recorded game before its first write,
+so a repeat is answered there. The unique constraint stays the backstop. A1
+runs both ways, and A5, A7 and the control without the insert arm run with
+that lookup finding nothing (_unseen), so that the repeat reaches the insert.
+
 Each scenario returns its outcome; the tests assert the lane's outcome and
 every control at the bottom runs one mutant and asserts the mutant's OWN
 outcome (status, series_status, row counts), never "some AssertionError"
@@ -39,6 +44,7 @@ rule when it is unset).
 import asyncio
 import contextlib
 import json
+import types
 import uuid
 
 from sqlalchemy.exc import IntegrityError
@@ -131,6 +137,13 @@ def test_pg_a1_a_repeated_casual_report_answers_already_recorded(opened):
     _assert_duplicate(out, "A1")
 
 
+def test_pg_a1_the_same_at_the_unique_constraint(opened):
+    live._require_live_pg()
+    with _unseen():
+        out = live._run(_a1("qp_dupA_000002"))
+    _assert_duplicate(out, "A1 at the constraint")
+
+
 async def _a2(room, again_body=None):
     async with live._case() as (schema, sm):
         first = _body(live._report_1v1(room))
@@ -184,6 +197,24 @@ def test_pg_a4_another_unique_violation_is_not_a_duplicate(opened):
     assert out["changed"] == {} and out["matches"] == 1, out
 
 
+@contextlib.contextmanager
+def _patched(name, value):
+    saved = getattr(main, name)
+    setattr(main, name, value)
+    try:
+        yield
+    finally:
+        setattr(main, name, saved)
+
+
+def _unseen():
+    """The recorded-game lookup finds nothing: a repeat goes on to the insert."""
+    async def nothing(*_args, **_kw):
+        return None
+    return _patched("_game_identity", types.SimpleNamespace(
+        **{**vars(main._game_identity), "recorded_game": nothing}))
+
+
 async def _deferred_unique(conn, schema):
     await conn.execute(
         "ALTER TABLE matches DROP CONSTRAINT unique_match, "
@@ -198,7 +229,8 @@ def test_pg_a5_the_violation_met_at_commit_answers_already_recorded(opened):
         async with live._case(extra_ddl=_deferred_unique) as (schema, sm):
             return await _first_then_again(
                 schema, sm, _body(live._report_1v1("qp_dupE_000001", ranked=False)))
-    _assert_duplicate(live._run(_go()), "A5")
+    with _unseen():
+        _assert_duplicate(live._run(_go()), "A5")
 
 
 def test_pg_a6_the_constraint_name_is_read_off_the_driver_error(opened):
@@ -247,8 +279,9 @@ async def _a7():
     """The game is stored; its exact repeat meets the immediate OTHER unique
     at the insert, before the deferred unique_match could."""
     async with live._case(extra_ddl=_deferred_and_other) as (schema, sm):
-        return await _first_then_again(
-            schema, sm, _body(live._report_1v1("qp_dupI_000001", ranked=False, duration=302)))
+        with _unseen():
+            return await _first_then_again(
+                schema, sm, _body(live._report_1v1("qp_dupI_000001", ranked=False, duration=302)))
 
 
 def test_pg_a7_a_stored_game_and_another_constraint_is_not_a_duplicate_success(opened):
@@ -294,16 +327,6 @@ def test_pg_a9_a_report_with_text_no_bind_can_carry_is_recorded_with_it_replaced
 
 # -- controls: one mutant each, judged by its own outcome ----------------------
 
-@contextlib.contextmanager
-def _patched(name, value):
-    saved = getattr(main, name)
-    setattr(main, name, value)
-    try:
-        yield
-    finally:
-        setattr(main, name, saved)
-
-
 def _every_violation_is_unique_match(exc):
     return main._MATCH_DUP_CONSTRAINT
 
@@ -340,7 +363,7 @@ def test_pg_control_without_the_insert_arm_the_repeat_answers_500(opened):
         db.add(match)
         await db.flush()
         return True
-    with _patched("_flush_new_match", _bare):
+    with _patched("_flush_new_match", _bare), _unseen():
         out = live._run(_a1("qp_dupG_000001"))
     assert out["first"][0] == 200 and out["again"][0] == 500, out
     assert out["changed"] == {} and out["matches"] == 1, out

@@ -191,7 +191,7 @@ _QGATE = [
     ("src", "_qscrub_action_gate", "if rec['slots'] or rec['refs'] or hits:\n"
                                    "        raise _QapplyRefused(409, _QAPPLY_TEXTS['account'], {})"),
     ("src", "_qapply_held", "return (row, body['report'])"),
-    ("src", "_qdig_strict_model", "return model.model_validate_json(_json.dumps(pl), strict=True)"),
+    ("src", "_qdig_strict_model", "return _held_report_strict(model, _json.dumps(pl))"),
     ("arg", "admin_accept_quarantine", "submit_ffa_match", 0, "report"),
     ("once", "admin_accept_quarantine", "report"),
     ("arg", "submit_ffa_match", "_ban_lock_and_gate", 1, "[p.steam_id for p in report.players]"),

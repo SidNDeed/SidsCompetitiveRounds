@@ -146,7 +146,7 @@ def _census_line(rows):
 
 # ---- the census line --------------------------------------------------------------------------------
 # At the stack lane's merge of the counting tool (2026-11-23), measured: bounded 25 -> 26 by the helper's SET LOCAL
-# lock_timeout statement, main._player_deletion_key_shared_bounded:91492 (named _identity_key_shared_bounded until
+# lock_timeout statement, main._player_deletion_key_shared_bounded:92217 (named _identity_key_shared_bounded until
 # round mdplg-r2, which measured the line unchanged); "bounded": every text the statement can send is known, a word
 # about its text and nothing about a wait; remaining 8 -> 11 by the counting program's three places (J13 to J15).
 # BAN-RECORD-1 (RULING-BAN-RECORD-R1 7.3, J03), measured by _measure at a9c1ac01 and at the fix tip, 270 rows each:
@@ -166,7 +166,7 @@ def _census_line(rows):
 # main._ban_notice_pair_tx' read of a pair under the other account's key (_BAN_NOTICE_PAIR_FACTS, step 7). The other
 # four counts stay.
 # ALT-BAN-1 fix 3 (2026-11-26, F3-A), measured by _measure at 82b1abfd (30), 776f22af (30), 2c689e49 (31), 3e5d62a7 (31)
-# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:92706, the due read
+# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:93431, the due read
 # text(_BAN_NOTICE_DUE_SQL.format(active=player_ban_active_sql("pb"))). Fix 1's M1 (2c689e49) ranks due pairs by their
 # qualifying shared codes alone, so the read joins player_bans through player_ban_active_sql formatted from literals;
 # before it the statement was text(_BAN_NOTICE_DUE_SQL), read whole. The other four counts stay.
@@ -249,7 +249,13 @@ def _census_line(rows):
 # that hold a room's index expression (J19); and, judged, seat_evidence.stored_findings (J19). expanded and read grow by
 # one each; those are closed readings, and the run's text names open places alone. _report_rows' reach moved with
 # ten columns of matches in the 1v1 report's statement (the seen counters): the tables are the same.
-CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 5, "read": 133, "remaining": 24}
+# The report intake batch joined with main of 27 December, measured by _measure on both trees; main alone: bounded:
+# 32, expanded: 124, judged: 5, read: 133, remaining: 24. Four texts are new and closed (game_identity.recorded_game's
+# one of three candidates, three of _report_window_duplicate), three are gone (_recorded_physical_report's and two
+# older ones of _report_window_duplicate). main._report_rows: the reach moved with the two game-point columns in the
+# session report's 1v1, 2v2 and 1v2 statements; they are plain columns of rows the statements read already, so the
+# tables are the same and no lock word comes in.
+CENSUS_LINE = {"bounded": 32, "expanded": 125, "judged": 5, "read": 133, "remaining": 24}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -262,17 +268,17 @@ def test_the_census_line_is_as_measured(base):
 # and the tables the widest texts name), or CALLERS / TEMPLATES (their own tests below). The reason is the
 # first clause of the integrator's sentence.
 JUDGED = {
-    "admin_evidence._aer_rows:1588": {
+    "admin_evidence._aer_rows:1596": {
         "reading": "VALUE", "values": {"admin_evidence|GAME_ROWS_SQL": "e0db82c239a691c3"},
         "reason": "the place runs the statement its caller passes; GAME_ROWS_SQL is built at import"},
-    "main._discord_fix_probe:37597": {
+    "main._discord_fix_probe:37846": {
         "reading": "VALUE", "values": {"main|_DISCORD_FIX_PROBE": "5fdd7743d8c5d886"},
         "reason": "the probe is taken at import from the constants of the function whose statement it probes"},
-    "main._ffa_finishing_count_probe:75594": {
+    "main._ffa_finishing_count_probe:76256": {
         "reading": "VALUE", "values": {"main|_FFA_FINISHING_COUNT_LOBBY_COLUMNS": "bba789f6bf1d525a",
                                        "main|_FFA_FINISHING_COUNT_PLAYER_COLUMNS": "0f0ed910ba151a80"},
         "reason": "each probe selects harvested column names"},
-    "main._team_dc_fallback_probe:59312": {
+    "main._team_dc_fallback_probe:59564": {
         "reading": "VALUE", "values": {"main|_TEAM_DC_FALLBACK_COLUMNS": "b672923b95330f4b"},
         "reason": "as J3: the harvested value is (dc_fallback_at, dc_fallback_player_id)"},
     "main._janitor_check_statement:3776": {
@@ -282,35 +288,35 @@ JUDGED = {
                           "SHOW", "START"],
         "reason": "a DML statement is only EXPLAINed, a session-word statement runs as it is, anything else "
                   "is not sent, and every check is rolled back"},
-    "admin_evidence.rebuild_game_population:1079": {
+    "admin_evidence.rebuild_game_population:1087": {
         "reading": "WIDEST", "reach": "a187c14dd4da0784", "tables": ["matches"],
         "reason": "every branch selects from the CTE g alone, and g reads matches"},
-    "admin_evidence.rebuild_window_source:1106": {
+    "admin_evidence.rebuild_window_source:1114": {
         "reading": "WIDEST", "reach": "b80fa6f95bcb977a", "tables": ["matches"],
         "reason": "every branch selects from the CTE g alone, and g reads matches"},
-    "admin_evidence._section_rows:2127": {
+    "admin_evidence._section_rows:2135": {
         "reading": "WIDEST", "reach": "e4a6001b33b5087e", "tables": ['card_contrib', 'card_evidence', 'card_games', 'card_player_daily', 'combat_contrib', 'combat_evidence', 'combat_games', 'combat_player_daily', 'identity_clock_evidence', 'identity_clock_games', 'runtime_settings'],
         "reason": "the place runs what a caller passes; the widest reading is the union of what any call can run"},
-    "main._report_rows:86572": {
-        "reading": "WIDEST", "reach": "50df967d9776d042", "tables": ['ffa_lobbies', 'ffa_match_cards', 'ffa_match_players', 'ffa_matches', 'gold_transactions', 'match_cards', 'matches', 'ovt_match_cards', 'ovt_match_telemetry', 'ovt_matches', 'ovt_series', 'players', 'ranked_series', 'rating_history', 'spectate_games', 'spectate_watch_grants', 'team_match_cards', 'team_match_telemetry', 'team_matches', 'team_series', 'tournament_matches'],
+    "main._report_rows:87295": {
+        "reading": "WIDEST", "reach": "a1554493a612dde6", "tables": ['ffa_lobbies', 'ffa_match_cards', 'ffa_match_players', 'ffa_matches', 'gold_transactions', 'match_cards', 'matches', 'ovt_match_cards', 'ovt_match_telemetry', 'ovt_matches', 'ovt_series', 'players', 'ranked_series', 'rating_history', 'spectate_games', 'spectate_watch_grants', 'team_match_cards', 'team_match_telemetry', 'team_matches', 'team_series', 'tournament_matches'],
         "reason": "as J8"},
     # get_recent_chat's statement: a literal, the arms joined by UNION ALL, a literal. The arms are one f-string over
     # range(len(channels)); its one hole is the arm's number, in the bind's name :c<number>. The channel itself is bound.
-    "main.get_recent_chat:26604": {
+    "main.get_recent_chat:26853": {
         "reading": "WIDEST", "reach": "502d7e0122989168", "tables": ["chat_messages", "glicko_ratings", "players", "shop_items"],
         "reason": "each arm is the same literal but for its number in a bind's name; no part holds a lock word"},
     # expanded at main 98926126; remaining here, because card_evidence and combat_evidence pass a list named
     # `checks` whole to stored_fault and the analyzer reads that name as changed in every module. Pinned WIDEST.
-    "main._run_service_policy_audit:83399": {
+    "main._run_service_policy_audit:84121": {
         "reading": "WIDEST", "reach": "1bbd7c291d6acb2d",
         "tables": ["bets", "ffa_bets", "ffa_lobbies", "ffa_match_players", "ffa_matches", "glicko_ratings",
                    "glicko_ratings_1v2", "glicko_ratings_2v2", "glicko_ratings_ffa", "gold_transactions", "lobby_bets",
                    "matches", "ovt_matches", "ovt_series", "players", "ranked_series", "rating_history", "team_bets",
                    "team_matches", "team_series", "tournament_signups"],
         "reason": "each audit body is a literal of the checks table: COUNT(*) reads under a CTE of players"},
-    "main.read:81082": {
+    "main.read:81803": {
         "reading": "CALLERS", "reason": "judged by its callers: the union of the 25 handle calls' statements"},
-    "admin_evidence.read_baseline:748": {
+    "admin_evidence.read_baseline:756": {
         "reading": "VALUE", "requested": True,
         "values": {"admin_evidence|PAIR_BASELINE_SQL": "09d1bfda19831a69",
                    "admin_evidence|SEAT_BASELINE_SQL": "129162791d047680"},
@@ -911,19 +917,19 @@ def test_every_kind_of_the_registry_is_read_or_holds_no_statement_text(base):
 
 
 # ---- one mutant per form, and a control per family ----------------------------------------------------
-_BAN_LOCK = ["main._ban_void_lock:53954", "main._ban_void_lock:53958", "main._ban_void_lock:53961",
-             "main._ban_void_lock:53964"]
+_BAN_LOCK = ["main._ban_void_lock:54203", "main._ban_void_lock:54207", "main._ban_void_lock:54210",
+             "main._ban_void_lock:54213"]
 _RANKED = '"ranked_series": {"active": "live", "completed": "terminal", "abandoned": "terminal"},'
 _CHECKS = '    checks = {\n'
 _OWN_CHECKS = '    o3_audit_checks = {\n'
 _OWN_LOOP = ('        for label, body in checks.items():\n', '        for label, body in o3_audit_checks.items():\n')
 _SETS = '        sets.append("present_at = CAST(:now AS timestamptz)")\n'
 _PC_RETURN = '    return _PC_PRINT_FACE_SELECT.replace(frag, cols, 1) + _pc_motion_servable_joins("s")\n'
-_PC_PLACES = ["main._pc_bot_face_row:38081", "main._pc_motion_atlas_job:40051", "main.pc_face_motion_atlas:40129",
-              "main.pc_face_motion_read:40095"]
-_FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:346"
-_ASM_PLACE = "main._asm_census_write:69650"
-_AUDIT_PLACE = "main._run_service_policy_audit:83399"
+_PC_PLACES = ["main._pc_bot_face_row:38330", "main._pc_motion_atlas_job:40300", "main.pc_face_motion_atlas:40378",
+              "main.pc_face_motion_read:40344"]
+_FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:363"
+_ASM_PLACE = "main._asm_census_write:70169"
+_AUDIT_PLACE = "main._run_service_policy_audit:84121"
 
 
 FORMS = ("DICT_PARTS", "EXPANSION", "PARAM", "MUTATION", "VALUE")
@@ -1104,7 +1110,7 @@ def test_value_control_a_name_with_a_second_binding_is_not_read_and_its_place_fa
     ns0, vals, _rows = base
     ns = _run(_sources(append="\n\n_PC_PRINT_MOTION_SELECT = _PC_PRINT_MOTION_SELECT\n"), values=vals)
     a, b = _rows_by_key(ns0["rows"]), _rows_by_key(ns["rows"])
-    readers = [k for k in _PC_PLACES if k != "main._pc_motion_atlas_job:40051"]   # the three that name it
+    readers = [k for k in _PC_PLACES if k != "main._pc_motion_atlas_job:40300"]   # the three that name it
     assert all(a[k]["verdict"] in ("read", "expanded") for k in readers), {k: a[k]["verdict"] for k in readers}
     assert all(b[k]["verdict"] not in ("read", "expanded") for k in readers), {k: b[k]["verdict"] for k in readers}
 
@@ -1117,10 +1123,10 @@ def test_value_a_name_the_closure_reads_changed_after_import_is_not_read_and_the
     module can change the text the place runs, so VALUE does not read it, the DICT_PARTS split ends, and the
     stored key's lock word reaches the place (MUTATION)."""
     ns0, vals, _rows = base
-    a = _rows_by_key(ns0["rows"])["main._ban_void_lock:53958"]
+    a = _rows_by_key(ns0["rows"])["main._ban_void_lock:54207"]
     assert a["verdict"] == "read" and not _locked(a), a
     ns = _run(_sources(append=_LOCK_KEY_STORE), values=vals)
-    b = _rows_by_key(ns["rows"])["main._ban_void_lock:53958"]
+    b = _rows_by_key(ns["rows"])["main._ban_void_lock:54207"]
     assert b["verdict"] != "read" and _locked(b), b
     why = [w for k, w in ns["VALUE_WHY"].items() if "BAN_RECORD_STATUSES" in str(w)]
     assert why and all("changed after import" in str(w) for w in why), why
@@ -1372,12 +1378,12 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
     v2["main|_JANITOR_EXPLAIN_WORDS"]["value"] = []
     rows2 = json.loads(json.dumps(ns["rows"], default=str))
     for r in rows2:
-        if r["place"].startswith("admin_evidence.rebuild_game_population:1079"):
+        if r["place"].startswith("admin_evidence.rebuild_game_population:1087"):
             r["widest_tables"] = []
     bad = judged_table_failures(rows2, v2)
-    assert any(b.startswith("admin_evidence._aer_rows:1588: the values' digests") for b in bad), bad
+    assert any(b.startswith("admin_evidence._aer_rows:1596: the values' digests") for b in bad), bad
     assert any(b.startswith("main._janitor_check_statement:3776: _JANITOR_EXPLAIN_WORDS is []") for b in bad), bad
-    assert any(b.startswith("admin_evidence.rebuild_game_population:1079: the reach") for b in bad), bad
+    assert any(b.startswith("admin_evidence.rebuild_game_population:1087: the reach") for b in bad), bad
     # J13 to J15: one character of each pinned text, and one table name of a pinned mapping, names the row;
     # the unchanged copy names none (the control).
     assert judged_table_failures(ns["rows"], json.loads(json.dumps(vals))) == []
@@ -1404,14 +1410,14 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
 
 
 # The places whose every verdict holds no table, by name, each a true answer by the code. "read": the text is
-# exact and names no table (main:1584 and main:24492, advisory key statements over _DC_PAIR_LOCK_KEY_SQL;
+# exact and names no table (main:1584 and main:24741, advisory key statements over _DC_PAIR_LOCK_KEY_SQL;
 # report_play:285, the page's time limit put back by set_config).
-# "bounded": every text the statement can send is known and none names a table (main:19862, main:19870 and
-# main:91492, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
+# "bounded": every text the statement can send is known and none names a table (main:20111, main:20119 and
+# main:92217, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
 # the text, not a wait.
-NO_TABLE_PLACES = {"main._identity_lock_many:19862": "bounded", "main._identity_lock_many:19870": "bounded",
-                   "main._publish_pair_sitting:1584": "read", "main._report_disconnect_once:24492": "read",
-                   "main._player_deletion_key_shared_bounded:91492": "bounded", "report_play.rplay_rows:285": "read"}
+NO_TABLE_PLACES = {"main._identity_lock_many:20111": "bounded", "main._identity_lock_many:20119": "bounded",
+                   "main._publish_pair_sitting:1584": "read", "main._report_disconnect_once:24741": "read",
+                   "main._player_deletion_key_shared_bounded:92217": "bounded", "report_play.rplay_rows:285": "read"}
 
 
 def test_the_places_whose_verdicts_hold_no_table_are_the_named(base):
@@ -1459,7 +1465,7 @@ def test_the_limits_are_stated(base):
 # ---- RULING-CENSUS-9 section 3 (c): J12, the two baseline texts scanned whole ---------------------------
 def j12_scan_failures(verdicts, vals):
     """each of J12's values holds no lock word and names exactly the pinned tables."""
-    j = JUDGED["admin_evidence.read_baseline:748"]
+    j = JUDGED["admin_evidence.read_baseline:756"]
     out = []
     for key in sorted(j["values"]):
         t = (vals.get(key) or {}).get("value")
@@ -1722,8 +1728,8 @@ def test_j6_j7_the_registry_check_refuses_a_string_outside_and_a_column_unscanne
 
 
 # ---- RULING-CENSUS-9 section 2: R1 POSITIONAL RETURN, R2 STAR ARGUMENT ------------------------------------
-_MODLOG = "main._modlog_answer:28724"
-_PROBE = "main._session_report_probe:87439"
+_MODLOG = "main._modlog_answer:28973"
+_PROBE = "main._session_report_probe:88164"
 _R1_WHERE = '    return (" AND ".join(where) or "TRUE"), params\n'
 _R1_AFTER = '    if not f.get("after"):\n        return "TRUE", {}\n'
 _R1_BIND = '        params["msince"] = f["since"]\n'

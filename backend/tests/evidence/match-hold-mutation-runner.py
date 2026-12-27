@@ -132,9 +132,15 @@ MUTANTS = {
                    WIN_T, "t5_4_settles_at_receipt_only_for_the_lowest_fresh_class_c"),
     "F1.H4": ("FIX1", "match_report_window.py",
               [('    if not held and not _window_unarmed(window) and window["settle_after"] <= now:\n'
-                '        await _settle_locked(\n'
+                '        done, closed = await _settle_expired(\n'
                 '            db, window, room=room, game_id=game_id, now=now, settle=settle)\n'
-                '        return {"status": "duplicate"}\n',
+                '        if done is not None:\n'
+                '            return {"status": "duplicate"}\n'
+                '        # Nothing in the expired window could settle (every stored report kept,\n'
+                '        # or none journaled): this report is journaled and judged below, never\n'
+                '        # answered as a duplicate of a game nobody recorded (lx4 L14), and never\n'
+                "        # with another stored report's refusal (lx5 Q3).\n"
+                '        spent = not closed and not own_start\n',
                 '')],
               [('    if not held and not _window_unarmed(window) and window["settle_after"] <= now:\n',
                 '    if not held and not _window_unarmed(window) and (window["settle_after"] <= now):\n')],
@@ -1379,14 +1385,15 @@ MUTANTS.update({'MERGED.FIX1.H4.WINDOW_RECEIVE': ('FIX1',
 
 MUTANTS.update({'FIX2.M1.SETTLE': ('FIX2',
                     'match_report_window.py',
+                    # the line behind it is _settle_locked's: _settle_expired holds the same guard and returns a pair
                     [('    if _window_terminal(window) or _window_unarmed(window) or '
-                      'window["settle_after"] > now:\n',
-                      '    if _window_terminal(window) or window["settle_after"] > now:\n')],
+                      'window["settle_after"] > now:\n        return None\n',
+                      '    if _window_terminal(window) or window["settle_after"] > now:\n        return None\n')],
                     [('    if _window_terminal(window) or _window_unarmed(window) or '
-                      'window["settle_after"] > now:\n',
+                      'window["settle_after"] > now:\n        return None\n',
                       '    # Inert twin at the same window protection.\n'
                       '    if _window_terminal(window) or _window_unarmed(window) or '
-                      'window["settle_after"] > now:\n')],
+                      'window["settle_after"] > now:\n        return None\n')],
                     'test_match_report_window.py',
                     'fix2_m1_unarmed_guards and [settle]'),
  'FIX2.M1.ARM': ('FIX2',

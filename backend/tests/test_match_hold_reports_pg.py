@@ -744,15 +744,15 @@ def test_fix1_h1_racing_duplicate_does_not_spend_next_reporter(monkeypatch):
             r = await post_report(mode, s, low, g1)
             assert r.status_code == 200, ("F1.H1 race setup", r.text)
             g2 = (await hold_test.game_start(env, s, low, prev=g1))["game_id"]
-            real = main._recorded_physical_report
+            real = main._game_identity.recorded_game
             looked = []
 
-            async def race(*args):
+            async def race(*args, **kw):
                 looked.append(True)
-                return None if len(looked) == 1 else await real(*args)
+                return None if len(looked) == 1 else await real(*args, **kw)
 
             with monkeypatch.context() as patch:
-                patch.setattr(main, "_recorded_physical_report", race)
+                patch.setattr(main._game_identity, "recorded_game", race)
                 r = await post_report(mode, s, low, g2)
             w, j = await window_state(env, s, g2)
             assert r.status_code == 200 and w is None and not j, \

@@ -15,7 +15,6 @@ it on the real module and then on a copy of it with one line changed in it or in
 one of the two shared modules (MUTANTS), which the same check must refuse for its own reason. Expected
 numbers are written here, never read from the module.
 """
-import inspect
 import json
 import re
 import types
@@ -929,21 +928,17 @@ def test_a_game_that_does_not_fit_says_omit_and_no_game_is_dropped(monkeypatch):
 
 
 def check_first_sample():
-    def timelines(prefix):
-        m = sr.match_row(sr.M1, PA, PB, minute=0, series_id=sr.SERIES)
-        m["p1_block_timeline"] = prefix + m["p1_block_timeline"]
-        return sr._call(sr.FakeDb(matches=[m]), A, series=sr.SERIES)["games"][0]["timelines"]
-    assert timelines("v2|") == timelines(""), "the form mark cost a block sample"
+    marked = sr.match_row(sr.M1, PA, PB, minute=0, series_id=sr.SERIES)["p1_block_timeline"]
+    assert marked.startswith("v2|")
+    plain = marked[len("v2|"):]
+    want = main._report_samples(plain, 120, 0)
+    assert len(want) == plain.count(",") + 1
+    assert main._report_samples(marked, 120, 0) == want, "the form mark cost a block sample"
 
 
 def test_the_first_block_sample_survives_the_form_mark(monkeypatch):
     check_first_sample()
-    src = inspect.getsource(main._report_samples)
-    assert src.count('csv.removeprefix("v2|").split') == 1
-    ns = {}
-    exec(compile(src.replace('csv.removeprefix("v2|").split', "csv.split"), "samples_mutant", "exec"),
-         main.__dict__, ns)
-    monkeypatch.setattr(main, "_report_samples", ns["_report_samples"])
+    monkeypatch.setattr(main, "_report_sample_tokens", lambda csv: csv.split(","))
     with pytest.raises(AssertionError, match="the form mark cost a block sample"):
         check_first_sample()
 

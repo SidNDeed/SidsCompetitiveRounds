@@ -334,7 +334,9 @@ def test_pg_m3_outputs_hide_the_deleted_participant_before_and_after_and_read_th
         rest0, body0, _n0, rec0 = await snap(env, qid)
         assert gone_sid in body0 and gone_tok in body0 and rec0 is None
         pre = await outputs(env, lob)
-        assert gone_sid in pre["triage"] and gone_tok in pre["triage"], "premise: the triage view shows them"
+        # The id alone: the invented name stood in the free text of `timeline`, which a report keeps
+        # in the FFA form only.
+        assert gone_sid in pre["triage"], "premise: the triage view shows the id"
         await delete(env, gone_sid)
         rest1, body1, note1, _r = await snap(env, qid)
         assert body1 == body0 and gone_tok in note1, "the deletion writes no held row"
@@ -427,7 +429,7 @@ def test_pg_m6_no_secret_and_an_empty_ledger_reads_as_empty(monkeypatch):
         lob, qid = await held(env)
         monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
         out = await outputs(env, lob)
-        assert lob.sids[1] in out["triage"] and token(lob, 1) in out["triage"]
+        assert lob.sids[1] in out["triage"]     # the id alone, as in m3 above
         assert (await listed(env, qid))["accept_blocked_reason"] not in (T["ledger"], T["account"])
     run_env(monkeypatch, body)
 

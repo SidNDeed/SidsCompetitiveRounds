@@ -3,16 +3,351 @@ Pydantic schemas for API request and response validation.
 These define the JSON shape of data going in and out of the API.
 """
 
+import copy
 import functools
+import types
+import typing
 from datetime import datetime
-from typing import Annotated, Any, get_args
+from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import (BaseModel, Field, ValidationError, WrapValidator, field_validator,
-                      model_serializer)
+from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
+from pydantic import TypeAdapter, ValidationError, WrapValidator, create_model   # own line: the line above is in every request model's route fingerprint
 
 import log_redaction as _schema_logred   # the credential rule (standard library only); BugReportRequest applies it before its clamps
 import storable_text as _schema_stx   # ZERO-BYTE-2's cleaning (standard library only at import); BugReportRequest applies it first
+import logging as _schema_logging
+import re as _schema_re
+
+_schema_log = _schema_logging.getLogger("scr.schemas")
+
+
+# ── Sample streams: ONE parse rule (SR-CEIL) ───────────────────────────────
+# THE rule lives in sample_rule.py (standard library only, so the Discord bot
+# loads the same file); see its docstring. This module re-exports it under the
+# names the api has always used, and adds the intake / output wrappers.
+from sample_rule import (SAMPLE_VALUE_MIN, SAMPLE_VALUE_MAX, SAMPLE_DIALECT, sample_part,  # noqa: E402,F401
+                         sample_tokens, sample_rows, sample_arity, sample_field_arity, sample_values,
+                         block_is_v2, ffa_score_events)
+
+# The form of an ordinary stream, by its part count: every part has at most nine
+# digits, so it lies inside 32 bits whatever it is. sample_rows decides on every
+# other stream; the answer is the same both ways.
+_RECORDED_FORMS = {n: _schema_re.compile("(?:v2[|])?" + t + "(?:," + t + ")*")
+                   for n, t in ((n, ":".join(["-?[0-9]{1,9}"] * n)) for n in (1, 2, 3))}
+
+
+def sample_stream_over_ceiling(csv, arity=None):
+    """True when the stream is not recorded under the rule: it fails, it has
+    no samples, or `arity` is given and its tokens carry another number of
+    parts. (The name is kept from the first pass.)"""
+    form = _RECORDED_FORMS.get(arity)
+    if form is not None and isinstance(csv, str) and form.fullmatch(csv):
+        return False
+    rows = sample_rows(csv)
+    return not rows or (arity is not None and len(rows[0]) != arity)
+
+
+def sample_stream_out(csv, arity=None):
+    """THE wrapper every path that reads a stored stream calls: the stream as
+    stored when it is recorded under the rule, else None."""
+    return None if sample_stream_over_ceiling(csv, arity) else csv
+
+
+def ffa_timeline_out(timeline):
+    """The FFA scoring timeline when it has events and passes its rule, else None."""
+    return timeline if ffa_score_events(timeline) else None
+
+
+def _field_max_length(cls, name):
+    """The max_length bound of a model field, or None."""
+    finfo = cls.model_fields.get(name)
+    for m in (getattr(finfo, "metadata", ()) or ()):
+        n = getattr(m, "max_length", None)
+        if n is not None:
+            return n
+    return None
+
+
+def _sample_stream_ceiling(cls, v, info):
+    """Field validator (mode="before") on every sample-stream field of the
+    match report models: a stream that fails the rule, or is longer than the
+    field's max_length, is stored as NULL ("not recorded") and the report
+    around it is accepted. It runs BEFORE the field's own length constraint,
+    so the length check can never refuse a stream this rule would discard.
+    Refusing the report instead would cost the match result: the opp_* streams
+    are the peer's own property strings, which the reporter forwards unparsed,
+    and the client deletes a report answered 422. A value that is not a
+    string (a number, a list, an object) is stored as NULL too, never handed
+    to the type check: a stream is text or it is not recorded."""
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        _schema_log.debug("[SAMPLE-CEILING] %s is not text; stored as not recorded", info.field_name)
+        return None
+    cap = _field_max_length(cls, info.field_name)
+    if (cap is not None and len(v) > cap) or sample_stream_over_ceiling(v, sample_field_arity(info.field_name)):
+        _schema_log.debug("[SAMPLE-CEILING] %s failed the sample rule; stored as not recorded",
+                          info.field_name)
+        return None
+    return v
+
+
+def _ffa_timeline_rule(cls, v, info):
+    """Field validator (mode="before") on FfaMatchReport.timeline: a timeline
+    with a token outside its grammar, or longer than the field's max_length,
+    is stored as NULL; the report is accepted. A value that is not a string
+    is stored as NULL as well."""
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        _schema_log.debug("[SAMPLE-CEILING] %s is not text; stored as not recorded", info.field_name)
+        return None
+    cap = _field_max_length(cls, info.field_name)
+    if (cap is not None and len(v) > cap) or not ffa_score_events(v):
+        _schema_log.debug("[SAMPLE-CEILING] %s failed the FFA token rule; stored as not recorded",
+                          info.field_name)
+        return None
+    return v
+
+
+# The stored-stream keys of a telemetry row (team_match_telemetry,
+# ffa_match_players, a match side) and the reader that applies the rule to
+# each: streams_out(row) is the dict a path returns.
+TELEMETRY_STREAM_KEYS = ("fps_timeline", "ping_timeline", "hit_timeline", "block_timeline",
+                         "damage_timeline", "damage_dealt_timeline", "kill_timeline")
+
+
+def streams_out(row):
+    """A copy of a telemetry row mapping with every TELEMETRY_STREAM_KEYS value
+    read under the rule with its field's part count (a failing stream is None)."""
+    out = dict(row)
+    for k in TELEMETRY_STREAM_KEYS:
+        if k in out:
+            out[k] = sample_stream_out(out[k], sample_field_arity(k))
+    return out
+
+
+def _stream_out_rule(v, info):
+    """Field validator on the response models' stream fields: a stored stream
+    that fails the rule is returned as None (absent)."""
+    return sample_stream_out(v, sample_field_arity(info.field_name))
+
+
+# The sample-stream fields of each request model (the validators below take
+# these lists) and their union, which sample_ceiling_applied walks.
+MATCH_SAMPLE_FIELDS = ("local_fps_timeline", "opp_fps_timeline", "local_ping_timeline", "opp_ping_timeline",
+                       "local_hit_timeline", "opp_hit_timeline", "local_block_timeline", "opp_block_timeline",
+                       "local_damage_timeline", "opp_damage_timeline", "point_times", "point_timeline",
+                       "local_macro_timeline", "opp_macro_timeline")
+TEAM_SAMPLE_FIELDS = ("fps_timeline", "ping_timeline", "hit_timeline", "block_timeline", "damage_dealt_timeline",
+                      "kill_timeline")
+POINT_SAMPLE_FIELDS = ("point_timeline", "point_times")   # the 2v2 and 1v2 reports'; the 1v1 pair is in MATCH_SAMPLE_FIELDS
+OVT_SAMPLE_FIELDS = ("solo_damage_timeline", "duo_a_damage_timeline", "duo_b_damage_timeline")
+FFA_SAMPLE_FIELDS = ("kill_timeline", "damage_dealt_timeline")
+SAMPLE_STREAM_FIELDS = frozenset(MATCH_SAMPLE_FIELDS + TEAM_SAMPLE_FIELDS + OVT_SAMPLE_FIELDS + FFA_SAMPLE_FIELDS)
+
+
+def sample_ceiling_applied(obj):
+    """A decoded report payload (dicts, lists, scalars) as the request models
+    would store it today: every SAMPLE_STREAM_FIELDS key whose string value
+    fails the rule, and an FFA "timeline" that fails its token rule, reads
+    None; everything else is returned as it is. report_as_stored falls back
+    to it for a payload that no report model takes."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in SAMPLE_STREAM_FIELDS and v is not None and (not isinstance(v, str) or sample_stream_over_ceiling(v, sample_field_arity(k))):
+                out[k] = None
+            elif k == "timeline" and v is not None and not ffa_score_events(v):
+                out[k] = None
+            else:
+                out[k] = sample_ceiling_applied(v)
+        return out
+    if isinstance(obj, list):
+        return [sample_ceiling_applied(v) for v in obj]
+    return obj
+
+
+# ── Scalars the mod sends: NEVER refuse an advisory number (SR-CEIL6) ───────
+# Every OPTIONAL numeric field (default None) of every report model, nested
+# models included, is checked BEFORE type coercion by null_scalars_over_bound:
+# a value of the wrong type (text, a list, a bool), a non-integer for an
+# integer field, a non-finite float, or a value outside the field's bound
+# (an int field with no upper bound is held to the 32-bit range) is stored
+# as NULL ("not recorded") and logged; the report is accepted. The fields
+# that decide a result keep their refusal: every REQUIRED field, every
+# numeric field with a non-None default (scores, slots, kills, self_lag,
+# RESULT_FIELDS names them), and game_points_at_leave (SCALAR_REFUSAL_KEPT):
+# on a left_early entry it decides whether the player is rated, so a
+# malformed one is refused there; on any other entry the settlement discards
+# it, so null_unused_leave_figure drops a malformed one before the type checks.
+SCALAR_REFUSAL_KEPT = frozenset({"game_points_at_leave"})
+RESULT_FIELDS = frozenset({"p1_points_total", "p2_points_total", "t1_points_total", "t2_points_total",
+                           "solo_points_total", "duo_points_total", "slot", "rounds_won", "points_total",
+                           "kills", "self_lag"})
+# The two counts of one rate, (numerator, denominator), by the stem of the
+# field name: hits of shots, successful of activated blocks, key presses of
+# active seconds. Each pair feeds a lifetime rate or a stored per-game one,
+# and one half without the other makes that rate wrong, so when either half
+# is refused BOTH are stored as NULL. Damage and match_duration are not a
+# pair here: the duration belongs to the whole game, and every DPS query
+# sums both under one filter that needs both.
+RATE_PAIR_STEMS = (("bullets_hit", "bullets_fired"), ("blocks_successful", "blocks_activated"),
+                   ("keys_pressed", "active_seconds"))
+INT_FIELD_MIN = -2_147_483_648
+INT_FIELD_MAX = 2_147_483_647
+
+
+def _numeric_bounds(finfo):
+    lo = hi = None
+    for m in getattr(finfo, "metadata", ()) or ():
+        for attr, kind in (("ge", "lo"), ("gt", "lo"), ("le", "hi"), ("lt", "hi")):
+            val = getattr(m, attr, None)
+            if val is None:
+                continue
+            if kind == "lo":
+                lo = (attr, val)
+            else:
+                hi = (attr, val)
+    return lo, hi
+
+
+def _outside(value, lo, hi):
+    if lo is not None and (value < lo[1] if lo[0] == "ge" else value <= lo[1]):
+        return True
+    if hi is not None and (value > hi[1] if hi[0] == "le" else value >= hi[1]):
+        return True
+    return False
+
+
+def _numeric_field(finfo):
+    """True when the field's annotation is a number (int or float, optional or not)."""
+    ann = finfo.annotation
+    if ann in (int, float):
+        return True
+    args = getattr(ann, "__args__", ()) or ()
+    return any(a in (int, float) for a in args) and all(a in (int, float, type(None)) for a in args)
+
+
+def _int_field(finfo):
+    """True when the field takes an int and not a float."""
+    ann = finfo.annotation
+    args = (ann,) if ann in (int, float) else (getattr(ann, "__args__", ()) or ())
+    return int in args and float not in args
+
+
+def advisory_numeric_fields(cls):
+    """The optional, non-result numeric fields of a model: the ones
+    null_scalars_over_bound must hold to NULL-never-refuse."""
+    return [name for name, f in cls.model_fields.items()
+            if _numeric_field(f) and not f.is_required() and f.default is None
+            and name not in SCALAR_REFUSAL_KEPT]
+
+
+def rate_pairs(cls):
+    """The (numerator, denominator) fields of a model: every RATE_PAIR_STEMS
+    pair under every prefix the model declares it with ("", local_, opp_)."""
+    return [(pre + num, pre + den) for num, den in RATE_PAIR_STEMS for pre in ("", "local_", "opp_")
+            if pre + num in cls.model_fields and pre + den in cls.model_fields]
+
+
+def scalar_fits(finfo, v):
+    """True when `v` is a value the field stores as it is."""
+    import math
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    if isinstance(v, float) and not math.isfinite(v):
+        return False
+    lo, hi = _numeric_bounds(finfo)
+    if _int_field(finfo):
+        if isinstance(v, float) and not v.is_integer():
+            return False
+        lo = lo or ("ge", INT_FIELD_MIN)
+        hi = hi or ("le", INT_FIELD_MAX)
+    return not _outside(v, lo, hi)
+
+
+def _whole_number(v):
+    return type(v) is int or type(v) is float and v.is_integer()
+
+
+def null_scalars_over_bound(cls, data):
+    """model_validator(mode="before") body, run before type coercion: the
+    input with every advisory numeric field (advisory_numeric_fields) whose
+    value does not fit (scalar_fits) set to None, and with it the other half
+    of its rate pair (rate_pairs): never a refusal. A match_duration that is a
+    whole number is left to its own validator (_length_or_not_known), which
+    takes one outside its bounds as not known too, and says so in the log."""
+    if not isinstance(data, dict):
+        return data
+    out = None
+    for name in advisory_numeric_fields(cls):
+        if name not in data or data[name] is None:
+            continue
+        v = data[name]
+        if name == "match_duration" and _whole_number(v):
+            continue
+        if not scalar_fits(cls.model_fields[name], v):
+            if out is None:
+                out = dict(data)
+            out[name] = None
+            _schema_log.debug("[SCALAR-BOUND] %s.%s=%r does not fit; stored as not recorded",
+                              cls.__name__, name, v)
+    if out is None:
+        return data
+    refused = {name for name in out if out[name] is None and data.get(name) is not None}
+    for pair in rate_pairs(cls):
+        if refused.intersection(pair):
+            out.update(dict.fromkeys(pair))
+    return out
+
+
+_BOOL_FIELD = TypeAdapter(bool)
+
+
+def null_unused_leave_figure(cls, data):
+    """model_validator(mode="before") body of FfaPlayerEntry: a
+    game_points_at_leave that does not fit is set to None on an entry whose
+    left_early reads false (by the field's own bool rule), because the
+    settlement reads and stores the figure of a left_early entry only. A
+    left_early entry, or one whose left_early does not read as a bool, is
+    passed on unchanged and keeps the field's refusal."""
+    if not isinstance(data, dict) or data.get("game_points_at_leave") is None:
+        return data
+    v = data["game_points_at_leave"]
+    if scalar_fits(cls.model_fields["game_points_at_leave"], v):
+        return data
+    try:
+        left = _BOOL_FIELD.validate_python(data.get("left_early", False))
+    except ValidationError:
+        return data
+    if left:
+        return data
+    _schema_log.debug("[SCALAR-BOUND] %s.game_points_at_leave=%r on a player who stayed; dropped",
+                        cls.__name__, v)
+    return dict(data, game_points_at_leave=None)
+
+
+def _game_points_int_or_none(value, field="game_points"):
+    """POINTS-TOTAL-1: what a *_game_points field of a report model holds.
+
+    null_scalars_over_bound runs before this and turns into None what is no
+    number, true, false, a fraction and an integer outside 32 bits, as for
+    every advisory number. An integer inside stays as sent, whatever its sign;
+    main._game_points_or_none judges it. This function alone stops a whole
+    number sent as a float (7.0), which lax mode would read as 7: None, with
+    the log line "[GAME-POINTS] refused <field> v=not-an-int" (no player, no
+    id). Neither refuses a value, so none changes whether a report is taken.
+    A stored body (held report, journal) never holds such a value: it is
+    dumped from the model, where it is already None."""
+    if value is None or type(value) is int:
+        return value
+    try:
+        print(f"[GAME-POINTS] refused {field} v=not-an-int")
+    except Exception:
+        pass
+    return None
 
 
 # ── Match Submission ───────────────────────────────────────────
@@ -28,13 +363,24 @@ class CardPick(BaseModel):
     rolled: bool = False
 
 
+FFA_PLAYERS_MAX = 10       # FfaMatchReport.players
+FFA_ROUNDS_WON_MAX = 20    # FfaPlayerEntry.rounds_won
+# The highest round an honest offer can carry: the FFA client numbers an offer
+# RoundsTotalAll() + 1 (FfaMode.cs), the sum of every seat's rounds won, so
+# the game's real maximum is FFA_PLAYERS_MAX * FFA_ROUNDS_WON_MAX + 1; a 1v1
+# (rounds_won <= 10 a side) stays far below it. A report whose figures pass
+# its own bounds is never refused for an offer's round number (SR-CEIL).
+CARD_OFFER_ROUND_MAX = FFA_PLAYERS_MAX * FFA_ROUNDS_WON_MAX + 1
+
+
 class CardOfferEntry(BaseModel):
     """A single card the local player was offered during a pick phase.
-    round_number capped (records-v2 r2 finding 3): a real game stays well
-    under 50 rounds; an unbounded value was one leg of a 14 MB report ->
-    78 MB public board response amplification."""
+    round_number capped (records-v2 r2 finding 3): an unbounded value was one
+    leg of a 14 MB report -> 78 MB public board response amplification. The cap
+    is the game's real maximum, CARD_OFFER_ROUND_MAX (a fixed 50 refused a
+    ten-seat first-to-ten FFA whose offer was numbered 51)."""
     card_name: str = Field(..., max_length=64)
-    round_number: int = Field(..., ge=1, le=50)
+    round_number: int = Field(..., ge=1, le=CARD_OFFER_ROUND_MAX)
     was_picked: bool = False
 
 
@@ -64,11 +410,11 @@ def _length_or_not_known(mode: str):
     """The match_duration validator of the four report models. The client measures the length
     with the PC's clock, which can be set during a game: a whole number (86401.0 too) below 0 or
     above MATCH_LENGTH_MAX becomes None ("not known") before the field's own bound is asked, so the
-    report is not refused for it. Every other value is read by the field, and a number that the
-    field reads out of a text ("86401") is held to MATCH_LENGTH_MAX too. A length that is wrong but
-    inside the bounds is not seen here."""
+    report is not refused for it. What is no whole number (a text, a fraction, true) is None before
+    this runs (null_scalars_over_bound). A length that is wrong but inside the bounds is not seen
+    here."""
     def known(cls, v, read, info):
-        if not (type(v) is int or type(v) is float and v.is_integer()) or 0 <= v <= MATCH_LENGTH_MAX:
+        if not _whole_number(v) or 0 <= v <= MATCH_LENGTH_MAX:
             v = read(v)
             if v is None or v <= MATCH_LENGTH_MAX:
                 return v
@@ -108,6 +454,13 @@ class MatchReport(BaseModel):
     p2_rounds_won: int = Field(..., ge=0, le=10, examples=[1])
     p1_points_total: int = Field(0, ge=0, examples=[15])
     p2_points_total: int = Field(0, ge=0, examples=[8])
+    p1_game_points: int | None = None
+    p2_game_points: int | None = None
+
+    @field_validator("p1_game_points", "p2_game_points", mode="before")
+    @classmethod
+    def _game_points_ints_only(cls, value, info):
+        return _game_points_int_or_none(value, info.field_name)
     photon_room_id: str | None = Field(None, max_length=64)
     game_version: str | None = Field(None, max_length=32, examples=["v1.1.2.a75ee335a"])
     region: str | None = Field(None, max_length=8, examples=["us"])
@@ -266,8 +619,11 @@ class MatchReport(BaseModel):
     # permanently depress that player's DPS average with data nobody measured
     # (#257 — NULL and 0 are different facts). ge=-1 lets the sentinel through
     # validation; submit_match maps any negative to NULL before storing.
-    local_damage_dealt: int | None = Field(None, ge=-1, le=100_000_000)
-    opp_damage_dealt: int | None = Field(None, ge=-1, le=100_000_000)
+    # SR-CEIL: the damage totals take the whole C# int range the mod can send
+    # ((int) of its float total), the same range as one damage sample; any
+    # negative is stored as NULL by submit_match (_obs), never refused.
+    local_damage_dealt: int | None = Field(None, ge=SAMPLE_VALUE_MIN, le=SAMPLE_VALUE_MAX)
+    opp_damage_dealt: int | None = Field(None, ge=SAMPLE_VALUE_MIN, le=SAMPLE_VALUE_MAX)
     local_max_single_hit: int | None = Field(None, ge=-1, le=10_000_000)
     opp_max_single_hit: int | None = Field(None, ge=-1, le=10_000_000)
     local_max_health: int | None = Field(None, ge=-1, le=100_000_000)
@@ -276,6 +632,9 @@ class MatchReport(BaseModel):
     opp_best_bounce_kill: int | None = Field(None, ge=-1, le=100_000)
     local_damage_timeline: str | None = Field(None, max_length=1024)
     opp_damage_timeline: str | None = Field(None, max_length=1024)
+    # SR-CEIL: the rule for a sample (sample_stream_over_ceiling above).
+    check_sample_ceiling = field_validator(*MATCH_SAMPLE_FIELDS, mode="before")(_sample_stream_ceiling)
+    null_over_bound = model_validator(mode="before")(null_scalars_over_bound)   # SR-CEIL: scalars
     local_deaths: int | None = Field(None, ge=0, le=1000)
     local_deaths_boundary: int | None = Field(None, ge=0, le=1000)
     local_deaths_own_bullet: int | None = Field(None, ge=0, le=1000)
@@ -851,6 +1210,11 @@ class MatchHistoryEntry(BaseModel):
     opp_damage_dealt: int | None = None
     player_damage_timeline: str | None = None
     opp_damage_timeline: str | None = None
+    # SR-CEIL: a stored stream that fails the sample rule is returned absent.
+    check_stream_out = field_validator(
+        "point_timeline", "point_times", "player_fps_timeline", "opp_fps_timeline", "player_ping_timeline",
+        "opp_ping_timeline", "player_hit_timeline", "opp_hit_timeline", "player_block_timeline",
+        "opp_block_timeline", "player_damage_timeline", "opp_damage_timeline", mode="after")(_stream_out_rule)
     player_deaths: int | None = None
     player_deaths_boundary: int | None = None
     player_deaths_own_bullet: int | None = None
@@ -1659,6 +2023,12 @@ class HealthResponse(BaseModel):
     # identity only. A code constant, equal on both roles by construction;
     # probed by the release train alone (#306). No default.
     cheat_tab_build: int
+    # report_intake_build: release-train verification plumbing, not a design
+    # mechanism (main._REPORT_INTAKE_BUILD; 1 = this build carries the report
+    # intake batch: the sample rule, the games' points totals, one record a
+    # played game). Build identity only. A code constant, equal on both roles
+    # by construction; probed by the release train alone (#306). No default.
+    report_intake_build: int
     # player_reports_build: release-train verification plumbing, not a design
     # mechanism (main._PLAYER_REPORTS_BUILD; 1 = landing 2: the player reports and
     # the rest of its batch; 2 = with the report mends). Build identity only. A
@@ -2229,19 +2599,21 @@ def _not_recorded_when_invalid(value, handler):
         return None
 
 
-# The one rule of the advisory observations a 2v2, 1v2 or FFA report carries
-# outside its HMAC canonical: every field of a TeamPlayerTelemetry blob, each
-# such blob as a whole (the 2v2 and 1v2 seat blobs, the FFA entry's
-# telemetry), and the 2v2 and 1v2 reports' point_timeline and point_times.
-# A value such a field refuses (wrong type, outside its bound, over its
-# length, not finite) is taken as None, "not recorded" (NULL in the row,
-# #257), and the report is validated, settled and answered exactly as one
-# without that field. Every signed or required field keeps its declaration
-# and its 422. The marker goes in the field's Annotated type with the bound in
+# ONE rule per advisory field of a report, all with one result: the value is
+# taken as None, "not recorded" (NULL in the row, #257), and the report is
+# validated, settled and answered as one without that field.
+#   a number   null_scalars_over_bound (type, bound, finite, its rate pair; a
+#              whole match_duration outside its bounds: _length_or_not_known);
+#   a stream   _sample_stream_ceiling (the *_SAMPLE_FIELDS lists) or, for the
+#              FFA scoring timeline, _ffa_timeline_rule;
+#   the rest   NotRecordedWhenInvalid, below: a telemetry block that is no
+#              object, and death_times, whose seconds may carry decimals.
+# A field stands under exactly one of them (test_observation_not_recorded.py's
+# census). Every signed or required field keeps its declaration and its 422.
+# NotRecordedWhenInvalid goes in the field's Annotated type with the bound in
 # its Field(...): pydantic applies the Field's constraints inside the wrap, so
-# the bound is written once, at the field. The api logs the names of the
-# fields a request had taken as not recorded (main._log_not_recorded, through
-# not_recorded_fields below).
+# the bound is written once, at the field. What any rule emptied is named by
+# not_recorded_fields, the one list of names (main._log_not_recorded).
 NotRecordedWhenInvalid = WrapValidator(_not_recorded_when_invalid)
 
 
@@ -2251,50 +2623,34 @@ def carries_not_recorded_rule(info) -> bool:
                for m in info.metadata)
 
 
-def _model_types(annotation) -> list:
-    """The BaseModel classes named anywhere in `annotation`."""
-    found = []
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        found.append(annotation)
-    for arg in get_args(annotation):
-        found.extend(_model_types(arg))
-    return found
-
-
-@functools.lru_cache(maxsize=None)
-def _reaches_rule(cls) -> bool:
-    """True when a field of `cls`, or of a model one of its fields names,
-    carries the rule."""
-    for info in cls.model_fields.values():
-        if carries_not_recorded_rule(info):
-            return True
-        if any(t is not cls and _reaches_rule(t) for t in _model_types(info.annotation)):
-            return True
-    return False
+NOTHING_RECORDED = ("", SAMPLE_DIALECT)   # a stream the client sends when it measured nothing: no value
 
 
 def not_recorded_fields(model: BaseModel, sent: Any, prefix: str = "") -> list[str]:
-    """The dotted names ("t1a_telemetry.kills", "players[2].telemetry") of
-    the fields carrying NotRecordedWhenInvalid that `model` holds as None
-    although `sent`, the decoded body it was validated from, carried a value
-    for them: the values their declarations refused. Names only, never a
-    value. A `sent` that is not a dict names nothing."""
+    """The dotted names ("t1a_telemetry.kills", "players[2].telemetry",
+    "local_ping_avg") of the fields `model` holds as None although `sent`, the
+    decoded body it was validated from, carried a value for them: what the
+    rules of this module took as not recorded, read off what they did, so a
+    rule added later needs no second list. A stream of nothing
+    (NOTHING_RECORDED) is no value; the other words the client has for "not
+    measured" (-1 in the 1v1 damage figures, 0, null, a key left out) are kept
+    or absent, so they are never named. Names only, never a value. A `sent`
+    that is not a dict names nothing."""
     out: list[str] = []
     if not isinstance(sent, dict):
         return out
-    for name, info in type(model).model_fields.items():
+    for name in type(model).model_fields:
         if name not in sent:
             continue
         held, given = getattr(model, name, None), sent[name]
         if held is None:
-            if given is not None and carries_not_recorded_rule(info):
+            if given is not None and given not in NOTHING_RECORDED:
                 out.append(prefix + name)
         elif isinstance(held, BaseModel):
-            if _reaches_rule(type(held)):
-                out.extend(not_recorded_fields(held, given, f"{prefix}{name}."))
+            out.extend(not_recorded_fields(held, given, f"{prefix}{name}."))
         elif isinstance(held, list) and isinstance(given, list) and len(held) == len(given):
             for i, (h, g) in enumerate(zip(held, given)):
-                if isinstance(h, BaseModel) and _reaches_rule(type(h)):
+                if isinstance(h, BaseModel):
                     out.extend(not_recorded_fields(h, g, f"{prefix}{name}[{i}]."))
     return out
 
@@ -2304,24 +2660,26 @@ class TeamPlayerTelemetry(BaseModel):
     the 1v2 seat blob too, and the FFA entry's telemetry. Advisory — NOT in
     any HMAC. The reporter's own slot comes from its counters; the other
     slots from each peer's cr_gstats Photon prop. Bounds mirror MatchReport's
-    so a crafted value can't overflow a column and 500 the submit; every
-    field carries NotRecordedWhenInvalid, so a value outside its bound is
-    stored as NULL and never refuses the report."""
-    fps_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
-    ping_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
-    ping_avg: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=30000)
-    hit_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=1024)
-    block_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=1024)
+    so a crafted value can't overflow a column and 500 the submit; a value
+    its field's rule refuses is stored as NULL and never refuses the report."""
+    fps_timeline: str | None = Field(None, max_length=512)
+    ping_timeline: str | None = Field(None, max_length=512)
+    ping_avg: int | None = Field(None, ge=0, le=30000)
+    hit_timeline: str | None = Field(None, max_length=1024)
+    block_timeline: str | None = Field(None, max_length=1024)
     # Aug 7 — cumulative damage-dealt CSV, matching the column migration 201
     # adds to team_match_telemetry. None from clients that predate it; NULL is
     # "not recorded", which is a different fact from a real zero (#257).
-    damage_dealt_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=1024)
-    bullets_fired: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
-    bullets_hit: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
-    blocks_activated: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
-    blocks_successful: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
-    keys_pressed: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=10000000)
-    active_seconds: Annotated[float | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=86400)
+    damage_dealt_timeline: str | None = Field(None, max_length=1024)
+    # SR-CEIL: the rule for a sample (sample_stream_over_ceiling).
+    check_sample_ceiling = field_validator(*TEAM_SAMPLE_FIELDS, mode="before")(_sample_stream_ceiling)
+    null_over_bound = model_validator(mode="before")(null_scalars_over_bound)   # SR-CEIL: scalars
+    bullets_fired: int | None = Field(None, ge=0, le=1000000)
+    bullets_hit: int | None = Field(None, ge=0, le=1000000)
+    blocks_activated: int | None = Field(None, ge=0, le=1000000)
+    blocks_successful: int | None = Field(None, ge=0, le=1000000)
+    keys_pressed: int | None = Field(None, ge=0, le=10000000)
+    active_seconds: float | None = Field(None, ge=0, le=86400)
     # Ask 9 (Nov 2026, migration 403): the combat facts every mode's session
     # report needs on every slot, so the report has ONE data model instead of a
     # 1v1 shape the other modes only partly fill. Advisory, outside every HMAC
@@ -2331,11 +2689,11 @@ class TeamPlayerTelemetry(BaseModel):
     # reporter's observation of this player (FFA's SIGNED kills stay on the
     # entry); kill_timeline is cumulative on the fps grid like
     # damage_dealt_timeline; death_times is the seconds since match start of
-    # each death ("12.4,47.0"), the grammar matches.point_times uses.
-    damage_dealt: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=10000000)
-    kills: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=2000)
-    deaths: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=2000)
-    kill_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    # each death ("12.4,47.0"; the mod sends whole seconds).
+    damage_dealt: int | None = Field(None, ge=0, le=10000000)
+    kills: int | None = Field(None, ge=0, le=2000)
+    deaths: int | None = Field(None, ge=0, le=2000)
+    kill_timeline: str | None = Field(None, max_length=512)
     death_times: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
 
 
@@ -2354,6 +2712,13 @@ class TeamMatchReport(BaseModel):
     t2_rounds_won: int = Field(..., ge=0, le=10)
     t1_points_total: int = Field(0, ge=0)
     t2_points_total: int = Field(0, ge=0)
+    t1_game_points: int | None = None
+    t2_game_points: int | None = None
+
+    @field_validator("t1_game_points", "t2_game_points", mode="before")
+    @classmethod
+    def _game_points_ints_only(cls, value, info):
+        return _game_points_int_or_none(value, info.field_name)
     winner_team: int = Field(..., ge=1, le=2)
     photon_room_id: str | None = Field(None, max_length=64)
     game_version: str | None = Field(None, max_length=32)
@@ -2381,13 +2746,15 @@ class TeamMatchReport(BaseModel):
     # the frozen eleven-field canonical. None from every other report.
     game_id: str | None = Field(None, max_length=64)
     game_id_sig: str | None = Field(None, max_length=128)
+    null_over_bound = model_validator(mode="before")(null_scalars_over_bound)   # SR-CEIL: scalars
     # Ask 9 (migration 403): the game's point events, the pair
     # matches.point_timeline / point_times carries for 1v1 ("1:0,1:1": the two
-    # sides' totals after each point; the seconds of each). The reporter's
-    # GameStateWatcher polls them in every room; team 1 is the left side.
-    # Advisory, outside the frozen 11-field canonical; NotRecordedWhenInvalid.
-    point_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
-    point_times: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    # sides' totals after each point; the seconds of each); team 1 is the
+    # left side. Advisory, outside the frozen canonical, under the 1v1 pair's
+    # rule for a sample.
+    point_timeline: str | None = Field(None, max_length=512)
+    point_times: str | None = Field(None, max_length=512)
+    check_points = field_validator(*POINT_SAMPLE_FIELDS, mode="before")(_sample_stream_ceiling)
 
 
 class TeamMatchResponse(BaseModel):
@@ -2455,6 +2822,13 @@ class OvtMatchReport(BaseModel):
     duo_rounds_won: int = Field(..., ge=0, le=10)
     solo_points_total: int = Field(0, ge=0)
     duo_points_total: int = Field(0, ge=0)
+    solo_game_points: int | None = None
+    duo_game_points: int | None = None
+
+    @field_validator("solo_game_points", "duo_game_points", mode="before")
+    @classmethod
+    def _game_points_ints_only(cls, value, info):
+        return _game_points_int_or_none(value, info.field_name)
     winner_side: int = Field(..., ge=1, le=2)  # 1 = solo, 2 = duo
     photon_room_id: str | None = Field(None, max_length=64)
     game_version: str | None = Field(None, max_length=32)
@@ -2477,6 +2851,9 @@ class OvtMatchReport(BaseModel):
     solo_damage_timeline: str | None = Field(None, max_length=1024)
     duo_a_damage_timeline: str | None = Field(None, max_length=1024)
     duo_b_damage_timeline: str | None = Field(None, max_length=1024)
+    # SR-CEIL: the rule for a sample (sample_stream_over_ceiling).
+    check_sample_ceiling = field_validator(*OVT_SAMPLE_FIELDS, mode="before")(_sample_stream_ceiling)
+    null_over_bound = model_validator(mode="before")(null_scalars_over_bound)   # SR-CEIL: scalars
     # Stage 2 (V3 S5): the advisory game id of a flagged room's report and
     # its separate signature over "game-id:{G}:{reporter}:{room}", outside
     # the frozen ten-field canonical. None from every other report.
@@ -2484,14 +2861,19 @@ class OvtMatchReport(BaseModel):
     game_id_sig: str | None = Field(None, max_length=128)
     # Ask 9 (migration 403): per-seat telemetry blobs like the 2v2 report's
     # (fps/ping/hit/block/damage timelines, counters, kills, deaths), stored
-    # in ovt_match_telemetry, plus the game's point events (solo is the left
-    # side). None from clients that predate them. Advisory, outside the
-    # frozen 10-field canonical; NotRecordedWhenInvalid on each.
+    # in ovt_match_telemetry. None from clients that predate them. Advisory,
+    # outside the frozen 10-field canonical; NotRecordedWhenInvalid on each.
     solo_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
     duo_a_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
     duo_b_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
-    point_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
-    point_times: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    # Ask 9 (migration 403): the game's point events, the pair
+    # matches.point_timeline / point_times carries for 1v1 ("1:0,1:1": the two
+    # sides' totals after each point; the seconds of each); solo is the
+    # left side. Advisory, outside the frozen canonical, under the 1v1 pair's
+    # rule for a sample.
+    point_timeline: str | None = Field(None, max_length=512)
+    point_times: str | None = Field(None, max_length=512)
+    check_points = field_validator(*POINT_SAMPLE_FIELDS, mode="before")(_sample_stream_ceiling)
 
 
 class OvtMatchResponse(BaseModel):
@@ -2597,7 +2979,7 @@ class FfaPlayerEntry(BaseModel):
     steam_id: str = Field(..., max_length=20)
     display_name: str = Field("Player", max_length=64)
     slot: int = Field(0, ge=0, le=15)
-    rounds_won: int = Field(0, ge=0, le=20)
+    rounds_won: int = Field(0, ge=0, le=FFA_ROUNDS_WON_MAX)
     points_total: int = Field(0, ge=0, le=200)
     # Placement tie-break (rounds, then points, then kills) — but ONLY when
     # the report verified under the v2 canonical, which SIGNS kills, AND the
@@ -2616,9 +2998,14 @@ class FfaPlayerEntry(BaseModel):
     # pre-v1.35.3 client that never sends the field from a player who genuinely
     # dealt no damage. A `0` default would make both arrive as 0, and either the
     # avg-damage aggregate counts phantom zeros or it discards real ones (#257).
-    damage_dealt: int | None = Field(None, ge=0, le=10000000)
+    # SR-CEIL: le is the C# int maximum, what the mod can send
+    # (Math.Max(0, damageDealt)), the same range as one damage sample.
+    damage_dealt: int | None = Field(None, ge=0, le=SAMPLE_VALUE_MAX)
     kill_timeline: str | None = Field(None, max_length=512)
     damage_dealt_timeline: str | None = Field(None, max_length=1024)
+    # SR-CEIL: the rule for a sample (sample_stream_over_ceiling).
+    check_sample_ceiling = field_validator(*FFA_SAMPLE_FIELDS, mode="before")(_sample_stream_ceiling)
+    null_over_bound = model_validator(mode="before")(null_scalars_over_bound)   # SR-CEIL: scalars
     left_early: bool = False
     # True = left in an EARLIER game of the sitting (roster ghost: holds the
     # slot for the frozen-roster check, never rated/rewarded). False +
@@ -2637,7 +3024,10 @@ class FfaPlayerEntry(BaseModel):
     # HMAC canonical, like absent and damage_dealt; submit_ffa_match refutes
     # contradictions in the signed points and rounds. Bounded so a crafted
     # value cannot overflow the SMALLINT column.
+    # On an entry that did not leave, a value that does not fit is dropped
+    # (null_unused_leave_figure) instead of refusing the report.
     game_points_at_leave: int | None = Field(None, ge=0, le=32000)
+    drop_unused_leave_figure = model_validator(mode="before")(null_unused_leave_figure)
     fps: int | None = Field(None, ge=0, le=10000)
     # Generous hard bounds (reject only absurd bodies — the quarantine path
     # persists full payloads, so unbounded lists are a storage-inflation
@@ -2674,7 +3064,7 @@ class FfaMatchReport(BaseModel):
     kills tie-break applies only to v2-verified reports.
     """
     lobby_id: str
-    players: list[FfaPlayerEntry] = Field(..., min_length=2, max_length=10)
+    players: list[FfaPlayerEntry] = Field(..., min_length=2, max_length=FFA_PLAYERS_MAX)
     winner_steam_id: str = Field(..., max_length=20)
     photon_room_id: str | None = Field(None, max_length=64)
     game_version: str | None = Field(None, max_length=32)
@@ -2689,10 +3079,76 @@ class FfaMatchReport(BaseModel):
     # engine (score-progression hover graph). Outside the frozen HMAC
     # canonical; absent from pre-timeline clients.
     timeline: str | None = Field(None, max_length=2000)
+    # SR-CEIL: the FFA token rule (ffa_score_events); a failing timeline is NULL.
+    check_timeline_rule = field_validator("timeline", mode="before")(_ffa_timeline_rule)
     # FFA readmission (V3 P3): 1 when the reporting seat holds a local lag
     # record for this game. Outside the HMAC canonical and advisory: it can
     # only move its own report behind the continuous reports of the game.
     self_lag: int = Field(0, ge=0, le=1)
+    null_over_bound = model_validator(mode="before")(null_scalars_over_bound)   # SR-CEIL: scalars
+
+
+def report_as_stored(obj):
+    """A decoded report payload as its request model stores it today: the
+    identity two copies of one report are compared by. A held row keeps the
+    report as the models of ITS day parsed it, and the body as received is
+    not on file, so the received form cannot be compared for a row held
+    before a change of these rules; both copies are read through today's
+    model instead, which gives one value whenever they came from one body.
+    Every rule of the model is applied (streams, scalars, pairs, the leave
+    figure), so a rule added later needs no second copy here. The model is
+    named by the payload's own keys. A payload it does not take (a row the
+    deletion scrub rewrote, or no report at all) keeps every value except
+    the failing streams."""
+    if isinstance(obj, dict):
+        for key, model in (("players", FfaMatchReport), ("t1a", TeamMatchReport),
+                           ("solo", OvtMatchReport), ("player1", MatchReport)):
+            if key in obj:
+                try:
+                    return model.model_validate(obj).model_dump(mode="json")
+                except ValidationError:
+                    break
+    return sample_ceiling_applied(obj)
+
+
+def _fields_only(ann):
+    """An annotation with every report model in it replaced by its fields_only_model."""
+    if isinstance(ann, type) and issubclass(ann, BaseModel):
+        return fields_only_model(ann)
+    args = typing.get_args(ann)
+    if not args or not any(isinstance(a, type) and issubclass(a, BaseModel) for a in args):
+        return ann
+    args = tuple(_fields_only(a) for a in args)
+    if typing.get_origin(ann) in (typing.Union, types.UnionType):
+        return typing.Union[args]
+    return typing.get_origin(ann)[args]
+
+
+def _bare_field(info):
+    """A copy of a FieldInfo without NotRecordedWhenInvalid: its bounds stay."""
+    info = copy.copy(info)
+    info.metadata = [m for m in info.metadata if getattr(m, "func", None) is not _not_recorded_when_invalid]
+    return info
+
+
+@functools.lru_cache(maxsize=None)
+def fields_only_model(cls):
+    """A model with the fields and bounds of `cls`, nested models included,
+    and none of their validators, NotRecordedWhenInvalid (a validator that
+    stands in the field's own declaration) among them."""
+    return create_model(cls.__name__ + "Fields", __config__=dict(cls.model_config) or None,
+                        **{n: (_fields_only(f.annotation), _bare_field(f)) for n, f in cls.model_fields.items()})
+
+
+def held_report_strict(cls, text):
+    """A held report's JSON text, its types checked strictly field by field,
+    then read as its own model `cls` (so the intake rules apply to what is
+    returned). The check runs on fields_only_model: a mode="before"
+    validator on the model hands pydantic Python values, for which strict
+    mode refuses a time sent as a string, and the intake rules turn a wrong
+    type into None before strict mode can see it."""
+    fields_only_model(cls).model_validate_json(text, strict=True)
+    return cls.model_validate_json(text)
 
 
 class FfaMatchResponse(BaseModel):

@@ -1344,6 +1344,7 @@
    ],
    "held": [
     "ffa_lobbies",
+    "ffa_seat_readmissions",
     "players"
    ],
    "keys": [
@@ -1360,6 +1361,7 @@
    ],
    "held": [
     "ffa_lobbies",
+    "ffa_seat_readmissions",
     "players"
    ],
    "keys": [
@@ -1436,8 +1438,11 @@
    "class": "READ",
    "entries": [
     "_ffa_readmit_janitor",
+    "admin_accept_quarantine",
+    "admin_credit_quarantine",
     "ffa_queue_leave",
-    "ffa_readmit_offer"
+    "ffa_readmit_offer",
+    "submit_ffa_match"
    ],
    "held": [
     "?",
