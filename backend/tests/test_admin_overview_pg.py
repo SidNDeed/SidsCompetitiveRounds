@@ -687,6 +687,13 @@ async def _file_world(db):
             extra["winner_id"] = oid
         await ins(db, "matches", player1_id=oid, player2_id=pid, p1_rounds_won=5, p2_rounds_won=1,
                   photon_room_id=room(), is_ranked=ranked, ended_at=now - d, **extra)
+    # a voided series and voided games: in no number of the file, as on the page
+    void = {"invalidated_at": now, "invalidation_reason": "ao_test"}
+    await ins(db, "ranked_series", player1_id=pid, player2_id=oid, status="completed", winner_id=pid,
+              completed_at=now, **void)
+    for ranked in (True, False):
+        await ins(db, "matches", player1_id=pid, player2_id=oid, p1_rounds_won=5, p2_rounds_won=1, winner_id=pid,
+                  photon_room_id=room(), is_ranked=ranked, ended_at=now - d, **void)
     return {"now": now, "d": d, "m": m, "pid": pid, "sid": sid, "oid": oid, "osid": osid, "series": open_s["id"]}
 
 
@@ -839,10 +846,17 @@ async def check_usual(db):
             await ins(db, "ranked_series", player1_id=one_, player2_id=two_, status="completed", winner_id=pid,
                       completed_at=now)
         return pid
-    await one(20, 4, 4)                    # 4 / (16 + 4 + 4)
+    void = {"invalidated_at": now, "invalidation_reason": "ao_test"}
+    first = await one(20, 4, 4)            # 4 / (16 + 4 + 4), and a voided series is none of the four
+    for one_, two_ in ((first, foe), (foe, first)):
+        await ins(db, "ranked_series", player1_id=one_, player2_id=two_, status="completed", winner_id=first,
+                  completed_at=now, **void)
     await one(20, 0, 2)                    # 0
     await one(24, 12, 16)                  # 12 / (20 + 16 + 12)
-    await one(19, 50, 0)                   # under twenty games
+    short = await one(19, 50, 0)           # under twenty games: a voided game is not the twentieth
+    for one_, two_ in ((short, foe), (foe, short)):
+        await ins(db, "matches", player1_id=one_, player2_id=two_, p1_rounds_won=5, p2_rounds_won=1, winner_id=short,
+                  photon_room_id=room(), is_ranked=True, ended_at=now, **void)
     await one(20, 60, 0, deleted_at=now)   # deleted
     # `foe` has every game above: 103 ranked games, no disconnect, so a fourth share of 0
     v = await ao.dc_share_usual(db)
@@ -1165,6 +1179,11 @@ MUTANTS = [
        "m.muted_by_steam_id, 20"),
     _m(check_file_reports, "SQL_FILE_RECORD", "pr.details, NULL, COUNT(*) OVER ()",
        "pr.details, NULL, 20"),
+    # REVERSALS 5: a voided game and a voided series stand in no number (again last)
+    _m(check_file_numbers, "SQL_FILE_NUMBERS", " AND m.invalidated_at IS NULL", ""),
+    _m(check_file_numbers, "SQL_FILE_NUMBERS", " AND rs.invalidated_at IS NULL", ""),
+    _m(check_usual, "SQL_USUAL", " AND m.invalidated_at IS NULL", "", 2),
+    _m(check_usual, "SQL_USUAL", " AND rs.invalidated_at IS NULL", "", 2),
 ]
 
 
@@ -1245,21 +1264,21 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 
 # The time-kept states of the five measures' paths below (lesson 1395), each with its line at a0c73376 and its
 # window. A refresh that falls due inside a counted call adds its statement to that call's count:
-# - the rank colours, main._rank_colors_cache (main.py:389), refreshed by main._rank_colors (main.py:409, due at
-#   :411) through main._rank_info (main.py:456), which admin_overview.player_file calls for a live account
-#   (admin_overview.py:677): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:388; a failed read is kept the same
-#   300 s, main.py:427). On the file's and the route's paths. Its read reaches Counted as one statement
+# - the rank colours, main._rank_colors_cache (main.py:409), refreshed by main._rank_colors (main.py:429, due at
+#   :411) through main._rank_info (main.py:476), which admin_overview.player_file calls for a live account
+#   (admin_overview.py:681): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:408; a failed read is kept the same
+#   300 s, main.py:447). On the file's and the route's paths. Its read reaches Counted as one statement
 #   (_whole_colours_read); its savepoint and release go through the session's begin_nested, which Counted does
 #   not see (the engine's observer test holds them).
-# - the usual share, admin_overview._usual (admin_overview.py:602), refreshed by dc_share_usual
-#   (admin_overview.py:617, called for every answer at :663): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
+# - the usual share, admin_overview._usual (admin_overview.py:606), refreshed by dc_share_usual
+#   (admin_overview.py:621, called for every answer at :667): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
 #   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
 #   test's own reset, never by the clock.
-# - the kept overview, admin_overview._kept (admin_overview.py:529): 20 s (KEEP_S, admin_overview.py:48). Read by
-#   shared_overview alone (the overview route, main.py:95360 since _activity_online_count, 90654 at a0c73376); the
+# - the kept overview, admin_overview._kept (admin_overview.py:533): 20 s (KEEP_S, admin_overview.py:48). Read by
+#   shared_overview alone (the overview route, main.py:96185 since _activity_online_count, 90654 at a0c73376); the
 #   measure calls build directly, so no measured path reads it.
-# The log's read (main._modlog_answer, main.py:29007), the admin check (main._require_admin, main.py:53541) and
-# build (admin_overview.py:459) keep nothing by time.
+# The log's read (main._modlog_answer, main.py:29284), the admin check (main._require_admin, main.py:54142) and
+# build (admin_overview.py:463) keep nothing by time.
 # THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
 # and one whole call of the same shape, the other player's where the call names one, runs through the same path
 # on the uncounted session, so the counted call a moment later finds every time-kept state of its path fresh, a

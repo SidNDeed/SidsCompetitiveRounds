@@ -2120,7 +2120,7 @@ def test_the_prune_batch_commits_per_series_so_it_cannot_hold_the_chain():
         return out
 
     loops = [n for n in fn.body if isinstance(n, ast.For)]
-    assert len(loops) == 3, f"expected the three prune modes, found {len(loops)}"
+    assert len(loops) == 4, f"expected the four prune modes, found {len(loops)}"
     for index, loop in enumerate(loops):
         commits = _commits(loop)
         continues = [n for n in ast.walk(loop) if isinstance(n, ast.Continue)]
@@ -2190,9 +2190,11 @@ def test_each_prune_mode_re_asks_its_whole_selection_under_its_own_lock():
             # ...and the bound value, not only the SQL spelling (#588).
             '"cutoff": int(',
         ],
+        # No term about a void: the selection asks none, and a series the
+        # automatic check voided stays 'active' with stakes that can only go
+        # back (REVERSALS 3; asserted below).
         "_still_b = ": [
             "rs.status = 'active'",
-            "rs.invalidated_at IS NULL",
             "rs.is_tournament = FALSE",
             "rs.p1_series_wins < 2 AND rs.p2_series_wins < 2",
             "EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id)",
@@ -2200,12 +2202,19 @@ def test_each_prune_mode_re_asks_its_whole_selection_under_its_own_lock():
             "make_interval(mins => CAST(:stalled AS integer))",
             '"stalled": int(',
         ],
+        "_still_d = ": [
+            "rs.invalidated_at IS NOT NULL",
+            "b.settled_at IS NULL",
+        ],
     }
     for marker, terms in mode_terms.items():
         recheck = slice_from(marker)
         assert "FOR NO KEY UPDATE" in recheck, f"{marker} does not lock"
         for term in terms:
             assert term in recheck, f"{marker} re-check dropped: {term}"
+    for marker in ("_still_b = ", "_still_c = "):
+        assert "invalidated_at" not in slice_from(marker), (
+            f"{marker} drops a void series its selection picked, at every pass")
 
     # ...and mode 1 takes that lock BEFORE it moves any gold, which is the
     # order the admin reversal takes on the same rows.

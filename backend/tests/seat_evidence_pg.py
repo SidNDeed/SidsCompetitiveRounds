@@ -2,8 +2,8 @@
 
 One case schema per case, built the way the connect-failure lane builds its
 own (cf_pg.build, step for step: replay every numbered migration's DDL, the
-ORM makes the tables no migration makes, widen, replay again, 331 and 355
-whole), with two differences, both on purpose:
+ORM makes the tables no migration makes, widen, replay again, 331, 442 and
+355 whole), with two differences, both on purpose:
 
   - 368_seat_evidence.sql is held out of both replays, and the ORM does NOT
     create its nine tables, so 368 runs WHOLE, as its first apply, on a schema
@@ -167,6 +167,10 @@ async def build(case, dsn):
                   if f[1] not in lh._ALREADY and (f[0], f[1]) not in lh.REPLAY_KNOWN]
     assert not unexpected, unexpected[:5]
     await conn.execute(io.open(cf_pg.M331, encoding="utf-8").read())
+    # 442 is held out of the replays by cf_pg.HELD_OUT. Its one schema
+    # statement alters 331's title_ladder_credits alone (365 not needed), so
+    # it runs whole right after 331, and this schema is cf_pg.build's again.
+    await conn.execute(io.open(cf_pg.M442, encoding="utf-8").read())
     await cf_pg.apply_355(conn)
     present = await conn.fetchval(
         "SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() "

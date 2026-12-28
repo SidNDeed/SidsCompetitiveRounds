@@ -35,6 +35,7 @@ from test_title_ladder_route_contract import _answer          # noqa: E402
 from test_health_ladder_hook_marker import _health            # noqa: E402
 
 M365 = "365_title_ladders_five_tiers.sql"
+M442 = "442_void_counters_credit_delta.sql"   # the hook writes title_ladder_credits.delta
 M366 = "366_title_refunds_voidshot_kingslayer.sql"
 
 
@@ -390,6 +391,7 @@ async def _make_schema(schema, extra=""):
         await conn.execute('SET search_path TO "%s"' % schema)
         await conn.execute(lane.prereq_sql())
         await conn.execute(lane.migration_text(M365))
+        await conn.execute(lane.migration_text(M442))
         if extra:
             await conn.execute(extra)
     finally:

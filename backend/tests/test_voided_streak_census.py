@@ -30,7 +30,23 @@ inside the innermost function that holds it:
       "streak"; or
   (c) it is bound by an assignment to a name, and that name, or a name later
       assigned from an expression that reads it (followed to a fixed point),
-      contains "streak" or is passed to a call whose callee contains "streak".
+      contains "streak" or is passed to a call whose callee contains "streak";
+      or
+  (d) a walk by reading: its function is a key of READ_WALKS and the
+      assignment that binds it has that key's target. This is for a walk whose
+      result is bound to a neutral name and written through SQL text or dict
+      keys, which no other arm reaches. Each key must be a WALK row.
+
+THE LIMIT: the filter is checked by alias in the statement's text. In
+_void_recount's statement the alias m is read twice. CTE g holds the filter;
+CTE r reads valid and voided games on purpose and carries
+"(m.invalidated_at IS NULL) AS valid". So this census cannot tell a dropped
+filter in g from the statement as it stands. Two things hold that line in its
+place: the void census, through its key's frozen `tests` of 1
+(test_void_counters_census.py::test_every_reader_is_classed_counted_and_in_force_by_class),
+and the recount cases of test_void_counters_pg.py
+(test_pg_the_recount_after_a_retro_void_lowers_the_casual_streak,
+test_pg_a_recount_that_raises_a_run_grants_nothing).
 
 Every red kind has a planted control below.
 
@@ -81,10 +97,13 @@ CLASSIFIED = {
     ("main.py", "get_recent_series"): (NOT, "passes get_ranked_streak's value through"),
     ("main.py", "get_recent_multimode_series"): (NOT, "docstring mention only"),
     ("main.py", "get_player_rating_history"): (NOT, "docstring mention only"),
+    ("main.py", "_write_streak_counters"): (NOT, "writes stored counters; holds no statement"),
+    ("main.py", "_void_recount"): (WALK, "matches, newest first: recounts consecutive_sweeps and casual_win_streak after a void"),
     ("title_ladders.py", "record_completed_games"): (NOT, "writes the stored Apex run counter"),
     ("title_ladders.py", "get_title_ladders"): (NOT, "reads the stored Apex run counter"),
     ("title_ladders.py", "counted_delta"): (NOT, "docstring mention only"),
     ("title_ladders.py", "record_late_play_gold"): (NOT, "a gold source label"),
+    ("title_ladders.py", "void_recount_ladders"): (WALK, "claimed games on matches, newest first: recounts the Apex streak after a void"),
     (BOT_FILE, "streak_str"): (NOT, "a label for a signed number", ()),
     (BOT_FILE, "_streak_field"): (NOT, "reads the server field its caller names", ()),
     (BOT_FILE, "cmd_rank"): (NOT, "shows server fields",
@@ -94,6 +113,13 @@ CLASSIFIED = {
                                 ("current_ranked_game_streak", "current_casual_streak",
                                  "best_ranked_streak", "best_casual_streak", "current_streak")),
     (BOT_FILE, "log_series_result"): (NOT, "shows server fields", ("p1_streak", "p2_streak")),
+}
+
+# Arm (d), a walk by reading: (file, function) -> the name its walk statement
+# is bound to. Every key is a WALK row of CLASSIFIED (a stale key is red).
+READ_WALKS = {
+    ("main.py", "_void_recount"): "row",
+    ("title_ladders.py", "void_recount_ladders"): "run",
 }
 
 
@@ -183,8 +209,9 @@ def _reads(node):
             if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
 
 
-def streak_walk_statements(tree, filename="<src>"):
+def streak_walk_statements(tree, filename="<src>", read_walks=None):
     """[(filename, line, function, sql)] for every streak-walk statement."""
+    read_walks = READ_WALKS if read_walks is None else read_walks
     found = []
     for scope in _scopes(tree):
         assigns = [n for n in scope.nodes if isinstance(n, (ast.Assign, ast.AnnAssign))
@@ -218,6 +245,9 @@ def streak_walk_statements(tree, filename="<src>"):
                             names |= _targets(a)
                             grew = True
                 walk = any("streak" in n.lower() for n in names) or bool(names & passed)
+            target = read_walks.get((filename, scope.name))
+            if not walk and bound is not None and target in _targets(bound):
+                walk = True   # (d): a walk by reading
             if walk:
                 found.append((filename, node.lineno, scope.name, sql))
     return found
@@ -270,10 +300,11 @@ def _bot_walks(fn):
     return any("/matches" in s or s == "won" for s in _strings(fn))
 
 
-def census_findings(trees, table, bot_file=BOT_FILE):
+def census_findings(trees, table, bot_file=BOT_FILE, read_walks=None):
     """Every red finding of the census, as (kind, file, function, detail)."""
+    read_walks = READ_WALKS if read_walks is None else read_walks
     uni = universe(trees)
-    stmts = [s for f, t in trees.items() for s in streak_walk_statements(t, f)]
+    stmts = [s for f, t in trees.items() for s in streak_walk_statements(t, f, read_walks)]
     found = []
     for key in sorted(set(uni) - set(table)):
         found.append(("unclassified", key[0], key[1], uni[key].lineno))
@@ -283,6 +314,8 @@ def census_findings(trees, table, bot_file=BOT_FILE):
     with_stmt = {(f, fn) for f, _line, fn, _sql in stmts}
     for key in sorted(walk_keys - with_stmt):
         found.append(("walk_row_without_statement", key[0], key[1], table[key][1]))
+    for key in sorted(k for k in set(read_walks) - walk_keys if k[0] in trees):
+        found.append(("read_walk_without_walk_row", key[0], key[1], read_walks[key]))
     for f, line, fn, sql in stmts:
         if (f, fn) not in walk_keys:
             found.append(("statement_outside_walk_row", f, fn, line))
@@ -363,17 +396,33 @@ async def stats(db, pid):
     return my_streak_rows
 '''
 
+_P_READ = '''
+async def recount(db, pid):
+    row = (await db.execute(text("""
+        SELECT m.winner_id FROM matches m
+        WHERE (m.player1_id = :pid OR m.player2_id = :pid)
+        ORDER BY m.created_at DESC
+    """), {"pid": pid})).first()
+    await db.execute(text("UPDATE players SET casual_win_streak = :n WHERE id = :pid"),
+                     {"n": len(row or ()), "pid": pid})
+'''
+_P_READ_WALKS = {("planted.py", "recount"): "row"}
+
 ARMS = [
     (_P_FN_NAME, "get_some_streak", ("ranked_series", "rs")),
     (_P_CALL_ARG, "stats", ("matches", "m")),
     (_P_FLOW, "stats", ("team_series", "s")),
     (_P_NAME, "stats", ("team_matches", "tm")),
+    (_P_READ, "recount", ("matches", "m")),
 ]
-ARM_IDS = ["function_name", "call_argument", "flow_to_streak_call", "bound_name"]
+ARM_IDS = ["function_name", "call_argument", "flow_to_streak_call", "bound_name", "read_walk"]
 
 
-def _planted(src, table, name="planted.py"):
-    return census_findings({name: ast.parse(src)}, table)
+def _planted(src, table, name="planted.py", read_walks=None):
+    """The planted file's (d) entries are those of _P_READ_WALKS its table names."""
+    if read_walks is None:
+        read_walks = {k: v for k, v in _P_READ_WALKS.items() if k in table}
+    return census_findings({name: ast.parse(src)}, table, read_walks=read_walks)
 
 
 @pytest.mark.parametrize("src, fn, table", ARMS, ids=ARM_IDS)
@@ -422,6 +471,19 @@ async def profile_line(db, pid):
 '''
     got = _planted(src, {("planted.py", "profile_line"): (WALK, "planted")})
     assert [(k, n) for k, _f, n, _ in got] == [("walk_row_without_statement", "profile_line")], got
+
+
+def test_red_a_read_walk_without_its_entry_is_found_by_no_arm():
+    """(d) is what finds the planted recount: with its entry gone (or its
+    target renamed) no arm reaches it, and its WALK row is red, never green."""
+    fixed = _P_READ.replace("ORDER BY", "AND m.invalidated_at IS NULL\n        ORDER BY", 1)
+    got = _planted(fixed, {("planted.py", "recount"): (WALK, "planted")}, read_walks={})
+    assert [(k, n) for k, _f, n, _ in got] == [("walk_row_without_statement", "recount")], got
+
+
+def test_red_a_read_walk_entry_that_is_no_walk_row():
+    got = _planted("def unrelated():\n    return 1\n", {}, read_walks=dict(_P_READ_WALKS))
+    assert [(k, n) for k, _f, n, _ in got] == [("read_walk_without_walk_row", "recount")], got
 
 
 def test_red_a_statement_the_arms_find_outside_a_walk_row():

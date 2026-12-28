@@ -519,7 +519,7 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '              -- Each distinct count below is a GROUP BY of its own: PostgreSQL\n'
                   '              -- can hash that, while COUNT(DISTINCT ...) sorts.\n'
                   '              JOIN matches m ON m.id = b.match_id\n'
-                  '             WHERE 1=1 '),
+                  '             WHERE m.invalidated_at IS NULL '),
                  ('dsntext',
                   '\n'
                   '    Poll queue status. Handles searching, matching, mutual ready-up, and '
@@ -2157,7 +2157,10 @@ for _k, _v in R11_COARSE_FROZEN.items():
 # 867, with the coarse 365; 865, 873, 890 and 898, with the coarse 361) are
 # the figures at those blocks' own edits. With MDPL's block at the end, the
 # total is 904. The report intake batch took two more out of the coarse list by
-# hand, 365 to 363; its block at the end names them.
+# hand, 365 to 363; its block at the end names them. The reversals (27 Dec 2026)
+# changed one form of the coarse list by hand and no count: the piece of the
+# cards statement in main._card_stats_rows that ends in WHERE asks for valid
+# games there (m.invalidated_at IS NULL, 1=1 before). It stays a SELECT.
 COARSE_COUNT = 363
 COMPLETE_COUNT = 219
 # Hand edit at the round-9 merge (W30b; the ro child's question 1; reviewed
@@ -3933,7 +3936,7 @@ FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
 # re-derivation; FROZEN_COUNT is 898 after the stack's block above (890 on the lane alone).
 MDPL_FROZEN = {
     'api/main.py': [
-        # main.py:49632, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
+        # main.py:50047, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
         #  it holds no DSN
         ('dsntext', ('MDPL r1, the hold-time figure; r2 HIGH 1, one armed path. For the\n'
                      "    length of one attempt, every statement the attempt's connection sends\n"
@@ -3974,7 +3977,7 @@ MDPL_FROZEN = {
                      '    most until its deadline (at most _DELETION_BUDGET_S after arrival)\n'
                      "    plus one arming's round trip, then its rollback. Returns the undo,\n"
                      '    which the bound runs when the attempt ends.')),
-        # main.py:49917, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
+        # main.py:50332, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
         #  DSN
         ('dsntext', ("The account deletion's bound (MDPL R6). The whole transaction runs\n"
                      '    again from fresh reads when PostgreSQL ends it as a deadlock victim or\n'
@@ -3991,7 +3994,7 @@ MDPL_FROZEN = {
                      '    round trip. Used up: 503 account_cleanup_contended with nothing written;\n'
                      '    the client\'s line reads "Deletion failed", which is true, and a second\n'
                      "    click starts afresh. FastAPI reads the wrapped function's signature.")),
-        # main.py:49598, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
+        # main.py:50013, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
         #  no DSN
         ('dsntext', ("The deletion's signal for a PostgreSQL error inside an attempt, or\n"
                      '    None when the error is not one of its two timeouts: a 57014\n'
@@ -3999,20 +4002,20 @@ MDPL_FROZEN = {
                      '    deadline has passed, is _DeletionPastDeadline; a 55P03 before it is a\n'
                      '    lock wait that reached _DELETION_WAIT_CAP_S, a held row or key\n'
                      '    (_DeletionRowHeld).')),
-        # main.py:49622, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
+        # main.py:50037, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
         #  listener that arms one attempt's statements on that attempt's own connection
         ('import', 'from sqlalchemy import event'),
-        # main.py:49627, _deletion_unlisten: the same module, to remove that listener
+        # main.py:50042, _deletion_unlisten: the same module, to remove that listener
         ('import', 'from sqlalchemy import event'),
     ],
     'api/main.py#complete': [
-        # main.py:49795, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
+        # main.py:50210, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
         #  attributes, so that only the methods the attempt set are taken back
         ('alias', 'str __dict__'),
-        # main.py:49798, the undo removes a method the attempt set, only while the session still holds that
+        # main.py:50213, the undo removes a method the attempt set, only while the session still holds that
         #  same function
         ('dynamic', 'delattr(db, name)'),
-        # main.py:49792, puts the attempt's armed flush, commit and begin_nested on the session
+        # main.py:50207, puts the attempt's armed flush, commit and begin_nested on the session
         ('dynamic', 'setattr(db, name, fn)'),
     ],
     'tests/closed_walk.py#complete': [
@@ -4181,7 +4184,7 @@ FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
 # FROZEN_COUNT is 911 after this block (908 before it).
 REPORT_OBS_FROZEN = {
     'api/main.py': [
-        # main.py:62026, the docstring of _report_obs_after_answer (def at 60598): prose on when the REPORT-OBS
+        # main.py:62851, the docstring of _report_obs_after_answer (def at 62850): prose on when the REPORT-OBS
         #  line is written; it holds no DSN
         ('dsntext', ('The decorator each report route that takes an observation blob carries,\n'
                      '    directly under its @app.post. The REPORT-OBS line is written after the\n'
@@ -4195,7 +4198,7 @@ REPORT_OBS_FROZEN = {
                      '    registers is this wrapper; _keep_route_body, above @app.post, leaves the\n'
                      '    module name bound to the route function itself. The line is written by\n'
                      '    the total helper inside its own guard, so it never changes the answer.')),
-        # main.py:62059, the docstring of _keep_route_body (def at 60631): prose on which function the module
+        # main.py:62884, the docstring of _keep_route_body (def at 62883): prose on which function the module
         #  name stays bound to; it holds no DSN
         ('dsntext', ('Stands ABOVE @app.post on each route that carries\n'
                      '    _report_obs_after_answer: FastAPI has registered the wrapper, and the\n'
@@ -4206,7 +4209,7 @@ REPORT_OBS_FROZEN = {
                      '    writes no REPORT-OBS line, as before the wrapper.')),
     ],
     'api/main.py#complete': [
-        # main.py:62066, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
+        # main.py:62891, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
         #  functools.wraps sets on the wrapper, read to reach the route function itself
         ('alias', 'str __wrapped__'),
     ],
@@ -4224,7 +4227,7 @@ FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
 # statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
 OBS_NOT_RECORDED_FROZEN = {
     'api/schemas.py#complete': [
-        # schemas.py:2264, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        # schemas.py:2275, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
         #  validated report model; the name comes from the model's own model_fields, never from the request body
         ('dynamic', 'getattr(model, name, None)'),
     ],
@@ -4506,3 +4509,65 @@ UPLOAD_WAIT_COUNT = 1
 for _k, _v in UPLOAD_WAIT_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + UPLOAD_WAIT_COUNT
+
+# VOID-COUNTERS-1 (the integrator's word of 8 Dec 2026 on the lane's census read of 8 Dec 2026, which showed seven
+# moved forms): three forms replaced and one form admitted, each by name. Frozen by hand from that read's
+# own lines, not by a re-derivation. A "-" line names a frozen form that this block takes out, and list.remove
+# refuses if its text is not there whole. A "+" line names the form that stands now. The judgement, for each:
+#   - api/main.py, one import: sqlalchemy.orm.attributes.set_committed_value, which _void_recount uses to set the
+#     recounted columns on Player objects already loaded in the session. An ORM state helper: it opens no
+#     connection, reads no setting and builds no connection text. The lane's own change (the void's recount).
+#   - tests/cf_pg.py, the module docstring (dsntext): it names 442 among the migrations held out of both replays
+#     and run whole after 365. Its DSN sentence is unchanged.
+#   - tests/cf_pg.py build (wrapper): 442 runs whole after 365, then one catalogue read asserts
+#     title_ladder_credits.delta in the case's schema. Both use the build's own connection; the engine it opens
+#     is the same harness.bound_engine(dsn or DSN, schema) as before.
+#   - tests/test_title_ladder_hooks_live.py _build (wrapper): the same two changes, on its own connection; its
+#     engine is the same harness.bound_engine(DSN, schema) as before.
+# Three forms out, three in, one admitted: FROZEN_COUNT goes up by one.
+VOID_COUNTERS_MOVES = [
+    # the lane's own change: main.py imports set_committed_value for _void_recount
+    ('api/main.py', '+', 'import', 'from sqlalchemy.orm.attributes import set_committed_value'),
+    # the 442 fix in cf_pg: the module docstring names 442 among the held-out migrations (now)
+    ('tests/cf_pg.py', '+', 'dsntext', "Live PostgreSQL for the connect-failure lane (DESIGN V11): one case schema\nper case, built as the ladder suite builds its own.\n\nThe build (test_title_ladder_hooks_live._build, reused step for step): the\nDDL of every numbered migration is replayed, the ORM makes the tables no\nmigration makes, the mapped tables are widened, and the DDL is replayed again;\nthen the held-out migrations run whole, in this order: 331, then\n365_title_ladders_five_tiers.sql (it rewrites 331's tables, so a replay\ncannot run it before 331 exists; the ladder suite runs it the same way),\nthen 442_void_counters_credit_delta.sql (it adds a column to 331's\ntitle_ladder_credits, so it is held out for the same reason),\nthen 355, then 378_ffa_readmission.sql (it alters 355's tables). Two\ndifferences, both on purpose:\n\n  - 355_ffa_assembly.sql is held out of both replays and run WHOLE last,\n    inside its own BEGIN/COMMIT, so every case runs the migration this lane\n    ships as its FIRST apply. A case that builds with with_355=False applies\n    it itself (the migration's own dry run and re-run).\n  - the case schema is sealed only after the case's own DDL, so the census\n    proves that nothing the build or the case ran reached outside it.\n\nCF_TEST_PG_DSN names the lane database (postgresql+asyncpg://...);\nCF_TEST_PG_OPTOUT=1 waives the live cases deliberately. Unset and not\nwaived, every live case FAILS, because a skipped live case reports exit 0\nfor coverage that did not run.\n"),
+    # the 442 fix in cf_pg: the module docstring as it stood before
+    ('tests/cf_pg.py', '-', 'dsntext', "Live PostgreSQL for the connect-failure lane (DESIGN V11): one case schema\nper case, built as the ladder suite builds its own.\n\nThe build (test_title_ladder_hooks_live._build, reused step for step): the\nDDL of every numbered migration is replayed, the ORM makes the tables no\nmigration makes, the mapped tables are widened, and the DDL is replayed again;\nthen the held-out migrations run whole, in this order: 331, then\n365_title_ladders_five_tiers.sql (it rewrites 331's tables, so a replay\ncannot run it before 331 exists; the ladder suite runs it the same way),\nthen 355, then 378_ffa_readmission.sql (it alters 355's tables). Two\ndifferences, both on purpose:\n\n  - 355_ffa_assembly.sql is held out of both replays and run WHOLE last,\n    inside its own BEGIN/COMMIT, so every case runs the migration this lane\n    ships as its FIRST apply. A case that builds with with_355=False applies\n    it itself (the migration's own dry run and re-run).\n  - the case schema is sealed only after the case's own DDL, so the census\n    proves that nothing the build or the case ran reached outside it.\n\nCF_TEST_PG_DSN names the lane database (postgresql+asyncpg://...);\nCF_TEST_PG_OPTOUT=1 waives the live cases deliberately. Unset and not\nwaived, every live case FAILS, because a skipped live case reports exit 0\nfor coverage that did not run.\n"),
+    # the 442 fix in cf_pg and the column assert: build runs 442 after 365, then reads the column (now)
+    ('tests/cf_pg.py#complete', '+', 'wrapper', 'async def build(case, *, with_355=True, dsn=None, faithful=False):\n    """Into case.schema, on case.conn: replay, ORM, widen, replay, 331, 365,\n    442, and 355 when asked. Not sealed: the caller seals after its own DDL.\n\n    faithful=True replays every statement ONCE where it can run: the second\n    pass re-runs only the statements the first pass refused (the ones that\n    alter tables only the ORM makes). The default second pass re-runs them\n    all, which re-adds a column a later migration renamed away (208\'s\n    live_top_points after 209\'s rename) -- harmless to a handler, wrong for\n    a check that reads the table\'s column list."""\n    conn, schema = (case.conn, case.schema)\n    statements = ddl_statements()\n    refused = await _replay_refused(conn, statements) if faithful else await lh._replay(conn, statements)\n    engine = harness.bound_engine(dsn or DSN, schema)\n    try:\n        async with engine.begin() as c:\n            await c.run_sync(models.Base.metadata.create_all)\n    finally:\n        await engine.dispose()\n    await lh._widen(conn, schema)\n    if faithful:\n        for _ in range(3):\n            if not refused:\n                break\n            refused = await _replay_refused(conn, refused)\n    else:\n        second = await lh._replay(conn, statements)\n        unexpected = [f for f in second if f[1] not in lh._ALREADY and (f[0], f[1]) not in lh.REPLAY_KNOWN]\n        assert not unexpected, \'the second DDL pass failed on statements outside REPLAY_KNOWN: %r\' % unexpected[:5]\n    await conn.execute(io.open(M331, encoding=\'utf-8\').read())\n    await conn.execute(io.open(M365, encoding=\'utf-8\').read())\n    await conn.execute(io.open(M442, encoding=\'utf-8\').read())\n    delta = await conn.fetchval("SELECT count(*) FROM information_schema.columns WHERE table_schema = $1  AND table_name = \'title_ladder_credits\' AND column_name = \'delta\'", schema)\n    assert delta == 1, \'442 did not land: title_ladder_credits.delta stands %d times in %s\' % (delta, schema)\n    if with_355:\n        await apply_355(conn)\n        await apply_378(conn)'),
+    # the 442 fix in cf_pg and the column assert: build as it stood before
+    ('tests/cf_pg.py#complete', '-', 'wrapper', 'async def build(case, *, with_355=True, dsn=None, faithful=False):\n    """Into case.schema, on case.conn: replay, ORM, widen, replay, 331, 365,\n    and 355 when asked. Not sealed: the caller seals after its own DDL.\n\n    faithful=True replays every statement ONCE where it can run: the second\n    pass re-runs only the statements the first pass refused (the ones that\n    alter tables only the ORM makes). The default second pass re-runs them\n    all, which re-adds a column a later migration renamed away (208\'s\n    live_top_points after 209\'s rename) -- harmless to a handler, wrong for\n    a check that reads the table\'s column list."""\n    conn, schema = (case.conn, case.schema)\n    statements = ddl_statements()\n    refused = await _replay_refused(conn, statements) if faithful else await lh._replay(conn, statements)\n    engine = harness.bound_engine(dsn or DSN, schema)\n    try:\n        async with engine.begin() as c:\n            await c.run_sync(models.Base.metadata.create_all)\n    finally:\n        await engine.dispose()\n    await lh._widen(conn, schema)\n    if faithful:\n        for _ in range(3):\n            if not refused:\n                break\n            refused = await _replay_refused(conn, refused)\n    else:\n        second = await lh._replay(conn, statements)\n        unexpected = [f for f in second if f[1] not in lh._ALREADY and (f[0], f[1]) not in lh.REPLAY_KNOWN]\n        assert not unexpected, \'the second DDL pass failed on statements outside REPLAY_KNOWN: %r\' % unexpected[:5]\n    await conn.execute(io.open(M331, encoding=\'utf-8\').read())\n    await conn.execute(io.open(M365, encoding=\'utf-8\').read())\n    if with_355:\n        await apply_355(conn)\n        await apply_378(conn)'),
+    # lh._build: 442 runs after 365, then the column assert (now)
+    ('tests/test_title_ladder_hooks_live.py#complete', '+', 'wrapper', 'async def _build(case, extra_ddl=None):\n    """Into case.schema, on case.conn (bound to it): replay, ORM, widen,\n    replay, 331, 365 then 442 run and confirmed, the case\'s own change, sealed."""\n    conn, schema = (case.conn, case.schema)\n    statements = _ddl_statements()\n    await _replay(conn, statements)\n    engine = harness.bound_engine(DSN, schema)\n    try:\n        async with engine.begin() as c:\n            await c.run_sync(models.Base.metadata.create_all)\n    finally:\n        await engine.dispose()\n    await _widen(conn, schema)\n    second = await _replay(conn, statements)\n    unexpected = [f for f in second if f[1] not in _ALREADY and (f[0], f[1]) not in REPLAY_KNOWN]\n    assert not unexpected, \'the second DDL pass failed on statements outside REPLAY_KNOWN: %r\' % unexpected[:5]\n    await conn.execute(io.open(MIGRATION, encoding=\'utf-8\').read())\n    await conn.execute(io.open(MIGRATION_365, encoding=\'utf-8\').read())\n    await conn.execute(io.open(MIGRATION_442, encoding=\'utf-8\').read())\n    rungs = await conn.fetchval(\'SELECT count(*) FROM title_ladders\')\n    items = await conn.fetchval(\'SELECT count(*) FROM shop_items WHERE sku = ANY($1::text[])\', list(tl.ALL_SKUS))\n    tables = [await conn.fetchval(\'SELECT to_regclass($1)::text\', t) for t in (\'title_ladder_credits\', \'title_ladder_progress\')]\n    assert rungs == items == len(tl.ALL_SKUS) and None not in tables, \'331 and 365 did not land: %d rungs, %d shop rows, tables %r\' % (rungs, items, tables)\n    delta = await conn.fetchval("SELECT count(*) FROM information_schema.columns WHERE table_schema = $1  AND table_name = \'title_ladder_credits\' AND column_name = \'delta\'", schema)\n    assert delta == 1, \'442 did not land: title_ladder_credits.delta stands %d times in %s\' % (delta, schema)\n    if extra_ddl is not None:\n        await extra_ddl(conn, schema)\n    await case.seal()'),
+    # lh._build as it stood before
+    ('tests/test_title_ladder_hooks_live.py#complete', '-', 'wrapper', 'async def _build(case, extra_ddl=None):\n    """Into case.schema, on case.conn (bound to it): replay, ORM, widen,\n    replay, 331 then 365 run and confirmed, the case\'s own change, sealed."""\n    conn, schema = (case.conn, case.schema)\n    statements = _ddl_statements()\n    await _replay(conn, statements)\n    engine = harness.bound_engine(DSN, schema)\n    try:\n        async with engine.begin() as c:\n            await c.run_sync(models.Base.metadata.create_all)\n    finally:\n        await engine.dispose()\n    await _widen(conn, schema)\n    second = await _replay(conn, statements)\n    unexpected = [f for f in second if f[1] not in _ALREADY and (f[0], f[1]) not in REPLAY_KNOWN]\n    assert not unexpected, \'the second DDL pass failed on statements outside REPLAY_KNOWN: %r\' % unexpected[:5]\n    await conn.execute(io.open(MIGRATION, encoding=\'utf-8\').read())\n    await conn.execute(io.open(MIGRATION_365, encoding=\'utf-8\').read())\n    rungs = await conn.fetchval(\'SELECT count(*) FROM title_ladders\')\n    items = await conn.fetchval(\'SELECT count(*) FROM shop_items WHERE sku = ANY($1::text[])\', list(tl.ALL_SKUS))\n    tables = [await conn.fetchval(\'SELECT to_regclass($1)::text\', t) for t in (\'title_ladder_credits\', \'title_ladder_progress\')]\n    assert rungs == items == len(tl.ALL_SKUS) and None not in tables, \'331 and 365 did not land: %d rungs, %d shop rows, tables %r\' % (rungs, items, tables)\n    if extra_ddl is not None:\n        await extra_ddl(conn, schema)\n    await case.seal()'),
+]
+VOID_COUNTERS_COUNT = 1
+for _k, _sign, _kind, _text in VOID_COUNTERS_MOVES:
+    FROZEN[_k] = list(FROZEN.get(_k, []))
+    if _sign == '-':
+        FROZEN[_k].remove((_kind, _text))
+    else:
+        FROZEN[_k].append((_kind, _text))
+FROZEN_COUNT = FROZEN_COUNT + VOID_COUNTERS_COUNT
+
+# VOID-COUNTERS-1, the H8 threshold node (the hooks-live file's
+# test_pg_1v1_a_threshold_crossed_again_after_the_take_back_grants_nothing). Its hook spy reads the
+# hook by its constant name and puts the spy in its place, as the file's other hook spies do. Two
+# complete-layer forms are admitted, both 'dynamic' (an attribute call whose name is not a literal):
+#   - getattr(tl, HOOK): the real hook, kept so the spy can call it. It opens no connection, reads no
+#     setting and builds no connection text; HOOK is the module constant "record_completed_games".
+#   - monkeypatch.setattr(tl, HOOK, _spy): a second copy of a form already frozen once (the file's
+#     first hook spy, same spelling), so the multiset holds it twice.
+# Frozen by hand, not by a re-derivation; FROZEN_COUNT goes up by two.
+VOID_COUNTERS_H8_MOVES = [
+    ('tests/test_title_ladder_hooks_live.py#complete', '+', 'dynamic', 'getattr(tl, HOOK)'),
+    ('tests/test_title_ladder_hooks_live.py#complete', '+', 'dynamic', 'monkeypatch.setattr(tl, HOOK, _spy)'),
+]
+VOID_COUNTERS_H8_COUNT = 2
+for _k, _sign, _kind, _text in VOID_COUNTERS_H8_MOVES:
+    FROZEN[_k] = list(FROZEN.get(_k, []))
+    if _sign == '-':
+        FROZEN[_k].remove((_kind, _text))
+    else:
+        FROZEN[_k].append((_kind, _text))
+FROZEN_COUNT = FROZEN_COUNT + VOID_COUNTERS_H8_COUNT

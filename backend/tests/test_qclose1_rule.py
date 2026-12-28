@@ -493,7 +493,8 @@ CAPPED_READS = {
         ("HELD", "_QCLOSE_HELD_RANKED_RS", "rs", "mode 1, LIMIT 50"),
         ("NONE", "mode 2: refunds a stalled mid-BO3 series' stakes and keeps it active;"
                  " it closes no series and carries no hold"),
-        ("NONE", "mode 3: tournament stakes under a terminal bracket row; no hold")],
+        ("NONE", "mode 3: tournament stakes under a terminal bracket row; no hold"),
+        ("NONE", "mode 4: open stakes on a void series; it closes no series and carries no hold")],
     "queue_cleanup_loop": [
         # The three FFA closers count because each joins _FFA_CLOSE_RECORD_SET,
         # whose first-leaver subqueries carry LIMIT 1 (CENSUS-CAPPED-READS-QCLOSE-1).

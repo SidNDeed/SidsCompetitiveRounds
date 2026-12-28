@@ -1284,6 +1284,11 @@ class MatchHistoryEntry(BaseModel):
     # viewer's finished games in any mode split at 3 h gaps (main.SITTING_GAP_HOURS,
     # the My Stats Session Info rule). Additive; absent on older servers = False.
     sitting_head: bool = False
+    # VOID-COUNTERS-1 (R2): true exactly when this
+    # game's matches.invalidated_at is set. The history keeps a voided game and
+    # marks it; nothing else in the entry changes. Additive, written last;
+    # absent on older servers = False.
+    voided: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -2067,6 +2072,12 @@ class HealthResponse(BaseModel):
     # edge). Build identity only. A code constant, equal on both roles by
     # construction; probed by the release train alone (#306). No default.
     storable_text_build: int
+    # void_counters_build: release-train verification plumbing, not a design
+    # mechanism (main._VOID_COUNTERS_BUILD; 1 = a void on this build takes its
+    # game out of the stored streaks, records and title ladders; 2 = with REVERSALS). Build
+    # identity only. A code constant, equal on both roles by construction;
+    # probed by the release train alone (#306). No default.
+    void_counters_build: int
     # cheat_tab_build: release-train verification plumbing, not a design
     # mechanism (main._CHEAT_TAB_BUILD; 1 = this build serves the mod's Cheats
     # tab: seven admin-signed reads under /api/v1/admin/cheat-tab/). Build

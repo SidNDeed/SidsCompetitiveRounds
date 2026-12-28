@@ -121,6 +121,9 @@ MIGRATION_NUMBER = 353
 # is 353 then 434. Re-running 353 puts its own guard body back, so every
 # restore re-runs 434 after it.
 GOLD_MIGRATION = SQL_DIR / "434_pc_trade_gold.sql"
+# 494 (the marks a trade put on first) alters pc_trades and replaces 353's
+# print trigger body: the same, applied after 434.
+MARK_MIGRATION = SQL_DIR / "494_pc_trade_marks.sql"
 GOLD_TABLES = ("pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params")
 
 SECRET = "pc-trades-test-mod-secret"
@@ -757,6 +760,7 @@ async def _build():
                 if await _fingerprint(conn) != row["fp_full"]:
                     await conn.execute(MIGRATION.read_text(encoding="utf-8"))
                     await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
+                    await conn.execute(MARK_MIGRATION.read_text(encoding="utf-8"))
                 if await _fingerprint(conn) == row["fp_full"]:
                     return {"fp_pre": row["fp_pre"], "fp_full": row["fp_full"],
                             "empty": list(row["empty_tables"]), "reused": True}
@@ -769,7 +773,7 @@ async def _build():
         await _replay(conn, files)
         await _orm(lambda c: _orm_columns(c, left))
         count, failures = await _replay(conn, [p for p in _numbered(above=MIGRATION_NUMBER)
-                                               if p != GOLD_MIGRATION])
+                                               if p not in (GOLD_MIGRATION, MARK_MIGRATION)])
         assert not failures, ("a migration above 353 failed its replay before 353", failures)
         unmade = [t for t in sorted(left) if not await conn.fetchval(
             "SELECT to_regclass($1) IS NOT NULL", '"%s"."%s"' % (SCHEMA, t))]
@@ -778,6 +782,7 @@ async def _build():
         fp_pre = await _fingerprint(conn)
         await conn.execute(MIGRATION.read_text(encoding="utf-8"))
         await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
+        await conn.execute(MARK_MIGRATION.read_text(encoding="utf-8"))
         fp_full = await _fingerprint(conn)
         empty = []
         for t in await _tables(conn):
@@ -833,7 +838,8 @@ async def _restore(conn, build):
         return
     await conn.execute(MIGRATION.read_text(encoding="utf-8"))
     await conn.execute(GOLD_MIGRATION.read_text(encoding="utf-8"))
-    assert await _fingerprint(conn) == build["fp_full"], "re-running 353 and 434 did not restore the full schema"
+    await conn.execute(MARK_MIGRATION.read_text(encoding="utf-8"))
+    assert await _fingerprint(conn) == build["fp_full"], "re-running 353, 434 and 494 did not restore the full schema"
 
 
 # The sequences owned by the named tables' columns (serial or identity) that
@@ -1856,6 +1862,95 @@ def test_m17_a_reversal_writes_exactly_one_audit_row(env):
     assert [(r["action"], r["target_steam_id"]) for r in out["audit"]] == [("pc_trade_reverse", out["tid"])]
     assert out["home"]
     assert [(t["trade_id"], t["state"]) for t in out["listed"][1]["trades"]] == [(out["tid"], "reversed")]
+
+
+async def _mark(print_id):
+    return await _val("SELECT acquired_by_trade FROM pc_prints WHERE id = $1::uuid", print_id)
+
+
+def test_a_reversed_trades_print_is_not_traded(env):
+    """REVERSALS 10: the reversal takes back the marks its own trade put on,
+    so a print that came back pays its shard value again."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        p, q = await _print(ctx, a, s, "legendary"), await _print(ctx, b, s, "rare")
+        x = await _executed(ctx, a, b, [p], [q])
+        during = await _mark(p), await _mark(q)
+        rev = await reverse(ctx, "reverse", x["trade_id"])
+        after = await _mark(p), await _mark(q)
+        return during, rev, after, await discard(ctx, "disc", a, p), sorted((p, q))
+    during, rev, after, paid, both = scenario(env, body)
+    assert during == (True, True) and rev[0] == 200, rev
+    assert after == (False, False) and rev[1]["unmarked"] == both, (after, rev)
+    assert paid[0] == 200 and paid[1]["shards_gained"] == 600, paid
+
+
+def test_the_mark_of_an_earlier_standing_trade_stays(env):
+    """REVERSALS 10: a gives p to b (that trade stands), b gives p to c for r
+    and that second trade is reversed. p goes back to b still traded and pays
+    nothing; r, marked by the second trade first, is clean again."""
+    async def body(ctx):
+        (a, b, c), s = await _world(ctx, 3)
+        p, q, r = await _print(ctx, a, s), await _print(ctx, b, s), await _print(ctx, c, s, "rare")
+        first = await _executed(ctx, a, b, [p], [q])
+        await _backdate(first["trade_id"], executed_at="61 minutes", closed_at="61 minutes")
+        second = await _executed(ctx, b, c, [p], [r])
+        rev = await reverse(ctx, "reverse", second["trade_id"])
+        return dict(rev=rev, marks=(await _mark(p), await _mark(r)), r=r, home=(await _owner(p) == b.pid,
+                    await _owner(r) == c.pid), paid=await discard(ctx, "disc", b, p))
+    out = scenario(env, body)
+    assert out["rev"][0] == 200 and out["home"] == (True, True), out
+    assert out["marks"] == (True, False) and out["rev"][1]["unmarked"] == [out["r"]], out
+    assert out["paid"][0] == 200 and out["paid"][1]["shards_gained"] == 0, out
+
+
+def test_a_trade_from_before_the_list_clears_nothing_and_says_so(env, capsys):
+    """REVERSALS 10: executed before 494, so which marks were its own is not
+    known: the prints go back, the marks stay, one line says so."""
+    async def body(ctx):
+        (a, b), s = await _world(ctx)
+        p, q = await _print(ctx, a, s), await _print(ctx, b, s)
+        x = await _executed(ctx, a, b, [p], [q])
+        await _q("UPDATE pc_trades SET marked_prints = NULL WHERE id = $1::uuid", x["trade_id"], replica=True)
+        rev = await reverse(ctx, "reverse", x["trade_id"])
+        return rev, (await _mark(p), await _mark(q)), await _owner(p) == a.pid, x["trade_id"]
+    rev, marks, home, tid = scenario(env, body)
+    assert rev[0] == 200 and home and marks == (True, True) and rev[1]["unmarked"] == [], (rev, marks)
+    said = [ln for ln in capsys.readouterr().out.splitlines() if tid in ln and "no traded mark is cleared" in ln]
+    assert len(said) == 1, said
+
+
+def test_the_trigger_clears_a_mark_in_the_reversal_only(env):
+    """REVERSALS 10, 494's rule itself: by hand no mark is cleared, not beside
+    an owner change, not while the trade stands and not after its reversal."""
+    clear = ("UPDATE pc_prints SET owner_player_id = $2::uuid, acquired_by_trade = false"
+             " WHERE id = $1::uuid")
+
+    async def refused(*args):
+        try:
+            await _q(*args)
+        except asyncpg.PostgresError as e:
+            return str(e)
+        return None
+
+    async def body(ctx):
+        (a, b, c), s = await _world(ctx, 3)
+        p, q = await _print(ctx, a, s), await _print(ctx, b, s)
+        first = await _executed(ctx, a, b, [p], [q])
+        standing = await refused(clear, p, a.pid)
+        alone = await refused("UPDATE pc_prints SET acquired_by_trade = false WHERE id = $1::uuid", p)
+        rev = await reverse(ctx, "reverse", first["trade_id"])
+        assert rev[0] == 200, rev
+        await _q("UPDATE pc_trades SET reversed_at = reversed_at - interval '1 minute' WHERE id = $1::uuid",
+                 first["trade_id"], replica=True)
+        await _q("UPDATE pc_prints SET owner_player_id = $2::uuid, acquired_by_trade = true WHERE id = $1::uuid",
+                 p, b.pid)
+        later = await refused(clear, p, a.pid)
+        return standing, alone, later, await _mark(p)
+    standing, alone, later, mark = scenario(env, body)
+    for said in (standing, alone, later):
+        assert said is not None and "acquired_by_trade follows a trade's move" in said, (standing, alone, later)
+    assert mark is True
 
 
 def test_m18_a_reversal_after_a_discard_moves_nothing(env):

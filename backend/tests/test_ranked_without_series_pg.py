@@ -264,7 +264,7 @@ def test_every_join_of_all_players_to_all_games_asks_first():
     src = " ".join(inspect.getsource(main).split())
     joins = [m.end() for m in re.finditer(re.escape(JOIN), src)]
     assert len(joins) == 5, len(joins)
-    tail = (" AND m.is_ranked = true AND m.series_id IS NULL"
+    tail = (" AND m.is_ranked = true AND m.series_id IS NULL AND m.invalidated_at IS NULL"
             " WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id")
     for at in joins:
         assert src[at:at + len(tail)] == tail, src[at:at + 200]

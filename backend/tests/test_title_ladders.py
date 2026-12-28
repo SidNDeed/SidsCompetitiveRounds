@@ -52,6 +52,8 @@ API_DIR = os.path.abspath(os.path.join(HERE, "..", "api"))
 SQL_DIR = os.path.abspath(os.path.join(HERE, "..", "sql"))
 MIGRATION = os.path.join(SQL_DIR, "331_animal_title_ladders.sql")
 MIGRATION_365 = os.path.join(SQL_DIR, "365_title_ladders_five_tiers.sql")
+# VOID-COUNTERS-1: title_ladder_credits.delta, which the hook's INSERT names.
+MIGRATION_442 = os.path.join(SQL_DIR, "442_void_counters_credit_delta.sql")
 MAIN_PY = os.path.join(API_DIR, "main.py")
 MODULE_PY = os.path.join(API_DIR, "title_ladders.py")
 
@@ -80,6 +82,8 @@ EXCLUDED_SITES = {
     "2v2-settled": "_complete_team_series_with_ratings",
 }
 HOOK = "record_completed_games"
+# VOID-COUNTERS-1: the one other writer of the ladder tables, the void's recount.
+VOID_RECOUNT = "void_recount_ladders"
 
 # The reference each site's call passes, as ast.unparse renders it. The
 # credit key is (player_id, reference_id), so this IS the unit of credit: the
@@ -470,14 +474,17 @@ def test_progress_is_a_delta_never_an_absolute_write():
     """
     src = _read(MODULE_PY)
     # Two shapes are a delta off the stored value: `games + :d`, and the Apex
-    # best run's `GREATEST(stored games, stored run + 1)` -- a maximum over
-    # the stored value, which can only hold or raise it.
+    # best run's `GREATEST(stored games, stored run [+ 1])` -- a maximum over
+    # the stored value, which can only hold or raise it (written by a game on
+    # an Apex rung and by one that ends the run). The void's recount
+    # takes its sum off the stored value: a delta too, never below 0.
     writes = re.findall(r'(?:SET\s+|^\s*"\s*)games\s*=\s*([^\r\n]+)', src, re.M)
-    assert len(writes) == 2, writes
+    assert len(writes) == 4, writes
     for rhs in writes:
         rhs = rhs.strip().rstrip('"').strip()
         assert (re.match(r"title_ladder_progress\.games\s*\+\s*CAST\(:d AS integer\)", rhs)
-                or re.match(r"GREATEST\(title_ladder_progress\.games,\s*$", rhs)), (
+                or re.match(r"GREATEST\(title_ladder_progress\.games,\s*$", rhs)
+                or re.match(r"GREATEST\(0, games - CAST\(:d AS integer\)\),", rhs)), (
             "absolute write to the games counter: SET games = %r. Every "
             "mutation of a counter is a delta off the stored value (#326)."
             % rhs)
@@ -745,7 +752,12 @@ def test_the_ladder_tables_have_no_writer_but_the_hook():
     title_ladder_credits and title_ladder_progress are written only inside
     title_ladders.record_completed_games. Every other backend/api module
     carries no SQL that writes them, and inside title_ladders.py every such
-    statement is in that one function."""
+    statement is in that one function.
+
+    VOID-COUNTERS-1 names exactly ONE more owner: void_recount_ladders, the
+    void's recount (called only from main._void_recount inside the four void
+    transactions). It takes back what a voided game added and never grants.
+    Any third owner is red, as before."""
     elsewhere = []
     for name in sorted(os.listdir(API_DIR)):
         if name.endswith(".py") and name != os.path.basename(MODULE_PY):
@@ -755,9 +767,9 @@ def test_the_ladder_tables_have_no_writer_but_the_hook():
         "SQL writing a ladder table outside title_ladders.py: %r" % elsewhere)
     in_module = ladder_table_writes(_read(MODULE_PY))
     owners = sorted({owner for owner, _line in in_module})
-    assert owners == [HOOK], (
+    assert owners == sorted([HOOK, VOID_RECOUNT]), (
         "inside title_ladders.py the ladder tables must be written by %s "
-        "alone; SQL writing them sits in %r" % (HOOK, in_module))
+        "and %s alone; SQL writing them sits in %r" % (HOOK, VOID_RECOUNT, in_module))
 
 
 # A fake main.py shaped like the real one, for the whole-file checks' controls.
@@ -1586,9 +1598,10 @@ async def _live_schema(conn, schema, migration_sql):
 
 def _331_then_365():
     """The production order: the tables and first catalogue, then the
-    five-tier catalogue the module describes."""
+    five-tier catalogue the module describes, then 442's credit column."""
     return [io.open(MIGRATION, encoding="utf-8").read(),
-            io.open(MIGRATION_365, encoding="utf-8").read()]
+            io.open(MIGRATION_365, encoding="utf-8").read(),
+            io.open(MIGRATION_442, encoding="utf-8").read()]
 
 
 def _ladder_schema_name():

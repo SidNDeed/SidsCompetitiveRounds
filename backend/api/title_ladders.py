@@ -641,6 +641,21 @@ def counted_delta(line: str, row) -> int:
 APEX_LINE = "apex"
 
 
+async def _held_tiers(db: AsyncSession, pid, line: str, worn_sku=None) -> list:
+    """The tiers of `line` this player holds (player_items), with the worn
+    rung's when `worn_sku` is a rung of the line. Reads only."""
+    ld = LINES[line]
+    held = [s for (s,) in (await db.execute(text(
+        "SELECT si.sku FROM player_items pi "
+        "  JOIN shop_items si ON si.id = pi.item_id "
+        " WHERE pi.player_id = :pid AND si.sku = ANY(CAST(:skus AS text[]))"
+    ), {"pid": pid, "skus": [r["sku"] for r in ld["rungs"]]})).all()]
+    tiers = [SKU_TO_RUNG[s]["tier"] for s in held if s in SKU_TO_RUNG]
+    if worn_sku is not None:
+        tiers.append(SKU_TO_RUNG[worn_sku]["tier"])
+    return tiers
+
+
 async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
                                  reference_id: str, rows=None, late_of=None) -> list:
     """Credit one completed RANKED GAME to every listed player's worn ladder.
@@ -709,6 +724,10 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
     # statement that writes a ladder table lives in this function
     # (test_the_ladder_tables_have_no_writer_but_the_hook). Neither takes a
     # time from the caller: the order is the order of the claims.
+    # Both keep the run they end as the best run. A void's recount can raise
+    # `streak` above `games` and pays nothing: the rung that this run earned
+    # is paid below, at this game or at the next one played on an Apex rung.
+    # Without a recount the run is never above the best run.
     _APEX_WORN_SQL = (
         "INSERT INTO title_ladder_progress (player_id, line, games, tier, streak, streak_at) "
         "VALUES (:pid, :line, "
@@ -718,8 +737,8 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
         "   SET streak = CASE WHEN CAST(:won AS boolean) THEN title_ladder_progress.streak + 1 "
         "                     ELSE 0 END, "
         "       games = GREATEST(title_ladder_progress.games, "
-        "                        CASE WHEN CAST(:won AS boolean) "
-        "                             THEN title_ladder_progress.streak + 1 ELSE 0 END), "
+        "                        title_ladder_progress.streak "
+        "                        + CASE WHEN CAST(:won AS boolean) THEN 1 ELSE 0 END), "
         "       streak_at = NOW(), "
         "       tier = GREATEST(title_ladder_progress.tier, CAST(:wt AS integer)), "
         "       updated_at = NOW() "
@@ -728,7 +747,9 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
     # run ends (a no-op for a player with no Apex row or no run).
     _APEX_BREAK_SQL = (
         "UPDATE title_ladder_progress "
-        "   SET streak = 0, streak_at = NOW(), updated_at = NOW() "
+        "   SET streak = 0, streak_at = NOW(), updated_at = NOW(), "
+        "       games = GREATEST(title_ladder_progress.games, "
+        "                        title_ladder_progress.streak) "
         " WHERE player_id = :pid AND line = :line AND streak <> 0")
 
     rows = {str(k): v for k, v in (rows or {}).items()}
@@ -757,15 +778,39 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
                 continue   # the game was not claimed on a gold ladder: nothing to add
             line = orig[0]
 
+        # VOID-COUNTERS-1 (B3): what this claim adds to its count ladder, worked
+        # out BEFORE the claim and stored WITH it (title_ladder_credits.delta),
+        # so that a later void takes back exactly that much (void_recount_ladders)
+        # and the credit row is written once (#1215). 0 = counts nothing;
+        # NULL = an Apex claim (a run, not a count). The held-rung read is a
+        # read of player_items, no ladder table: the claim still comes before
+        # any ladder read or write.
+        held_tiers = None
+        if line is None:
+            claim_delta = 0
+        elif LINES[line]["kind"] == "streak":
+            claim_delta = None
+        elif LINES[line]["kind"] in ONE_V_ONE_KINDS and mode != "1v1":
+            claim_delta = 0
+        else:
+            claim_delta = max(0, int(play_gold_of(game) if LINES[line]["kind"] == "gold"
+                                     else counted_delta(line, game)))
+            held_tiers = await _held_tiers(db, pid, line, row[1] if worn_line == line else None)
+            if not held_tiers:
+                claim_delta = 0   # a late supplement for a player holding no rung of the line
+
         # THE CLAIM, FIRST (round 3 finding 2): every participant of every
         # ranked game, worn or not, any title or none, before any Apex read
         # or write. A replay of a claimed game stops here, whatever is worn.
+        # credited_at is read here, after the player's row lock: the column's
+        # own NOW() is the transaction's start, before a wait for that lock.
         claimed = (await db.execute(text(
-            "INSERT INTO title_ladder_credits (player_id, reference_id, line, mode) "
-            "VALUES (:pid, :ref, :line, :mode) "
+            "INSERT INTO title_ladder_credits (player_id, reference_id, line, mode, delta, credited_at) "
+            "VALUES (:pid, :ref, :line, :mode, CAST(:delta AS integer), clock_timestamp()) "
             "ON CONFLICT (player_id, reference_id) DO NOTHING "
             "RETURNING 1"
-        ), {"pid": pid, "ref": str(reference_id), "line": line, "mode": mode})).first()
+        ), {"pid": pid, "ref": str(reference_id), "line": line, "mode": mode,
+            "delta": claim_delta})).first()
         if claimed is None:
             continue   # this game was already claimed for this player
 
@@ -784,14 +829,8 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
         # ladder the player HOLDS (the read route reports the same number),
         # never below the one being worn when it is of this ladder (it always
         # is, but for a late supplement).
-        held = [s for (s,) in (await db.execute(text(
-            "SELECT si.sku FROM player_items pi "
-            "  JOIN shop_items si ON si.id = pi.item_id "
-            " WHERE pi.player_id = :pid AND si.sku = ANY(CAST(:skus AS text[]))"
-        ), {"pid": pid, "skus": [r["sku"] for r in ld["rungs"]]})).all()]
-        tiers = [SKU_TO_RUNG[s]["tier"] for s in held if s in SKU_TO_RUNG]
-        if worn_line == line:
-            tiers.append(SKU_TO_RUNG[row[1]]["tier"])
+        tiers = held_tiers if held_tiers is not None else await _held_tiers(
+            db, pid, line, row[1] if worn_line == line else None)
         if not tiers:
             continue   # a late supplement for a player holding no rung of the line now
         worn_tier = max(tiers)
@@ -800,18 +839,17 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
         if kind == "streak":
             # One statement consumes this game in the order it was claimed: a
             # worn win extends the run, anything else ends it. The best run
-            # (`games`) only rises.
+            # (`games`) only rises. A game that is not a win raises it only to
+            # a run that a recount joined, and that run is paid here.
             won = bool(game.get("won"))
             res = (await db.execute(text(_APEX_WORN_SQL), {
                 "pid": pid, "line": line, "base": base, "wt": worn_tier,
                 "won": won})).one()
-            if not won:
-                continue   # a game that is not a win never raises the best run
         else:
-            if kind == "gold":
-                delta = play_gold_of(game)   # the caller's per-game scalar
-            else:
-                delta = counted_delta(line, game)
+            # The amount stored with the claim (gold: the caller's per-game
+            # scalar; any other count kind: counted_delta), so the count and
+            # the stored delta cannot differ.
+            delta = claim_delta
             if delta <= 0:
                 continue   # claimed, counts nothing: the game is spent for this player
             res = (await db.execute(text(
@@ -886,6 +924,145 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
             "equipped_sku": equipped_sku,
         })
     return events
+
+
+# -- A void's recount of the ladders (VOID-COUNTERS-1, B1 (3) and (4)) --
+
+# The kinds whose past delta (a claim made before title_ladder_credits.delta
+# existed) is known from the game row alone. A card, playstyle or gold claim
+# on a 1v1 game made before the column carries no recoverable amount: the
+# recount leaves it and counts it (`unknown`; the staff answers repeat it, and
+# migration 443 leaves and prints the same ones). A new claim stores its delta.
+_PAST_DELTA_KINDS = ("games", "wins", "losses")
+
+# A credit's reference as an id: NULL when it is no uuid as the server writes
+# one. The credit is turned, never the table's id: `m.id::text = reference_id`
+# can use no key and reads the whole table at every recount, once per player.
+# The CASE keeps the cast from a reference of another shape. The statements
+# below stay ONE literal each: the streak census reads a statement by it.
+_UUID_FORM = "'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'"
+_REF_AS_ID = ("CASE WHEN c.reference_id ~ " + _UUID_FORM + " THEN CAST(c.reference_id AS uuid) END")
+_GAME_REF_AS_ID = ("CASE WHEN split_part(c.reference_id, '#', 1) ~ " + _UUID_FORM
+                   + " THEN CAST(split_part(c.reference_id, '#', 1) AS uuid) END")
+
+
+async def void_recount_ladders(db: AsyncSession, player_ids) -> dict:
+    """Put the ladder state of the listed players right after a void, inside
+    the void's own transaction, after the void has stamped invalidated_at and
+    flushed. Called only by main._void_recount; the second writer of the
+    ladder tables besides record_completed_games, and it never grants.
+
+    APEX (B1 (3)). `streak` becomes the walk over the player's claimed ranked
+    1v1 games in claim order (credited_at DESC, reference_id DESC), VALID games
+    only: a win worn on an Apex rung extends the run, any other claimed game
+    ends it. `games` (the best run) and `tier` are never written, so nothing
+    is lowered; a run that the walk raises grants nothing here. The hook pays
+    its rung once, at the player's next ranked 1v1 game on an Apex rung, won
+    or lost; a game played wearing anything else ends the run and keeps it as
+    the best run until then.
+
+    COUNT LADDERS (B1 (4)). Every credit of the player whose game (or, for
+    claims made before per-game ids, whose series) is voided and whose delta
+    is not yet 0 is taken back once: `games` = GREATEST(0, games - delta),
+    `tier` never written, then the credit's delta is set to 0, which makes a
+    second recount a no-op. A delta of NULL (a claim made before the column)
+    is worked out from the game row for the games / wins / losses kinds and is
+    0 for a 1v1-only kind claimed on another mode; any other NULL is left as it
+    is and counted in `unknown`. A late play gold supplement of a voided 1v1
+    game (late_reference: "<game>#late-<source>") is taken back with the game.
+
+    LOCKS. The caller holds every listed player's row FOR NO KEY UPDATE (or
+    stronger) in submit_match's order. Players are taken in str(pid) order and
+    each player's progress rows in line order; no row of anyone else is read
+    for update (#204)."""
+    out = {"apex_rows": 0, "count_rows": 0, "credits_spent": 0, "unknown": 0}
+    for pid in sorted({str(p) for p in player_ids}):
+        # (3) The Apex run, walked again over valid claimed 1v1 games.
+        run = (await db.execute(text(
+            "WITH w AS ("
+            "  SELECT COALESCE(c.line = :apex AND m.winner_id = CAST(:pid AS uuid), false) AS ext,"
+            "         ROW_NUMBER() OVER (ORDER BY c.credited_at DESC, c.reference_id DESC) AS rn"
+            "    FROM title_ladder_credits c"
+            f"    JOIN matches m ON m.id = {_REF_AS_ID}"
+            "   WHERE c.player_id = CAST(:pid AS uuid) AND c.mode = '1v1'"
+            "     AND m.invalidated_at IS NULL"
+            ") SELECT COALESCE(MIN(rn) FILTER (WHERE NOT ext) - 1, COUNT(*)) FROM w"
+        ), {"pid": pid, "apex": APEX_LINE})).scalar() or 0
+        if (await db.execute(text(
+            "UPDATE title_ladder_progress SET streak = CAST(:run AS integer),"
+            "       streak_at = NOW(), updated_at = NOW()"
+            " WHERE player_id = CAST(:pid AS uuid) AND line = :apex"
+            "   AND streak IS DISTINCT FROM CAST(:run AS integer)"
+            " RETURNING 1"
+        ), {"pid": pid, "apex": APEX_LINE, "run": int(run)})).first() is not None:
+            out["apex_rows"] += 1
+
+        # (4) The count ladders, through the stored delta.
+        credits = (await db.execute(text(
+            "SELECT c.reference_id, c.line, c.mode, c.delta,"
+            "       COALESCE(m.winner_id = CAST(:pid AS uuid),"
+            "                tm.winner_team = CASE WHEN CAST(:pid AS uuid) IN (tm.t1a_id, tm.t1b_id) THEN 1 ELSE 2 END,"
+            "                rs.winner_id = CAST(:pid AS uuid),"
+            "                ts.winner_team = CASE WHEN CAST(:pid AS uuid) IN (ts.t1a_id, ts.t1b_id) THEN 1 ELSE 2 END,"
+            "                false) AS won,"
+            # `lost`: no IS NOT NULL test in an arm. It answers false, not
+            # NULL, where the table has no row, and ends the COALESCE there.
+            "       COALESCE(m.winner_id <> CAST(:pid AS uuid),"
+            "                tm.winner_team"
+            "                    <> CASE WHEN CAST(:pid AS uuid) IN (tm.t1a_id, tm.t1b_id) THEN 1 ELSE 2 END,"
+            "                rs.winner_id <> CAST(:pid AS uuid),"
+            "                ts.winner_team"
+            "                    <> CASE WHEN CAST(:pid AS uuid) IN (ts.t1a_id, ts.t1b_id) THEN 1 ELSE 2 END,"
+            "                false) AS lost"
+            "  FROM title_ladder_credits c"
+            f"  LEFT JOIN matches m ON m.id = {_GAME_REF_AS_ID}"
+            f"  LEFT JOIN team_matches tm ON tm.id = {_REF_AS_ID}"
+            f"  LEFT JOIN ranked_series rs ON rs.id = {_REF_AS_ID}"
+            f"  LEFT JOIN team_series ts ON ts.id = {_REF_AS_ID}"
+            " WHERE c.player_id = CAST(:pid AS uuid)"
+            "   AND c.line IS NOT NULL"
+            "   AND c.delta IS DISTINCT FROM 0"
+            "   AND (m.invalidated_at IS NOT NULL OR tm.invalidated_at IS NOT NULL"
+            "        OR rs.invalidated_at IS NOT NULL OR ts.invalidated_at IS NOT NULL)"
+            " ORDER BY c.line, c.reference_id"
+        ), {"pid": pid})).all()
+        take = {}    # line -> the sum to take back: one UPDATE per progress row (#1215)
+        spent = []   # the credits whose delta becomes 0
+        for ref, line, mode, stored, won, lost in credits:
+            kind = (LINES.get(line) or {}).get("kind")
+            if kind is None or kind == "streak":
+                continue   # not a count ladder (Apex is walked above)
+            if stored is not None:
+                d = int(stored)
+            elif kind in ONE_V_ONE_KINDS and mode != "1v1":
+                d = 0
+            elif kind in _PAST_DELTA_KINDS:
+                d = 1 if kind == "games" else int(bool(won if kind == "wins" else lost))
+            else:
+                out["unknown"] += 1
+                print(f"[VOID-RECOUNT] {line} credit {ref} of {pid}: no stored delta and "
+                      f"kind {kind!r} has none to work out; left as it is")
+                continue
+            if d > 0:
+                take[line] = take.get(line, 0) + d
+                # The amount is kept nowhere else once the credit is spent.
+                print(f"[VOID-RECOUNT] {line} credit {ref} of {pid}: {d} taken back")
+            spent.append(ref)
+        for line in sorted(take):
+            if (await db.execute(text(
+                "UPDATE title_ladder_progress"
+                "   SET games = GREATEST(0, games - CAST(:d AS integer)), updated_at = NOW()"
+                " WHERE player_id = CAST(:pid AS uuid) AND line = :line"
+                " RETURNING 1"
+            ), {"pid": pid, "line": line, "d": take[line]})).first() is not None:
+                out["count_rows"] += 1
+        for ref in spent:
+            await db.execute(text(
+                "UPDATE title_ladder_credits SET delta = 0"
+                " WHERE player_id = CAST(:pid AS uuid) AND reference_id = :ref"
+            ), {"pid": pid, "ref": ref})
+            out["credits_spent"] += 1
+    return out
 
 
 # -- Late 1v1 play gold (round 3 finding 1) ----------------------------

@@ -242,6 +242,30 @@ def sentence(word: str, details, reason=None, *, ended=None) -> str:
     return " ".join(out)
 
 
+def _reversal_tail(d) -> str:
+    """The end of a reversal's sentence: the stakes that went back, the
+    settled bets that need a look, and what was left as it is. Each part only
+    when the row stores it (rows older than REVERSALS 1 and 7 do not)."""
+    out = ""
+    s = _num(d.get("stakes_returned"))
+    if s:
+        out += f", {_plural(s, 'stake')} returned"
+    out += "."
+    odd = d.get("bets_without_kind")
+    if isinstance(odd, list) and odd:
+        # A refund and a small win look alike on such a bet. The payout of a win went back
+        # with all the others, its stake did not come: only the stake is spoken of.
+        out += (f" The stake of {_plural(len(odd), 'old bet')} without a stored outcome was not moved;"
+                f" a person has to look at {'it' if len(odd) == 1 else 'each'}.")
+    n = _num(d.get("ladder_credits_left"))
+    if n:
+        out += f" {_plural(n, 'title ladder credit')} without a stored amount left as counted."
+    left = d.get("not_reversed")
+    if isinstance(left, list) and left:
+        out += " Not taken back: " + ", ".join(str(x) for x in left) + "."
+    return out
+
+
 def _sentence(word: str, details, ended=None) -> str:
     d = details if isinstance(details, dict) else {}
     if word == "ban":
@@ -361,7 +385,7 @@ def _sentence(word: str, details, ended=None) -> str:
             out += f": {_plural(n, 'game')} voided"
             if b:
                 out += f", {_plural(b, 'bet')} refunded"
-        return out + "."
+        return out + _reversal_tail(d)
     if word == "reverse_match":
         return "Reversed a match."
     if word == "resolve_team_series":
@@ -369,10 +393,15 @@ def _sentence(word: str, details, ended=None) -> str:
         if act == "complete":
             return f"Resolved a 2v2 series: team {d.get('winner_team')} wins."
         if act == "void":
-            return "Voided a 2v2 series with no result."
+            xp, gold = _num(d.get("game_xp_left")) or 0, _num(d.get("game_gold_left")) or 0
+            return "Voided a 2v2 series with no result." + (
+                f" The players keep what its games paid ({xp} XP, {gold} gold) until the series is reversed."
+                if xp or gold else "")
         return "Resolved a 2v2 series."
     if word == "reverse_team_series":
-        return "Reversed a 2v2 series."
+        # False only where the row says it: a series that staff voided before.
+        return ("Took back what the games of a voided 2v2 series had paid" if d.get("rating_reversed") is False
+                else "Reversed a 2v2 series") + _reversal_tail(d)
     if word == "team_glicko_rebuild" and d.get("stage") == "started":
         n = _num(d.get("players_planned"))
         what = ("Started rebuilding every 2v2 rating"

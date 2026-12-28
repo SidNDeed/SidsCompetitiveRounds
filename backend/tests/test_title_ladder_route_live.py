@@ -71,7 +71,7 @@ import title_ladders as tl  # noqa: E402
 from models import Player  # noqa: E402
 # Reused, not copied: the route is exercised on exactly the schema the hook's
 # live tests run migration 331 on.
-from test_title_ladders import LADDER_PREREQ, MIGRATION, MIGRATION_365  # noqa: E402
+from test_title_ladders import LADDER_PREREQ, MIGRATION, MIGRATION_365, MIGRATION_442  # noqa: E402
 import ladder_pg_harness as harness  # noqa: E402
 
 try:
@@ -128,12 +128,13 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-# -- the schema: LADDER_PREREQ, players widened to the model, then 331, 365 ---
+# -- the schema: LADDER_PREREQ, players widened to the model, then 331, 365, 442
 
 async def _build(case):
     """Into case.schema, on case.conn (bound to it): LADDER_PREREQ, players
     widened to the model, then the 331 and 365 files as written, in that
-    order (365 is the five-tier catalogue the module describes). Sealed, so
+    order (365 is the five-tier catalogue the module describes), then 442
+    (title_ladder_credits.delta, which the hook's INSERT names). Sealed, so
     the drop's
     census knows what the case created."""
     conn, schema = case.conn, case.schema
@@ -149,6 +150,7 @@ async def _build(case):
                                   col.type.compile(dialect=dialect)))
     await conn.execute(io.open(MIGRATION, encoding="utf-8").read())
     await conn.execute(io.open(MIGRATION_365, encoding="utf-8").read())
+    await conn.execute(io.open(MIGRATION_442, encoding="utf-8").read())
     await case.seal()
 
 

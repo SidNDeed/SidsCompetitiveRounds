@@ -3,6 +3,7 @@
 OLD_HISTORY is the route's code as it stood before (comments left out): two
 card questions for each game. Both run on one database here and give the same
 answer; the number of statements grows by one for each further 200 games.
+The one line added since is the later field `voided`, in the query and in the entry.
 """
 import datetime as dt
 import json
@@ -38,6 +39,7 @@ async def get_player_matches(steam_id, limit, offset, name_filter, db):
             m.ended_at,
             m.winner_id,
             m.is_ranked,
+            (m.invalidated_at IS NOT NULL) AS voided,
             m.session_uuid,
             rs.rules AS series_rules,
             (m.invalidated_at IS NULL AND ROW_NUMBER() OVER (
@@ -234,6 +236,7 @@ async def get_player_matches(steam_id, limit, offset, name_filter, db):
             opp_end_stats=row["op_end_stats"],
             session_uuid=str(row["session_uuid"]) if row["session_uuid"] else None,
             sitting_head=bool(row["sitting_head"]),
+            voided=bool(row["voided"]),
         ))
 
     return entries
