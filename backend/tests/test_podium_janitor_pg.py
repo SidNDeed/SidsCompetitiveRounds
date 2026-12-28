@@ -59,6 +59,9 @@ class _Rows:
     def all(self):
         return list(self.ids)
 
+    def scalar(self):
+        return "0"
+
     def scalar_one(self):
         return True
 
@@ -126,7 +129,7 @@ def test_the_award_still_writes_the_title_when_its_look_read_again(cold, monkeyp
     assert asyncio.run(main._podium_map_for_award(db)) == want
     assert given == [["a", "b", "c"]]
     assert asyncio.run(main._podium_map_for_award(db)) == want
-    assert given == [["a", "b", "c"]] and len(db.sent) == 1
+    assert given == [["a", "b", "c"]] and sum("glicko_ratings" in s for s in db.sent) == 1
 
 
 def test_a_failed_look_says_nothing_about_a_copy_another_read_made_meanwhile(cold):
@@ -147,6 +150,45 @@ def test_a_failed_look_says_nothing_about_a_copy_another_read_made_meanwhile(col
     main._podium_cache["at"] = time.monotonic() - 100
     assert asyncio.run(main._podium_player_ids(_Db(fail="SELECT"))) == ["new"]
     assert main._podium_cache["refresh_failed"] is True
+
+
+@pytest.mark.parametrize("age, paid", [(30, True), (61, False)])
+def test_the_award_refuses_a_copy_another_read_made_when_that_one_is_too_old_itself(cold, monkeypatch, age, paid):
+    """The award's own read fails late: another read filled the copy meanwhile,
+    `age` seconds before. Red before the change at 61: the winner was paid from it."""
+    async def grant(ids):
+        return None
+    monkeypatch.setattr(main, "_grant_podium_titles", grant)
+    main._podium_cache.update(at=time.monotonic() - 200, ok=True, ids=["old"], map={"old": 1})
+
+    class Late(_Db):
+        async def execute(self, clause, params=None):
+            main._podium_cache.update(at=time.monotonic() - age, ids=["new"], map={"new": 1}, refresh_failed=False)
+            raise RuntimeError("the read failed")
+    if paid:
+        assert asyncio.run(main._podium_map_for_award(Late())) == {"new": 1}
+        return
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(main._podium_map_for_award(Late()))
+    assert (refused.value.status_code, refused.value.detail) == (503, "podium_unavailable")
+
+
+@pytest.mark.parametrize("age, paid", [(30, True), (61, False)])
+def test_the_1v2_award_refuses_a_copy_another_look_made_when_that_one_is_too_old_itself(monkeypatch, age, paid):
+    """The 1v2 twin of the test above. Red before the change at 61."""
+    monkeypatch.setattr(main, "_ovt_podium_cache",
+                        {"at": time.monotonic() - 200, "ok": True, "ids": ["old"], "refresh_failed": False})
+
+    class Late(_Db):
+        async def execute(self, clause, params=None):
+            main._ovt_podium_cache.update(at=time.monotonic() - age, ids=["new"], refresh_failed=False)
+            raise RuntimeError("the read failed")
+    if paid:
+        assert asyncio.run(main._ovt_podium_ids_for_award(Late())) == ["new"]
+        return
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(main._ovt_podium_ids_for_award(Late()))
+    assert (refused.value.status_code, refused.value.detail) == (503, "podium_unavailable")
 
 
 def test_the_award_refuses_with_503_when_the_first_read_ever_fails(cold, monkeypatch):
@@ -416,6 +458,44 @@ def test_each_read_of_the_pass_runs_under_the_ten_second_limit(cold, monkeypatch
         assert limits == ["10s", "10s", "10s"]
         async with env.sm() as db:                 # control: the pass set it, for itself alone
             assert await limit(db) != "10s"
+    inv_pg.case(monkeypatch, body, prefix="pod")
+
+
+@pytest.mark.parametrize("board, own", [("1v1", "0"), ("1v1", "20s"), ("1v2", "20s"), ("2v2", "20s")])
+def test_a_podium_read_that_waits_ends_after_its_five_seconds_and_binds_nothing_behind_it(cold, monkeypatch, board, own):
+    """A side session holds the board's table, as a migration does. The look of a report (1v1, 1v2) answers
+    503, the look of a page (2v2, as FFA) the copy it has. Behind it, and behind a look that completes, the
+    transaction has the limit it had before: none, or 20 s of its own. Red before the change: the look waits
+    as long as the lock is held."""
+    monkeypatch.setattr(main, "_ovt_podium_cache", {"at": 0.0, "ok": False, "ids": [], "refresh_failed": False})
+    table, look, cache = {
+        "1v1": ("glicko_ratings", main._podium_map_for_award, main._podium_cache),
+        "1v2": ("ovt_matches", main._ovt_podium_ids_for_award, main._ovt_podium_cache),
+        "2v2": ("glicko_ratings_2v2", main._podium_map_2v2, main._podium_2v2_cache)}[board]
+
+    async def body(env):
+        b = await _Boards.make(env)
+        other = await env.side()
+
+        async def limit(db):
+            return (await db.execute(text("SELECT current_setting('statement_timeout')"))).scalar_one()
+        async with env.sm() as db:
+            await db.execute(text("SELECT set_config('statement_timeout', CAST(:own AS text), true)"), {"own": own})
+            async with other.transaction():
+                await other.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")
+                began = time.monotonic()
+                if board == "2v2":
+                    assert await asyncio.wait_for(look(db), 15) == {}
+                else:
+                    with pytest.raises(HTTPException) as refused:
+                        await asyncio.wait_for(look(db), 15)
+                    assert (refused.value.status_code, refused.value.detail) == (503, "podium_unavailable")
+                assert 4 < time.monotonic() - began < 12 and cache["ok"] is False
+                assert await limit(db) == own, "behind the look that failed"
+            # nobody has a ranked or a 1v2 game here
+            want = {str(p.id): n + 1 for n, p in enumerate(b.ps[:3])} if board == "2v2" else {} if board == "1v1" else []
+            assert await look(db) == want
+            assert cache["ok"] is True and await limit(db) == own, "behind the look that completed"
     inv_pg.case(monkeypatch, body, prefix="pod")
 
 

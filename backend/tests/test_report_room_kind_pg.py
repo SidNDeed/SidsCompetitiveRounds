@@ -819,6 +819,45 @@ async def _after_a_failed_advance(monkeypatch, reports):
         return got, _changed(before, await _tables(schema)), await _games(sm)
 
 
+async def _decided_while_the_advance_fails(monkeypatch, asks):
+    """The two games of a timed match, both won and told by P1, while the bracket's advance fails. `asks`: it has
+    asked the database before, as the real one always does, so the route has a transaction to undo. Returns
+    the second game's answer, its error, the series' id and the recorded games."""
+    import tournaments
+
+    async def _fails(db, series_id):
+        if asks:
+            await db.execute(text("SELECT status FROM ranked_series WHERE id = :s"), {"s": series_id})
+        raise RuntimeError("planted: the advance fails")
+
+    async with live._case() as (_schema, sm):
+        ids = await _players(sm)
+        tour = await _bracket(sm, "sync", ids[P1], ids[P2])
+        with monkeypatch.context() as mp:
+            mp.setattr(tournaments, "advance_tournament_match", _fails)
+            assert _verdict(await _report(sm, tour["room"] + "_120000_r1", ranked=True)) == (200, "active")
+            answer, exc, lines = await _report(sm, tour["room"] + "_120500_r2", ranked=True)
+        assert any("advance FAILED" in x for x in lines), ("fixture: the advance did not fail", lines)
+        games = await _rows(sm, "SELECT CAST(id AS text), CAST(series_id AS text) FROM matches ORDER BY photon_room_id")
+        return answer, exc, str(tour["series"]), games
+
+
+def test_pg_a_recorded_game_is_answered_when_its_bracket_does_not_advance(opened, monkeypatch):
+    """RED BEFORE: an error (500) for a game that is recorded, rated and paid, because undoing the advance expired the
+    rows that the answer read. CONTROL: an advance that fails before it asks the database leaves nothing to
+    undo. The two answers are the same."""
+    live._require_live_pg()
+    said = []
+    for asks in (False, True):
+        answer, exc, series, games = live._run(_decided_while_the_advance_fails(monkeypatch, asks))
+        assert exc is None, ("a recorded game is answered with an error", asks, repr(exc))
+        assert answer.series_status == "completed", (asks, answer)
+        assert [g[1] for g in games] == [series] * 2 and str(answer.match_id) == games[1][0], (asks, games)
+        said.append({k: v for k, v in answer.model_dump().items() if k != "match_id"})
+    assert said[0] == said[1], said
+    assert said[1]["winner_steam_id"] == P1 and said[1]["gold_gained"] > 0, said[1]
+
+
 def test_pg_k3_another_game_after_the_deciding_one_is_refused_while_the_row_is_open(opened, monkeypatch):
     """RED BEFORE: both are recorded as ranked games of a new ordinary series."""
     live._require_live_pg()

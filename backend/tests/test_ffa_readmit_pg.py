@@ -116,8 +116,8 @@ def _fields(ans):
 async def _readmit(env, lob, slot, step, n, *, actor=None, region=None, game=None,
                    steam_id=None, lobby_id=None):
     req = main._AsmReadmitReq(steam_id=steam_id or lob.sids[slot], step=step, n=n, actor=actor,
-                              region=region if region is not None
-                              else (lob.region if actor is not None else None),
+                              region=region if region is not None else
+                              (lob.region if step == "bind" and actor is not None else None),
                               game=game, client_ms=100)
 
     async def go():
@@ -769,6 +769,40 @@ def test_m1_started_readmit_uses_cadence_and_per_hold_caps(monkeypatch):
         await env.at(pre, 40.0)
         pre_ans = await env.census_of(pre, 0, list(range(pre.n)))
         assert pre_ans.status == 429, ("M1 pre-start cap", pre_ans.status)
+    run_env(monkeypatch, body)
+
+
+def test_m1_declines_are_bounded_per_hold_like_the_other_steps(monkeypatch):
+    """M1b: a refused decline writes an attempt row as a refused claim does,
+    so it has the same bound: the 170 attempts of a hold count every step, and
+    a decline that finds them is answered 429 and writes none, in a sitting
+    that goes on and in a lobby that is closed. A first decline still ends its
+    hold, and another hold's number has its own count."""
+    async def rows(env, lob):
+        return await env.conn.fetchval(
+            "SELECT count(*) FROM ffa_readmit_attempts"
+            " WHERE lobby_id = $1 AND player_id = $2 AND n = 1", lob.lid, lob.pids[1])
+
+    async def body(env):
+        for status in ("active", "completed"):
+            capped = await _held(env)
+            await env.conn.execute(
+                "INSERT INTO ffa_readmit_attempts"
+                " (lobby_id, player_id, n, attempt_no, kind, at, outcome, reason)"
+                " SELECT $1, $2, 1, g, 'decline', now(), 'refused', 'not_held'"
+                " FROM generate_series(1, 170) AS g", capped.lid, capped.pids[1])
+            await env.set_lobby(capped, status=status)
+            blocked = await _readmit(env, capped, 1, "decline", 1)
+            assert blocked.status == 429 and await rows(env, capped) == 170, \
+                ("M1b decline cap", status, blocked.status, await rows(env, capped))
+            other = await _readmit(env, capped, 1, "decline", 2)
+            assert other.status == 200 and other["reason"] == (
+                "not_held" if status == "active" else "lobby_closed"), \
+                ("M1b another number", status, other.status, other.body)
+        honest = await _held(env)
+        a = await _readmit(env, honest, 1, "decline", 1)
+        assert a.status == 200 and a["status"] == "declined", ("M1b first decline", a.status, a.body)
+        assert (await env.seat(honest, 1))["hold_n"] is None, "M1b the hold ends"
     run_env(monkeypatch, body)
 
 

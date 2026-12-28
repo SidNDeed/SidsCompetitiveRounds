@@ -11,6 +11,8 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine as _sqlalchemy_create_async_engine
 
+import db_slow
+
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+asyncpg://comp_rounds:changeme@localhost:5432/competitive_rounds",
@@ -195,6 +197,11 @@ def _refuse_sealed_statement(conn, cursor, statement, parameters, context, execu
 
 for _sealed_engine in (engine, release_engine):
     event.listen(_sealed_engine.sync_engine, "before_cursor_execute", _refuse_sealed_statement)
+
+# Slow statements are named in the log, the MAIN engine's only (db_slow.py:
+# measure only, no limit). Armed behind the seal's listener: a statement the
+# seal refuses was never sent, and must not be noted as under way.
+db_slow.arm_slow_log(engine.sync_engine)
 
 
 async def get_release_db():

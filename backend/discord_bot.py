@@ -13424,6 +13424,16 @@ def _qdig_reminder_line(rows: list) -> str:
             f"a decision; the oldest was played {_qdig_when(oldest)}. See the Admin tab, Rejected Reports.")
 
 
+def _qdig_stakes_line(totals) -> str:
+    """What the reminder adds while a wager's stake is still open (D1's
+    totals.open_stakes): nothing when none is, or when the api did not say."""
+    n = int((totals or {}).get("open_stakes") or 0)
+    if n <= 0:
+        return ""
+    return (f" Wagers: {n} stake{'s are' if n != 1 else ' is'} still open, because the bettor has less spent gold "
+            "on record than the stake; the post of each in this channel starts with [STAKE-OPEN].")
+
+
 async def _qdig_send_fresh(channel, content: str, read_at: float) -> bool:
     """Item 43: the one send of QDIG-1 feed text (the round's messages and
     the reminder). True only when Discord accepted the message within the
@@ -13505,7 +13515,7 @@ async def _qdig_iteration(rows: list, totals, complete: bool, read_at: float | N
             st["quota_named"] |= set(qkeys)
             st["unmarked"] |= set(ids)
             await _qdig_flush_marks()
-    if reminder_due and await _qdig_send_fresh(channel, _qdig_reminder_line(rows), read_at):
+    if reminder_due and await _qdig_send_fresh(channel, _qdig_reminder_line(rows) + _qdig_stakes_line(totals), read_at):
         needs = [r["id"] for r in rows if r.get("class") == "needs_decision"]
         if not await _qdig_mark("reminder", needs):
             st["reminder_hold"] = time.monotonic()

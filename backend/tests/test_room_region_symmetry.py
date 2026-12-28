@@ -1715,9 +1715,9 @@ def test_the_issuance_records_the_pair_and_prunes():
     # the correct response to which is to check the new shape, never to weaken
     # the assertion until it passes.
     assert "DELETE FROM issued_room_regions" in stmt, (
-        "migration 292 promises rows are deleted past 30 days; nothing deletes them"
+        "rows are deleted past 400 days on this path alone; nothing deletes them"
     )
-    assert "issued_at <" in stmt and "30 days" in stmt, "the age bound is gone"
+    assert "issued_at <" in stmt and "INTERVAL '400 days'" in stmt, "the age bound is gone"
     assert "ORDER BY issued_at" in stmt, (
         "an unordered LIMIT deletes an arbitrary 200 rows, so a backlog need "
         "never drain -- the oldest are what must go first"

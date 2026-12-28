@@ -43,6 +43,22 @@ def test_the_length_bounds_and_whether_it_was_sent():
     assert '_require_admin(db, req.admin_steam_id, "ban", req.target_steam_id, req.hmac_signature)' in src
 
 
+def test_change_only_is_a_true_boolean_and_false_when_it_is_absent():
+    assert _req().change_only is False and _req(duration_minutes=5).change_only is False
+    assert _req(change_only=False).change_only is False and _req(change_only=True).change_only is True
+    as_sent = '{"admin_steam_id":"1","target_steam_id":"2","change_only":true}'
+    assert main._AdminBanReq.model_validate_json(as_sent).change_only is True
+    # it says nothing of the length: an absent length stays absent beside it
+    assert "duration_minutes" not in _req(change_only=True).model_fields_set
+
+
+@pytest.mark.parametrize("bad", ["true", "yes", 1, 0, 1.0, None, [True]])
+def test_a_change_only_that_is_no_boolean_is_refused_by_name(bad):
+    with pytest.raises(pydantic.ValidationError) as refused:
+        _req(change_only=bad)
+    assert [e["loc"] for e in refused.value.errors()] == [("change_only",)], refused.value.errors()
+
+
 def test_the_profile_block_keeps_its_keys_and_adds_is_banned_last():
     assert list(schemas.H2HProfileBlock.model_fields) == [
         "display_name", "title", "title_color", "tier", "tier_color", "rating_1v1", "rd_1v1",

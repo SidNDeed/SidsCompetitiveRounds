@@ -16,6 +16,7 @@ own check failing on it. Needs CF_TEST_PG_DSN, as test_qclose1_pg does. All
 ids are invented.
 """
 
+import inspect
 import os
 import sys
 
@@ -458,6 +459,16 @@ async def one_search(env):
     return (await searcher(env))[1]
 
 
+def lock_order(statements):
+    """Whether one poll took its locks in A1's order: every identity, then the
+    lobby (if there is one), then every queue row."""
+    ids = [i for i, s in enumerate(statements) if "pg_advisory_xact_lock" in s]
+    lobby, rows = ([i for i, s in enumerate(statements)
+                    if s.startswith("SELECT 1 FROM " + t) and s.endswith("FOR UPDATE")]
+                   for t in ("ffa_lobbies", "ffa_queue"))
+    return max(ids) < min(lobby + rows) and max(lobby, default=-1) < min(rows)
+
+
 # What one poll sends, without the session check (three more in production)
 # and with the service account's id cached. Before this change: 15, 26, 29.
 @pytest.mark.parametrize("shape, status, sent", [
@@ -483,6 +494,32 @@ def test_the_statements_of_one_poll(monkeypatch, shape, status, sent):
                    for s in raw.statements) == (1 if status == "searching" else 3)
         assert sum(s.startswith("SELECT 1 FROM ffa_lobbies") and s.endswith("FOR UPDATE")
                    for s in raw.statements) == (0 if status == "searching" else 1)
+        assert lock_order(raw.statements), "the locks are taken in another order"
+    q.run(monkeypatch, body)
+
+
+@pytest.mark.parametrize("shape, status", [(open_lobby, "lobby"), (locked_lobby, "ready_join")])
+def test_mutant_the_queue_rows_locked_before_the_lobby_is_red(monkeypatch, shape, status):
+    """The same statements, as many of each, and only their order moved: the
+    counts above do not see it, lock_order does."""
+    async def body(env):
+        sid = await shape(env)
+        await poll_as(env, sid)
+        with Raw(env) as raw:
+            await poll_as(env, sid)
+        src = inspect.getsource(main._lock_snapshot_rows)
+        rows = "    await _lock_queue_rows_ordered(db, table, list(player_ids or ()))\n"
+        head = "    for ptable, pid in sorted(\n"
+        assert src.count(rows) == 1 and src.count(head) == 1
+        ns = dict(vars(main))
+        exec(compile(src.replace(rows, "").replace(head, rows + head), "<lock-order-mutant>", "exec"), ns)
+        env.mp.setattr(main, "_lock_snapshot_rows", ns["_lock_snapshot_rows"])
+        with Raw(env) as moved:
+            a = await poll_as(env, sid)
+        assert a["status"] == status, a
+        print("RED lock-order", status, lock_order(moved.statements))
+        assert sorted(moved.statements) == sorted(raw.statements)
+        assert lock_order(raw.statements) and not lock_order(moved.statements)
     q.run(monkeypatch, body)
 
 

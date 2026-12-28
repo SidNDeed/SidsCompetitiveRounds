@@ -2097,8 +2097,8 @@ class HealthResponse(BaseModel):
     # release train alone (#306). No default.
     player_reports_build: int
     # small_server_build: release-train verification plumbing, not a design
-    # mechanism (main._SMALL_SERVER_BUILD; 1 = small batch 1,
-    # 2 = with the speed batch). Build identity only. A code constant, equal on both roles by
+    # mechanism (main._SMALL_SERVER_BUILD; 1 = small batch 1, 2 = with the speed batch,
+    # 3 = with small batch 2). Build identity only. A code constant, equal on both roles by
     # construction; probed by the release train alone (#306). No default.
     small_server_build: int
     # seen_play_build: release-train verification plumbing, not a design

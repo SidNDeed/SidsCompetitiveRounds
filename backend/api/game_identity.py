@@ -65,9 +65,10 @@ from sqlalchemy import text
 # (96 s), below the shortest gap seen between two games in one room (232 s) and
 # the shortest whole game seen (204 s): two games never start this near each other.
 NEAR_START_S = 120
-# A started game's row can be this late: the room's master sends one post and
-# gives it up after 20 s, and the server ends the request after 8 s.
-LATE_START_S = 30
+# A started game's row can be this late. Client 1.42.0 asks for it twice (20 s, a pause of 3 s, 10 s: about 35 s with
+# its timers of whole seconds), and the server ends a request after 8 s: 43 s at the latest. A client before it asks
+# once: 28 s.
+LATE_START_S = 55
 # So near to its receipt a game over is confirmed.
 CONFIRMED_S = 60
 # Two confirmed games over so near each other are one: above the 96 s between

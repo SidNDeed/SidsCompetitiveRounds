@@ -844,9 +844,9 @@ async def late_game_one_at_an_empty_window(env, mode, late):
     body = dict(_report(mode, s, fast, at=at1 + timedelta(seconds=118), g=uuid.uuid4()), match_duration=210)
     a = await _post(mode, body)
     filed = await _filed(env, s, g1, fast), await _filed(env, s, g2, fast)
-    assert (a[0], _ended(a), filed) == ((202, False, ("journaled", None)) if late < 180 else (202, True, (None, None))), \
+    assert (a[0], _ended(a), filed) == ((202, False, ("journaled", None)) if late < 155 else (202, True, (None, None))), \
         (mode, a, filed)
-    if late >= 180:     # until another seat's report settles a game, each sending is answered so, and writes nothing
+    if late >= 155:     # until another seat's report settles a game, each sending is answered so, and writes nothing
         for _ in range(3):
             a = await _post(mode, body)
         left = await env.conn.fetchval("SELECT count(*) FROM match_report_journal WHERE room_name = $1", s.room)
@@ -856,8 +856,8 @@ async def late_game_one_at_an_empty_window(env, mode, late):
     one = await _state(env, mode, s)
     assert one[:4] == (1, 1, 0, "active"), (mode, b, one)
     again = await _post(mode, body)
-    assert (again[0], _ended(again), await _state(env, mode, s)) == (202, late >= 180, one), (mode, again)
-    if late < 180:
+    assert (again[0], _ended(again), await _state(env, mode, s)) == (202, late >= 155, one), (mode, again)
+    if late < 155:
         return      # game two still runs
     at2 = at1 + timedelta(seconds=232)
     c = await _post(mode, dict(_report(mode, s, low, at=at2 + timedelta(seconds=13), score=(1, 3), g=g2),
@@ -951,9 +951,10 @@ def test_a_late_game_one_is_not_stored_in_game_twos_place(monkeypatch, mode, tol
 #           only, GameStateWatcher.TryReportTeamMatch and TryReportOvtMatch; a leave goes to report-dc). 204 s is the
 #           shortest whole game seen; 90 is shorter than any
 #   late    of game two: seconds from its end to the receipt; of game one: from game two's start
-#   row     seconds by which game two's row on the server is late, or `lost`: there is none. It is at most 28 s late:
-#           the mod gives its post up after 20 s, the server after 8 s. 30 and 90 lie outside that bound; they show
-#           that such a report too is on record in the end
+#   row     seconds by which game two's row on the server is late, or `lost`: there is none. It is at most 43 s late:
+#           client 1.42.0 asks twice and gives up about 35 s behind the start, the server ends a request after 8 s; a
+#           client before it asks once, 28 s. 90 lies outside that bound; it shows that such a report too is on record
+#           in the end
 #   picks   seconds from a game's start to its first combat, 127 the most seen; two numbers are game one's and game two's
 #   window  empty: game two's window ran out with no report in it, as a return into game two leaves it
 # and then, for each offset, what takes the report: game one, game two (its window, or the answer with its stored
@@ -969,7 +970,7 @@ def test_a_late_game_one_is_not_stored_in_game_twos_place(monkeypatch, mode, tol
 #           Only when this seat's own report of game one is on file (mine, kept) is that id known to be left over. And a
 #           report of game two that names no game when game two has no row, while game one has no result.
 #           At game one's empty window (spent, back) only when game two has no row.
-#   TWO     a late report of game one that names no game, when game two has run as long as that report says, less 30 s:
+#   TWO     a late report of game one that names no game, when game two has run as long as that report says, less 55 s:
 #           where game one has no result, or one from a clock over 102 s apart from the report's.
 #   LOST    the same at game two's empty window, and there a report of game two that names no game, from a clock 96 s off:
 #           nothing proves that it is game two's. Game one's empty window takes no report of game two that has a row, also
@@ -1096,6 +1097,9 @@ TABLE = """
     two  none  never   210     0     0     20     empty  | LOST    LOST    two     LOST    LOST
     two  none  never   204     0     30    20     -      | two     two     two     two     two
     two  none  never   210     0     30    20     -      | two     two     two     two     two
+    two  none  open    210     0     43    4      -      | two     two     two     two     two
+    two  none  result  210     0     43    4      -      | two     two     two     two     two
+    two  none  never   210     0     43    4      -      | two     two     two     two     two
     two  none  never   210     0     90    20     -      | ITSELF  ITSELF  itself  ITSELF  ITSELF
     two  none  never   210     0     90    20     empty  | ITSELF  itself  itself  itself  ITSELF
     two  none  away    204     0     0     20     -      | two     two     two     two     two
@@ -3224,6 +3228,8 @@ MUTANTS = [
     ("the-next-games-start-is-not-asked", _rule(
         "at + 1 < len(games) and end > starts[at + 1] + NEAR_START_S", "False"),
      [(a_game_three_with_no_row, m) for m in MODES]),
+    ("a-start-row-comes-within-30-s", _rule("LATE_START_S = 55\n", "LATE_START_S = 30\n"),
+     [(started_games, m, [("two none never 210 0 43 4 -", 0)]) for m in MODES]),
     ("a-game-younger-than-the-report", _rule("-starts[at] < length - LATE_START_S)\n", "False)\n"),
      [(started_games, m, [("one none open 190 64 0 20 -", 120)]) for m in MODES]),
     ("the-game-before-though-this-seat-filed-it", _core(

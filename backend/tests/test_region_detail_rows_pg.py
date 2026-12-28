@@ -94,8 +94,11 @@ async def _stored(rows):
             await conn.close()
 
 
-def _file():
-    return (MR.SQL_DIR / FILE).read_text(encoding="utf-8")
+async def _run_file(conn):
+    """The file one top-level statement at a time, as the migrate wrapper's psql sends it: a statement in
+    front of the file's BEGIN is then committed alone, which one execute of the whole text would hide."""
+    for statement in MR._top_level_statements((MR.SQL_DIR / FILE).read_text(encoding="utf-8")):
+        await conn.execute(statement)
 
 
 async def _versions(conn):
@@ -113,7 +116,7 @@ async def _apply(rows, times=1):
     async with _stored(rows) as (conn, _schema, notices):
         versions = [await _versions(conn)]
         for _ in range(times):
-            await conn.execute(_file())
+            await _run_file(conn)
             versions.append(await _versions(conn))
         return await _values(conn), versions, notices
 
@@ -176,11 +179,11 @@ def test_an_old_row_held_elsewhere_fails_the_file_at_once_and_it_runs_after_the_
             stood = await _versions(conn)
             async with _held(schema, "held"):
                 with pytest.raises(MR.asyncpg.exceptions.LockNotAvailableError, match="could not obtain lock on row"):
-                    await conn.execute(_file())
+                    await _run_file(conn)
                 await conn.execute("ROLLBACK")
                 assert await _values(conn) == rows and await _versions(conn) == stood, "the failed run wrote a row"
                 assert notices == []
-            await conn.execute(_file())
+            await _run_file(conn)
             return await _values(conn), notices
 
     got, notices = MR._run(body())
@@ -192,7 +195,7 @@ def test_a_held_row_the_file_does_not_write_is_no_hindrance():
     async def body():
         async with _stored({"new": new_form(RAW), "old": old_form(RAW)}) as (conn, schema, _notices):
             async with _held(schema, "new"):
-                await conn.execute(_file())
+                await _run_file(conn)
                 return await _values(conn)
 
     assert MR._run(body()) == {"new": new_form(RAW), "old": new_form(RAW)}
@@ -205,7 +208,7 @@ def test_a_new_row_that_holds_a_removed_key_fails_the_file():
         async with _stored(rows) as (conn, _schema, notices):
             stood = await _versions(conn)
             with pytest.raises(MR.asyncpg.exceptions.RaiseError, match="1 rows of the new form hold a removed key"):
-                await conn.execute(_file())
+                await _run_file(conn)
             await conn.execute("ROLLBACK")
             assert await _values(conn) == rows and await _versions(conn) == stood, "the failed run wrote a row"
             assert notices == []

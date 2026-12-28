@@ -321,8 +321,19 @@ _HANDED_BACK = (
     "tools/i18n_source.json",
 )
 
+# Files of later batches that are swept with the scope. No commit up to
+# _LAST_ITEM_COMMIT touched them, so the scope check does not ask for one. Each
+# batch adds its own beside its own test, with a line `_SWEPT_BESIDE += (...)`.
+_SWEPT_BESIDE = ()
+
 # The commit this item's first commit sits on. Only the scope check needs it.
 _BRANCH_POINT = "0266237"
+
+# The item's LAST commit: the scope check reads the log up to here and not up to
+# HEAD. From this commit on a batch is one commit on main, whatever it holds, so
+# a later change of this item adds its files to _SWEPT_BESIDE by hand; read up to
+# HEAD, the check would ask such a commit for a record of every file it changes.
+_LAST_ITEM_COMMIT = "06b7edf16e9d396f0463fd87bfa63c790551fe94"
 
 # Every commit of this item that changes code or prose touches one of these,
 # which is how its commits are told apart from other lanes' once the branch
@@ -497,7 +508,7 @@ def _swept_lines():
     """(path, line number, text) for every line of every file in the scope,
     read from the working tree."""
     out = []
-    for rel in _HYGIENE_SCOPE:
+    for rel in _HYGIENE_SCOPE + _SWEPT_BESIDE:
         assert os.path.isfile(os.path.join(REPO, rel)), (
             "%s is in the hygiene scope and is not on disk — the record and the "
             "tree disagree, and the sweep would pass by not reading it" % rel)
@@ -529,7 +540,7 @@ def test_no_file_this_item_touches_names_a_person_a_local_path_or_the_scratch_tr
     # wrong, not that nothing in it was wrong (#304).
     assert len(swept) > 50000, (
         "the sweep read only %d lines from the %d files in its scope"
-        % (len(swept), len(_HYGIENE_SCOPE)))
+        % (len(swept), len(_HYGIENE_SCOPE + _SWEPT_BESIDE)))
     problems = []
     for rel, lineno, text in swept:
         problems += _hygiene_hits(rel, lineno, text)
@@ -563,10 +574,10 @@ def test_the_hygiene_scope_is_every_file_this_item_touches():
     """The recorded scope, checked in both directions against the history it
     summarises.
 
-    This item's commits are the ones after the branch point that touch this
-    module or the claims fixture. Every commit of the item that changes code
-    or prose does (a route-manifest re-pin, committed alone, does not, and the
-    manifest is in the scope by record), and the path
+    This item's commits are the ones after the branch point, up to the item's
+    last one, that touch this module or the claims fixture. Every commit of the
+    item that changes code or prose does (a route-manifest re-pin, committed
+    alone, does not, and the manifest is in the scope by record), and the path
     filter is what keeps the answer the same after the branch merges, when
     everything after the branch point on main also holds every other lane's
     work. A file one of those commits touched is either swept or handed back,
@@ -580,7 +591,7 @@ def test_the_hygiene_scope_is_every_file_this_item_touches():
         pytest.skip("the branch point %s is not in this clone, so this item's "
                     "commits cannot be listed" % _BRANCH_POINT)
     proc = _git("log", "--no-merges", "--format=%H",
-                _BRANCH_POINT + "..HEAD", "--", *_ITEM_ANCHORS)
+                _BRANCH_POINT + ".." + _LAST_ITEM_COMMIT, "--", *_ITEM_ANCHORS)
     assert proc.returncode == 0, proc.stderr or proc.stdout
     listed = proc.stdout.split()
     stale = sorted(set(_OTHER_LANE_COMMITS) - set(listed))
@@ -2996,9 +3007,18 @@ def test_the_harness_names_the_server_it_ran_on():
     # The documented ENDPOINT, carrying the database this run actually used —
     # so a scratch database that exists only on somebody else's seat cannot
     # red this, while an endpoint that is dead or is a different cluster does.
+    # The ROLE is this run's own: a test seat admits its gate role over
+    # loopback and no other, so the documented role's name would be refused
+    # there although the documented host and port are the server.
+    run_as = re.match(r"[A-Za-z0-9+]+://([^/]*@)", DSN)
+    endpoint = doc_ep.group(2).rsplit("@", 1)
+    if run_as:
+        netloc = run_as.group(1) + endpoint[-1]
+    else:
+        netloc = doc_ep.group(2)
     probe = subprocess.run(
         [PSQL, "-v", "ON_ERROR_STOP=1", "-q", "-X", "-t", "-A",
-         "-d", "%s://%s/%s" % (doc_ep.group(1), doc_ep.group(2), dbname),
+         "-d", "%s://%s/%s" % (doc_ep.group(1), netloc, dbname),
          "-c", "SELECT system_identifier FROM pg_control_system();"],
         capture_output=True, text=True)
     assert probe.returncode == 0, (

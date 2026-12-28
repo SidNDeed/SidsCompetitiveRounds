@@ -334,7 +334,8 @@ def test_a_final_waits_for_the_match_for_the_third_place_and_closes_after_it(mon
 
 def test_a_stake_the_series_sweep_cannot_give_back_is_named_by_its_series_only(monkeypatch):
     """A bet that stayed open on a match that ended by forfeit, and whose bettor's balance does not cover it: the
-    line of main._prune_stale_series names the series, and nothing of the account."""
+    line of main._prune_stale_series names the series, and nothing of the account. The line for the staff behind
+    the pass names the wager and its amount, and no account either."""
     async def body(env):
         w = await F.world(env)
         await env.conn.execute("UPDATE tournament_matches SET status = 'forfeit', winner_signup_id = $2, ended_at = NOW()"
@@ -348,6 +349,10 @@ def test_a_stake_the_series_sweep_cannot_give_back_is_named_by_its_series_only(m
         (line,) = [x for x in printed.splitlines() if "stale-series sweep could not refund" in x]
         assert str(w.sid) in line and "the sweep continues" in line
         for word in (str(bettor.id), bettor.sid, "gold", "balance"):
+            assert word not in line, line
+        (told,) = [x for x in printed.splitlines() if x.startswith("[STAKE-OPEN] ")]
+        assert told.startswith("[STAKE-OPEN] 1v1 wager ") and " stays open, 10 gold: " in told, told
+        for word in (str(bettor.id), bettor.sid):
             assert word not in printed, printed
         assert await env.conn.fetchval("SELECT settled_at FROM bets") is None
     _run(monkeypatch, body)

@@ -143,6 +143,28 @@ async def probe(conn, pids, skip=None):
     return out
 
 
+async def renew_places(conn):
+    """Heartbeat every searching place of the case schema (all of them are the
+    case's own players), as their clients' polls would. The matchers take only
+    places polled within seconds, and a case joins its players one after the
+    other, so a busy seat can age them out before the poll under test. Only
+    last_polled moves: status and joined_at (the decider order) stay, and
+    probe() reads neither. Autocommit on the case connection; no queue row is
+    locked while a poll is being started."""
+    for table in ("ranked_queue", "team_queue", "ovt_queue", "ffa_queue"):
+        await conn.execute(
+            "UPDATE %s SET last_polled = clock_timestamp() WHERE status = 'searching'" % table)
+
+
+class _PollW(wiring.W):
+    """The route driver of this file: places are renewed before every poll."""
+
+    async def call(self, method, path, steam=None, body=None, params=None):
+        if "/queue/poll/" in path:
+            await renew_places(self.conn)
+        return await super().call(method, path, steam, body, params)
+
+
 async def lease_of(conn, pid):
     r = await conn.fetchrow(
         "SELECT mode, group_id FROM queue_leases WHERE player_id = $1"
@@ -167,13 +189,29 @@ def _status(want):
     return lambda body: body.get("status") == want
 
 
+def _polled(w, table, ps, request):
+    """The request of a queue poll, sent with every row of the roster polled now.
+    A row counts as a candidate for 10 seconds after its last poll. In the game
+    each client keeps polling; here nobody does, and a loaded seat can need more
+    than that between the joins and this request. The poll then answers
+    'searching' and the case never reaches its gate."""
+    async def call():
+        await w.conn.execute(
+            "UPDATE %s SET last_polled = clock_timestamp()"
+            " WHERE player_id = ANY($1::uuid[]) AND status = 'searching'" % table,
+            [p for p, _ in ps])
+        return await request()
+    return call
+
+
 async def _ranked_queue_poll(w, mp):
     ps = await hold_test.seed_players(w.conn, 2)
     for _, s in ps:
         await w.ok("POST", "/api/v1/queue/join", s, {"steam_id": s}, tag="ranked join")
     me = ps[0][1]
     return Case("queue_poll", "ranked", [p for p, _ in ps], ps[1][0],
-                lambda: w.call("GET", "/api/v1/queue/poll/%s" % me, me), 503,
+                _polled(w, "ranked_queue", ps,
+                        lambda: w.call("GET", "/api/v1/queue/poll/%s" % me, me)), 503,
                 _status("matched"), k=2)
 
 
@@ -183,7 +221,8 @@ async def _team_queue_poll(w, mp, players=None):
         await w.ok("POST", "/api/v1/team/queue/join", s, {"steam_id": s}, tag="team join")
     me = ps[0][1]
     return Case("team_queue_poll", "team", [p for p, _ in ps], ps[1][0],
-                lambda: w.call("GET", "/api/v1/team/queue/poll/%s" % me, me), 503,
+                _polled(w, "team_queue", ps,
+                        lambda: w.call("GET", "/api/v1/team/queue/poll/%s" % me, me)), 503,
                 _status("matched"), k=2)
 
 
@@ -207,7 +246,8 @@ async def _ovt_queue_poll(w, mp):
         await w.ok("POST", "/api/v1/ovt/queue/join", s, {"steam_id": s}, tag="ovt join")
     me = ps[0][1]   # non-numeric ids: the decider is the earliest joiner
     return Case("ovt_queue_poll", "ovt", [p for p, _ in ps], ps[1][0],
-                lambda: w.call("GET", "/api/v1/ovt/queue/poll/%s" % me, me), 503,
+                _polled(w, "ovt_queue", ps,
+                        lambda: w.call("GET", "/api/v1/ovt/queue/poll/%s" % me, me)), 503,
                 _status("ready_join"))
 
 
@@ -290,7 +330,8 @@ async def _ffa_queue_poll(w, mp):
         main._ffa_gather_pool_seen_mono = time.monotonic()
         return await w.call("GET", "/api/v1/ffa/queue/poll/%s" % me, me)
     return Case("_ffa_queue_poll_inner", "ffa", [p for p, _ in ps],
-                next(p for p, s in ps if s != me), call, 503, lambda body: True)
+                next(p for p, s in ps if s != me), _polled(w, "ffa_queue", ps, call), 503,
+                lambda body: True)
 
 
 async def _ranked_pair(w):
@@ -493,7 +534,7 @@ def _run(monkeypatch, body):
                     yield s
             monkeypatch.setitem(main.app.dependency_overrides, database.get_db, _db)
             monkeypatch.setattr(database, "async_session", sm)
-            await body(wiring.W(c, sm), sm)
+            await body(_PollW(c, sm), sm)
     asyncio.run(inside())
 
 
@@ -620,6 +661,26 @@ def test_h3_full_route_gate_in_both_winner_orders(monkeypatch, route, order):
     _run(monkeypatch, body)
 
 
+@pytest.mark.parametrize("route, table", [
+    ("ranked_queue_poll", "ranked_queue"), ("team_queue_poll", "team_queue"),
+    ("ovt_queue_poll", "ovt_queue"), ("ffa_queue_poll", "ffa_queue")])
+def test_a_poll_case_does_not_hang_on_the_time_since_its_joins(monkeypatch, route, table):
+    """Twenty seconds after the joins, as on a loaded seat, the poll still
+    forms the roster: the case's request brings its rows up to date itself."""
+    async def body(w, sm):
+        case = await SETUPS[route](w, monkeypatch)
+        aged = await w.conn.execute(
+            "UPDATE %s SET last_polled = clock_timestamp() - INTERVAL '20 seconds'"
+            " WHERE player_id = ANY($1::uuid[]) AND status = 'searching'" % table,
+            list(case.pids))
+        assert aged == "UPDATE %d" % len(case.pids), (route, aged)
+        r = await asyncio.wait_for(case.call(), 120)
+        assert r.status_code == 200 and case.ok(r.json()), (route, r.status_code, r.text[:300])
+        lease = await lease_of(w.conn, case.overlap)
+        assert lease is not None and lease[0] == case.mode, (route, lease)
+    _run(monkeypatch, body)
+
+
 @pytest.mark.parametrize("route", sorted(r for r in SETUPS if r not in SAME_REQUEST))
 def test_l1_shared_admission_wait_is_bounded_for_every_caller(monkeypatch, route):
     """Each formation returns while its blocker still owns the player lock.
@@ -716,10 +777,11 @@ def _tpa_member(row):
             "team_assigned": row["team_assigned"]}
 
 
-async def _tpa_poll(steam):
+async def _tpa_poll(conn, steam):
     """The team poll through the real app, with an unhandled route error
     answered as the server answers it (500), not raised into the test."""
     import httpx
+    await renew_places(conn)
     headers = {"X-Mod-Version": wiring.VERSION, "X-Session-Token": "tok:" + steam}
     transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://w", timeout=120) as cl:
@@ -777,7 +839,7 @@ def test_tpa_the_forming_poll_answers_its_match_when_its_row_goes_after_the_comm
             return out
 
         monkeypatch.setattr(AsyncSession, "commit", commit)
-        r = await asyncio.wait_for(_tpa_poll(me), 120)
+        r = await asyncio.wait_for(_tpa_poll(w.conn, me), 120)
         monkeypatch.setattr(AsyncSession, "commit", orig)
 
         assert plant["done"], ("TPA the matching's commit was not reached",
@@ -875,7 +937,7 @@ def test_tpa_an_empty_answer_read_ends_the_poll_before_the_commit_and_stores_not
 
             monkeypatch.setattr(AsyncSession, "execute", execute)
             try:
-                r = await asyncio.wait_for(_tpa_poll(me), 120)
+                r = await asyncio.wait_for(_tpa_poll(w.conn, me), 120)
             finally:
                 monkeypatch.setattr(AsyncSession, "execute", orig)
 

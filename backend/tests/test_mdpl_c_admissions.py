@@ -313,7 +313,8 @@ def test_every_a1_span_is_admitted_by_the_full_grammar():
     got = {}
     for f, _ln, name, _n in gs.A1_SPANS:
         got[(f, name)] = _verdict(_span(name, f))
-    assert len(got) == len(gs.A1_SPANS) == 68
+    # 68 -> 69 with the free half of small batch 2: main._team_rating_trusted is walked now, called by main.team_queue_poll
+    assert len(got) == len(gs.A1_SPANS) == 69
     assert {k: v for k, v in got.items() if v != "admitted"} == {}
 
 

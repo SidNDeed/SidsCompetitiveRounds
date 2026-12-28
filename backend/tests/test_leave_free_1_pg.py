@@ -16,7 +16,9 @@ table and column are replayed with every other numbered migration).
   3  room_exit_fence. A lease of another room's series is kept; a same-room
      successor series' lease is released; the route requires the caller's
      session (a stand-in check that answers 401: nothing changes) and a seat
-     of the named series (403: nothing changes).
+     of the named series (403: nothing changes). room_exit_after_a_relock: an
+     exit that arrives within 90 s of the same four taking the series up again
+     (relocked_at) answers "stale" and moves nothing; a later one frees.
   4  settle_releases. The lead-forfeit and dc_incomplete writes of the
      report-dc route delete the series' team leases in the same transaction
      (a failing release statement rolls the whole report back), keep a lease
@@ -43,7 +45,10 @@ table and column are replayed with every other numbered migration).
      and nothing else; the group's in_match ping sets the count back to 0; a
      ping whose session names another seat changes nothing; a ranked lease
      is never counted. THE FAILURE DIRECTION: with the count's UPDATE failing,
-     five pings keep the lease and its expiry.
+     five pings keep the lease and its expiry. THE BEAT: while a beat of the
+     caller's own from that series' room is under 60 s old, a ping counts like
+     the group's in_match ping (nothing is counted, a count goes back to 0); a
+     beat that is older, another seat's or from another room keeps nothing.
  10  a seat released by the ping rule is not leased again by the group's next
      in_match ping: the evidence is published as today, the lease stays gone
      (_lease_renew cannot create), the series stays active. The next battle
@@ -513,6 +518,59 @@ def test_room_exit_fence(monkeypatch):
         assert (ans.status, ans.body) == (403, "Not a member of that series"), ans
         assert await state(env) == snap, "a non-member's exit changed a row"
     lf_case(monkeypatch, body, "lf3")
+
+
+# The client repeats a confirmed exit that was not answered, up to 64 seconds
+# long. When the same four take the series up again in the meantime
+# (relocked_at), a late try names the new sitting, and he has not left that one.
+
+async def _exit_after_relock(env, secs):
+    """The same four took the series up again `secs` seconds ago; now seat 0's
+    room-exit arrives: (series, answer, the rows before it)."""
+    g = await team_series(env)
+    for p in g.ps:
+        await lease(env, p, "team", g.sid)
+    got = await env.conn.execute(
+        "UPDATE team_series SET relocked_at = clock_timestamp() - make_interval(secs => $2)"
+        " WHERE id = $1", g.sid, float(secs))
+    assert got == "UPDATE 1", got
+    before = await state(env)
+    ans = await env.call(room_exit(g.ps[0], g.sid))
+    assert ans.status == 200, ("RELOCK", secs, ans)
+    return g, ans, before
+
+
+async def sc_late_try_after_a_relock(env):
+    g, ans, before = await _exit_after_relock(env, 30)
+    assert ans.body == {"status": "left", "stale": True}, ("RELOCK 30 s: the answer", ans)
+    assert await state(env) == before, "RELOCK 30 s: a late try moved a row"
+
+
+async def sc_exit_of_the_new_sitting(env):
+    g, ans, _ = await _exit_after_relock(env, 120)
+    assert ans.body == {"status": "left", "released": 1, "recorded": True}, \
+        ("RELOCK 120 s: the answer", ans)
+    assert await lease_of(env, g.ps[0]) is None, "RELOCK 120 s: the caller's lease is kept"
+    assert await records(env, g.room) == [(g.room, g.ps[0].id, "team", g.sid)], \
+        "RELOCK 120 s: the leave record"
+
+
+def test_room_exit_after_a_relock(monkeypatch):
+    async def body(env):
+        await sc_late_try_after_a_relock(env)
+        await sc_exit_of_the_new_sitting(env)
+        for old, new, sc, marker in (
+                ('if s["relocked"]:', "if False:", sc_late_try_after_a_relock, "RELOCK 30 s"),
+                ("INTERVAL '90 seconds'", "INTERVAL '10 minutes'", sc_exit_of_the_new_sitting,
+                 "RELOCK 120 s"),
+                ("INTERVAL '90 seconds'", "INTERVAL '20 seconds'", sc_late_try_after_a_relock,
+                 "RELOCK 30 s")):
+            with pytest.MonkeyPatch.context() as m:
+                m.setattr(main, "team_queue_room_exit",
+                          _mutant_route(main, "team_queue_room_exit", old, new))
+                assert await red_at(marker, sc, env), ("not red", old, new)
+            await sc(env)                                            # control
+    lf_case(monkeypatch, body, "lf3r")
 
 
 def test_q1_c_null_room_writes_no_record(monkeypatch):
@@ -1153,6 +1211,108 @@ def test_ping_rule_failure_direction(monkeypatch):
     lf_case(monkeypatch, body, "lf9f")
 
 
+# -- the beat keeps the seat: a player whose client goes on beating from the
+# series' room is in it, whatever his pings say (their in_match claim is
+# missing or is dropped by the server). The beat only ever keeps.
+
+KEEP_S = 60         # main._lf_away_ping's bound on the age of the beat
+
+
+async def beat_row(env, g, p, secs, room=None):
+    """`p`'s beat from the room of `g` (or from `room`), `secs` seconds old, as
+    the beat route stores one that names no actor of his: beat_at alone."""
+    await env.conn.execute(
+        "INSERT INTO match_seat_presence (room_name, player_id, mode, series_id, beat_at)"
+        " VALUES ($1, $2, $3, $4, clock_timestamp() - make_interval(secs => $5))"
+        " ON CONFLICT (room_name, player_id) DO UPDATE SET beat_at = EXCLUDED.beat_at",
+        room or g.room, p.id, g.mode, g.sid, float(secs))
+
+
+async def _beat_world(env, mode):
+    g = await (team_series(env) if mode == "team" else ovt_series(env))
+    for p in g.ps:
+        await lease(env, p, mode, g.sid)
+    return g, g.ps[0]
+
+
+async def _away(env, p, n):
+    for _ in range(n):
+        await env.ok(ping(p))
+    return await lease_of(env, p)
+
+
+async def sc_beat_keeps(env, mode):
+    """Three pings away; then his client beats: the count is 0 and stays 0 over
+    five more pings. It stops beating: five pings later the seat is free."""
+    tag = "K %s: " % mode
+    g, me = await _beat_world(env, mode)
+    got = await _away(env, me, 3)
+    assert got is not None and got["away_pings"] == 3, (tag + "the case", got)
+    before = got
+    await beat_row(env, g, me, 20)
+    for n in range(1, 6):
+        got = await _away(env, me, 1)
+        assert got is not None and got["away_pings"] == 0, (tag + "a fresh beat did not keep the seat", n, got)
+    assert dict(got, away_pings=3) == before, (tag + "the lease's window moved", before, got)
+    await beat_row(env, g, me, KEEP_S + 5)
+    got = await _away(env, me, 4)
+    assert got is not None and got["away_pings"] == 4, (tag + "four pings after the last beat", got)
+    assert await _away(env, me, 1) is None, tag + "five pings after the last beat kept the seat"
+
+
+async def sc_beat_keeps_nothing(env, mode, what):
+    """Five pings and no fresh beat of his own from that room: free, as today."""
+    g, me = await _beat_world(env, mode)
+    if what == "an old beat":
+        await beat_row(env, g, me, KEEP_S + 5)
+    elif what == "another seat's beat":
+        for p in g.ps[1:]:
+            await beat_row(env, g, p, 5)
+    elif what == "a beat from another room":
+        await beat_row(env, g, me, 5, room=new_room(mode))
+    else:
+        assert what == "no beat", what
+    assert await _away(env, me, 5) is None, "K %s: %s kept the seat" % (mode, what)
+
+
+BEAT_KEEPS_NOTHING = ("no beat", "an old beat", "another seat's beat", "a beat from another room")
+
+
+@pytest.mark.parametrize("mode", ["team", "ovt"])
+def test_ping_rule_a_fresh_beat_keeps_the_seat(monkeypatch, mode):
+    async def body(env):
+        await sc_beat_keeps(env, mode)
+        for what in BEAT_KEEPS_NOTHING:
+            await sc_beat_keeps_nothing(env, mode, what)
+    lf_case(monkeypatch, body, "lf9k%s" % mode[0])
+
+
+BEAT_MUTANTS = (
+    # (rule taken out, old, new, marker, scenario, its arguments)
+    ("the beat is asked", 'row["here"] or ', "", "a fresh beat did not keep the seat", sc_beat_keeps, ()),
+    ("a beat under 60 s", "secs => 60)", "secs => 15)", "a fresh beat did not keep the seat", sc_beat_keeps, ()),
+    ("no older beat", "secs => 60)", "secs => 600)", "an old beat kept the seat",
+     sc_beat_keeps_nothing, ("an old beat",)),
+    ("his own beat", "WHERE b.player_id = l.player_id", "WHERE b.player_id IS NOT NULL",
+     "another seat's beat kept the seat", sc_beat_keeps_nothing, ("another seat's beat",)),
+    ("a beat from the series' room", "b.room_name = COALESCE(ts.photon_room_id, os.photon_room_id)",
+     "b.room_name IS NOT NULL", "a beat from another room kept the seat",
+     sc_beat_keeps_nothing, ("a beat from another room",)),
+)
+
+
+@pytest.mark.parametrize("mode", ["team", "ovt"])
+def test_ping_rule_beat_mutants_each_red_with_control_green(monkeypatch, mode):
+    async def body(env):
+        for rule, old, new, marker, sc, args in BEAT_MUTANTS:
+            mutant = _mutant_fn(main, "_lf_away_ping", old, new)
+            with pytest.MonkeyPatch.context() as m:
+                m.setattr(main, "_lf_away_ping", mutant)
+                assert await red_at(marker, sc, env, mode, *args), ("not red", rule)
+            await sc(env, mode, *args)                                  # control
+    lf_case(monkeypatch, body, "lf9m%s" % mode[0])
+
+
 SEAT_SQL = ("SELECT total_xp, team_xp_earned, gold_earned, team_gold_earned"
             " FROM players WHERE id = $1")
 RATING_SQL = ("SELECT rating, rating_deviation, volatility, peak_rating, completed_series"
@@ -1492,7 +1652,6 @@ LEASE_READERS = frozenset({
     "main.py:_lf_sweep_release",
     "main.py:_lf_away_ping",
     "main.py:_rdm_claim",
-    "main.py:=_LEFT_ROOM_READ_SQL",
     "main.py:=_HELD_SEAT_LEASE_SQL",
     # behind its committed DELETE, for one word of its log line; the answer does not use it
     "main.py:queues_escape",
@@ -1500,6 +1659,8 @@ LEASE_READERS = frozenset({
     "main.py:queue_cleanup_loop",
     # the deletion of an account: the two leases it takes away, locked in id order first; no admission reads it
     "main.py:_ffa_deletion_frees_last",
+    # the locked 1v2 lobby's poll: is the caller's own seat still held; if not, the old room is not named to him. No admission reads it
+    "main.py:_ovt_join_roster",
 })
 
 

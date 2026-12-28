@@ -1,0 +1,285 @@
+async def get_player_matches(
+    steam_id: str,
+    limit: int = Query(100, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    name_filter: str | None = Query(None, min_length=1, max_length=64),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get a player's match history.
+
+    name_filter (bug 263): case-insensitive substring match against the
+    viewer-relative OPPONENT display name (matches stores no name snapshot, so
+    this matches players' CURRENT names; anonymized deleted accounts are
+    unsearchable by design). The /matches/summary totals are deliberately NOT
+    filter-aware — the client suppresses summary totals while a search is
+    active and pages on loaded counts instead. ILIKE wildcards in the input
+    are escaped, so the parameter is always a literal substring; the SQL
+    fragment itself is a fixed literal (never interpolated user text, #188).
+    Scan cost is bounded by the per-player composite indexes
+    (idx_matches_player1/player2) before the name test ever runs."""
+
+    result = await db.execute(select(Player).where(Player.steam_id == steam_id))
+    player = result.scalar_one_or_none()
+    if not player:
+        raise HTTPException(status_code=404, detail="Player not found")
+
+    params = {"pid": (viewer_id := player.id), "limit": limit, "offset": offset}
+    name_sql = ""
+    if name_filter:
+        esc = (name_filter.replace("\\", "\\\\")
+                          .replace("%", "\\%")
+                          .replace("_", "\\_"))
+        params["namepat"] = f"%{esc}%"
+        name_sql = ("          AND (CASE WHEN m.player1_id = :pid THEN p2.display_name "
+                    "ELSE p1.display_name END) ILIKE :namepat ESCAPE '\\'\n")
+
+    query = text(f"""
+        WITH {_sitting_ctes(':pid')}
+        SELECT
+            m.id AS match_id,
+            m.ended_at,
+            m.winner_id,
+            m.is_ranked,
+            m.session_uuid,
+            -- VOID-COUNTERS-1 (R2): the list keeps a voided game and marks it.
+            (m.invalidated_at IS NOT NULL) AS voided,
+            -- Room rules (migration 306): the series' frozen record.
+            rs.rules AS series_rules,
+            -- Sept 8 item 5. ONE Session button per (sitting, opponent) in each box,
+            -- on the newest valid game of the group. The partition keys on the
+            -- opponent by the same CASE the projection uses (there is no opponent
+            -- column), on is_ranked (the two boxes) and on validity, so an
+            -- invalidated row (sn NULL, its own partition) never takes the head
+            -- from a live one and is itself never a head.
+            (m.invalidated_at IS NULL AND ROW_NUMBER() OVER (
+                PARTITION BY sit.sn,
+                             CASE WHEN m.player1_id = :pid THEN m.player2_id ELSE m.player1_id END,
+                             m.is_ranked, (m.invalidated_at IS NULL)
+                ORDER BY m.ended_at DESC, m.created_at DESC, m.id DESC) = 1) AS sitting_head,
+            CASE WHEN m.player1_id = :pid THEN m.p1_rounds_won ELSE m.p2_rounds_won END AS player_rounds,
+            CASE WHEN m.player1_id = :pid THEN m.p2_rounds_won ELSE m.p1_rounds_won END AS opp_rounds,
+            CASE WHEN m.player1_id = :pid THEN m.p1_points_total ELSE m.p2_points_total END AS player_points,
+            CASE WHEN m.player1_id = :pid THEN m.p2_points_total ELSE m.p1_points_total END AS opp_points,
+            CASE WHEN m.player1_id = :pid THEN p2.steam_id ELSE p1.steam_id END AS opp_steam_id,
+            CASE WHEN m.player1_id = :pid THEN p2.display_name ELSE p1.display_name END AS opp_name,
+            CASE WHEN m.player1_id = :pid THEN m.player2_id ELSE m.player1_id END AS opp_id,
+            -- Opponent's CURRENT active title (view-time, not match-time snapshot — cheaper and good enough).
+            CASE WHEN m.player1_id = :pid THEN si2.name        ELSE si1.name        END AS opp_title,
+            CASE WHEN m.player1_id = :pid THEN si2.preview_color ELSE si1.preview_color END AS opp_title_color,
+            -- sku + live rating feed the dynamic 'Current Rank' title override (#45).
+            CASE WHEN m.player1_id = :pid THEN si2.sku ELSE si1.sku END AS opp_title_sku,
+            CASE WHEN m.player1_id = :pid THEN gr2.rating ELSE gr1.rating END AS opp_rating,
+            m.series_id::text AS series_id,
+            rs.status AS series_status,
+            rs.p1_series_wins AS s_p1w,
+            rs.p2_series_wins AS s_p2w,
+            rs.player1_id AS s_p1id,
+            CASE WHEN rs.player1_id = :pid THEN rs.p1_rating_change
+                 ELSE rs.p2_rating_change END AS series_rating_change,
+            CASE WHEN m.player1_id = :pid THEN m.p1_xp_gained
+                 ELSE m.p2_xp_gained END AS xp_gained,
+            CASE WHEN m.player1_id = :pid THEN m.p1_fps_avg ELSE m.p2_fps_avg END AS player_fps_avg,
+            CASE WHEN m.player1_id = :pid THEN m.p2_fps_avg ELSE m.p1_fps_avg END AS opponent_fps_avg,
+            -- July 21: viewer-relative FPS timelines (history FPS hover graph).
+            CASE WHEN m.player1_id = :pid THEN m.p1_fps_timeline ELSE m.p2_fps_timeline END AS pl_fps_tl,
+            CASE WHEN m.player1_id = :pid THEN m.p2_fps_timeline ELSE m.p1_fps_timeline END AS op_fps_tl,
+            -- July 22 item 3: viewer-relative latency (row tag + hover graph).
+            CASE WHEN m.player1_id = :pid THEN m.p1_ping_avg ELSE m.p2_ping_avg END AS pl_ping_avg,
+            CASE WHEN m.player1_id = :pid THEN m.p2_ping_avg ELSE m.p1_ping_avg END AS op_ping_avg,
+            CASE WHEN m.player1_id = :pid THEN m.p1_ping_timeline ELSE m.p2_ping_timeline END AS pl_ping_tl,
+            CASE WHEN m.player1_id = :pid THEN m.p2_ping_timeline ELSE m.p1_ping_timeline END AS op_ping_tl,
+            -- July 22: viewer-relative Hit%/Block% timelines (new hover graphs).
+            CASE WHEN m.player1_id = :pid THEN m.p1_hit_timeline ELSE m.p2_hit_timeline END AS pl_hit_tl,
+            CASE WHEN m.player1_id = :pid THEN m.p2_hit_timeline ELSE m.p1_hit_timeline END AS op_hit_tl,
+            CASE WHEN m.player1_id = :pid THEN m.p1_block_timeline ELSE m.p2_block_timeline END AS pl_block_tl,
+            CASE WHEN m.player1_id = :pid THEN m.p2_block_timeline ELSE m.p1_block_timeline END AS op_block_tl,
+            m.point_times,
+            -- v1.30 item 4: viewer-relative per-game combat stats.
+            CASE WHEN m.player1_id = :pid THEN m.p1_bullets_fired ELSE m.p2_bullets_fired END AS pl_bf,
+            CASE WHEN m.player1_id = :pid THEN m.p1_bullets_hit ELSE m.p2_bullets_hit END AS pl_bh,
+            CASE WHEN m.player1_id = :pid THEN m.p1_blocks_activated ELSE m.p2_blocks_activated END AS pl_ba,
+            CASE WHEN m.player1_id = :pid THEN m.p1_blocks_successful ELSE m.p2_blocks_successful END AS pl_bs,
+            CASE WHEN m.player1_id = :pid THEN m.p1_keys_pressed ELSE m.p2_keys_pressed END AS pl_kp,
+            CASE WHEN m.player1_id = :pid THEN m.p1_active_seconds ELSE m.p2_active_seconds END AS pl_as,
+            CASE WHEN m.player1_id = :pid THEN m.p2_bullets_fired ELSE m.p1_bullets_fired END AS op_bf,
+            CASE WHEN m.player1_id = :pid THEN m.p2_bullets_hit ELSE m.p1_bullets_hit END AS op_bh,
+            CASE WHEN m.player1_id = :pid THEN m.p2_blocks_activated ELSE m.p1_blocks_activated END AS op_ba,
+            CASE WHEN m.player1_id = :pid THEN m.p2_blocks_successful ELSE m.p1_blocks_successful END AS op_bs,
+            CASE WHEN m.player1_id = :pid THEN m.p2_keys_pressed ELSE m.p1_keys_pressed END AS op_kp,
+            CASE WHEN m.player1_id = :pid THEN m.p2_active_seconds ELSE m.p1_active_seconds END AS op_as,
+            -- Aug 6 item 1 (migration 191): viewer-relative damage + deaths.
+            -- NULL on pre-telemetry rows (#257) — passed through untouched.
+            CASE WHEN m.player1_id = :pid THEN m.p1_damage_dealt ELSE m.p2_damage_dealt END AS pl_dmg,
+            CASE WHEN m.player1_id = :pid THEN m.p2_damage_dealt ELSE m.p1_damage_dealt END AS op_dmg,
+            CASE WHEN m.player1_id = :pid THEN m.p1_damage_timeline ELSE m.p2_damage_timeline END AS pl_dmg_tl,
+            CASE WHEN m.player1_id = :pid THEN m.p2_damage_timeline ELSE m.p1_damage_timeline END AS op_dmg_tl,
+            CASE WHEN m.player1_id = :pid THEN m.p1_deaths ELSE m.p2_deaths END AS pl_deaths,
+            CASE WHEN m.player1_id = :pid THEN m.p1_deaths_boundary ELSE m.p2_deaths_boundary END AS pl_deaths_bnd,
+            CASE WHEN m.player1_id = :pid THEN m.p1_deaths_own_bullet ELSE m.p2_deaths_own_bullet END AS pl_deaths_own,
+            CASE WHEN m.player1_id = :pid THEN m.p2_deaths ELSE m.p1_deaths END AS op_deaths,
+            CASE WHEN m.player1_id = :pid THEN m.p2_deaths_boundary ELSE m.p1_deaths_boundary END AS op_deaths_bnd,
+            CASE WHEN m.player1_id = :pid THEN m.p2_deaths_own_bullet ELSE m.p1_deaths_own_bullet END AS op_deaths_own,
+            -- Aug 12 item 1 (migration 216): viewer-relative end-of-game
+            -- build, beside the card lists it is rendered with. NULL on every
+            -- pre-216 row — passed straight through (#257).
+            CASE WHEN m.player1_id = :pid THEN m.p1_end_stats ELSE m.p2_end_stats END AS pl_end_stats,
+            CASE WHEN m.player1_id = :pid THEN m.p2_end_stats ELSE m.p1_end_stats END AS op_end_stats,
+            (m.player1_id = :pid) AS viewer_is_p1,
+            m.point_timeline,
+            -- Bug batch item 4: game length. duration_seconds is canonical
+            -- (mig 027); match_duration covers pre-027 rows.
+            COALESCE(m.duration_seconds, m.match_duration, 0) AS duration_seconds,
+            -- Gold earned ON this match (xp crossings + level dings — dings were
+            -- previously invisible in history; July 20 item 6), and series bonus
+            -- for either side (series_loss is the new loser-side reward).
+            COALESCE((
+                SELECT SUM(gt.amount) FROM gold_transactions gt
+                WHERE gt.player_id = :pid AND gt.reason IN ('xp', 'level_reward') AND gt.reference_id = m.id::text
+            ), 0) AS gold_gained,
+            COALESCE((
+                SELECT SUM(gt.amount) FROM gold_transactions gt
+                WHERE gt.player_id = :pid AND gt.reason IN ('series_win', 'series_loss') AND gt.reference_id = m.series_id::text
+                  AND m.series_id IS NOT NULL
+            ), 0) AS series_gold_gained
+        FROM matches m
+        LEFT JOIN sit ON sit.ended_at = m.ended_at
+        JOIN players p1 ON p1.id = m.player1_id
+        JOIN players p2 ON p2.id = m.player2_id
+        LEFT JOIN shop_items si1 ON si1.id = p1.active_title_id
+        LEFT JOIN shop_items si2 ON si2.id = p2.active_title_id
+        LEFT JOIN glicko_ratings gr1 ON gr1.player_id = m.player1_id
+        LEFT JOIN glicko_ratings gr2 ON gr2.player_id = m.player2_id
+        LEFT JOIN ranked_series rs ON rs.id = m.series_id
+        WHERE (m.player1_id = :pid OR m.player2_id = :pid)
+          AND (m.photon_room_id IS NULL OR LEFT(m.photon_room_id, 5) != 'team_')
+{name_sql}        ORDER BY m.ended_at DESC, m.created_at DESC, m.id DESC
+        LIMIT :limit OFFSET :offset
+    """)
+    rows = (await db.execute(query, params)).mappings().all()
+
+    # Dynamic 'Current Rank' title override for opponents (#45): without this,
+    # the raw shop-item name "Current Rank" leaked into history rows and the
+    # client rendered a literal "[Current Rank]".
+    _colors = await _rank_colors(db)
+    # Podium maps only for the ladders some opponent wears a podium title from.
+    _pmap, _pmap2, _pmapf = await _podium_maps_for(db, (r["opp_title_sku"] for r in rows))
+
+    # Both players' cards of the page's games, at most 200 games a question.
+    picks: dict[tuple[str, str], list] = {}
+    for at in range(0, len(rows), 200):
+        pick_rows = (await db.execute(text("""
+            SELECT match_id, player_id, card_name, card_rarity, pick_order, round_number
+              FROM match_cards
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id, round_number, pick_order, id
+        """), {"mids": [str(r["match_id"]) for r in rows[at:at + 200]]})).mappings().all()
+        for c in pick_rows:
+            picks.setdefault((str(c["match_id"]), str(c["player_id"])), []).append({
+                "card_name": c["card_name"],
+                "card_rarity": c["card_rarity"],
+                "pick_order": c["pick_order"],
+                "round_number": c["round_number"],
+            })
+
+    entries = []
+    for n, row in enumerate(rows):
+        if n % 200 == 0:
+            await asyncio.sleep(0)   # other requests get a turn before each 200 games
+        # A side with no stored card in the game has an empty list.
+        _mid = str(row["match_id"])
+        cards = picks.get((_mid, str(viewer_id)), [])
+        opp_cards = picks.get((_mid, str(row["opp_id"])), [])
+
+        # Compute series score from the requesting player's perspective
+        series_id_str = row["series_id"] if "series_id" in row.keys() else None
+        series_score_str = None
+        series_rc = None
+        if series_id_str:
+            s_p1w = row["s_p1w"] or 0
+            s_p2w = row["s_p2w"] or 0
+            s_p1id = row["s_p1id"]
+            # Show score as "my_wins - their_wins"
+            if s_p1id == viewer_id:
+                series_score_str = f"{s_p1w}-{s_p2w}"
+            else:
+                series_score_str = f"{s_p2w}-{s_p1w}"
+            series_rc = float(row["series_rating_change"]) if row["series_rating_change"] is not None else None
+
+        _opp_title, _opp_title_color = _display_title_sync(
+            _colors, row["opp_title_sku"], row["opp_title"], row["opp_title_color"],
+            float(row["opp_rating"]) if row["opp_rating"] is not None else None,
+            podium_pos=_pmap.get(str(row["opp_id"])),
+            podium_pos_2v2=_pmap2.get(str(row["opp_id"])),
+            podium_pos_ffa=_pmapf.get(str(row["opp_id"])))
+
+        entries.append(MatchHistoryEntry(
+            match_id=row["match_id"],
+            opponent_steam_id=row["opp_steam_id"],
+            opponent_name=row["opp_name"],
+            opponent_title=_opp_title,
+            opponent_title_color=_opp_title_color,
+            player_rounds_won=row["player_rounds"],
+            opponent_rounds_won=row["opp_rounds"],
+            player_points=row["player_points"] or 0,
+            opponent_points=row["opp_points"] or 0,
+            won=(row["winner_id"] == viewer_id),
+            ended_at=row["ended_at"],
+            is_ranked=row["is_ranked"] if "is_ranked" in row.keys() else False,
+            cards_picked=cards,
+            opponent_cards_picked=opp_cards,
+            series_id=series_id_str,
+            series_score=series_score_str,
+            series_rating_change=series_rc,
+            rules=_rules_history(row["series_rules"]),
+            xp_gained=row["xp_gained"] or 0,
+            gold_gained=row["gold_gained"] or 0,
+            series_gold_gained=row["series_gold_gained"] or 0,
+            player_fps_avg=row["player_fps_avg"],
+            opponent_fps_avg=row["opponent_fps_avg"],
+            player_fps_timeline=_sample_out(row["pl_fps_tl"], 1),
+            opp_fps_timeline=_sample_out(row["op_fps_tl"], 1),
+            player_ping_avg=row["pl_ping_avg"] or 0,
+            opponent_ping_avg=row["op_ping_avg"] or 0,
+            player_ping_timeline=_sample_out(row["pl_ping_tl"], 1),
+            opp_ping_timeline=_sample_out(row["op_ping_tl"], 1),
+            player_bullets_fired=row["pl_bf"], player_bullets_hit=row["pl_bh"],
+            player_blocks_activated=row["pl_ba"], player_blocks_successful=row["pl_bs"],
+            player_keys_pressed=row["pl_kp"], player_active_seconds=row["pl_as"],
+            opp_bullets_fired=row["op_bf"], opp_bullets_hit=row["op_bh"],
+            opp_blocks_activated=row["op_ba"], opp_blocks_successful=row["op_bs"],
+            opp_keys_pressed=row["op_kp"], opp_active_seconds=row["op_as"],
+            point_timeline=_viewer_timeline(_sample_out(row["point_timeline"], 2), bool(row["viewer_is_p1"])),
+            player_hit_timeline=_sample_out(row["pl_hit_tl"], 2),
+            opp_hit_timeline=_sample_out(row["op_hit_tl"], 2),
+            player_block_timeline=_sample_out(row["pl_block_tl"], 2),
+            opp_block_timeline=_sample_out(row["op_block_tl"], 2),
+            # Seconds-since-start marks — no orientation, no flip.
+            point_times=_sample_out(row["point_times"], 1),
+            duration_seconds=row["duration_seconds"] or 0,
+            # Aug 6 item 1 — damage + deaths, NULL-preserving (#257).
+            player_damage_dealt=row["pl_dmg"],
+            opp_damage_dealt=row["op_dmg"],
+            player_damage_timeline=_sample_out(row["pl_dmg_tl"], 1),
+            opp_damage_timeline=_sample_out(row["op_dmg_tl"], 1),
+            player_deaths=row["pl_deaths"],
+            player_deaths_boundary=row["pl_deaths_bnd"],
+            player_deaths_own_bullet=row["pl_deaths_own"],
+            opp_deaths=row["op_deaths"],
+            opp_deaths_boundary=row["op_deaths_bnd"],
+            opp_deaths_own_bullet=row["op_deaths_own"],
+            # Aug 12 item 1 — end-of-game builds, viewer-relative.
+            player_end_stats=row["pl_end_stats"],
+            opp_end_stats=row["op_end_stats"],
+            # Sept 6 batch (Group 4 item c): the opaque session id the game was
+            # filed under (migration 298) — an additive column so the history
+            # box can group a casual sitting for its "Session" button. None on
+            # every row without one; never a room identifier.
+            session_uuid=str(row["session_uuid"]) if row["session_uuid"] else None,
+            # Sept 8 item 5: the row that carries this box's one Session button for
+            # its (sitting, opponent) group; the button opens ?sitting=<this match>.
+            sitting_head=bool(row["sitting_head"]),
+            # VOID-COUNTERS-1 (R2): true exactly when invalidated_at is set.
+            voided=bool(row["voided"]),
+        ))
+
+    return entries

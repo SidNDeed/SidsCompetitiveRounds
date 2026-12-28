@@ -981,7 +981,7 @@
    "why": "key = the sender's alone: mail_send and _mail_reply_core lock only their caller's identity (_mail_lock_identities over me); rows = each recipient's players row (mail_inbox_rev.recipient_id, FOR KEY SHARE per recipient), so when a recipient is P the key is not P's, and the site is judged at its class without the key, READ: phase B, after P's tombstone the insert of P's revision row waits for the deletion while the sender's transaction holds earlier recipients' revision rows and the case it may have opened, and the deletion afterwards bumps or deletes revision rows and updates the cases that name P, so a circle is possible when a message reaches P during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish"
   },
   "_mail_lock_identities | SELECT id, steam_id, deleted_at FROM players WHERE id = :pid FOR NO KEY  | 0": {
-   "class": "KEY",
+   "class": "CLEAR",
    "entries": [
     "admin_ban",
     "admin_ban_details",
@@ -1001,18 +1001,10 @@
     "mail_report",
     "mail_send"
    ],
-   "fallback": "READ",
-   "held": [
-    "queue_leases"
-   ],
-   "judged": "READ",
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
-   "phases": [
-    "A"
-   ],
-   "why": "phase A, no circle: the reader ignores commits. Of the entries invite_send alone runs _left_room_free before this statement (a challenge, which makes a lobby for its caller); that step takes the caller's identity key, deletes the caller's own lease and commits, so neither is held here and the site is what it was before, one that holds nothing the deletion waits for; judged at its class without the key, READ, because the key is gone with that commit and covers nothing"
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
   },
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 0": {
    "class": "KEY",
@@ -1091,7 +1083,6 @@
    ],
    "judged": "READ",
    "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0",
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
@@ -1134,12 +1125,9 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
-    "queue_leases",
     "team_series"
    ],
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
+   "keys": [],
    "phases": [
     "A"
    ],
@@ -1163,12 +1151,9 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
-    "queue_leases",
     "team_series"
    ],
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
+   "keys": [],
    "phases": [
     "A"
    ],
@@ -1192,16 +1177,39 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
-    "queue_leases",
     "team_series"
    ],
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
+   "keys": [],
    "phases": [
     "A"
    ],
    "why": "phase A: in the team report (submit_team_match through _settle_team_report) it stamps the reporter's own players row (mod version, seen time, active title) while holding the team game's report window, journal, seat-hold and series rows; match_hold._guard_identities takes every party's identity key before any of those rows, but the reporter's session stamp locks the reporter's players row before that key, so a circle is possible when the reporter is P (at P's key or P's row); bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; its other entries hold nothing there or only a FOR KEY SHARE on a players row (the UPGRADE case)"
+  },
+  "_mark_mod_seen | SELECT mod_seen_at, active_title_id FROM players WHERE id = CAST(:pid AS | 0": {
+   "class": "READ",
+   "entries": [
+    "queue_join",
+    "series_preflight",
+    "submit_bug_report",
+    "submit_match",
+    "submit_team_match",
+    "team_queue_join",
+    "toggle_ranked",
+    "unlock_achievement"
+   ],
+   "fallback": "READ",
+   "held": [
+    "match_report_journal",
+    "match_report_windows",
+    "match_seat_holds",
+    "players",
+    "team_series"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ],
+   "why": "phase A: in the team report (submit_team_match through _settle_team_report) it takes the reporter's own players row while holding the team game's report window, journal, seat-hold and series rows, the same row that the stamps of this function write a moment later; match_hold._guard_identities takes every party's identity key before any of those rows, but the reporter's session stamp locks the reporter's players row before that key, so a circle is possible when the reporter is P (at P's key or P's row); bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; its other entries hold nothing there or only a FOR KEY SHARE on a players row (the UPGRADE case)"
   },
   "_maybe_grant_level_rewards | GoldTransaction(...) | 0": {
    "class": "CLEAR",
@@ -3376,12 +3384,9 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
-    "queue_leases",
     "team_series"
    ],
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
+   "keys": [],
    "phases": [
     "A"
    ],
@@ -3404,12 +3409,9 @@
     "match_report_windows",
     "match_seat_holds",
     "players",
-    "queue_leases",
     "team_series"
    ],
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
+   "keys": [],
    "phases": [
     "A"
    ],
@@ -4324,23 +4326,18 @@
    "phases": []
   },
   "queue_join | ORM player.ranked_enabled = | 0": {
-   "class": "KEY",
+   "class": "UPGRADE",
    "entries": [
     "queue_join"
    ],
-   "fallback": "READ",
+   "fallback": "UPGRADE",
    "held": [
-    "players",
-    "queue_leases"
+    "players"
    ],
-   "judged": "READ",
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
+   "keys": [],
    "phases": [
     "A"
-   ],
-   "why": "phase A, no circle through the lease: the reader ignores commits. _left_room_free, the route's first step, takes the caller's identity key, deletes the caller's own lease and commits before the route takes any lock, so neither that key nor the lease is held here. What is held is what this site held before that step was there, a FOR KEY SHARE on the caller's own players row, the UPGRADE case, bound (iii); judged at its class without the key, READ, because the key is gone with that commit and covers nothing"
+   ]
   },
   "queue_poll | RankedSeries(...) | 0": {
    "class": "CLEAR",
