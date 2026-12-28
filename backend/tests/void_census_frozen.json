@@ -573,6 +573,13 @@
   "n": 5,
   "tests": 10
  },
+ "backend/api/main.py | _refund_series_bets_each | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
  "backend/api/main.py | _refuse_named_series | ranked_series": {
   "classes": "LIVE-STATE 1",
   "completed": 0,
@@ -799,6 +806,13 @@
  },
  "backend/api/main.py | const:_ANY_RANKED_GAME_WITHOUT_SERIES_SQL | matches": {
   "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_BAN_STAKE_SQL | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
   "completed": 0,
   "filtered": 0,
   "n": 1,
@@ -1721,6 +1735,48 @@
   "n": 1,
   "tests": 0
  },
+ "backend/api/tournament_noshow.py | _casual_games | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/tournament_noshow.py | _outbox_entry | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/tournament_noshow.py | _score | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/tournament_noshow.py | _snapshot | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/tournament_stuck.py | _now_of | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournament_stuck.py | report_stuck | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
  "backend/api/tournaments.py | _advance_terminal_phase | ranked_series": {
   "classes": "MONEY-OR-RATING 1",
   "completed": 0,
@@ -1756,6 +1812,13 @@
   "n": 1,
   "tests": 1
  },
+ "backend/api/tournaments.py | _game_just_ended | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
  "backend/api/tournaments.py | _maybe_complete_tournament | ranked_series": {
   "classes": "MONEY-OR-RATING 1",
   "completed": 0,
@@ -1778,10 +1841,10 @@
   "tests": 2
  },
  "backend/api/tournaments.py | _resolve_overdue_match | matches": {
-  "classes": "LIVE-STATE 3",
+  "classes": "LIVE-STATE 2",
   "completed": 0,
   "filtered": 0,
-  "n": 3,
+  "n": 2,
   "tests": 0
  },
  "backend/api/tournaments.py | _resolve_overdue_match | ranked_series": {

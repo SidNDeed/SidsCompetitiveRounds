@@ -268,7 +268,7 @@ def test_r11_res_sweep_production_settings_statements():
     # so the transaction, and the setting with it, ends at the session's
     # close. statement_timeout and lock_timeout are literal names with
     # pg_settings rows, already measured, so `names` does not move.
-    # admin_overview.py:700 and :705 (take_reading and prune) stand in the
+    # admin_overview.py:701 and :706 (take_reading and prune) stand in the
     # seat's failing list because the list is printed whole: they are two of
     # the 34 (ADMIN-OVERVIEW-1 part B above), at the lines they held on main
     # 98926126, and admin_overview.py is unchanged. The count moves from 34

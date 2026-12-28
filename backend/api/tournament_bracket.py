@@ -13,7 +13,7 @@ are playable immediately at tournament start.
 import math
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 
@@ -40,6 +40,19 @@ class MatchRow:
     winner_signup_id: Optional[uuid.UUID] = None
 
 
+# An entrant without a signup time comes first among equals; with a time zone, as
+# the database's times have one (the two kinds do not compare).
+_NO_TIME = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def seed_key(s: SignupInput) -> tuple:
+    """THE order of the seeds, seed 1 first: the higher rating, the lower share of
+    missed tournaments at signup, the earlier signup, and last the signup's id, so
+    that no two entrants are equal. Both builders and the lock, which stores each
+    signup's seed, sort by it: a printed seed and its place are one."""
+    return -s.elo, s.penalty, s.signed_up_at or _NO_TIME, str(s.signup_id)
+
+
 def _seed_order(n: int) -> List[int]:
     """Bracket-ordered seed list for an n-slot bracket (n is a power of 2).
     Consecutive pairs are R1 matchups. Seeds 1 and 2 land in opposite halves.
@@ -59,12 +72,7 @@ def build_bracket(signups: List[SignupInput]) -> List[MatchRow]:
     if n < 8 or n > 16:
         raise ValueError(f"Phase 1 bracket requires 8-16 signups, got {n}")
 
-    # Seed: highest Elo = seed 1. Ties -> lower penalty -> earlier signup.
-    _epoch = datetime.min
-    seeded = sorted(
-        signups,
-        key=lambda s: (-s.elo, s.penalty, s.signed_up_at or _epoch),
-    )
+    seeded = sorted(signups, key=seed_key)
     seed_to_signup = {i + 1: s.signup_id for i, s in enumerate(seeded)}
 
     slot_count = 1
@@ -159,7 +167,7 @@ def build_double_elim_bracket(signups: List[SignupInput]) -> List[MatchRow]:
           advance_tournament_match if the LB champion wins GF, because
           WB champ has a 'free life' and earns a second BO3 to decide.
 
-    Seeding: identical to single-elim (Elo desc, penalty/signup tiebreak).
+    Seeding: identical to single-elim (seed_key).
     Byes: top seeds when n < slot_count, same as single-elim. Bye winners
     auto-advance in WB. The LB is always built at FULL topology — every WB
     R1 match (bye or not) feeds its LB R1 slot. A bye contributes no loser,
@@ -172,18 +180,19 @@ def build_double_elim_bracket(signups: List[SignupInput]) -> List[MatchRow]:
     Full topology + runtime vacancy resolution replaces the per-size
     pruning arithmetic entirely).
 
-    Note on LB pair ordering: we use straight sequential pairing of losers.
-    This can produce occasional WB-rematches deeper in LB (loser of WB R1 M1
-    could face WB R1 M1 winner later in LB). Avoiding all rematches requires
-    "cross-pairing" per round which is complex; leaving as an improvement
-    for a later iteration.
+    LB pair ordering: straight, slot by slot, but for LB R2, which takes the
+    losers of WB R2 in turned order. Straight, every match of LB R2 could repeat
+    one of WB R1: the loser of WB R2 match j and the winner of LB R1 match j come
+    from the same two first matches. Turned, no match of LB R2 can be a repeat
+    (from 5 players on; with 4 the round is one match). Later LB rounds can still
+    bring two together who met in the winners' bracket. Rows are written at the
+    lock: a bracket that is running keeps the pairs it was built with.
     """
     n = len(signups)
     if n < 4 or n > 16:
         raise ValueError(f"Async double-elim requires 4-16 signups, got {n}")
 
-    _epoch = datetime.min
-    seeded = sorted(signups, key=lambda s: (-s.elo, s.penalty, s.signed_up_at or _epoch))
+    seeded = sorted(signups, key=seed_key)
     seed_to_signup = {i + 1: s.signup_id for i, s in enumerate(seeded)}
 
     slot_count = 1
@@ -282,11 +291,12 @@ def build_double_elim_bracket(signups: List[SignupInput]) -> List[MatchRow]:
             prev = lb_by_round[lb_r - 1]
             wb_feeder_round = (lb_r // 2) + 1
             wb_feeders = wb_by_round.get(wb_feeder_round, [])
-            # Pair LB survivor with WB loser of the same slot_idx (sequential).
+            # Pair LB survivor j with WB loser j, but in LB R2 with the WB loser
+            # from the other end: see the docstring on LB pair ordering.
             pair_count = min(len(prev), len(wb_feeders))
             for j in range(pair_count):
                 lb_prev = prev[j]
-                wb_feeder = wb_feeders[j]
+                wb_feeder = wb_feeders[pair_count - 1 - j if lb_r == 2 else j]
                 row = MatchRow(
                     id=uuid.uuid4(), round=lb_r, bracket_side="L", slot_idx=j,
                     p1_signup_id=None, p2_signup_id=None,

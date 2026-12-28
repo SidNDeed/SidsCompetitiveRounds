@@ -1507,6 +1507,9 @@ def test_census_complete_layer_frozen_whole():
         (fz.ARM_INSIDE_FROZEN, fz.ARM_INSIDE_COUNT, 0, 2),
         # UPLOAD_WAIT_FROZEN (the report batch): the one complete form of seat_evidence.upload_limits, an error's cause.
         (fz.UPLOAD_WAIT_FROZEN, fz.UPLOAD_WAIT_COUNT, 0, 1),
+        # SEEN_AT_ONCE_FROZEN (the tournament part): the one coarse import of tournaments.py _evidence, the ORM's
+        # set_committed_value.
+        (fz.SEEN_AT_ONCE_FROZEN, fz.SEEN_AT_ONCE_COUNT, 1, 0),
     ]
     assert {f[0] for k, v in fz.OBS_NOT_RECORDED_FROZEN.items()
             if not k.endswith(ro_census.COMPLETE) for f in v} == {"opener"}
@@ -1536,6 +1539,8 @@ def test_census_complete_layer_frozen_whole():
     assert fz.ARM_INSIDE_FROZEN == {"api/main.py#complete": [
         ("alias", "str __dict__"), ("dynamic", "setattr(db, name, former[name])")]}
     assert fz.UPLOAD_WAIT_FROZEN == {"api/seat_evidence.py#complete": [("alias", "str __cause__")]}
+    assert fz.SEEN_AT_ONCE_FROZEN == {"api/tournaments.py": [
+        ("import", "from sqlalchemy.orm.attributes import set_committed_value")]}
     for block, count, n_coarse, n_complete in BOTH_LAYER_BLOCKS:
         b_coarse = {k: v for k, v in block.items() if not k.endswith(ro_census.COMPLETE)}
         b_complete = {k: v for k, v in block.items() if k.endswith(ro_census.COMPLETE)}

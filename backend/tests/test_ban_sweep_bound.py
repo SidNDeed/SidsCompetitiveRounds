@@ -285,12 +285,16 @@ def _census_line(rows):
 # The mends of 26 Dec 2026, printed by a run: remaining 41 -> 42, main._name_gone, in the table below (J20). read stays
 # 133: this line counts what the first census cannot read whole, and it reads the two selects of
 # main._report_window_janitor whole, their conditions as named texts of the module too.
-# The reversals (27 Dec 2026), measured by _measure on their tree: read 133 -> 135, the two reads of
+# The tournament batch (23 Dec 2026): read 133 -> 135 by two places that read player_bans through player_ban_active_sql
+# with literal arguments: tournaments._player_id_out (a ban at a match's deadline) and the message to the waiting list
+# in tournaments.lock_tournament. Its other new statements are literals or join constants of the module.
+# Behind round f7 (24 Dec 2026), read 135 -> 136, the one reading behind every decision by time or by a ban, tournaments._evidence.
+# Behind the reversals (27 Dec 2026), measured by _measure on the joined tree: read 136 -> 138, the two reads of
 # title_ladders.void_recount_ladders, whose joins take a credit's reference as an id from a text of the module
 # (_REF_AS_ID, _GAME_REF_AS_ID). Both are plain SELECTs with no lock word, so they wait for no row and need no bound.
 # bounded 32 -> 33: main._void_recount's UPDATE of a player's counters, whose SET list is put together from the names of
 # _VOID_RECOUNT_COLUMNS alone; it writes one row of players that the caller holds already.
-CENSUS_LINE = {"bounded": 33, "expanded": 127, "judged": 5, "read": 135, "remaining": 42}
+CENSUS_LINE = {"bounded": 33, "expanded": 127, "judged": 5, "read": 138, "remaining": 42}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -1487,7 +1491,7 @@ def _cause_text(row):
 _ROUTE_CASES = [(r, m) for r in sorted(_ROUTE_MUTANTS) for m in ("ALL", _ROUTE_MUTANTS[r][0])]
 
 
-@pytest.mark.parametrize("route,mode", _ROUTE_CASES, ids=["%s-%s" % (r, m) for r, m in _ROUTE_CASES])
+@pytest.mark.parametrize("route,mode", _ROUTE_CASES, ids=["%s-%s" % (r.replace(" ", "_"), m) for r, m in _ROUTE_CASES])
 def test_each_empty_route_ends_in_a_closed_failure_naming_it(base, tmp_path_factory, route, mode):
     _ns, vals, _rows = base
     ns = _route_run("m", mode, vals, str(tmp_path_factory.mktemp("route")))
@@ -1495,7 +1499,7 @@ def test_each_empty_route_ends_in_a_closed_failure_naming_it(base, tmp_path_fact
     assert row["verdict"] == "remaining" and _ROUTE_MUTANTS[route][3] in _cause_text(row), (route, mode, row)
 
 
-@pytest.mark.parametrize("route,mode", _ROUTE_CASES, ids=["%s-%s" % (r, m) for r, m in _ROUTE_CASES])
+@pytest.mark.parametrize("route,mode", _ROUTE_CASES, ids=["%s-%s" % (r.replace(" ", "_"), m) for r, m in _ROUTE_CASES])
 def test_each_empty_routes_control_is_read_and_moves_no_other_place(base, tmp_path_factory, route, mode):
     ns0, vals, _rows = base
     ns = _route_run("c", mode, vals, str(tmp_path_factory.mktemp("route")))

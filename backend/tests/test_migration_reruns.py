@@ -792,6 +792,26 @@ PREREQ = {
     "479": "",
     # 485 creates its own table (own_test_builds) and reads no other.
     "485": "",
+    # 483 adds one column to tournaments and one table that refers to four
+    # others: the four, with only what 483 names, over one tournament, so that
+    # a second run that wrote the column again would move that row.
+    "483": """
+        CREATE TABLE tournaments (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT);
+        CREATE TABLE players (id UUID PRIMARY KEY DEFAULT gen_random_uuid());
+        CREATE TABLE tournament_signups (id UUID PRIMARY KEY DEFAULT gen_random_uuid());
+        CREATE TABLE tournament_matches (id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            status VARCHAR(16) NOT NULL DEFAULT 'pending');
+        INSERT INTO tournaments (name) VALUES ('Seat');
+    """,
+    # 487 adds nullable columns to two tables: each over one row.
+    "487": """
+        CREATE TABLE tournament_signups (id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            forfeited BOOLEAN NOT NULL DEFAULT FALSE);
+        INSERT INTO tournament_signups (forfeited) VALUES (TRUE);
+        CREATE TABLE ranked_series (id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            status VARCHAR(16) NOT NULL DEFAULT 'active');
+        INSERT INTO ranked_series (status) VALUES ('active');
+    """,
     # 489 indexes `matches` only: the three columns its index names, one ranked
     # game without a series (the index's one entry), one with a series and one
     # casual game.
@@ -811,6 +831,12 @@ PREREQ = {
     "492": _492_prereq(),
     # The release registry of 368 with one release in it; the file writes no row.
     rmi.NUMBER: rmi.prereq(),
+    # 496 adds one nullable column to one table: over one match.
+    "496": """
+        CREATE TABLE tournament_matches (id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            status VARCHAR(16) NOT NULL DEFAULT 'pending');
+        INSERT INTO tournament_matches (status) VALUES ('ready');
+    """,
     # 501 rewrites the ffa_lobbies rows of the old region_detail form: one such
     # row, one error form and one NULL, so the first run writes one row and the
     # second finds none.
@@ -899,10 +925,13 @@ TABLES = {
     fuf.NUMBER: (fff.TABLE,),
     "479": ("stats_epoch_resets",),
     "485": ("own_test_builds",),
+    "483": ("tournaments", "tournament_noshow_asks"),
+    "487": ("tournament_signups", "ranked_series"),
     "489": ("matches",),
     "491": ("runtime_settings",),
     "492": ("runtime_settings",),
     rmi.NUMBER: (rmi.TABLE,),
+    "496": ("tournament_matches",),
     "501": ("ffa_lobbies",),
     "493": ("rating_history",),
     "494": ("pc_trades", "pc_prints"),
@@ -954,10 +983,13 @@ MIGRATION_FILES = {
     fuf.NUMBER: fuf.NAME,
     "479": "479_lifetime_other_seat_from.sql",
     "485": "485_own_test_builds.sql",
+    "483": "483_tournament_noshow_ask.sql",
+    "487": "487_tournament_signups_disqualified_at.sql",
     "489": "489_matches_ranked_no_series_index.sql",
     "491": "491_player_reports_closed.sql",
     "492": "492_player_reports_open.sql",
     rmi.NUMBER: rmi.NAME,
+    "496": "496_tournament_matches_stuck_posted_at.sql",
     "501": "501_region_detail_without_pings.sql",
     "493": "493_rating_history_reversed.sql",
     "494": "494_pc_trade_marks.sql",
@@ -971,8 +1003,8 @@ MIGRATION_FILES = {
 # The files from 440 on, for the four second-run cases below. A new file is
 # entered here once; test_migration_headers.py holds the cases against the folder.
 _SINCE_440 = ("440", "441", "447", "448", "449", "472", "473", "475",
-              fff.NUMBER, "477", fuf.NUMBER, "479", "485", "489", "491", "492", "501", "507", "520",
-              "521", "522", rmi.NUMBER, "533", "534",
+              fff.NUMBER, "477", fuf.NUMBER, "479", "483", "485", "487", "489", "491", "492", "496",
+              "501", "507", "520", "521", "522", rmi.NUMBER, "533", "534",
               "442", "493", "494")
 
 

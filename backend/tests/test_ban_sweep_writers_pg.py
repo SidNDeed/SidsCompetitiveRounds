@@ -672,11 +672,23 @@ def test_i_a_control_a_tournament_room_bound_to_a_live_series_is_admitted(case, 
 
 
 # --------------------------------------------------------- BAN-VOID-STAMP
-# The void carries the START of the ban's transaction. What the pair made while
-# that transaction waited for their identity keys was ended by it too, and
-# carries a later stamp than the void.
+# The void of a ban before the tournament part carries the START of the ban's transaction, and those rows are on
+# record. What the pair made while that transaction waited for their identity keys was ended by it too, and
+# carries a later stamp than the void. The void of today carries its own moment, which is behind both.
 
-async def _made_while_the_ban_waited(sm, room_kind):
+async def _as_the_bans_before(sm, sid, began, *later, today=False):
+    """A 1v1 series that a ban ends carries the moment of its void now (clock_timestamp, the tournament part). The bans
+    before that wrote the start of their own transaction, and their rows are on record: the cells below are theirs, so
+    the stamp of `sid` goes back to `began`. `later`: stamps that the void of today is not before."""
+    async with sm() as db:
+        void = (await db.execute(text("SELECT invalidated_at FROM ranked_series WHERE id = :i"), {"i": sid})).scalar()
+        assert void > began and all(void > x for x in later), (began, later, void)
+        if not today:
+            await db.execute(text("UPDATE ranked_series SET invalidated_at = :v WHERE id = :i"), {"v": began, "i": sid})
+            await db.commit()
+
+
+async def _made_while_the_ban_waited(sm, room_kind, today=False):
     """The ban's transaction begins; the pair's series is made and committed
     (for `queue` with its room, whose record the queue writes first; for
     `later_room` the pair queues once more and its room is issued on that
@@ -692,7 +704,7 @@ async def _made_while_the_ban_waited(sm, room_kind):
         pb = await L._player(db, b, ranked_enabled=True)
         await db.commit()
     async with sm() as ban:
-        await ban.execute(text("SELECT NOW()"))
+        began = (await ban.execute(text("SELECT NOW()"))).scalar()
         async with sm() as db:
             if room_kind == "queue":
                 await db.execute(text(
@@ -716,13 +728,18 @@ async def _made_while_the_ban_waited(sm, room_kind):
                                          reason="ban-sweep", duration_minutes=60)
         await ban.commit()
     assert ans["status"] == "banned", ans
+    await _as_the_bans_before(sm, rs, began, made, today=today)
     async with sm() as db:
         why, void, made = (await db.execute(text(
             "SELECT invalidation_reason, invalidated_at, created_at FROM ranked_series WHERE id = :i"),
             {"i": rs})).one()
         issued = (await db.execute(text(
             "SELECT issued_at FROM issued_room_regions WHERE room_name = :r"), {"r": room})).scalar()
-    assert why in main.BAN_VOID_REASONS and void < made, (why, void, made)
+    assert why in main.BAN_VOID_REASONS, why
+    if today:
+        assert made < void and (issued is None or issued < void), (issued, made, void)
+        return a, b, pa, pb, room
+    assert void < made, (void, made)
     assert {"queue": lambda: void < issued <= made, "later_room": lambda: made < issued,
             "private": lambda: issued is None}[room_kind](), (void, issued, made)
     return a, b, pa, pb, room
@@ -731,8 +748,8 @@ async def _made_while_the_ban_waited(sm, room_kind):
 _WAITED = (("queue", True), ("queue", False), ("private", True), ("later_room", True), ("later_room", False))
 
 
-async def _waited_cell(sm, room_kind, ranked, newer=False):
-    a, b, pa, pb, room = await _made_while_the_ban_waited(sm, room_kind)
+async def _waited_cell(sm, room_kind, ranked, newer=False, today=False):
+    a, b, pa, pb, room = await _made_while_the_ban_waited(sm, room_kind, today)
     await _set_state(sm, b, "lifted")
     if newer:
         await _newer_series(sm, pa, pb)
@@ -746,6 +763,14 @@ def test_i_a_a_sitting_made_while_the_ban_waited_is_ended_with_it(case, soft, mo
     """RED BEFORE: admitted, a ranked one in a series made for it."""
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
     got, before, after = L._with_sm(case, lambda sm: _waited_cell(sm, room_kind, ranked))
+    assert got == (409, "series_ended_by_ban") and after == before, (got, before, after)
+
+
+@pytest.mark.parametrize("room_kind,ranked", _WAITED)
+def test_i_a_the_stamp_of_today_ends_that_sitting_too(case, soft, monkeypatch, room_kind, ranked):
+    """The same sitting under the void as the program writes it now, with nothing put back."""
+    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
+    got, before, after = L._with_sm(case, lambda sm: _waited_cell(sm, room_kind, ranked, today=True))
     assert got == (409, "series_ended_by_ban") and after == before, (got, before, after)
 
 
@@ -856,7 +881,7 @@ async def _room_on_a_resumed_series(sm):
         await db.commit()
     sitting = types.SimpleNamespace(id=rs, player1_id=pa, player2_id=pb)
     async with sm() as ban:
-        await ban.execute(text("SELECT NOW()"))
+        began = (await ban.execute(text("SELECT NOW()"))).scalar()
         async with sm() as poll:
             await poll.execute(text("SELECT NOW()"))
             async with sm() as db:
@@ -874,6 +899,7 @@ async def _room_on_a_resumed_series(sm):
                                          reason="ban-sweep", duration_minutes=60)
         await ban.commit()
     assert ans["status"] == "banned", ans
+    await _as_the_bans_before(sm, rs, began, old)
     async with sm() as db:
         why, void, made, active = (await db.execute(text(
             "SELECT invalidation_reason, invalidated_at, created_at, last_activity_at"
@@ -970,7 +996,7 @@ async def _bracket_row_stamped_before_a_private_sitting(sm):
         pb = await L._player(db, b, ranked_enabled=True)
         await db.commit()
     async with sm() as ban:
-        await ban.execute(text("SELECT NOW()"))
+        began = (await ban.execute(text("SELECT NOW()"))).scalar()
         async with sm() as db:
             stamp = (await db.execute(text("SELECT clock_timestamp()"))).scalar()
         async with sm() as db:
@@ -983,6 +1009,7 @@ async def _bracket_row_stamped_before_a_private_sitting(sm):
                                          reason="ban-sweep", duration_minutes=60)
         await ban.commit()
     assert ans["status"] == "banned", ans
+    await _as_the_bans_before(sm, ended, began, stamp, made)
     async with sm() as db:
         await lh._insert(db, "ranked_series", {"id": bracket, "player1_id": pa, "player2_id": pb,
                                                "status": "active", "is_tournament": True, "created_at": stamp})
@@ -1017,9 +1044,11 @@ def test_i_a_mutant_the_ended_series_left_out_by_id_lets_that_private_game_throu
     """The void's stamp alone as the bound, with the ended series left out by
     their ids, takes the bracket row for a sitting after the ban."""
     monkeypatch.setattr(main, "_pair_sitting_ended_by_ban", _rule_mutant(
-        "\" AND created_at > :v LIMIT 1\"),\n        {\"a\": pid_a, \"b\": pid_b, \"v\": max(stamps)})",
-        "\" AND created_at > :v AND id <> ALL(CAST(:ids AS uuid[])) LIMIT 1\"),\n"
-        "        {\"a\": pid_a, \"b\": pid_b, \"ids\": ids, \"v\": max(r[1] for r in ended if r[1] is not None)})"))
+        "\" AND ((tournament_id IS NULL AND created_at > :v)\"\n"
+        "        \" OR (tournament_id IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_each_text(sat_down_rooms) s WHERE s.key = ANY(CAST(:rooms AS text[])) AND CAST(s.value AS timestamptz) > :v))) LIMIT 1\"),\n"
+        "        {\"a\": pid_a, \"b\": pid_b, \"v\": max(stamps),",
+        "\" AND created_at > :v AND id <> ALL(CAST(:ids AS uuid[])) AND CAST(:rooms AS text[]) IS NOT NULL LIMIT 1\"),\n"
+        "        {\"a\": pid_a, \"b\": pid_b, \"ids\": ids, \"v\": max(r[1] for r in ended if r[1] is not None),"))
 
     async def body(sm):
         _a, _b, pa, pb, room = await _bracket_row_stamped_before_a_private_sitting(sm)
@@ -1047,7 +1076,7 @@ async def _late_game_of_a_series_completed_while_the_ban_waited(sm):
                                                "status": "active", "is_tournament": True, "created_at": old})
         await db.commit()
     async with sm() as ban:
-        await ban.execute(text("SELECT NOW()"))
+        began = (await ban.execute(text("SELECT NOW()"))).scalar()
         async with sm() as db:
             await db.execute(text(
                 "INSERT INTO issued_room_regions (room_name, region, issued_at, player1_id, player2_id)"
@@ -1063,6 +1092,7 @@ async def _late_game_of_a_series_completed_while_the_ban_waited(sm):
                                          reason="ban-sweep", duration_minutes=60)
         await ban.commit()
     assert ans["status"] == "banned", ans
+    await _as_the_bans_before(sm, bracket, began, old)
     async with sm() as db:
         why, void = (await db.execute(text(
             "SELECT invalidation_reason, invalidated_at FROM ranked_series WHERE id = :i"), {"i": bracket})).one()

@@ -1237,6 +1237,7 @@ STATUS_409 = {
     'main.py:_ban_mint': 2,
     'main.py:_ban_owner_refused_or_409': 1,
     'main.py:_ban_set_length_core': 1,
+    'main.py:_ban_void_apply': 1,   # a stake on a tournament's series is not covered: holds no seat
     'main.py:_check_ban_or_raise': 1,
     'main.py:_check_steam_session': 1,
     'main.py:_ffa_lobby_create_core': 1,
@@ -1366,6 +1367,9 @@ STATUS_409 = {
     'movement_evidence.py:mve_store_record': 1,
     'seat_evidence.py:store_record': 1,
     'team_evidence.py:store_team_record': 1,
+    'tournament_noshow.py:noshow_organizer_decision': 1,   # one code, two open asks: holds no seat
+    'tournament_noshow.py:record_answer': 1,   # a banned player's answer: holds no seat
+    'tournament_stuck.py:advance_stuck_match': 1,   # one code, two matches: holds no seat
     'tournaments.py:force_vote': 1,
     'tournaments.py:forfeit_match': 4,
     'tournaments.py:signup': 1,
@@ -1864,12 +1868,15 @@ TRIPWIRE_409 = {
     # 282 = 280 and two of set 5, neither a held seat: _team_evidence_intake (a seat that names no
     # player) and submit_movement_evidence (another record is stored for this seat and game).
     # 283 = 282 and a reversal that an uncovered stake ends (_reversal_refused): no held seat.
-    'main.py': 283,
+    # 284 = 283 and the ban that a stake on a tournament's series refuses (_ban_void_apply): no held seat.
+    'main.py': 284,
     'movement_evidence.py': 1,
     'player_report_rules.py': 2,
     'player_reports.py': 1,
     'seat_evidence.py': 1,
     'team_evidence.py': 2,
+    'tournament_noshow.py': 3,   # two refusals, and _actor asks one that it hands on
+    'tournament_stuck.py': 1,
     'tournaments.py': 8,
 }
 
@@ -2120,7 +2127,7 @@ B2_BASE_STMTS = (
     "SAVEPOINT sa_savepoint_N",
     "SELECT id FROM shop_items WHERE sku = ? LIMIT 1",
     "RELEASE SAVEPOINT sa_savepoint_N",
-    "\n        SELECT m.id\n        FROM tournament_matches m\n        JOIN tournaments t ON t.id = m.tournament_id\n        JOIN tournament_signups s\n          ON (s.id = m.p1_signup_id OR s.id = m.p2_signup_id)\n        WHERE t.status = 'running' AND t.kind = 'sync'\n          AND m.status IN ('scheduled', 'ready')\n          AND s.player_id = ?\n        LIMIT 1",
+    "\n        SELECT m.id\n        FROM tournament_matches m\n        JOIN tournaments t ON t.id = m.tournament_id\n        JOIN tournament_signups s\n          ON (s.id = m.p1_signup_id OR s.id = m.p2_signup_id)\n        WHERE t.status = 'running' AND t.kind = 'sync'\n          AND (m.status IN ('scheduled', 'ready') OR (m.status = 'noshow_ask' AND EXISTS (SELECT 1 FROM tournament_noshow_asks na WHERE na.match_id = m.id AND na.state = 'asking')))\n          AND s.player_id = ?\n        LIMIT 1",
     "UPDATE players SET ranked_enabled=?::BOOLEAN WHERE players.id = ?::UUID",
     "SELECT mode FROM queue_leases WHERE player_id = ? AND expires_at > clock_timestamp()",
     "SELECT status, series_id FROM team_queue WHERE player_id = ? FOR UPDATE",

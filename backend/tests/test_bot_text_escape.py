@@ -801,6 +801,92 @@ def _lift_api(path, funcs):
     return ns
 
 
+# The bracket's label in the bot's messages after a no-show (KEY_CLASSES, side_label): the one place that makes it, and
+# the sides that can stand in it.
+SIDE_LABEL_MADE = ("tournament_noshow.py", ast.unparse(ast.parse('f"{_t._bracket_tag(m.bracket_side)} R{m.round}"', mode="eval")))
+BRACKET_SIDES = ("W", "L", "GF", "GF_RESET", "TP")
+
+
+_SIDE_LABEL_READ = {}       # a file is walked once, not once a control
+
+
+def _side_label_in(module, src):
+    # (what is wrong in this file of backend/api, how often it makes the label from its ground). Every form in which a
+    # file can name the key counts, not a dict's key alone.
+    if (module, src) in _SIDE_LABEL_READ:
+        return _SIDE_LABEL_READ[module, src]
+    problems, ground, named = [], set(), "side_label" in src
+    kinds = (ast.Dict, ast.Constant, ast.keyword, ast.arg, ast.Name, ast.Attribute, ast.alias, ast.FunctionDef,
+             ast.AsyncFunctionDef, ast.ClassDef) if named else (ast.Constant, ast.keyword, ast.Attribute)
+    nodes = [n for n in ast.walk(ast.parse(src)) if isinstance(n, kinds)] if named or "bracket_side" in src else []
+    for n in nodes:
+        for k, v in zip(n.keys, n.values) if isinstance(n, ast.Dict) else ():
+            if isinstance(k, ast.Constant) and k.value == "side_label" and (module, ast.unparse(v)) == SIDE_LABEL_MADE:
+                ground.add(id(k))
+    for n in nodes:
+        at = "%s:%d" % (module, getattr(n, "lineno", 0))
+        if named and id(n) not in ground and any(
+                "side_label" in str(getattr(n, a, "")) for a in ("value", "arg", "id", "attr", "name", "asname")
+                if isinstance(getattr(n, a, None), str)):
+            problems.append(at + " names side_label beside its one place, or builds it from something else")
+        if isinstance(n, ast.keyword) and n.arg == "bracket_side" and not (
+                isinstance(n.value, ast.Constant) and n.value.value in BRACKET_SIDES
+                or isinstance(n.value, ast.Attribute) and n.value.attr == "bracket_side"):
+            problems.append(at + " gives a match a side that is none of the bracket's own")
+        if isinstance(n, ast.Attribute) and n.attr == "bracket_side" and not isinstance(n.ctx, ast.Load):
+            problems.append(at + " writes a match's side by assignment")
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and "bracket_side" in n.value and re.search(
+                r"(?is)insert\s+into\s+tournament_matches|update\s+tournament_matches\b.*\bset\b", n.value):
+            problems.append(at + " writes a match's side in SQL")
+    _SIDE_LABEL_READ[module, src] = problems, len(ground)
+    return problems, len(ground)
+
+
+def _side_label_problems(sources):
+    read = [_side_label_in(module, src) for module, src in sorted(sources.items())]
+    made = sum(n for _p, n in read)
+    return [x for p, _n in read for x in p] + ([] if made == 1 else ["side_label is made at %d places, not at one" % made])
+
+
+def _api_files():
+    return {f: _api_source(f) for f in sorted(os.listdir(API_DIR)) if f.endswith(".py")}
+
+
+def test_the_bracket_label_of_the_bots_messages_is_made_in_one_place_of_the_servers_own_words():
+    assert _side_label_problems(_api_files()) == []
+    tree = ast.parse(_api_source("tournaments.py"))
+    (tag,) = [copy.deepcopy(n) for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_bracket_tag"]
+    tag.args.args[0].annotation = None
+    ns = {}
+    exec(compile(ast.Module(body=[tag], type_ignores=[]), "tournaments.py", "exec"), ns)
+    assert [ns["_bracket_tag"](x) for x in BRACKET_SIDES] == ["WB", "LB", "GF", "GF Reset", "TP"]
+
+
+@pytest.mark.parametrize("module, plant, said", [
+    ("tournaments.py", 'def f(m):\n    return {"side_label": f"{_bracket_tag(m.bracket_side)} R{m.round}"}\n', "beside"),
+    ("tournament_noshow.py", 'def f(m):\n    return {"side_label": f"{_t._bracket_tag(m.bracket_side)} R{m.round}"}\n', "2 places"),
+    ("tournament_noshow.py", 'def f(p):\n    return {"side_label": p.display_name}\n', "beside"),
+    ("tournament_stuck.py", 'def f(out, t):\n    out["side_label"] = t.name\n', "beside"),
+    ("tournament_stuck.py", 'def f(t):\n    return dict(side_label=t.name)\n', "beside"),
+    ("tournaments.py", 'def f(body):\n    return TournamentMatch(round=1, bracket_side=body.side)\n', "none of the bracket's own"),
+    ("tournaments.py", 'def f(m, body):\n    m.bracket_side = body.side\n', "by assignment"),
+    ("tournaments.py", 'Q = "UPDATE tournament_matches SET bracket_side = :s WHERE id = :m"\n', "in SQL"),
+], ids=["a second file", "a second time there", "from a name", "by an index", "by a keyword", "a side sent in",
+        "a side assigned", "a side by SQL"])
+def test_control_a_second_place_or_another_ground_of_the_bracket_label_is_reported(module, plant, said):
+    files = _api_files()
+    files[module] += "\n\n" + plant
+    got = _side_label_problems(files)
+    assert got and all(said in x for x in got), got
+
+
+def test_control_the_one_place_built_from_anything_else_is_reported():
+    files, ground = _api_files(), 'f"{_t._bracket_tag(m.bracket_side)} R{m.round}"'
+    assert files["tournament_noshow.py"].count(ground) == 1
+    files["tournament_noshow.py"] = files["tournament_noshow.py"].replace(ground, 'f"{m.bracket_side} R{m.round}"')
+    assert len(_side_label_problems(files)) == 2
+
+
 def test_a_stream_post_name_follows_the_shared_name_rule():
     fn = _lift_api("main.py", ("_stream_md_escape",))["_stream_md_escape"]
     for s in NAME_TEXTS:
@@ -2107,8 +2193,17 @@ KEY_CLASSES = {
         t2b_rating team team_a team_b third_place_signup_id times_picked
         title too_large top_card_picks total total_matches total_players
         total_xp tournament_kind tournament_label value votes win_delta win_probability
-        winner_signup_id wins xp_earned xp_for_next_level xp_gained xp_into_level""",
+        winner_signup_id wins xp_earned xp_for_next_level xp_gained xp_into_level
+        cause checkin_answer choice decided_by decided_seat dm_state out side_label""",
 }
+# The last line of "system" is the ask after a no-show (tournament part). side_label alone is shown as it comes. Its
+# ground is two lines: tournament_noshow.py makes it in _outbox_entry (line 856), and nowhere else, as
+# f"{_t._bracket_tag(m.bracket_side)} R{m.round}" ("WB R2"); and _bracket_tag (tournaments.py, line 1056) hands a side
+# it does not know back unchanged, so the sides count: they are the constants of the bracket's builder
+# (tournament_bracket.py) and GF_RESET (tournaments.py, line 2752). Both are held by
+# test_the_bracket_label_of_the_bots_messages_is_made_in_one_place_of_the_servers_own_words. choice and decided_seat
+# are a seat's number, 1 or 2, and pick a name that _md_name has escaped; cause, out, checkin_answer, decided_by and
+# dm_state are words of the server that only pick a sentence out of a table of the bot and are never shown.
 KEYS = {k: c for c, ks in KEY_CLASSES.items() for k in ks.split()}
 
 # Discord's own names and the bot's stored copies (sources 2 and 3), by the
@@ -2834,8 +2929,9 @@ def _detail_reads(source):
     return found
 
 
-# Each function that reads `detail` or `error` (the order's 31 lines plus the
-# two single-quoted ones), sorted: (s) shows the text, through _api_refusal_text
+# Each function that reads `detail` or `error` (the order's 31 lines, the two
+# single-quoted ones, and the replies to a press on the ask after a no-show and to
+# /tournament-advance), sorted: (s) shows the text, through _api_refusal_text
 # (_aer_word: through _aer_refusal_word, the evidence report's grammar-checked
 # word helper); (t) compares a token or logs it and never shows it.
 _SHOWN_THROUGH = {"_aer_word": "_aer_refusal_word("}
@@ -2843,6 +2939,7 @@ DETAIL_READS = {
     "_post_mail_reply": ("s", 1), "ctx_mute_chatter": ("s", 1), "cmd_link": ("s", 2),
     "_modcase_render": ("s", 2), "_tournament_unsignup": ("s", 1), "_tournament_checkin_response": ("s", 1),
     "_discord_bet_error": ("s", 3), "_aer_word": ("s", 1), "_modlog_error": ("s", 1),
+    "_noshow_reply": ("s", 1), "_stuck_reply": ("s", 1),
     "_relay_threads": ("t", 1), "_access_token": ("t", 1), "_yt_get": ("t", 1), "_pc_detail": ("t", 1),
     "_pc_api_bytes": ("t", 2), "cmd_pc_daily": ("t", 3), "_pc_open_verdict": ("t", 1),
     "_pc_open_refusal": ("t", 1), "_pc_buy_bound": ("t", 1), "cmd_pc_collection": ("t", 1),
@@ -2856,7 +2953,7 @@ def test_every_detail_or_error_read_of_the_bot_is_sorted():
     passes its helper; every (t) function does not need it. Control: a
     planted read in a new function is found."""
     assert _detail_reads(TEXT) == {fn: n for fn, (_k, n) in DETAIL_READS.items()}
-    assert sum(n for _k, n in DETAIL_READS.values()) == 33
+    assert sum(n for _k, n in DETAIL_READS.values()) == 35
     funcs = {n.name: n for n in ast.walk(TREE) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     for fn, (kind, _n) in DETAIL_READS.items():
         if kind == "s":

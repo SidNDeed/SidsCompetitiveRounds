@@ -481,21 +481,33 @@ def test_pg_k4_an_open_async_match_makes_its_games_ranked_and_no_more(opened):
     assert third == (200, "none") and setting == [(False,)], (third, setting)
 
 
-def test_pg_k4_a_scheduled_match_is_open_too(opened, monkeypatch):
-    """RED BEFORE: stored casual, and the preflight answers not_ranked."""
+# P1's Ranked switch: off; on; never set by him (as his row was made); the column's own default
+SWITCH = {"off": "FALSE", "on": "TRUE", "never set": None, "the column's default": "DEFAULT"}
+
+
+@pytest.mark.parametrize("switch", list(SWITCH))
+@pytest.mark.parametrize("status", ["scheduled", "noshow_ask"])
+def test_pg_k4_a_scheduled_or_an_asked_match_is_open_too(opened, monkeypatch, status, switch):
+    """RED BEFORE: stored casual, and the preflight answers not_ranked. A match
+    whose players are being asked can still be played, and the result stands:
+    a casual report of the pair is its game, whatever the switch says, and the
+    switch itself is not written."""
     live._require_live_pg()
 
     async def _go():
         async with live._case() as (_schema, sm):
             ids = await _players(sm)
-            tour = await _bracket(sm, "async", ids[P1], ids[P2], status="scheduled")
-            await _ranked_off(sm, ids[P1])
+            tour = await _bracket(sm, "async", ids[P1], ids[P2], status=status)
+            if SWITCH[switch]:
+                await _exec(sm, "UPDATE players SET ranked_enabled = %s WHERE id = :p" % SWITCH[switch], p=ids[P1])
+            kept = "SELECT id, ranked_enabled FROM players ORDER BY id"
+            before = await _rows(sm, kept)
             pre = await _preflight(sm, monkeypatch, ROOM)
             await _report(sm, ROOM + "_120000_r1")
-            return pre, await _games(sm), str(tour["series"])
-    pre, games, sid = live._run(_go())
+            return pre, await _games(sm), str(tour["series"]), before == await _rows(sm, kept)
+    pre, games, sid, same = live._run(_go())
     assert (pre["status"], pre["series_id"]) == ("exists", sid), pre
-    assert [(g[1], g[2]) for g in games] == [(True, sid)], games
+    assert [(g[1], g[2]) for g in games] == [(True, sid)] and same, (games, same)
 
 
 def test_pg_k4_the_preflight_answers_with_the_open_matchs_series(opened, monkeypatch):
@@ -588,6 +600,34 @@ def test_pg_k4_control_a_decided_match_is_no_consent(opened, monkeypatch):
         return world
     got = [live._run(_no_consent(monkeypatch, ended(s))) for s in ("completed", "forfeit", "double_forfeit")]
     assert got == [NOTHING, NOTHING, NOTHING], got
+
+
+@pytest.mark.parametrize("status", ["forfeit", "double_forfeit"])
+def test_pg_k4_control_weeks_after_a_forfeit_the_pairs_ranked_game_gets_a_series_of_its_own(opened, monkeypatch, status):
+    """CONTROL. A forfeit leaves the match's series 'active' for good (tournaments._apply_terminal_transitions). That is
+    safe because main._find_current_active_series asks the MATCH's state, not the series' alone. Weeks later the pair
+    plays a ranked best of three in a private room: it gets its own series, and the old one and the bracket stay."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "async", ids[P1], ids[P2], status=status)
+            await _exec(sm, "UPDATE ranked_series SET created_at = NOW() - INTERVAL '30 days',"
+                            " last_activity_at = NOW() - INTERVAL '30 days' WHERE id = :s", s=tour["series"])
+            await _exec(sm, "UPDATE tournament_matches SET winner_signup_id = :w, ended_at = NOW() - INTERVAL '21 days'"
+                            " WHERE id = :m", w=tour["sig"][ids[P2]], m=tour["match"])
+            whole = "SELECT CAST(to_jsonb(rs) AS text) FROM ranked_series rs WHERE id = :s"
+            old, bracket = await _rows(sm, whole, s=tour["series"]), await _match_row(sm, tour)
+            pre = await _preflight(sm, monkeypatch, ROOM)
+            said = [_verdict(await _report(sm, ROOM + end, ranked=True)) for end in ("_120000_r1", "_120500_r2")]
+            assert pre["status"] == "created" and pre["series_id"] != str(tour["series"]), pre
+            assert said == [(200, "active"), (200, "completed")], said
+            assert [(g[1], g[2]) for g in await _games(sm)] == [(True, pre["series_id"])] * 2
+            assert await _rows(sm, "SELECT status, is_tournament FROM ranked_series WHERE id = :s",
+                               s=pre["series_id"]) == [("completed", False)]
+            assert await _rows(sm, whole, s=tour["series"]) == old and await _match_row(sm, tour) == bracket
+    live._run(_go())
 
 
 def test_pg_k4_control_a_timed_match_counts_in_its_own_room_only(opened, monkeypatch):

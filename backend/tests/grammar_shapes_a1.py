@@ -35,7 +35,7 @@ A1_SPANS = (
     ('main.py', 21767, '_region_current', 33),
     ('main.py', 21779, '_region_volumes', 113),
     ('main.py', 21801, '_group_region', 623),
-    ('main.py', 23215, 'queue_poll', 2670),  # TWO-SHORT-1V1: my_ready on the four returns that carry opponent_ready (3 * 6 + 2 = +20)
+    ('main.py', 23215, 'queue_poll', 2676),  # TWO-SHORT-1V1: my_ready on the four returns that carry opponent_ready (3 * 6 + 2 = +20); TOUR-SETTLE: the room given to a pair of a bracket, in one call (+6)
     ('main.py', 32568, '_bet_fighter_tax', 88),
     ('main.py', 32587, '_credit_bet_fighter_tax', 129),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
     ('main.py', 32617, '_credit_team_bet_fighter_tax', 125),  # MDPL class C: the lane's count at 1b1ecbe6 (+10)
@@ -91,7 +91,7 @@ A1_SPANS = (
 )
 
 
-A1_NODES = 20483  # PING-ONE-HOUR -83 (_group_region's log line, 706 to 623); before it 20566: FFA-POLL -48; before it 20594: OVT-SLOT + 22 (ovt_queue_poll); before it 20572: MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner) + 20 (TWO-SHORT-1V1, queue_poll's my_ready)
+A1_NODES = 20489  # the tournament batch + 6 (queue_poll); before it 20483: PING-ONE-HOUR -83 (_group_region's log line, 706 to 623); before it 20566: FFA-POLL -48; before it 20594: OVT-SLOT + 22 (ovt_queue_poll); before it 20572: MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner) + 20 (TWO-SHORT-1V1, queue_poll's my_ready)
 
 
 A1_SHAPES = frozenset({
@@ -431,6 +431,7 @@ A1_SHAPES = frozenset({
     'Await.value>Call(func=Name,args=[Constant|Name],keywords=[keyword])',  # main.py:23788
     'Await.value>Call(func=Name,args=[Constant|Name|Subscript],keywords=[])',  # main.py:56996
     'Await.value>Call(func=Name,args=[Constant|Name|Subscript],keywords=[keyword])',  # main.py:56952
+    'Await.value>Call(func=Name,args=[IfExp|Name],keywords=[])',  # main.py:23643
     'Await.value>Call(func=Name,args=[ListComp|Name],keywords=[])',  # main.py:61712
     'Await.value>Call(func=Name,args=[ListComp|Name],keywords=[keyword])',  # main.py:57119
     'Await.value>Call(func=Name,args=[List|Name],keywords=[])',  # main.py:23787
@@ -643,6 +644,7 @@ A1_SHAPES = frozenset({
     'Call.args>GeneratorExp(elt=JoinedStr,generators=[comprehension])',  # main.py:21876
     'Call.args>GeneratorExp(elt=Name,generators=[comprehension])',  # main.py:21764
     'Call.args>GeneratorExp(elt=Subscript,generators=[comprehension])',  # main.py:56196
+    'Call.args>IfExp(test=Name,body=Name,orelse=Constant)',  # main.py:23643
     'Call.args>JoinedStr(values=[Constant|FormattedValue])',  # main.py:19447
     'Call.args>List(elts=[Constant],ctx=Load)',  # main.py:32610
     'Call.args>List(elts=[Name],ctx=Load)',  # main.py:20022
@@ -4520,6 +4522,7 @@ A1_POSITIONS = frozenset({
     ('None', 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[12]', 'value', 'test', 'comparators[0]')),
     ('None', 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[9]', 'value', 'body')),
     ('None', 'const', 'queue_poll', ('body[24]', 'body[10]', 'body[5]', 'value', 'keywords[9]', 'value', 'test', 'comparators[0]')),
+    ('None', 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[10]', 'value', 'value', 'args[2]', 'orelse')),
     ('None', 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[1]', 'value')),
     ('None', 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[1]', 'value', 'generators[0]', 'ifs[0]', 'comparators[0]')),
     ('None', 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[4]', 'body[8]', 'test', 'comparators[0]')),
@@ -6345,7 +6348,7 @@ A1_ORDERS = frozenset({
     ('f0ba102001410016', 'order', 'ovt_queue_poll', ('body[21]', 'body[6]')),
     ('f0ccc524f8c14d08', 'order', '_team_series_resumable', ('body[1]',)),
     ('f0d65e07fa83c6b1', 'order', 'team_queue_poll', ('body[34]', 'orelse[1]')),
-    ('f0e66b73b4b5f9a1', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[10]')),
+    ('2498692797c5b88e', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[10]')),
     ('f10b79eea2e90802', 'order', 'queue_poll', ('body[7]',)),
     ('f179f00c924122c3', 'order', '_baseline', ('body[5]',)),
     ('f18724d8a844f45d', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[9]', 'body[1]')),

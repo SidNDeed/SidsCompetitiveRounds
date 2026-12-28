@@ -775,7 +775,8 @@ def test_route_manifest_net_seat_is_exhaustive_and_fails_closed_on_drift():
     # group of its own, its first fingerprint by the re-pin tool).
     # The drop tool's mark: 473 plus POST /api/v1/internal/beta-build (statically-nonconsumer, a group of its own,
     # its first fingerprint by the re-pin tool).
-    assert len(manifest) == 474   # Before it: A1-LAND (migration 440), computed at the join: 467 plus the five POST /api/v1/matches/team-evidence/ routes (statically-nonconsumer, a group of their own, their fingerprints by the re-pin tool). Before them: The Cheats tab's second slice (22 Dec 2026): 465 plus GET /api/v1/admin/cheat-tab/play (AUDIT-L2, in the tab's group) and POST /api/v1/admin/cheat-tab/own-build (PAGE-2, a group of its own), both statically-nonconsumer, their fingerprints by the re-pin tool. Before them: landing 2 on main (22 Dec 2026), computed at the join: main's 460 plus the player report form's five routes (GET /api/v1/admin/player-reports, POST its /{report_id}/close, GET its /{report_id}/log, POST /api/v1/player-reports, GET /api/v1/player-reports/games), statically-nonconsumer, a group of their own
+        # The tournament batch: 474 and 5, five internal routes (GET /api/v1/internal/tournaments/noshow-asks/outbox, POST .../{ask_id}/delivery, .../{ask_id}/answer, .../{ask_ref}/organizer-decision and POST /api/v1/internal/tournaments/stuck/{match_ref}/advance).
+    assert len(manifest) == 479   # Before it: A1-LAND (migration 440), computed at the join: 467 plus the five POST /api/v1/matches/team-evidence/ routes (statically-nonconsumer, a group of their own, their fingerprints by the re-pin tool). Before them: The Cheats tab's second slice (22 Dec 2026): 465 plus GET /api/v1/admin/cheat-tab/play (AUDIT-L2, in the tab's group) and POST /api/v1/admin/cheat-tab/own-build (PAGE-2, a group of its own), both statically-nonconsumer, their fingerprints by the re-pin tool. Before them: landing 2 on main (22 Dec 2026), computed at the join: main's 460 plus the player report form's five routes (GET /api/v1/admin/player-reports, POST its /{report_id}/close, GET its /{report_id}/log, POST /api/v1/player-reports, GET /api/v1/player-reports/games), statically-nonconsumer, a group of their own
     # main's line (7fdbe8cf), kept as text: len(manifest) == 460   # CHEAT-TAB (20 Dec 2026): 454 plus the mod's Cheats tab's six GET /api/v1/admin/cheat-tab/ reads (statically-nonconsumer, a group of their own, first fingerprints by the re-pin tool). Re-pinned with them, classification and reason unchanged: every route and entry point that reaches read_gate.py (ADMIN_SIGNED and WRITE_REVIEWED name the tab's reads; the decision for every earlier route is unchanged) and main.health_check (HealthResponse gained cheat_tab_build). Before it: LEAVE-FREE-1 (migration 438): 450 plus POST /api/v1/team/queue/room-exit and POST /api/v1/ranked/queue/room-exit (statically-nonconsumer, a group of their own, first fingerprints by the re-pin tool, confirmed by its dry run after the write); the stack claude/stack-1129, closing commit: 447 plus ADMIN-OVERVIEW-1's three admin read routes (GET /api/v1/admin/overview, /admin/bans/ended, /admin/player-file); TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 445 plus POST /api/v1/admin/pc/trades/gold-pause and POST /api/v1/admin/pc/trades/review-params (statically-nonconsumer, in the group of the trade reversal, their rows carried from the lane's manifest; the re-pin tool measures the same fingerprints on the merged tree); BAN-MAIL-1 step 6: 444 plus GET /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 5: 443 plus POST /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 4: 442 plus GET /api/v1/ban/me (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 3: 441 plus POST /api/v1/auth/steam/banned (statically-nonconsumer, first fingerprint by the re-pin tool); ALT-BAN-1 (turn 2, step 6): 440 plus GET /api/v1/admin/bans/links (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-RECORD-1 (migration 429): 439 plus POST /api/v1/admin/ban/details (statically-nonconsumer, first fingerprint by the re-pin tool); QAPPLY-1: 438 plus the held-report Credit route (statically-nonconsumer, in the group of Accept and Discard); MODLOG-1 at its merge of main ac07e3e5 (migration 420): 436 plus the moderator log's two read routes (statically-nonconsumer); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
     # the client's line (cafc9ee9), kept as text: len(manifest) == 459   # the client fold 7 backend pins (5 Dec 2026), measured on the merged tree b804456f: B f6f351f1's 450 plus main c1a6ba97's four routes (ROSTER-OWNER-1's two admin roster writes, LEAVE-FREE-1's two room exits) and the client fold f1a83592's five player report routes (ask 14), nine different routes; the four rows of main's routes taken from main's blob, the fold's five from its blob, ROUTE ORDER 459 by repin_route_manifest.py
     # the client fold's line (f1a83592), kept as text: len(manifest) == 455   # the trial join of the client fold and the stack (claude/b11-trial-1201, 1 Dec 2026): the stack's 450 plus the fold's five player report routes (ask 14), 436 + 5 + 14 over main 07087fe3, read from the manifest's groups
@@ -839,7 +840,8 @@ def test_route_manifest_net_seat_is_exhaustive_and_fails_closed_on_drift():
     # statically-nonconsumer). The lane's history is on the assertion, main's below it.
     # 1v1 movement (migration 477): 467 plus the 1v1 movement route.
     # The drop tool's mark: 468 plus its one route.
-    assert len(static) == 469   # Before it: A1-LAND (migration 440), computed at the join: 462 plus the five POST /api/v1/matches/team-evidence/ routes (statically-nonconsumer, a group of their own, their fingerprints by the re-pin tool). Before them: The Cheats tab's second slice (22 Dec 2026): 460 plus GET /api/v1/admin/cheat-tab/play (AUDIT-L2, in the tab's group) and POST /api/v1/admin/cheat-tab/own-build (PAGE-2, a group of its own), both statically-nonconsumer, their fingerprints by the re-pin tool. Before them: landing 2 on main (22 Dec 2026), computed at the join: main's 455 plus the player report form's five routes (GET /api/v1/admin/player-reports, POST its /{report_id}/close, GET its /{report_id}/log, POST /api/v1/player-reports, GET /api/v1/player-reports/games), statically-nonconsumer, a group of their own
+        # The tournament batch: 469 and 5, five internal routes (GET /api/v1/internal/tournaments/noshow-asks/outbox, POST .../{ask_id}/delivery, .../{ask_id}/answer, .../{ask_ref}/organizer-decision and POST /api/v1/internal/tournaments/stuck/{match_ref}/advance).
+    assert len(static) == 474   # Before it: A1-LAND (migration 440), computed at the join: 462 plus the five POST /api/v1/matches/team-evidence/ routes (statically-nonconsumer, a group of their own, their fingerprints by the re-pin tool). Before them: The Cheats tab's second slice (22 Dec 2026): 460 plus GET /api/v1/admin/cheat-tab/play (AUDIT-L2, in the tab's group) and POST /api/v1/admin/cheat-tab/own-build (PAGE-2, a group of its own), both statically-nonconsumer, their fingerprints by the re-pin tool. Before them: landing 2 on main (22 Dec 2026), computed at the join: main's 455 plus the player report form's five routes (GET /api/v1/admin/player-reports, POST its /{report_id}/close, GET its /{report_id}/log, POST /api/v1/player-reports, GET /api/v1/player-reports/games), statically-nonconsumer, a group of their own
     # main's line (7fdbe8cf), kept as text: len(static) == 455   # CHEAT-TAB (20 Dec 2026): 449 plus the mod's Cheats tab's six GET reads, statically-nonconsumer (first fingerprints by the re-pin tool). Before it: LEAVE-FREE-1 (migration 438): 445 plus the 2v2 and the ranked room-exit routes; the stack claude/stack-1129, closing commit: 442 plus ADMIN-OVERVIEW-1's three admin read routes; TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 440 plus the trade gold pause and review parameters routes; BAN-MAIL-1 step 6: 439 plus GET /api/v1/ban/appeal; BAN-MAIL-1 step 5: 438 plus POST /api/v1/ban/appeal; BAN-MAIL-1 step 4: 437 plus GET /api/v1/ban/me; BAN-MAIL-1 step 3: 436 plus the ban session mint; ALT-BAN-1 (turn 2, step 6): 435 plus the ban links route; BAN-RECORD-1 (migration 429): 434 plus the ban details route; QAPPLY-1: 433 plus the held-report Credit route; MODLOG-1 at its merge of main ac07e3e5 (migration 420): 431 plus the moderator log's two read routes; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
     # the client's line (cafc9ee9), kept as text: len(static) == 454   # the client fold 7 backend pins (5 Dec 2026), measured on the merged tree b804456f: B f6f351f1's 445 plus main c1a6ba97's four routes (ROSTER-OWNER-1's two admin roster writes, LEAVE-FREE-1's two room exits) and the client fold f1a83592's five player report routes (ask 14), nine different routes; all nine new routes statically-nonconsumer
     # the client fold's line (f1a83592), kept as text: len(static) == 450   # the trial join of the client fold and the stack (claude/b11-trial-1201, 1 Dec 2026): the stack's 445 plus the fold's five, all statically-nonconsumer, 431 + 5 + 14 over main 07087fe3, read from the manifest's groups
@@ -1391,7 +1393,11 @@ def test_the_helper_closure_stays_affordable():
     # team_pairs.MODES. Each GET grows by these five at the least, and the median stands on the GET side: that is the
     # whole of its growth. The six new routes, all POST, do not move it. The gate runs none of the five: they are in
     # the surface by name alone. The bound moves from 93 to 95, the measured value, with no room above it, for that reason.
-    assert code_median <= 95, f"median code closure {code_median} of {total}"
+    # The tournament part (measured on 27 Dec 2026), the median: 98 of 9057. The gate's text uses the names `router`
+    # and `OPEN`; the walk folds in every module's binding of such a name, and the part brings three:
+    # tournament_noshow.router, tournament_stuck.router and tournament_stuck.OPEN. That is the whole of the growth
+    # (95 + 3); the gate runs none of them. The limit is the measured value, for that reason.
+    assert code_median <= 98, f"median code closure {code_median} of {total}"
     # Discord collection landing (2026-09-26): the p90 moved for measured
     # growth. The same walk with the same route seeds over each tree:
     #
@@ -1861,7 +1867,8 @@ def test_the_helper_closure_stays_affordable():
     # The two joined: the higher of the two bounds stands until the join's own measurement.
     # The report batch behind the pack (26 Dec 2026), measured at the join: 274 at GET /api/v1/internal/pc/binder.
     # The binder reads what a picture answers while it cannot be read (pc_face), and the copies of a deleted name.
-    assert code_p90 <= 274, f"p90 code closure {code_p90} of {total}"
+    # The tournament part (measured): 276, from 273 on the reversals: the same three names in every GET route.
+    assert code_p90 <= 276, f"p90 code closure {code_p90} of {total}"
     # Player Cards v4.13 (2026-09-15): measured 20 / 64 / 278 on e894c45 and
     # 20 / 64 / 282 on the v4.13 fold, the worst both times POST
     # /api/v1/pc/packs/open. What it gained are bindings that route runs: the
@@ -2332,7 +2339,8 @@ def test_the_helper_closure_stays_affordable():
     # The bound moves to 1082, the measured value, for that reason and no other.
     # The report batch behind the pack (26 Dec 2026), measured at the join: 1094 at GET /api/v1/admin/cheat-tab/game.
     # The reversals (measured on 27 Dec 2026): 1094 and 1, by name modlog._reversal_tail.
-    assert code_worst <= 1095, f"worst code closure {code_worst} of {total}"
+    # The tournament part (measured): 1095 and 4, by name modlog.bracket_text and the median's three.
+    assert code_worst <= 1099, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2458,7 +2466,8 @@ def test_the_helper_closure_stays_affordable():
     # Read by name: evidence_forget's own import lines (json, text, time, datetime, timedelta, timezone and two more) are
     # folded in by name wherever a route uses such a name, as set 5's were; without them and pc_face's `time` the median is
     # 280, the bound before. No function of the batch is at more than 41 routes.
-    assert all_median <= 288, f"median closure {all_median} of {total}"
+    # The tournament part (measured): 307, from 287: the three names and what the two new modules import.
+    assert all_median <= 307, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
@@ -2773,7 +2782,8 @@ def test_the_helper_closure_stays_affordable():
     # at GET /api/v1/internal/evidence-report/game/{code}: the evidence reports' routes read stored streams by the one
     # rule: 25 names of sample_rule, schemas, flag_evidence, build_manifest and game_identity.
     # The report batch behind the pack (26 Dec 2026), measured at the join: 544 at GET /api/v1/internal/evidence-report/pair.
-    assert all_p90 <= 544, f"p90 closure {all_p90} of {total}"
+    # The tournament part (measured): 572, from 543: the same, and five more routes.
+    assert all_p90 <= 572, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write
     # and its blob locks) is ~20 real bindings on top of the face path the
@@ -3055,7 +3065,8 @@ def test_the_helper_closure_stays_affordable():
     # _ob_who, _ob_length_words, OB_FILE_CHANGED, OB_FILE_ELSEWHERE, OB_FILE_STATED, OB_NAME_MAX; seat_evidence.py:
     # DLL_ID), and no import line. The bound moves to 1392, the measured value, for that reason and no other.
     # The report batch behind the pack (26 Dec 2026), measured at the join: 1415 at GET /api/v1/admin/cheat-tab/game.
-    assert all_worst <= 1415, f"worst closure {all_worst} of {total}"
+    # The tournament part (measured): 1434, from 1415: the four names of the limit above and the imports they stand on.
+    assert all_worst <= 1434, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

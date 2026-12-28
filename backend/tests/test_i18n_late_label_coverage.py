@@ -840,7 +840,9 @@ COMPOSED = {
         'an internal cache, limit or room key, never shown',
     ('seat_evidence.py', 'k', 'seat evidence'):
         'an internal cache, limit or room key, never shown',
-    ('tournaments.py', 'c', 'The Synchronized tournament locked for time you didn mark as available'):
+    ('tournaments.py', 'c', 'The tournament is full and you are on the waiting list You have no mat'):
+        'a Discord message or admin alert, not a client surface',
+    ('tournaments.py', 'c', 'The tournament locked for time you didn mark as available so your sign'):
         'a Discord message or admin alert, not a client surface',
     ('tournaments.py', 'label', 'tournament'):
         'an internal cache, limit or room key, never shown',
@@ -1010,6 +1012,12 @@ def _cases(body, var):
     return {a for a, _ in cases} | {k for _, k in rounds}
 
 
+# Labels the server sends before a client maps them: TrBracketProgress returns
+# an unknown label unchanged, so v1.41.0 shows them in English. The client that
+# maps one takes it out of here (the second assertion below then fails).
+SENT_AHEAD = {"waiting for an organizer"}
+
+
 def label_gaps(server, client):
     return sorted(server - client)
 
@@ -1019,6 +1027,8 @@ def test_every_progress_and_result_label_is_mapped():
     assert {"signed up", "mutual forfeit", "CHAMPION", "won by forfeit", "advanced", "3rd place",
             "WB R{0}", "eliminated GF Reset R{0}"} <= server
     client = _cases(_member(_read("plugin/NativeUI.cs"), "internal static string TrBracketProgress(string label)"), "label")
+    assert SENT_AHEAD <= server and not SENT_AHEAD & client
+    server -= SENT_AHEAD
     assert label_gaps(server, client) == []
     assert sorted(client - server) == []
     planted = {"withdrew", "eliminated QF R{0}"}

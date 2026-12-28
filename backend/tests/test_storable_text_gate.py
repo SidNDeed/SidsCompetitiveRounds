@@ -1132,6 +1132,9 @@ HAND_READERS = {
     ("player_reports.py", "_read_body"): "STX_OWN_BODY",
     ("main.py", "pc_motion_upload"): "no JSON: its own type alone, a body of bytes",
     ("main.py", "pc_portrait_upload"): "no JSON: image/png alone, a body of bytes",
+    # The class of the bot's no-show routes. Their bodies are declared, so the edge has checked them before; the class
+    # reads the same bytes once more, to refuse a key that stands twice.
+    ("tournament_noshow.py", "BotRoute"): "declared bodies: checked at the edge, read once more by the routes' class",
 }
 
 

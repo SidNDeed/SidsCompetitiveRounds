@@ -1545,15 +1545,12 @@ _DC_PAIR_LOCK_KEY_SQL = (
     " || ':' || GREATEST(CAST(:a AS text), CAST(:b AS text)))")
 
 
-async def _publish_pair_sitting(db, series) -> None:
+async def _publish_pair_sitting(db, series, room=None) -> None:
     """Record that the server has THIS pair in THIS sitting, as of now.
 
-    ONE function, because the two writes it makes must never diverge. #509 is
-    the entry: the series id and its room binding were two assignments a caller
-    had to remember to write together, and a grep of the two files that looked
-    relevant missed a seventh call site the compiler then found. The same trap
-    is available here -- an activity stamp without a grant is a sitting the
-    freshness bound calls live and the authority record has never heard of.
+    ONE function, because the two writes it makes must never diverge (#509): an
+    activity stamp without a grant is a sitting the freshness bound calls live
+    and the authority record has never heard of.
 
     The two writes:
 
@@ -1601,6 +1598,9 @@ async def _publish_pair_sitting(db, series) -> None:
     row locks and has nothing left to wait for -- no cycle. A report that
     finds it busy refuses with 503 and is retried by the client's outbox.
     """
+    if room and series.tournament_id is not None:   # a bracket's series keeps the rooms its pair sat down in (the preflight's, and the queue's as it issues one), the newest 500 of them
+        await db.execute(text("UPDATE ranked_series SET sat_down_rooms = (SELECT jsonb_object_agg(n.key, n.value) FROM (SELECT e.key, e.value FROM jsonb_each_text(COALESCE(sat_down_rooms, '{}')"
+                              " || jsonb_build_object(CAST(:room AS text), clock_timestamp())) e ORDER BY CAST(e.value AS timestamptz) DESC LIMIT 500) n) WHERE id = :sid"), {"room": room, "sid": series.id})
     await db.execute(text(
         "UPDATE ranked_series SET last_activity_at = NOW() WHERE id = :sid"),
         {"sid": series.id})
@@ -2057,7 +2057,7 @@ async def _find_current_active_series(db, pid_a, pid_b, room_id=None):
         _room_ambiguous = len(_rf_rows) > 1
         _rf_sid = None
         if (not _room_ambiguous and len(_rf_rows) == 1
-                and _rf_rows[0].status in ("ready", "scheduled")
+                and _rf_rows[0].status in ("ready", "scheduled", "noshow_ask")
                 and _rf_rows[0].series_id is not None):
             _rf_sid = _rf_rows[0].series_id
         if _rf_sid is not None:
@@ -2087,7 +2087,7 @@ async def _find_current_active_series(db, pid_a, pid_b, room_id=None):
         select(TournamentMatch.id)
         .where(
             TournamentMatch.series_id == RankedSeries.id,
-            TournamentMatch.status.in_(("ready", "scheduled")),
+            TournamentMatch.status.in_(("ready", "scheduled", "noshow_ask")),
         )
         .exists()
     )
@@ -2134,7 +2134,7 @@ async def _find_current_active_series(db, pid_a, pid_b, room_id=None):
                 "WHERE tm.series_id = :sid LIMIT 1"
             ), {"sid": s.id})).first()
             match_status = _tm_row.status if _tm_row is not None else None
-            if match_status not in ("ready", "scheduled"):
+            if match_status not in ("ready", "scheduled", "noshow_ask"):
                 continue
             if s.tournament_id is not None and room_id:
                 kind = (await db.execute(
@@ -2334,7 +2334,7 @@ async def _open_bracket_match_id(db, series, room_id):
     """The bracket match whose games the pair's CURRENT series counts, while
     that match is open: `series` (what _find_current_active_series answered
     for the pair in this room) is a tournament series, still active and not
-    voided, and its match is `ready` or `scheduled`. None otherwise.
+    voided, and its match is `ready`, `scheduled` or `noshow_ask`. None otherwise.
 
     An open bracket match is the pair's consent to that match's games, whatever
     their Ranked settings say; the deciding win completes the series, and the
@@ -2349,7 +2349,7 @@ async def _open_bracket_match_id(db, series, room_id):
         "JOIN ranked_series rs ON rs.id = tm.series_id "
         "JOIN tournaments t ON t.id = tm.tournament_id "
         "WHERE rs.id = :sid AND rs.status = 'active' AND rs.invalidated_at IS NULL "
-        "  AND tm.status IN ('ready', 'scheduled') LIMIT 1"),
+        "  AND tm.status IN ('ready', 'scheduled', 'noshow_ask') LIMIT 1"),
         {"sid": series.id})).first()
     if row is None or (row.kind != "async" and not room_id):
         return None
@@ -2388,7 +2388,7 @@ async def _assert_tournament_report_match_open(
         # other's terminal authority before it can write.
         "SELECT status FROM tournament_matches WHERE id = :mid FOR UPDATE"
     ), {"mid": match_id})).scalar_one_or_none()
-    if status not in ("ready", "scheduled"):
+    if status not in ("ready", "scheduled", "noshow_ask"):
         raise HTTPException(status_code=409, detail="Tournament match is closed")
 
 
@@ -3707,11 +3707,11 @@ def _janitor_print(msg: str) -> None:
 
 
 def _janitor_sql_inventory() -> dict:
-    """Extract the janitor SQL inventory from the sources of this module and
-    tournaments (the only two modules the janitor call graph touches)."""
+    """Extract the janitor SQL inventory from the sources of this module, tournaments, tournament_noshow
+    and tournament_stuck (the only four modules the janitor call graph touches)."""
     import tournaments as _tournaments
     sources = {}
-    for name, path in (("main", __file__), ("tournaments", _tournaments.__file__)):
+    for name, path in (("main", __file__), ("tournaments", _tournaments.__file__), ("tournament_noshow", _tournament_noshow.__file__), ("tournament_stuck", _tournament_stuck.__file__)):
         with open(path, "r", encoding="utf-8") as fh:
             sources[name] = fh.read()
     return _janitor_sql_from_sources(sources, _JANITOR_SELFTEST_ROOTS)
@@ -6729,9 +6729,9 @@ async def queue_cleanup_loop():
                     await db.commit()
                 # 1v1: settle catch-up only — a completed, non-reversed series
                 # whose bet-settle savepoint rolled back. Refunds for stalled/
-                # abandoned 1v1 series stay the _prune_stale_series job. One
-                # exception: a stake that a ban could not give back. No sweep
-                # reads it; the ban's record says how many there are.
+                # abandoned 1v1 series stay the _prune_stale_series job, also
+                # of a stake that a ban could not give back: that pass asks for
+                # it again. The ban's record says how many there were.
                 stranded_1v1 = (await db.execute(text("""
                     SELECT b.id AS bet_id, b.player_id, b.bet_on_player_id, b.amount,
                            b.odds_multiplier, rs.winner_id, rs.id AS series_id,
@@ -6836,8 +6836,8 @@ app.add_middleware(
 )
 
 # Tournament endpoints (router module).
-from tournaments import router as tournaments_router
-app.include_router(tournaments_router)
+from tournaments import give_back_game as _give_back_game, router as tournaments_router
+app.include_router(tournaments_router); import tournament_noshow as _tournament_noshow; app.include_router(_tournament_noshow.router); import tournament_stuck as _tournament_stuck; app.include_router(_tournament_stuck.router)  # noqa: E702 (one line: main.py's line keys stay put)
 # 2v2 and 1v2 mid-game readmission (Stage 2 design V3, NX1): the hold,
 # claim, bind and entry routes under /api/v1/match. The module reaches main's
 # helpers by late imports inside its functions. Main's own call sites reach
@@ -8718,7 +8718,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, report_intake_build=_REPORT_INTAKE_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD, evidence_mends_build=_EVIDENCE_MENDS_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, report_intake_build=_REPORT_INTAKE_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD, evidence_mends_build=_EVIDENCE_MENDS_BUILD, tournament_build=_TOURNAMENT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8804,7 +8804,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, report_intake_build=_REPORT_INTAKE_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD, evidence_mends_build=_EVIDENCE_MENDS_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, report_intake_build=_REPORT_INTAKE_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, small_server_build=_SMALL_SERVER_BUILD, seen_play_build=_SEEN_PLAY_BUILD, team_evidence_build=_TEAM_EVIDENCE_BUILD, evidence_mends_build=_EVIDENCE_MENDS_BUILD, tournament_build=_TOURNAMENT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -9368,13 +9368,13 @@ async def _check_anti_cheat(
                     },
                     auto_invalidated=True,
                 ))
-                # Cascade: if the prior match's series exists and isn't already invalid,
-                # mark the series invalidated too. The rating, the series gold and the
-                # settled bets of a finished one are left to an admin's reversal
-                # (admin_reverse_series goes on for this reason).
+                # Cascade: if the prior match's series exists and isn't already invalid, it goes with its game.
+                # The rating, the series gold and the settled bets of a finished one are left to an admin's
+                # reversal (admin_reverse_series goes on for this reason). A bracket's series is not voided:
+                # it goes on without the game (_give_back_game).
                 if prior.series_id is not None:
                     s = prior_series.get(prior.series_id)
-                    if s is not None and s.invalidated_at is None:
+                    if s is not None and s.invalidated_at is None and not await _give_back_game(db, s, prior, match.id):
                         s.invalidated_at = datetime.now(timezone.utc)
                         s.invalidation_reason = _VOID_BY_CHECK_REASON
                         voided_series.append(s)
@@ -19618,8 +19618,8 @@ async def _queue_stamp_room_reciprocal(db: AsyncSession, my_pid, opp_pid, room_n
     # collision would be a reused name and the FIRST issuance is the one that
     # sent two players somewhere.
     await db.execute(text(
-        "INSERT INTO issued_room_regions (room_name, region, player1_id, player2_id, rules) "
-        "VALUES (:room, :region, :a, :b, CAST(:rules AS JSONB)) ON CONFLICT (room_name) DO NOTHING"
+        "INSERT INTO issued_room_regions (room_name, region, player1_id, player2_id, rules, issued_at) "   # the wall clock, as a ban's void
+        "VALUES (:room, :region, :a, :b, CAST(:rules AS JSONB), clock_timestamp()) ON CONFLICT (room_name) DO NOTHING"
     ), {"room": room_name, "region": region or "", "a": my_pid, "b": opp_pid,
         "rules": _rules_json(rules)})
     # The pair is stored because the region alone did not say who the room was
@@ -22412,7 +22412,7 @@ async def queue_join(req: QueueJoinRequest, request: Request, db: AsyncSession =
         JOIN tournament_signups s
           ON (s.id = m.p1_signup_id OR s.id = m.p2_signup_id)
         WHERE t.status = 'running' AND t.kind = 'sync'
-          AND m.status IN ('scheduled', 'ready')
+          AND (m.status IN ('scheduled', 'ready') OR (m.status = 'noshow_ask' AND EXISTS (SELECT 1 FROM tournament_noshow_asks na WHERE na.match_id = m.id AND na.state = 'asking')))
           AND s.player_id = :pid
         LIMIT 1"""), {"pid": player.id})).first()
     if _tmatch:
@@ -23640,7 +23640,7 @@ async def queue_poll(steam_id: str, request: Request, db: AsyncSession = Depends
             # there), so an ORM assignment would land in __dict__, emit no SQL,
             # and raise nothing — a silent no-op. Review round 1 caught exactly
             # that here.
-            await _publish_pair_sitting(db, series)
+            await _publish_pair_sitting(db, series, room_name if room_just_generated else None)
             await db.commit()
             # Room JUST issued (gated — this both-ready branch replays every
             # poll until the clients join, Codex find 6) — both players are
@@ -24226,7 +24226,7 @@ async def queue_ready(request: Request, steam_id: str = Query(...), db: AsyncSes
         # meaningful for every series regardless of how it was born.
         # RAW UPDATE — see the note on the RankedSeries model: the column is
         # intentionally unmapped, so an ORM assignment here would be silent.
-        await _publish_pair_sitting(db, existing_series)
+        await _publish_pair_sitting(db, existing_series, room_name if room_generated else None)
 
         await db.commit()
         # Room just issued — the pair is committed to a 1v1 game; drop their
@@ -43173,9 +43173,9 @@ async def _refund_series_bets(db: AsyncSession, sid, reason: str = "refund_aband
 
 async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_abandoned") -> tuple:
     """_refund_series_bets for a caller that must go on when one stake cannot
-    go back: the ban, its one caller, which would otherwise answer with an
-    error for as long as one bettor's balance does not cover that bettor's
-    stake.
+    go back: the ban, which would otherwise answer with an error for as long
+    as one bettor's balance does not cover that bettor's stake, and the sweep
+    of void series, which must not undo what a ban left open.
 
     All open bets are locked first, in the same order (player_id as text, then
     the bet's id), so no balance is written while a bet is still waited for.
@@ -43183,13 +43183,10 @@ async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_
     row stand or fall together, so a stake is never marked as returned without
     its gold.
 
-    One refusal ends one bet only: a balance that does not cover the stake
-    (StakeRefundRefused). That bet stays unsettled, and _prune_stale_series tries
-    it again in every pass (its mode 4): nobody pays it by hand. Every
-    other error goes to the caller, the service hold among them: it is asked
-    for all bettors before the first bet is written. Returns (how many stakes
-    went back, how many stayed open). Does not commit. A ban brings only an
-    ordinary series here; a tournament's goes to _refund_series_bets."""
+    One refusal ends one bet only (StakeRefundRefused): a balance that does not cover the stake, or that would then no longer
+    cover what the bettor has open on running tournament series. That bet stays unsettled, and _prune_stale_series tries it again in
+    every pass (its mode 4), by this same rule: nobody pays it by hand. Every other error goes to the caller, the service hold among them: it is asked for
+    all bettors before the first bet is written. Returns (stakes that went back, stakes that stayed open). Does not commit. The ban calls it for ordinary series only."""
     open_bets = (await db.execute(text(
         "SELECT b.id, b.player_id, b.amount, p.steam_id FROM bets b JOIN players p ON p.id = b.player_id"
         " WHERE b.series_id = :sid AND b.settled_at IS NULL ORDER BY b.player_id::text, b.id FOR NO KEY UPDATE OF b"
@@ -43212,8 +43209,11 @@ async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_
                 # Inside the savepoint: a ledger row added and not yet written
                 # would outlive its rollback (#187).
                 await db.flush()
-        except StakeRefundRefused:
-            # Not the exception's own text: it names the account.
+                if (await db.execute(text(   # behind the write: the players row is held, so two bans at once cannot both pass
+                        "SELECT 1 FROM players p WHERE p.id = :pid AND p.gold_spent < (SELECT SUM(o.amount) FROM bets o JOIN ranked_series s ON s.id = o.series_id JOIN tournaments t ON t.id = s.tournament_id"
+                        " WHERE o.player_id = p.id AND o.settled_at IS NULL AND s.status = 'active' AND t.status = 'running')"), {"pid": player_id})).first():
+                    raise StakeRefundRefused("a stake on a tournament's series would lose its cover")
+        except StakeRefundRefused:  # its text is not printed: one of the two names the account
             print(f"[SERIES] void series {sid}: bet {bet_id} over {amount} gold could not go back "
                   f"and stays open; the sweep of void series tries it again")
             left_open += 1
@@ -43333,7 +43333,7 @@ async def _prune_stale_series(db: AsyncSession) -> int:
          (the settlement and the janitor's catch-up both leave it out), so
          the stake can only go back. Whoever voids a series gives its stakes
          back in the same step; this pass takes what that step had to leave,
-         for one a bettor whose booked gold did not cover the stake just then.
+         each stake by itself, by the ban's rule (_refund_series_bets_each).
     Returns the number of series changed across all modes."""
     if IS_REPLICA:
         _replica_skip("prune_stale_series")
@@ -43453,7 +43453,7 @@ async def _prune_stale_series(db: AsyncSession) -> int:
             except Exception:
                 pass
             print(f"[SERIES] stale-series sweep could not refund {_sid} and "
-                  f"left it exactly as it was; the sweep continues: {_refusal}")
+                  f"left it exactly as it was; the sweep continues: {type(_refusal).__name__}")
             return None
 
     for sid, player1_id, player2_id in stale_rows_c:
@@ -43541,9 +43541,9 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         if _still_d is None:
             await db.commit()
             continue
-        n = await _refund_or_skip(sid, "refund_abandoned")
-        if n is None:
-            continue
+        # Each stake by itself and by the ban's own rule: one that keeps the same
+        # bettor's stake on a running tournament covered stays open here too.
+        n, _left = await _refund_series_bets_each(db, sid)
         await db.commit()
         if n:
             changed += 1
@@ -44251,13 +44251,13 @@ async def series_preflight(
     if existing is not None:
         print(f"[PREFLIGHT-DIAG] reuse: existing active series {existing.id} for {p1_steam_id} vs {p2_steam_id} "
               f"(score {existing.p1_series_wins}-{existing.p2_series_wins})")
-        # Bug 199: stamp the resume. This is the ROOM-CODE resume path, and
-        # room-code games are the majority of ranked 1v1 play (#286) — a
-        # queue-lock-only stamp would have left most resumed series just as
-        # invisible as before.
-        # RAW UPDATE — see the note on the RankedSeries model: the column is
-        # intentionally unmapped, so an ORM assignment here would be silent.
-        await _publish_pair_sitting(db, existing)
+        # Bug 199: stamp the resume: this path is most of ranked 1v1 play (#286). RAW: the columns are unmapped.
+        # A tournament's series also keeps this room with the moment, by the wall clock and under the pair's
+        # keys, beside its earlier rooms: after a ban, only this tells its games from the ended series' (_pair_sitting_ended_by_ban).
+        # The one writer of that list is _publish_pair_sitting. It keeps the newest 500 rooms, one for every half
+        # hour of the ten days that a match can stay open; past that the oldest goes, one for each new one, so
+        # what a ban's void left behind goes before a room of the time after it.
+        await _publish_pair_sitting(db, existing, (room_id or "").strip())
         await db.commit()
         # Aug 9 (Sid): a rated ROOMCODE game's only server touchpoints are
         # this preflight and the match report — neither evicted, so both
@@ -54418,26 +54418,25 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool, stay=
                        under both names, _issued_room_candidates): ended,
                        ranked or casual, iff issued at or before the newest
                        ban void V of the pair, or no series of the pair was
-                       created after V: issuance finds or makes the series in
-                       the room's own transaction, so a sitting after the ban
-                       has one. What stays: once it has, a late first report
-                       from a room issued while the ban waited is admitted.
+                       created after V: issuance makes the series in the room's
+                       own transaction, or writes the room and the time on a
+                       tournament's. So a room issued after V is judged by
+                       whether such a sitting stands.
       private room     no binding: a RANKED report is ended iff no series of
-                       the pair was created after V (preflight creates the new
-                       sitting's series before its first game); a casual one
-                       is judged by the recorded-game rule only.
+                       the pair was made after V, and it sat down in this room to none of a tournament's
+                       after V (preflight and issuance write both); a casual one: the recorded-game rule only.
 
-    V: the void is stamped with the START of the ban's transaction, and a series
-    made while the ban waited for the identity keys, ended by it all the same, is
-    stamped later. So V is the newest `invalidated_at` or `created_at` of the
-    ended series: no ended series counts as created after V.
+    V: the newest `invalidated_at` or `created_at` of the ended series, so that none
+    of them counts as created after V. A void carries the wall clock; one of an
+    older server carries the START of its ban's transaction, and a series that this
+    ban ended may have been made after that.
 
     False whenever the pair has no series the void ended, so a pair no ban ever
     touched pays nothing for this. Reads only; the caller holds the pair's
     identity keys and the early series lock."""
     ended = (await db.execute(text(
         "SELECT id, invalidated_at, created_at FROM ranked_series WHERE " + _PAIR_SQL +
-        " AND invalidation_reason = ANY(CAST(:why AS text[]))"),
+        " AND status = 'abandoned' AND invalidation_reason = ANY(CAST(:why AS text[]))"),   # a reversal by staff keeps 'completed', whatever reason was typed
         {"a": pid_a, "b": pid_b, "why": sorted(BAN_VOID_REASONS)})).all()
     if not ended:
         return False
@@ -54469,8 +54468,9 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool, stay=
     if not stamps:
         return True
     newer = (await db.execute(text(
-        "SELECT 1 FROM ranked_series WHERE " + _PAIR_SQL + " AND created_at > :v LIMIT 1"),
-        {"a": pid_a, "b": pid_b, "v": max(stamps)})).first()
+        "SELECT 1 FROM ranked_series WHERE " + _PAIR_SQL + " AND ((tournament_id IS NULL AND created_at > :v)"
+        " OR (tournament_id IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_each_text(sat_down_rooms) s WHERE s.key = ANY(CAST(:rooms AS text[])) AND CAST(s.value AS timestamptz) > :v))) LIMIT 1"),
+        {"a": pid_a, "b": pid_b, "v": max(stamps), "rooms": _issued_room_candidates(room)})).first()
     return newer is None
 
 
@@ -54810,7 +54810,7 @@ async def _ban_active_by_wall_clock(db: AsyncSession, ban_id) -> bool:
 
 # Bans part 2a (F2, BAN-R4/R5/R22): every status each record table is written
 # with, classed ONCE. "live": the record still holds its members, and a ban of
-# any member ends it as void (_ban_void_lock/_ban_void_apply read this table).
+# any member ends it as void, a 1v1 series a bracket match names excepted (_ban_void_apply).
 # "open_lobby": a lobby that has not started; the ban removes the account as an
 # ordinary leave does (BAN-R21). "terminal": the record holds nobody. A status
 # word the code writes to one of these tables and this table does not class
@@ -54869,30 +54869,22 @@ async def _ban_void_lock(db: AsyncSession, pid) -> dict:
     return found
 
 
+# The ban's question about stakes, asked before any of them moves and again behind the refunds: a bet on a tournament's series whose bettor has more open on the banned player's series than the balance covers.
+_BAN_STAKE_SQL = ("SELECT b.id, b.series_id, o.total, o.total - COALESCE(p.gold_spent, 0) AS missing, count(*) OVER () AS n FROM bets b JOIN ranked_series rs"
+    " ON rs.id = b.series_id JOIN players p ON p.id = b.player_id JOIN (SELECT player_id, SUM(amount) AS total FROM bets JOIN ranked_series s ON s.id = series_id"
+    " AND s.status = 'active' WHERE settled_at IS NULL AND series_id = ANY(CAST(:ids AS uuid[])) GROUP BY player_id) o ON o.player_id = b.player_id AND o.total > COALESCE(p.gold_spent, 0) WHERE"
+    " rs.status = 'active' AND rs.tournament_id IS NOT NULL AND b.settled_at IS NULL AND rs.id = ANY(CAST(:ids AS uuid[])) ORDER BY b.id LIMIT 1")
+
+
 async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
-    """Bans part 2a (S4, BAN-R5), second half: end as void every record
-    _ban_void_lock found and locked, so the other players are free at once.
-    Each UPDATE re-checks the status. Games recorded before the ban stand;
-    the open record ends:
-      - FFA: an unstarted lobby 'canceled' (member_banned), a played one
-        'completed' (member_banned_played), bets reconciled; the other
-        members' rows go back to searching (account deletion's statements);
-      - 1v1: unsettled bets refunded, status 'abandoned' (member_banned); the
-        partner's queue row matched with the account is deleted;
-      - 2v2: status 'cancelled' (member_banned), bets reconciled, and the
-        group dissolved by _dissolve_group_rows, the one disposition
-        authority (a hosted group released and its lobby canceled, a public
-        group's members back to searching, their group leases dropped);
-      - 1v2: status 'canceled' (member_banned), dissolved the same way;
-    and an open hold of a voided 2v2 or 1v2 series closes (member_banned).
-    No rating, gold, XP, win, loss or disconnect count is written here.
-    Each reset or delete of another player's queue row is followed, in this
-    function and transaction, by the release of the lease that held it (the
-    voided FFA lobby's group leases; the 1v1 partner's ranked lease), as
-    _dissolve_group_rows does for a 2v2 or 1v2 group: a seat put back to
-    searching with its lease still held looks free and cannot be formed.
-    Returns how many stakes of ordinary 1v1 series could not go back and stayed open."""
-    ended, left_open, _ordinary = 0, 0, []
+    """Bans part 2a (S4, BAN-R5), second half: end as void every record _ban_void_lock found and locked, so the other players are free at once. Each UPDATE re-checks the status. Games recorded before
+    the ban stand; no rating, gold, XP, win, loss or disconnect count is written. Returns how many stakes of ordinary 1v1 series stayed open. The open record ends:
+      - FFA: an unstarted lobby 'canceled' (member_banned), a played one 'completed' (member_banned_played), bets reconciled; the other members' rows go back to searching;
+      - 1v1: 'abandoned' (member_banned), bets refunded; a stake on an ordinary series that cannot go back stays open. One a bracket match NAMES stays with its score and bets: that match's deadline
+        ends it (_resolve_overdue_match). A stake on a tournament's series that its bettor's balance does not cover refuses the ban (409). The partner's queue row goes either way;
+      - 2v2: 'cancelled', 1v2: 'canceled' (member_banned), the 2v2's bets reconciled, the group dissolved by _dissolve_group_rows, an open hold of the series closed.
+    Behind each reset or delete of another player's queue row its lease is released: a seat in searching with its lease still held cannot be formed."""
+    ended = left_open = 0
     for _lid in found["ffa"]:
         _ended = (await db.execute(text(
             """UPDATE ffa_lobbies SET status='canceled', invalidation_reason='member_banned',
@@ -54920,22 +54912,30 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
                       held_until=NULL, held_lobby=NULL
                 WHERE series_id=:lid AND player_id <> :pid"""),
             {"lid": _lid, "pid": pid})
-        await db.execute(text(
-            "DELETE FROM queue_leases WHERE mode = 'ffa' AND group_id = :g"),
-            {"g": _lid})
-    for _sid in found["ranked"]:
-        _ended = (await db.execute(text(
-            "UPDATE ranked_series SET status = 'abandoned', invalidated_at = NOW(),"
-            " invalidation_reason = 'member_banned' WHERE id = :sid AND status = 'active'"
-            " RETURNING id, tournament_id"), {"sid": _sid})).first()
-        if _ended is None:
-            continue
-        ended += 1
-        if _ended.tournament_id is None:
-            _ordinary.append(_sid)
-        else:  # of a tournament: a stake that cannot go back refuses the ban
-            await _refund_series_bets(db, _sid)
-    for _sid in _ordinary:  # after every tournament's: a balance that covers one of a bettor's two stakes pays the tournament's
+        await db.execute(text("DELETE FROM queue_leases WHERE mode = 'ffa' AND group_id = :g"), {"g": _lid})
+    for _last in (False, True):  # another ban can move a balance between the question and a refund: then the refunds are undone, and the question, asked again, names the bet
+        _stake, _void = (await db.execute(text(_BAN_STAKE_SQL), {"ids": [str(_x) for _x in found["ranked"]]})).first(), []
+        if _stake is not None:
+            print("[BAN] " + (_why := f"Ban refused, nothing changed: bet {_stake.id} on tournament series {_stake.series_id} is not covered. Open stakes: {_stake.total} gold, missing: {_stake.missing}. Such bets: {_stake.n}."))
+            raise HTTPException(status_code=409, detail=_why)
+        try:
+            async with db.begin_nested():
+                for _sid in found["ranked"]:
+                    _ended = (await db.execute(text(
+                        "UPDATE ranked_series SET status = 'abandoned', invalidated_at = clock_timestamp(), invalidation_reason = 'member_banned'"   # a sitting has the same clock
+                        " WHERE id = :sid AND status = 'active' AND NOT EXISTS (SELECT 1 FROM tournament_matches tm WHERE tm.series_id = ranked_series.id) RETURNING id, tournament_id"), {"sid": _sid})).first()
+                    if _ended is None:
+                        continue
+                    _void.append(_ended)
+                    if _ended.tournament_id is not None:  # named by no match: a stake that cannot go back refuses the ban
+                        await _refund_series_bets(db, _sid)
+                if (await db.execute(text(_BAN_STAKE_SQL), {"ids": [str(_x) for _x in found["ranked"]]})).first() is not None:  # behind the refunds: they hold their bettors' rows, so no other ban moves these balances until this one is stored
+                    raise StakeRefundRefused("a stake that stays open on the banned player's series would lose its cover")
+            break
+        except StakeRefundRefused:
+            if _last: raise  # noqa: E701 (one line: main.py's line keys stay put)
+    ended += len(_void)
+    for _sid in [_x.id for _x in _void if _x.tournament_id is None]:  # behind the tournaments': here each stake goes back by itself, and one that cannot stays open
         left_open += (await _refund_series_bets_each(db, _sid))[1]
     for _sid in found["ranked"]:  # also one that something else ended before the ban locked it: its partner is free too
         _partners = (await db.execute(text(
@@ -55494,7 +55494,7 @@ async def admin_unban(req: _AdminUnbanReq, _slot=Depends(_pc_writer_slot), db: A
     # it answers for an account with no ban (rows 0). The ended row stays
     # open until the next ban of this key closes it as the system.
     res = await db.execute(text(
-        "UPDATE player_bans SET unbanned_at = NOW(), unbanned_by_steam_id = :admin "
+        "UPDATE player_bans SET unbanned_at = clock_timestamp(), unbanned_by_steam_id = :admin "   # behind the keys, like a ban's start: a deadline passed in the wait found the ban
         "WHERE steam_id = :sid AND " + player_ban_active_sql("player_bans")
     ), {"admin": admin_w, "sid": req.target_steam_id})
     _mod_release_or_422(req.target_steam_id, res.rowcount)   # outside the domain and nothing released: 422, nothing written
@@ -55796,14 +55796,14 @@ async def admin_reverse_series(req: _AdminReverseSeriesReq, db: AsyncSession = D
                  "bets_refunded": _refunded, "stakes_returned": _stakes["returned"],
                  "bets_without_kind": _stakes["without_kind"],
                  "rating_reversed": _was_completed, "rating_points_marked": _points,
-                 "peaks_lowered": _peaks, "not_reversed": list(_REVERSAL_LEAVES_1V1)},
+                 "peaks_lowered": _peaks, "not_reversed": list(_REVERSAL_LEAVES_1V1), **(_stays := await _tournament_stuck.what_stays(db, series))},
     )
     await db.commit()
     return {"status": "reversed", "series_id": req.series_id, "matches_reversed": len(_voided_now),
             "ladder_credits_left": _counts["unknown"], "bets_refunded": _refunded, "stakes_returned": _stakes["returned"],
             "bets_without_kind": len(_stakes["without_kind"]),
             "rating_reversed": _was_completed, "rating_points_marked": _points,
-            "peaks_lowered": _peaks, "not_reversed": list(_REVERSAL_LEAVES_1V1)}
+            "peaks_lowered": _peaks, "not_reversed": list(_REVERSAL_LEAVES_1V1), **_stays}
 
 
 class _AdminReviewFlagReq(BaseModel):
@@ -85146,7 +85146,7 @@ async def _spectate_mandatory_class(db: AsyncSession, game) -> str:
                   JOIN tournaments t ON t.id = tm.tournament_id
                  WHERE tm.id::text = :ref
                    AND tm.photon_room_name = :room
-                   AND tm.status IN ('ready', 'scheduled')
+                   AND tm.status IN ('ready', 'scheduled', 'noshow_ask')
                    AND t.status = 'running' AND t.kind = 'sync'
                  LIMIT 1
             """), {"ref": str(source_ref), "room": room})).first()
@@ -98615,3 +98615,15 @@ def _journal_quotes_aside(stored, now):
     if isinstance(stored, list) and isinstance(now, list) and len(stored) == len(now):
         return [_journal_quotes_aside(v, w) for v, w in zip(stored, now)]
     return now if type(stored) is str and now in (QSCRUB_TEXT_GONE, QSCRUB_TEXT_SHORT) else stored
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the tournament batch of 22 Dec 2026 (each match the activation
+# pass writes is locked and read again first; who goes on at a deadline; what
+# a ban does to a bracket; the ask after a match nobody played). Build
+# identity only. A code constant, equal on both boxes by construction, probed
+# by the release train and read by nothing else (#306). Reported on /health as
+# `tournament_build`; absent before it. The live signal beside it: GET
+# /api/v1/internal/tournaments/noshow-asks/outbox with the internal key answers
+# 200 on this build, 404 before it; without the key both builds answer alike.
+_TOURNAMENT_BUILD = 1

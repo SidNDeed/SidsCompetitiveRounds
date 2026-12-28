@@ -537,6 +537,84 @@ def test_a_leave_that_arrives_while_the_sweep_waits_for_the_series_is_counted(wo
     assert answer == (200, "recorded") and counted == ([str(sid)], 1)       # red before this change: NOT_ONE
 
 
+async def _banned_with_a_leave_in_its_window(p, banned):
+    """A series of the pair, and a ban of `banned` that has begun more than two seconds before it ends the
+    series; the ban is lifted. Returns (series, the start of the ban's transaction, an age for the report whose
+    leave lies behind that start and in front of the void)."""
+    sid = await p.series(issued=HOUR)
+    async with p.sm() as db:
+        admin = str(STEAM_BASE + 900000 + uuid.uuid4().int % 90000)
+        await live._insert(db, "admin_users", {"steam_id": admin})
+        await db.commit()
+    async with p.sm() as ban:
+        began = (await ban.execute(text("SELECT NOW()"))).scalar_one()
+        await asyncio.sleep(2.2)
+        said = await main._apply_ban_core(ban, admin_steam_id=admin, target_steam_id=banned, reason="a leave in its window",
+                                          duration_minutes=60)
+        await ban.commit()
+    assert said["status"] == "banned", said
+    async with p.sm() as db:
+        await db.execute(text("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = :s"), {"s": banned})
+        await db.commit()
+        status, why, void, now = (await db.execute(text(
+            "SELECT status, invalidation_reason, invalidated_at, clock_timestamp() FROM ranked_series WHERE id = :s"),
+            {"s": sid})).one()
+    assert (status, why) == ("abandoned", "member_banned") and (void - began).total_seconds() > 2.1, (status, why, began, void)
+    # whole seconds: the leave then lies 0.6 to 1.6 s in front of the void, less what passes until the request arrives
+    return sid, began, int((now - void).total_seconds() + 0.6) + 1
+
+
+async def _filed(p):
+    """What stands of any leave of the pair: the rows of dc_events and both counts."""
+    async with p.sm() as db:
+        return ((await db.execute(text("SELECT COUNT(*) FROM dc_events WHERE disconnected_player_id IN (:a, :b)"),
+                                  {"a": p.a, "b": p.b})).scalar_one(),
+                (await db.execute(text("SELECT COALESCE(SUM(COALESCE(ranked_dc_count, 0)), 0) FROM players WHERE id IN (:a, :b)"),
+                                  {"a": p.a, "b": p.b})).scalar_one())
+
+
+@pytest.mark.parametrize("banned", ("the one who left", "the one who stayed"))
+def test_a_leave_between_a_bans_start_and_its_void_counts_for_nobody(world, monkeypatch, banned):
+    """The void of a ban carries its own moment, so a leave behind the ban's start finds the series open. The ask under
+    the lock then finds it ended by the ban: 403, which a client does not send again, and nothing is written. A void with
+    the older stamp, the ban's start, is refused one step earlier. CONTROL: without the lock's term the same report counts."""
+    async def course(p):
+        steam = p.steam_b if banned == "the one who left" else p.steam_a
+        sid, began, ago = await _banned_with_a_leave_in_its_window(p, steam)
+        today, filed = await p.report(ago=ago), await _filed(p)
+        async with p.sm() as db:
+            void = (await db.execute(text("SELECT invalidated_at FROM ranked_series WHERE id = :s"), {"s": sid})).scalar_one()
+            await db.execute(text("UPDATE ranked_series SET invalidated_at = :v WHERE id = :s"), {"v": began, "s": sid})
+            await db.commit()
+        older, filed_older = await p.report(ago=ago), await _filed(p)
+        async with p.sm() as db:
+            await db.execute(text("UPDATE ranked_series SET invalidated_at = :v WHERE id = :s"), {"v": void, "s": sid})
+            await db.commit()
+        with monkeypatch.context() as mp:
+            mp.setattr(main, "_DC_LOCKED_ROW_TERMS", main._DC_LOCKED_ROW_TERMS.replace(
+                "(s.invalidated_at IS NULL OR s.invalidation_reason = :exempt)", "CAST(:exempt AS text) IS NOT NULL"))
+            return today, filed, older, filed_older, await p.report(ago=ago + 1), await _filed(p)
+    today, filed, older, filed_older, control, filed_control = world(course)
+    assert today == (403, "series is no longer eligible for a DC report") and filed == (0, 0), (today, filed)
+    assert older == NOT_ONE and filed_older == (0, 0), (older, filed_older)
+    assert control == (200, "recorded") and filed_control == (1, 1), (control, filed_control)
+
+
+def test_a_leave_filed_in_front_of_the_ban_counts_as_before(world):
+    async def course(p):
+        sid = await p.series(issued=HOUR)
+        first = await p.report(ago=0)
+        async with p.sm() as db:
+            admin = str(STEAM_BASE + 990000 + uuid.uuid4().int % 9000)
+            await live._insert(db, "admin_users", {"steam_id": admin})
+            said = await main._apply_ban_core(db, admin_steam_id=admin, target_steam_id=p.steam_b, reason="behind a leave",
+                                              duration_minutes=60)
+            await db.commit()
+        return sid, first, said["status"], await p.counted()
+    sid, first, said, counted = world(course)
+    assert first == (200, "recorded") and said == "banned" and counted == ([str(sid)], 1), (first, said, counted)
+
+
 def test_the_route_reads_the_value_from_the_query(world):
     async def course(p):
         sid = await p.series(issued=60 * MINUTE)

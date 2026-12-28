@@ -460,7 +460,7 @@ def test_an_open_bracket_match_is_given_up_at_the_deletion(armed, kind):
             async with sm() as db:
                 m = (await db.execute(select(models.TournamentMatch).where(
                     models.TournamentMatch.id == tour["match"]).with_for_update())).scalar_one()
-                await tournaments._resolve_overdue_match(db, m, datetime.now(timezone.utc))
+                await tournaments._resolve_overdue_match(db, m)
                 await db.commit()
             return due, answers, await rooms._match_row(sm, tour), tour, ids
     due, answers, row, tour, ids = live._run(_go())

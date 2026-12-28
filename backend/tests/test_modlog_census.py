@@ -53,7 +53,7 @@ import modlog_census as C  # noqa: E402
 WRITER = "_modlog_write"
 MODULE_FILES = {m: os.path.join(API, m + ".py") for m in
                 ("main", "admin_evidence", "tournaments", "mail_discord", "match_hold",
-                 "auto_logs", "title_ladders", "admin_cheat_page",   # the cheat reads' audit write (2026-12-20)
+                 "tournament_noshow", "tournament_stuck", "auto_logs", "title_ladders", "admin_cheat_page",   # the cheat reads' audit write (2026-12-20)
                  "admin_cheat_tab",   # the mod's Cheats tab (2026-12-20)
                  "player_reports")}   # the player report form (JOIN-1)
 
@@ -936,6 +936,8 @@ CLOSED = {
             ('POST', '/api/v1/internal/stream-posts/ack'),
             ('POST', '/api/v1/internal/tournament-notices/ack'),
             ('POST', '/api/v1/internal/tournaments/checkin-response'),
+            ('POST', '/api/v1/internal/tournaments/noshow-asks/{ask_id}/answer'),
+            ('POST', '/api/v1/internal/tournaments/noshow-asks/{ask_id}/delivery'),
         ),
     ),
 }
@@ -950,7 +952,8 @@ CLOSED = {
 # The 1v1 movement record's store: gameplay 98 -> 99 by its one route.
 # The podium titles are written by the janitor (23 Dec 2026): read_upkeep 64 -> 45, nineteen reads wrote nothing else and are 'read' now.
 # The drop tool's mark: config 26 -> 27 by its one route.
-CLOSED_LENGTHS = {'automatic': 1, 'config': 27, 'gameplay': 99, 'own': 66, 'read_upkeep': 45, 'service': 27}
+# The tournament batch: service 27 -> 29 by the two internal routes of the ask (computed at the join).
+CLOSED_LENGTHS = {'automatic': 1, 'config': 27, 'gameplay': 99, 'own': 66, 'read_upkeep': 45, 'service': 29}
 
 
 def closed_failures(census=None, closed=None):

@@ -167,6 +167,20 @@ SESSION_REVIEWED: dict[str, tuple[str, str]] = {
         "`ready` is a field of TournamentSignupEntry, which this route serialises; the "
         "closure walk also resolves it to the tournaments ready-check route, so the "
         "route reads as reaching that route's session check; this GET never calls it"),
+    "/api/v1/ffa/bettable": (
+        read_gate.C_PUBLIC,
+        "`_open` is a loop variable of ffa_bettable (whether a lobby's wagers are open); the "
+        "closure walk also resolves it to tournament_noshow._open, from there `ready` to the "
+        "tournaments ready-check route, so the route reads as reaching that route's session "
+        "check; this GET calls neither"),
+}
+# The same for the writers a GET reads as reaching: beside read_gate.WRITE_REVIEWED,
+# for a route whose reach is a taken name alone. Each entry holds only while the
+# inventory finds exactly these writers there.
+WRITE_REVIEWED_BY_NAME: dict[str, tuple[frozenset, str]] = {
+    "/api/v1/ffa/bettable": (
+        frozenset({"_open", "ready", "_check_steam_session"}),
+        "`_open` is a loop variable of the route, see SESSION_REVIEWED; it writes nothing"),
 }
 
 
@@ -395,7 +409,7 @@ def writers_reached(seeds, index=None) -> dict:
 def check_write_on_get(routes, write_on_get=None, reviewed=None, index=None, seeds_of=None,
                        session_reviewed=None) -> list[str]:
     write_on_get = read_gate.WRITE_ON_GET if write_on_get is None else write_on_get
-    reviewed = read_gate.WRITE_REVIEWED if reviewed is None else reviewed
+    reviewed = {**read_gate.WRITE_REVIEWED, **WRITE_REVIEWED_BY_NAME} if reviewed is None else reviewed
     session_reviewed = SESSION_REVIEWED if session_reviewed is None else session_reviewed
     seeds_of = seeds_of or (lambda r: [M._binding_key(r.endpoint)])
     problems = []
@@ -448,6 +462,9 @@ def test_write_on_get_inventory(capsys):
         assert reason.strip(), t
     for t, (writers, reason) in read_gate.WRITE_REVIEWED.items():
         assert writers and reason.strip(), t
+    assert not set(WRITE_REVIEWED_BY_NAME) & (set(read_gate.WRITE_REVIEWED) | set(read_gate.WRITE_ON_GET))
+    for t, (writers, reason) in WRITE_REVIEWED_BY_NAME.items():
+        assert set(flagged[t]) == writers and reason.strip(), (t, sorted(flagged[t]))
 
 
 # What each GET that writes requires. "session": the walk over names reaches

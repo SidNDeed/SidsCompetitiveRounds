@@ -57,6 +57,9 @@ ACTIONS: dict[str, str] = {
     "quarantine_accept": "Held report accepted",
     "quarantine_discard": "Held report discarded",
     "quarantine_credit": "Held report credited",
+    "noshow_decide": "Unfinished tournament match decided",
+    "bracket_games_void": "Short games in a tournament match voided",
+    "tournament_advance": "Stuck tournament match moved on",
     # Player Cards, cosmetics, roles
     "pc_trade_reverse": "Card trade reversed",
     "pc_trade_gold_pause": "Gold trades paused or resumed",
@@ -185,6 +188,29 @@ def _end_text(d, key) -> str:
     if key not in d:
         return "not recorded"
     return when_text(d.get(key)) or "permanent"
+
+
+def bracket_text(b) -> str:
+    """What the bracket keeps after a series of a tournament was voided, from
+    the facts of tournament_stuck.what_stays; '' without them. `winner` and
+    `loser` are the voided series' own, or the match's when the series has no winner."""
+    if not isinstance(b, dict) or not b.get("match"):
+        return ""
+    if b["match"] == "unread":
+        return "The bracket could not be read: look at it by hand."
+    if b["match"] == "none":
+        return "No match of a bracket holds this series."
+    out = []
+    if b.get("open"):
+        out.append(f"{b.get('label')}: The series is void and the match has not moved on. Nobody can play it now.")
+    else:
+        out.append(f"The bracket was not changed: {b.get('label')} stays '{b['match']}'.")
+        for n in b.get("next") or ():
+            does = "is seated in" if n.get("seated") else "goes on to"
+            out.append(f"Its {n.get('who')} {does} {n.get('label')} ({n.get('status')}).")
+    for p in b.get("prizes") or ():
+        out.append(f"Paid and not taken back: {p.get('gold')} gold for place {p.get('place')}, to its {p.get('who')}.")
+    return " ".join(out)
 
 
 def part_text(details) -> str:
@@ -385,7 +411,15 @@ def _sentence(word: str, details, ended=None) -> str:
             out += f": {_plural(n, 'game')} voided"
             if b:
                 out += f", {_plural(b, 'bet')} refunded"
-        return out + _reversal_tail(d)
+        return f"{out}{_reversal_tail(d)} {bracket_text(d.get('bracket'))}".strip()
+    if word == "tournament_advance":
+        return f"Ran the step after {d.get('label') or 'a tournament match'} again: " + {
+            "moved_on": "the match has moved on.", "already": "it had moved on before.",
+            "series_void": "its series is void, nothing was changed.",
+            "no_result": "its series has no result yet, nothing was changed.",
+            "no_signup": "its winner has no seat in the tournament, nothing was changed.",
+            "failed": "the step failed, nothing was changed.",
+        }.get(d.get("result"), "the match did not move on.")
     if word == "reverse_match":
         return "Reversed a match."
     if word == "resolve_team_series":
@@ -451,6 +485,16 @@ def _sentence(word: str, details, ended=None) -> str:
         if _num(d.get("xp")) is not None:
             return f"Credited a held match report: {xp} XP and {gold} gold, no rating moved."
         return "Credited a held match report's XP and gold, no rating moved."
+    if word == "noshow_decide":
+        seat = _num(d.get("advance"))
+        return ("Chose who goes on after a tournament match that was not finished"
+                + (f": player {seat}." if seat in (1, 2) else "."))
+    if word == "bracket_games_void":
+        n = len(d.get("match_ids") or ())
+        out = f"The rule about short games voided {_plural(n, 'game')} of a pair in a tournament match. "
+        if d.get("open"):
+            return out + f"Their series goes on at {d.get('score_after')} (it was {d.get('score_before')})."
+        return out + f"Their match was over before, and its series stands at {d.get('score_before')}."
     if word == "pc_trade_reverse":
         mb = d.get("moved_back") if isinstance(d.get("moved_back"), dict) else {}
         n = sum(len(v) for v in mb.values() if isinstance(v, list))

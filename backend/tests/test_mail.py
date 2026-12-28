@@ -1247,6 +1247,11 @@ class FakeDb:
             return _Res([(1,)] * n)
         if "FROM rank_role_colors" in sql:
             return _Res([])
+        # the ban asks, before it ends a series and again behind the refunds, for a stake that its bettor's balance does
+        # not cover (main._BAN_STAKE_SQL). No account here has a series, so it asks about none and nothing is open
+        if sql == main._BAN_STAKE_SQL:
+            assert params == {"ids": []}, params
+            return _Res([])
         # the ban core withdraws the Player Cards binder and announcements (c3 J)
         if "UPDATE players SET pc_collection_public = false, pc_announce = false, pc_settings_revision" in sql:
             return _Res()

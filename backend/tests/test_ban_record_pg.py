@@ -1494,7 +1494,8 @@ SWEEP_TOURNAMENT = {("POST", "/api/v1/tournaments/{tournament_id}/signup"): "sig
                     ("POST", "/api/v1/tournaments/{tournament_id}/unsignup"): "unsignup",
                     ("POST", "/api/v1/tournaments/{tournament_id}/force-start-vote"): "force_vote",
                     ("POST", "/api/v1/tournaments/{tournament_id}/matches/{match_id}/forfeit"): "forfeit",
-                    ("POST", "/api/v1/internal/tournaments/checkin-response"): "checkin"}
+                    ("POST", "/api/v1/internal/tournaments/checkin-response"): "checkin",
+                    ("POST", "/api/v1/internal/tournaments/stuck/{match_ref}/advance"): "stuck"}
 # THE FIELDS, as the route objects declare them (the test reads them by code and holds them equal to this).
 SWEEP_FIELDS = {
     "list": [("query", "admin_steam_id"), ("query", "hmac_signature"), ("query", "search")],
@@ -1510,6 +1511,7 @@ SWEEP_FIELDS = {
     "force_vote": [("body", "steam_id")],
     "forfeit": [("body", "steam_id")],
     "checkin": [("body", "answer"), ("body", "steam_id"), ("header", "X-Internal-Key")],
+    "stuck": [("body", "actor_discord_id"), ("header", "X-Internal-Key"), ("path", "match_ref")],
 }
 SWEEP_SIGNATURES = ("hmac_signature", "sig")
 # THE PROBES: a NUL inside; a lone surrogate inside (a body's as its JSON escape; a path's or a query's as its
@@ -1654,6 +1656,18 @@ checkin answer long | 400 Invalid check-in answer | 400 Invalid check-in answer 
 checkin steam_id nul | 500 Internal Server Error | 200 match_closed | the domain: the answer for an id with no player
 checkin steam_id lone | 500 Internal Server Error | 200 match_closed | the domain: the answer for an id with no player
 checkin steam_id long | 200 match_closed | 200 match_closed | no player has it (tip), the domain (after)
+stuck - valid | 404 Not Found | 200 ready | the route is newer than the tip; the match has no result and stays open
+stuck X-Internal-Key nul | 403 forbidden | 403 forbidden | the internal paths' key compare (M:7529)
+stuck X-Internal-Key lone | not carried UnicodeEncodeError | not carried UnicodeEncodeError | the client cannot encode it
+stuck X-Internal-Key lonebytes | 403 forbidden | 403 forbidden | arrives as three letters outside ASCII; the key compare (M:7529)
+stuck X-Internal-Key long | 403 forbidden | 403 forbidden | the internal paths' key compare (M:7529)
+stuck actor_discord_id nul | 404 Not Found | 422 actor_discord_id is missing or not valid | the field's pattern
+stuck actor_discord_id lone | 404 Not Found | 422 actor_discord_id is missing or not valid | no text to the framework (string_unicode)
+stuck actor_discord_id long | 404 Not Found | 422 actor_discord_id is missing or not valid | the field's pattern
+stuck match_ref nul | 404 Not Found | 422 match_ref is missing or not valid | the pattern
+stuck match_ref lone | 404 Not Found | 422 match_ref is missing or not valid | arrives as three U+FFFD; the pattern
+stuck match_ref long | not carried InvalidURL | not carried InvalidURL | the client's URL bound
+stuck match_ref longest | 404 Not Found | 422 match_ref is missing or not valid | the pattern
 """
 # OTHER 5XX, held under their own heading (RULING-BAN-RECORD-R1 section 2's last point; the integrator's entry of
 # 02:14:42Z, point 2 (a)): the session check every write route calls answers 503 when its ban read of the claimed
@@ -1821,6 +1835,10 @@ async def _sweep_base(env, label, n):
         return {"path": {"tournament_id": str(tid), "match_id": str(mid)}, "query": {}, "header": hdr,
                 "body": {"steam_id": p.sid}}, None
     hdr["X-Internal-Key"] = INTERNAL_KEY
+    if label == "stuck":   # p is staff
+        await env.conn.execute("INSERT INTO admin_users (steam_id) VALUES ($1)", p.sid)
+        return {"path": {"match_ref": str(mid)}, "query": {}, "header": hdr,
+                "body": {"actor_discord_id": str(SWEEP_DISCORD + n)}}, None
     # "notyet" is recorded on this match (the handler's write); "yes" answers match_closed here, as the match
     # carries no deadline_at (T:3997), so it would take a path that never reads the player.
     return {"path": {}, "query": {}, "header": hdr,
