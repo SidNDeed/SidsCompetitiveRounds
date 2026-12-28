@@ -246,12 +246,14 @@ _RELAY_GONE_SQL = (
 
 # The listing the refusal offers. This is PRESENTATION order, not identity:
 # the player names the thread by tapping it, so ordering decides only what is
-# shown first and can never decide what is answered.
+# shown first and can never decide what is answered. One row more than the
+# listing shows (RELAY_THREADS_SHOWN): it says that there are older ones.
+RELAY_THREADS_SHOWN = 5
 _RELAY_THREADS_SQL = (
     "SELECT d.relay_code, m.subject, sp.display_name AS sender_name,"
     "       d.created_at"
     + _RELAY_ROW_FROM +
-    " ORDER BY d.created_at DESC, d.id DESC LIMIT 5")
+    " ORDER BY d.created_at DESC, d.id DESC LIMIT 6")
 
 # What the reply ACTUALLY answered, read back from the committed reply's
 # own in_reply_to rather than from the id this request resolved. An
@@ -406,11 +408,14 @@ async def queue_mail_relay(db: AsyncSession, *, mail_id, sender_name: str,
 
     Never raises into the send path. A relay is an extra; a failure here
     must not fail the mail itself, which is already durable in the same
-    transaction -- so the caller keeps its mail and this returns -1."""
+    transaction -- so the caller keeps its mail and this returns -1, and the
+    mail is MARKED in that transaction: relay_owed_sweep queues it later. A
+    failed queueing leaves no row to try again, and a sweep for "mail without
+    a row" would send old mail to everybody who turns the relay on later."""
     try:
         safe = _BOUND.get("discord_safe")
         if safe is None:
-            return -1
+            raise RuntimeError("discord_safe is not bound")
         # Mint, THEN compose. One local feeds both the DM text and the bind,
         # so the code stored on the row and the code the player can see are
         # the same object rather than two derivations that agree today.
@@ -447,8 +452,91 @@ async def queue_mail_relay(db: AsyncSession, *, mail_id, sender_name: str,
     except Exception as ex:
         # A silently unqueued DM is otherwise indistinguishable from a
         # recipient with no linked Discord, so the mail id goes in the line.
-        print("[MAIL-RELAY] QUEUE FAILED mail=%s: %s" % (mail_id, ex))
+        try:
+            async with db.begin_nested():
+                await db.execute(text(_RELAY_OWE_SQL), {"mid": str(mail_id)})
+            later = "marked, tried again by the sweep"
+        except Exception as mx:
+            later = "NOT marked (%s)" % type(mx).__name__
+        print("[MAIL-RELAY] QUEUE FAILED mail=%s: %s; %s" % (mail_id, ex, later))
         return -1
+
+
+# ── A mail whose DM could not be queued ─────────────────────────────────────
+#
+# mail_messages.relay_owed_at: when its queueing first failed, NULL once it is
+# queued or no longer wanted. Tried again for RELAY_OWED_HOURS; after that the
+# player has the mail in game and a DM about it would be news of yesterday.
+RELAY_OWED_HOURS = 24
+RELAY_OWED_PASS = 100
+_RELAY_OWE_SQL = (
+    "UPDATE mail_messages SET relay_owed_at = COALESCE(relay_owed_at, clock_timestamp())"
+    " WHERE id = CAST(:mid AS uuid)")
+_RELAY_OWED_DUE_SQL = (
+    "SELECT id FROM mail_messages"
+    " WHERE relay_owed_at > NOW() - make_interval(hours => CAST(:hours AS integer))"
+    " ORDER BY relay_owed_at, id LIMIT CAST(:n AS integer)")
+# The mail, held; `wanted` is false for an invite that has ended meanwhile.
+_RELAY_OWED_TAKE_SQL = (
+    "SELECT m.sender_id, m.subject, m.body,"
+    "       (m.kind <> 'invite' OR EXISTS ("
+    "          SELECT 1 FROM lobby_invites i WHERE i.mail_message_id = m.id"
+    "             AND i.state = 'pending' AND i.expires_at > clock_timestamp())) AS wanted"
+    "  FROM mail_messages m"
+    " WHERE m.id = CAST(:mid AS uuid) AND m.relay_owed_at IS NOT NULL"
+    " FOR NO KEY UPDATE OF m SKIP LOCKED")
+# The players rows a send holds FOR KEY SHARE when it queues its relay rows:
+# the recipients' (RELAY_OFF_GATE_BY_DISCORD_SQL says why) and here the
+# sender's too, whose identity key a send holds and this does not (an account
+# deletion takes the players row before it takes the relay rows). SKIP LOCKED:
+# this pass waits for nobody, and a mail it cannot hold whole is left to the
+# next pass.
+_RELAY_OWED_WHOM = (
+    "  FROM players p"
+    " WHERE p.id = CAST(:sender AS uuid)"
+    "    OR p.id IN (SELECT r.recipient_id FROM mail_recipients r"
+    "                 WHERE r.message_id = CAST(:mid AS uuid)"
+    "                   AND r.delivery = 'delivered' AND r.deleted_at IS NULL)")
+_RELAY_OWED_HOLD_SQL = ("SELECT p.id" + _RELAY_OWED_WHOM
+                        + " ORDER BY p.id FOR KEY SHARE OF p SKIP LOCKED")
+_RELAY_OWED_COUNT_SQL = "SELECT COUNT(*)" + _RELAY_OWED_WHOM
+_RELAY_OWED_SENDER_SQL = (
+    "SELECT steam_id, display_name FROM players"
+    " WHERE id = CAST(:sender AS uuid) AND deleted_at IS NULL")
+_RELAY_OWED_DONE_SQL = (
+    "UPDATE mail_messages SET relay_owed_at = NULL WHERE id = CAST(:mid AS uuid)")
+
+
+async def relay_owed_sweep(session_factory) -> int:
+    """Queue the DMs of the MARKED mails, each in a transaction of its own:
+    the queueing and the mark's end commit together, so no mail is queued
+    twice. Who gets one is asked again by the same fan-out statement, as the
+    recipients stand now. Returns the number of DMs queued."""
+    async with session_factory() as db:
+        due = [str(r[0]) for r in (await db.execute(text(_RELAY_OWED_DUE_SQL), {
+            "hours": RELAY_OWED_HOURS, "n": RELAY_OWED_PASS})).all()]
+    queued = 0
+    for mid in due:
+        async with session_factory() as db:
+            m = (await db.execute(text(_RELAY_OWED_TAKE_SQL), {"mid": mid})).mappings().first()
+            if m is None:
+                continue
+            whom = {"mid": mid, "sender": str(m["sender_id"])}
+            held = (await db.execute(text(_RELAY_OWED_HOLD_SQL), whom)).all()
+            if len(held) != (await db.execute(text(_RELAY_OWED_COUNT_SQL), whom)).scalar():
+                continue
+            who = (await db.execute(text(_RELAY_OWED_SENDER_SQL),
+                                    {"sender": whom["sender"]})).mappings().first()
+            if m["wanted"] and who is not None:
+                n = await queue_mail_relay(
+                    db, mail_id=mid, sender_name=who["display_name"] or "",
+                    sender_steam_id=who["steam_id"] or "", subject=m["subject"], body=m["body"])
+                if n < 0:
+                    continue        # still marked, with its first time
+                queued += n
+            await db.execute(text(_RELAY_OWED_DONE_SQL), {"mid": mid})
+            await db.commit()
+    return queued
 
 
 # ── Inbound ───────────────────────────────────────────────────────────────
@@ -653,7 +741,7 @@ async def mail_relay_threads(
                              {"s": me["steam_id"],
                               "pid": str(me["id"])})).mappings().all()
     safe = _need("discord_safe")
-    return {"threads": [{
+    return {"older": len(rows) > RELAY_THREADS_SHOWN, "threads": [{
         "relay_code": r["relay_code"],
         # For a bot that does not read *_raw, as in the replied_to block.
         "subject": safe(r["subject"] or "", RELAY_SUBJECT_MAX),
@@ -662,7 +750,7 @@ async def mail_relay_threads(
         "subject_raw": str(r["subject"] or "")[:RELAY_RAW_MAX],
         "sender_name_raw": str(r["sender_name"] or "")[:RELAY_RAW_MAX],
         "created_at": r["created_at"].isoformat() if r["created_at"] else "",
-    } for r in rows]}
+    } for r in rows[:RELAY_THREADS_SHOWN]]}
 
 
 # ── Relay preference, read and written by the bot's /mail relay command ───

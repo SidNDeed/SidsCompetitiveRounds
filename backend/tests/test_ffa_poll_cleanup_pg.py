@@ -470,9 +470,10 @@ def lock_order(statements):
 
 
 # What one poll sends, without the session check (three more in production)
-# and with the service account's id cached. Before this change: 15, 26, 29.
+# and with the service account's id cached. A 'searching' row's poll reads no
+# other row of the queue: it forms nothing and counts nobody.
 @pytest.mark.parametrize("shape, status, sent", [
-    (one_search, "searching", 10),
+    (one_search, "searching", 8),
     (open_lobby, "lobby", 22),
     (locked_lobby, "ready_join", 25)])
 def test_the_statements_of_one_poll(monkeypatch, shape, status, sent):
@@ -534,52 +535,23 @@ async def filled(env):
     return caller
 
 
-def test_the_answer_of_a_search_is_as_before(monkeypatch):
-    """Control, green before and after: the whole answer on one filled queue,
-    written out. The silent one and the service account are not counted."""
+def test_the_answer_of_a_search(monkeypatch):
+    """The whole answer on one filled queue, written out: the four keys it
+    always had. Nobody is counted."""
     async def body(env):
         a = await poll_as(env, await filled(env))
-        assert a.body == {"status": "searching", "queue_count": 3, "players_needed": 3,
+        assert a.body == {"status": "searching", "queue_count": 0, "players_needed": 3,
                           "gather_seconds_left": -1}, a
     q.run(monkeypatch, body)
 
 
-async def gather_after(env, fn=None):
-    """The gather window's start after a poll of `filled`, from a window that
-    stood open: only the caller was heard within 10 s, so it closes."""
-    sid = await filled(env)
-    if fn is not None:
-        env.mp.setattr(main, "_ffa_queue_poll_inner", fn)
-        fn.__globals__["_ffa_gather_started_mono"] = env.mono - 5
-    env.mp.setattr(main, "_ffa_gather_started_mono", env.mono - 5)
-    await poll_as(env, sid)
-    return (fn.__globals__ if fn is not None else vars(main))["_ffa_gather_started_mono"]
-
-
-def test_the_gather_window_reads_the_ten_second_pool(monkeypatch):
-    async def body(env):
-        assert await gather_after(env) is None
-    q.run(monkeypatch, body)
-
-
-def test_mutant_the_pool_counted_at_75_seconds_is_red(monkeypatch):
-    async def body(env):
-        fn = q.mutant(main._ffa_queue_poll_inner, "INTERVAL '10 seconds') AS pool",
-                      "INTERVAL '75 seconds') AS pool")
-        got = await gather_after(env, fn)
-        print("RED pool-at-75", got)
-        assert got is not None
-    q.run(monkeypatch, body)
-
-
 def test_a_silent_search_waits_for_the_janitor(monkeypatch):
-    """A poll leaves the silent row alone and does not count it; the next
-    pass takes it, and leaves the one that still polls."""
+    """A poll leaves the silent row alone; the next pass takes it, and leaves
+    the one that still polls."""
     async def body(env):
         silent, _sid = await searcher(env, polled_s=90)
         caller, sid = await searcher(env)
-        a = await poll_as(env, sid)
-        assert a["queue_count"] == 1, a
+        await poll_as(env, sid)
 
         async def standing():
             return {r[0] for r in await env.conn.fetch(

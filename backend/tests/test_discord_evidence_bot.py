@@ -757,14 +757,14 @@ def test_flag_identity_order_reaches_the_page_plan_and_fallback(bot, monkeypatch
     async def flag_rows(_db, _ids):
         return {match_id: rows}
 
-    async def baseline(*_args, **_kwargs):
-        return {}
+    async def baselines(_db, games, _covered):
+        return {(str(g[k]), str(g["id"])): {} for g in games for k in ("player1_id", "player2_id")}
 
     body = game_body()
     fixture_cells = [dict(zip(ae.AER_WIRE["1a"]["seat"], cell))
                      for cell in body["games"][0]["seats"][0]["cells"]]
     monkeypatch.setattr(ae, "_flag_rows", flag_rows)
-    monkeypatch.setattr(ae, "read_baseline", baseline)
+    monkeypatch.setattr(ae, "read_baselines", baselines)
     monkeypatch.setattr(
         ae, "game_seat_cells",
         lambda *_args, **_kwargs: copy.deepcopy(fixture_cells))

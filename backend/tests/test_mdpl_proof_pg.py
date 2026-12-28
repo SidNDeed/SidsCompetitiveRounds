@@ -90,7 +90,7 @@ BIND = r"(\$\d+|%s|%\(\w+\)s|:\w+)"          # a compiled bind, whatever the par
 KEY_EXACT = re.compile(r"^SELECT pg_advisory_xact_lock\(hashtext\('pc_snapshot'\)\)$")
 POOL_EXACT = re.compile(r"^DELETE FROM pc_pool_members WHERE player_id = " + BIND + "$")
 POOL_MARK = "DELETE FROM pc_pool_members WHERE player_id = :pid"
-PASS_MARK = "WHERE (relay_code IS NOT NULL AND steam_id = :sid)"   # _ERASE_RELAY_DMS_LOCK_SQL only
+PASS_MARK = "WHERE steam_id = :sid    OR sender_steam_id = :sid"    # _ERASE_RELAY_DMS_LOCK_SQL only
 SETTLE_MARK = "UPDATE pending_dms u "                                # _PENDING_DM_SETTLE_SQL
 IDENTITY_KEY = re.compile(r"pg_advisory_xact_lock\(hashtext\(" + BIND + r"\)\)")
 # The flush's UPDATE of the player's row changes two columns that carry a
@@ -272,7 +272,7 @@ def test_r4_control_the_deletions_pass_removed_deadlocks_with_the_ack(monkeypatc
         at = _parks(env)
         spot = at(TO_MARK, "after")
         with env.rewriting("ORDER BY id FOR UPDATE", "ORDER BY id LIMIT 0",
-                           where="WHERE (relay_code IS NOT NULL AND steam_id = ") as off:
+                           where="    OR sender_steam_id = ") as off:
             td = asyncio.create_task(_delete(env, p))
             await _parked(spot, td)
             tb = asyncio.create_task(env.call(_ack(report)))
@@ -1669,14 +1669,15 @@ _OUTSIDE_DELTA_PASS_SIZE = {
     ("ffa_settle", 0): (["SELECT id, player_id, bet_on_player_id, amount, odds_multiplier ", "eed3b5646136"],
                         ["SELECT id, player_id, bet_on_player_id, amount, odds_multiplier ", "b9aed75ba85e"]),
 }
-# _settle_ffa_bets_for_game gives a deleted winner no share of a bet, so the statement that locks the winner's row also
-# reads deleted_at: ffa_settle's statement 2 is a new text on the same row with the same lock (batch B's own words, T').
-_OUTSIDE_DELTA_DELETED_WINNER = {
-    ("ffa_settle", 1): (["SELECT 1 FROM players WHERE id = $1 FOR NO KEY UPDATE", "b255d297c589"],
-                        ["SELECT deleted_at FROM players WHERE id = $1 FOR NO KEY UPDATE", "c092f2180ce7"]),
-}
-_OUTSIDE_DELTAS = {**_OUTSIDE_DELTA_3E56313F, **_OUTSIDE_DELTA_COVER, **_OUTSIDE_DELTA_PASS_SIZE,
-                   **_OUTSIDE_DELTA_DELETED_WINNER}
+_OUTSIDE_DELTAS = {**_OUTSIDE_DELTA_3E56313F, **_OUTSIDE_DELTA_COVER, **_OUTSIDE_DELTA_PASS_SIZE}
+
+# THE SECOND NAMED DELTA: each pass takes the players rows that it writes once, by id, before its first wager is
+# claimed (_lock_payees), one statement for each player. The settlement's fighter had one before, and the bettor
+# has one now. Per call: the place in the pin that it stands before.
+_OUTSIDE_PAYEE_LOCK = ["SELECT 1 FROM players WHERE id = $1 FOR NO KEY UPDATE", "b255d297c589"]
+_OUTSIDE_PAYEE_LOCK_AT = {"ffa_refund_pass": 9, "ffa_settle": 2, "team_lobby_refund": 2}
+# THE THIRD: a deleted winner gets no share of an FFA wager. The settlement asks it once, right behind the locks.
+_OUTSIDE_DRAWN_READ, _OUTSIDE_DRAWN_AT = ["SELECT deleted_at FROM players WHERE id = $1", "584a405219f4"], 3
 
 
 def _outside_expected():
@@ -1687,4 +1688,8 @@ def _outside_expected():
         rows = [r for r in want if r[0] == call]
         assert len(rows) == 1 and rows[0][1][i] == old, ("the delta's old item is not the pin's", call, i, old)
         rows[0][1][i] = list(new)
+    for call, items in want:
+        items.insert(_OUTSIDE_PAYEE_LOCK_AT[call], list(_OUTSIDE_PAYEE_LOCK))
+        if call == "ffa_settle":
+            items.insert(_OUTSIDE_DRAWN_AT, list(_OUTSIDE_DRAWN_READ))
     return want

@@ -36,6 +36,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+import bot_restart_rig as B
 import discord_collection_harness as H
 from discord_collection_harness import SCHEMA
 
@@ -913,6 +914,7 @@ async def _binder_pass(env, owner):
 def test_a_tie_does_not_flip_the_binder_digest_or_the_binding(monkeypatch, tmp_path):
     async def body(env):
         owner, lo, hi = await tied_pair(env)
+        H.binder_in_heap_order(env, monkeypatch)
         await heap_to(env, owner, [hi, lo])
         seq1, rev1, _ = await _binder_pass(env, owner)
         await heap_to(env, owner, [lo, hi])
@@ -1859,7 +1861,8 @@ def shipped_rig(handler):
         utils=SimpleNamespace(escape_markdown=lambda s, **k: str(s)))
     extra = {"discord": fake_discord, "PC_EVENTS_CHANNEL_ID": EVENTS_CHANNEL,
              "bot": SimpleNamespace(get_channel=lambda cid: channel if cid == EVENTS_CHANNEL else None),
-             "get_rank_name": lambda rating: "Fixture rank", "rank_emoji": lambda name: ""}
+             "get_rank_name": lambda rating: "Fixture rank", "rank_emoji": lambda name: "",
+             "_memory": B.Memory("none", mounted=False), "KeptIds": B.bot_memory.KeptIds}
     rig = make_rig(handler, funcs=SHIPPED_FUNCS, assigns=SHIPPED_ASSIGNS, extra=extra)
     holder["rig"] = rig
     return rig
@@ -2200,7 +2203,7 @@ def ready_rig(env):
         deliveries.append((uid, content))
 
     def get_user(uid):
-        async def send(content):
+        async def send(content, *, nonce):
             await dm_send(uid, content)
         return SimpleNamespace(id=uid, send=send)
 
@@ -2220,17 +2223,18 @@ def ready_rig(env):
         "_pc_card_gif_signal": lambda: "[BOT-FEATURE] card_motion_gif=1 -- gen=fixture",
         # ...and the card art witness before the Discord fix's (test_pc_bot_card_art).
         "_pc_card_art_signal": lambda: "[BOT-FEATURE] card_art=1 -- gen=fixture",
+        "_memory": B.Memory("none", mounted=False), "KeptIds": B.bot_memory.KeptIds,
     }
 
     async def noop():
         return None
     for name in task_fns:
         extra[name] = noop
-    # On the v1.41.0 beta merge the poller is the beta's: its per-row recheck
-    # (_dm_still_live, the pending-DM cancellation route) and its two ledgers
-    # (_pdm_seen, _pdm_unacked) in place of main's _pdm_seen_ids.
+    # The poller is the v1.41.0 beta's: its per-row recheck (_dm_still_live,
+    # the pending-DM cancellation route) and its map of the rows whose ack has
+    # not landed (_pdm_seen, over the bot's store).
     rig = make_rig(H.asgi_handler(env), funcs={"on_ready", "poll_pending_dms", "_ack_pending_dms", "_dm_still_live", "api_get"},
-                   assigns={"_pdm_seen", "_pdm_unacked"}, extra=extra)
+                   assigns={"_pdm_seen"}, extra=extra)
     session = rig.ns["http_session"]
     rig.ns["aiohttp"].ClientSession = lambda *a, **k: session
     rig.ns["discord"].NotFound = type("NotFound", (Exception,), {})

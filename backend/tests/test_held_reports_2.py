@@ -31,7 +31,7 @@ import main
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN_SRC = os.path.join(HERE, "..", "api", "main.py")
 UNCHECKED = "unchecked"
-EXPECTED_ANSWERS = 34
+EXPECTED_ANSWERS = 35   # with "unknown_word", a reason that this server does not know
 OLD_ROW_KEYS = ("id", "mode", "reason", "score", "http_status", "created_at", "player_names", "room", "status",
                 "can_accept", "accept_blocked_reason", "can_credit")
 NEW_ROW_KEYS = ("blocked_key", "recommend", "recommend_why")
@@ -647,6 +647,10 @@ def test_hr2_t1_census_every_answer_meets_exactly_one_row():
     assert [c for c, held in claims if not held] == [], claims
     assert len(answers) == EXPECTED_ANSWERS, sorted(answers, key=str)
     assert sum(1 for t in answers if t[0]) == 1 and sum(1 for t in answers if t[1]) == 5, sorted(answers, key=str)
+    # A reason this server knows and never applies is discarded; one it does not know is left.
+    assert (False, False, "word") in answers and (False, False, "unknown_word") in answers
+    assert main._qapply_recommend(False, False, "word")[0] == "discard"
+    assert main._qapply_recommend(False, False, "unknown_word")[0] == "wait"
     assert table_failures(answers, main._QAPPLY_RECOMMEND, main._QAPPLY_RECOMMEND_OTHER) == []
     for ca, cc, k in answers:
         rec, why = main._qapply_recommend(ca, cc, k)

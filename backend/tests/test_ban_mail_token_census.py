@@ -164,7 +164,7 @@ def test_each_plant_turns_the_census_red(plant):
     elif plant == "second_header_reader":
         src["auto_logs"] = src.get("auto_logs", "") + _PLANT_HEADER
     else:
-        old = '"SELECT steam_id, ban_id FROM ban_sessions WHERE token_hash = :th AND expires_at > NOW()"'
+        old = '"SELECT steam_id, ban_id FROM ban_sessions WHERE token_hash = :th AND expires_at > clock_timestamp()"'
         assert src["main"].count(old) == 1
         src["main"] = src["main"].replace(old, old[:-1] + ' AND EXISTS (SELECT 1 FROM steam_sessions)"')
     assert census_failures(src), plant

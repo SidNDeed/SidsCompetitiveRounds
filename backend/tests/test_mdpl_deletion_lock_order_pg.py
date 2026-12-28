@@ -99,7 +99,7 @@ def _ban_route(mod, target, reason="mdpl staged ban"):
     return lambda db: main.admin_ban(req, _slot=None, db=db)
 
 KEY_SQL = "SELECT pg_advisory_xact_lock(hashtext('pc_snapshot'))"   # the deletion's blocking form only
-TO_MARK = "WHERE relay_code IS NOT NULL AND steam_id = :sid"         # _ERASE_RELAY_DMS_TO_SQL
+TO_MARK = "DELETE FROM pending_dms WHERE steam_id = :sid"            # _ERASE_RELAY_DMS_TO_SQL
 INTERNAL = "mdpl-internal-key"
 
 
@@ -400,16 +400,11 @@ def test_a_deletion_holding_a_bettors_row_and_that_bettors_cancel_both_finish(mo
     case(monkeypatch, body, prefix="mdpl")
 
 
-async def _sweep_scene(env, capsys, *, guard_off=False):
-    """Scene 6. Returns (the deletion's answer, the sweep's answer, the
-    wager's settlement kind, P's gold_spent, everything printed meanwhile).
-    guard_off: the mutant, _deletion_lock_ffa_bet made a no-op."""
+async def _stranded_wager(env, capsys):
+    """P's open wager of 10 in a lobby of P's that has ended, and P's deletion, parked while it
+    holds P's players row. Returns (P, the lobby, the wager, the park, the deletion's task)."""
     _arm(env)
     _order_only(env)
-    if guard_off:
-        async def _no_guard(db, bet_id, *, no_wait=False):
-            return None
-        env.mp.setattr(main, "_deletion_lock_ffa_bet", _no_guard)
     capsys.readouterr()
     p, q = await env.players(2)
     l3 = await env.create("ffa", p)
@@ -422,6 +417,13 @@ async def _sweep_scene(env, capsys, *, guard_off=False):
     spot = at(RANKED_MARK, "after")
     td = asyncio.create_task(_delete(env, p))
     await _parked(spot, td)                       # holds P's players row
+    return p, l3, bet, spot, td
+
+
+async def _sweep_scene(env, capsys):
+    """Scene 6. Returns (the deletion's answer, the sweep's answer, the
+    wager's settlement kind, P's gold_spent, everything printed meanwhile)."""
+    p, l3, bet, spot, td = await _stranded_wager(env, capsys)
 
     async def sweep(db):
         await main._reconcile_ffa_lobby_bets(db, l3, "stranded-bet sweep")
@@ -429,7 +431,8 @@ async def _sweep_scene(env, capsys, *, guard_off=False):
         return {"status": "swept"}
     ts = asyncio.create_task(env.call(sweep))
     state, w = await _settle(env, ts, by=spot.pid)
-    assert state == "waits", (state, w)           # the sweep holds the claim and waits for P's row
+    assert state == "waits", (state, w)           # the sweep waits for P's row: it takes the bettors' rows before it claims a wager
+    assert await env.conn.fetchval("SELECT id FROM ffa_bets WHERE id = $1 FOR UPDATE SKIP LOCKED", bet) == bet, "the sweep holds the wager"
     await _past_deadlock_check(env)
     a, s = await _finish([td, ts], [spot])
     kind = await env.conn.fetchval("SELECT settlement_kind FROM ffa_bets WHERE id = $1", bet)
@@ -438,9 +441,9 @@ async def _sweep_scene(env, capsys, *, guard_off=False):
 
 
 def test_the_stranded_bet_sweep_and_a_deletion_both_finish(monkeypatch, capsys):
-    """Scene 6. The deletion takes the wager without a wait: held by the
-    sweep, its attempt ends and rolls back, the sweep refunds P's stake and
-    commits, and the next attempt finds the wager settled."""
+    """Scene 6. The sweep takes the rows of the bettors first (_lock_payees), so it waits for
+    P's row with no wager in hand. The deletion refunds P's stake at its first attempt and
+    commits, and the sweep finds the wager settled: refunded once."""
     async def body(env):
         a, s, kind, spent, out = await _sweep_scene(env, capsys)
         assert not _circle_closed(a, s, out), (
@@ -449,7 +452,47 @@ def test_the_stranded_bet_sweep_and_a_deletion_both_finish(monkeypatch, capsys):
         assert a.status == 200 and a["status"] == "anonymized", a
         assert s.status == 200, s
         assert (kind, spent) == ("refunded", 90), (kind, spent)
+        assert "met a held" not in out, out[-2000:]
+    case(monkeypatch, body, prefix="mdpl")
+
+
+async def _held_wager_scene(env, capsys, *, guard_off=False):
+    """Scene 6b, the answer of _deletion_lock_ffa_bet. No writer of the api comes to it any more: the sweep and the closures
+    take the bettors' rows before a wager, a report and a reform hold the lobby's row, and the deletion asks for each of those
+    first. The guard stays for a writer that would take a wager alone; here a side session H does, and then writes P's row.
+    guard_off: the mutant, the guard made a no-op. Returns (the deletion's answer, H's outcome, the wager's kind, P's
+    gold_spent, everything printed)."""
+    if guard_off:
+        async def _no_guard(db, bet_id, *, no_wait=False):
+            return None
+        env.mp.setattr(main, "_deletion_lock_ffa_bet", _no_guard)
+    p, _l3, bet, spot, td = await _stranded_wager(env, capsys)
+    _side, write_p = await _side_writes_p_after(env, p, "SELECT id FROM ffa_bets WHERE id = $1 FOR UPDATE", bet)
+    th = asyncio.create_task(write_p())
+    state, w = await _settle(env, th, by=spot.pid)
+    assert state == "waits", (state, w)           # H holds the wager and waits for P's row
+    a, h = await _finish([td, th], [spot])
+    kind = await env.conn.fetchval("SELECT settlement_kind FROM ffa_bets WHERE id = $1", bet)
+    spent = await env.conn.fetchval("SELECT gold_spent FROM players WHERE id = $1", p.id)
+    return a, h, kind, spent, capsys.readouterr().out
+
+
+def test_a_writer_that_holds_the_wager_alone_and_a_deletion_both_finish(monkeypatch, capsys):
+    async def body(env):
+        a, h, kind, spent, out = await _held_wager_scene(env, capsys)
+        assert not _circle_closed(a, h, out), ("outcomes", _name(a), _name(h))
+        assert not _bad(a, h), ("outcomes", _name(a), _name(h))
+        assert a.status == 200 and a["status"] == "anonymized" and h == "committed", (a, h)
+        assert (kind, spent) == ("refunded", 90), (kind, spent)
         assert "deletion attempt 1 met a held FFA bet row" in out, out[-2000:]
+    case(monkeypatch, body, prefix="mdpl")
+
+
+def test_without_the_guard_that_deletion_waits_for_the_wager(monkeypatch, capsys):
+    async def body(env):
+        a, h, _kind, _spent, out = await _held_wager_scene(env, capsys, guard_off=True)
+        assert "met a held FFA bet row" not in out, "the mutant is not in"
+        assert _circle_closed(a, h, out), ("nothing waited", _name(a), _name(h), out[-2000:])
     case(monkeypatch, body, prefix="mdpl")
 
 
@@ -720,10 +763,10 @@ def test_a_banned_host_s_lobby_and_the_next_member_s_deletion_after_the_tombston
         at = _parks(env)
         spot = at(RELAY_PASS_MARK, "before")
         td = asyncio.create_task(_delete(env, p))
-        await _parked(spot, td)            # past the tombstone; P's lobby row held (main.py:50751-50754)
+        await _parked(spot, td)            # past the tombstone; P's lobby row held (main.py:50739-50742)
         tb = asyncio.create_task(env.call(_ban_route(mod, h)))
         state, w = await _settle(env, tb, by=spot.pid)
-        assert state == "waits", (state, w)   # the ban core's FOR NO KEY UPDATE on the lobby row (main.py:55153-55155)
+        assert state == "waits", (state, w)   # the ban core's FOR NO KEY UPDATE on the lobby row (main.py:55141-55143)
         await _past_deadlock_check(env)
         a, b = await _finish([td, tb], [spot])
         out = capsys.readouterr().out

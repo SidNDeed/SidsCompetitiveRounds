@@ -84,6 +84,10 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # last transaction that only reads the catalog) likewise: it has no guard on
 # the catalog, so like 333 and 432 it is held to the deploy-order line and is
 # not a subject of the omission arm.
+# 497 (four columns and three indexes of the mail, the log files, the held
+# reports and the shop) likewise: every step is spelled IF NOT EXISTS and one
+# index is built CONCURRENTLY, so like 489 it guards no DDL on the catalog.
+# 499 (FAQ message 4's revision, a data migration with no api change) likewise.
 # 501 (the ping numbers out of ffa_lobbies.region_detail, a data migration
 # that follows its api) likewise.
 # 502 (three indexes dropped, each CONCURRENTLY in a statement of its own,
@@ -138,6 +142,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "494_pc_trade_marks.sql",
          "495_player_and_feed_indexes.sql",
          "496_tournament_matches_stuck_posted_at.sql",
+         "497_mail_log_and_held_marks.sql",
+         "499_faq_leave_queue_once.sql",
          "501_region_detail_without_pings.sql",
          "502_indexes_once.sql",
          "507_min_version_hold.sql",
@@ -339,6 +345,28 @@ def test_the_deploy_order_check_fails_434_without_its_line(tmp_path, monkeypatch
     test_every_migration_states_its_deploy_order(name)
 
 
+@pytest.mark.parametrize("name", ["497_mail_log_and_held_marks.sql", "499_faq_leave_queue_once.sql"])
+def test_the_deploy_order_check_fails_497_and_499_without_their_line(name, tmp_path, monkeypatch):
+    """The negative control of the check's 497 and 499 cases: a copy whose
+    line is gone, names no side, or stands after its first BEGIN; fails the
+    check; the same copy step with the file's own text passes it."""
+    assert name in OWNED
+    real = (SQL_DIR / name).read_text(encoding="utf-8")
+    (line,) = [m.group(0) for m in _ORDER_LINE.finditer(real)]
+    gone = real.replace(line, "--")
+    begin = gone.upper().index("BEGIN;") + len("BEGIN;")
+    mutants = (gone,
+               real.replace(line, "-- DEPLOY ORDER: see the runbook."),
+               gone[:begin] + "\n" + line + gone[begin:])
+    monkeypatch.setitem(globals(), "SQL_DIR", tmp_path)
+    for text in mutants:
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        with pytest.raises(AssertionError):
+            test_every_migration_states_its_deploy_order(name)
+    (tmp_path / name).write_text(real, encoding="utf-8")
+    test_every_migration_states_its_deploy_order(name)
+
+
 # ── 336's reader inventory ─────────────────────────────────────────────────
 
 _USES_KIND = re.compile(
@@ -403,12 +431,17 @@ def _header_of(filename):
 #: which is applied before their code and itself requires 336.
 _AUTO_NUMBER_SQL = "373_bug_reports_auto_number.sql"
 
+#: The same for the reader that came on 2 January 2027 (`_quota_or_raise`): the
+#: header of the migration that ships with it names it.
+_QUOTA_SQL = "497_mail_log_and_held_marks.sql"
+
 
 def _kind_inventory():
-    """336's header, plus 373's where the tree carries it."""
+    """336's header, plus 373's and 497's where the tree carries them."""
     header = _header_of("336_bug_reports_kind.sql")
-    if (SQL_DIR / _AUTO_NUMBER_SQL).exists():
-        header += "\n" + _header_of(_AUTO_NUMBER_SQL)
+    for name in (_AUTO_NUMBER_SQL, _QUOTA_SQL):
+        if (SQL_DIR / name).exists():
+            header += "\n" + _header_of(name)
     return header
 
 
@@ -449,7 +482,7 @@ def test_the_336_header_names_every_reader_and_writer_of_kind():
 
     missing = sorted(fn for fn in readers if fn not in header)
     assert not missing, (
-        "the kind inventory (336's header, plus 373's) does not name %r, and "
+        "the kind inventory (336's header, plus 373's and 497's) does not name %r, and "
         "that inventory is the "
         "whole argument for applying it before the api. A reader it does not "
         "list is a path nobody checked before deciding the order." % missing)

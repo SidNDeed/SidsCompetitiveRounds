@@ -15,6 +15,7 @@ import asyncio
 import copy
 import os
 import re
+import sys
 import types
 import uuid
 
@@ -23,6 +24,11 @@ import pytest
 import main
 
 SRC = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "discord_bot.py"))
+if os.path.dirname(SRC) not in sys.path:
+    sys.path.append(os.path.dirname(SRC))
+
+import bot_memory  # noqa: E402
+
 TEXT = open(SRC, encoding="utf-8").read()
 TREE = ast.parse(TEXT)
 
@@ -230,11 +236,14 @@ def _bot_ns(api, bot, session=_NO_SESSION_GIVEN, out=None):
     """A fresh namespace per test: the lifted code plus the module globals it
     reaches for. `_channel_post_sent` is real state, so it is never shared.
     The loop and the click path both bail without an http session, so one
-    is present unless a test passes session=None on purpose."""
+    is present unless a test passes session=None on purpose. The bot's store
+    is one of this namespace alone (test_bot_restart_queues.py restarts it)."""
     if session is _NO_SESSION_GIVEN:
         session = _Session(200, {})
     out = out if out is not None else []
-    ns = {"discord": FAKE_DISCORD, "aiohttp": FAKE_AIOHTTP, "bot": bot, "api_get": api.get, "api_post": api.post,
+    memory = bot_memory.BotMemory("no folder", log=lambda line: None, ismount=lambda p: False)
+    ns = {"_memory": memory, "KeptIds": bot_memory.KeptIds,
+          "discord": FAKE_DISCORD, "aiohttp": FAKE_AIOHTTP, "bot": bot, "api_get": api.get, "api_post": api.post,
           "http_session": session, "API_SECRET_KEY": "internal-key", "API_BASE_URL": "http://api:8000", "re": re,
           "print": lambda *a, **k: out.append(" ".join(str(x) for x in a))}
     exec(compile(ast.Module(body=_lift(), type_ignores=[]), SRC, "exec"), ns)
@@ -398,7 +407,7 @@ def test_failed_stamp_leaves_the_row_pending_and_the_retry_stamps_without_repost
     _run(ns["poll_channel_posts"]())
     assert len(ch.sent) == 1 and api.posts == [_case_post(case_id, 1), _plain_post(2)]   # nothing acked; order held
     assert not any(c[1] == "/internal/channel-posts/ack" for c in api.calls)             # the ack never precedes the stamp
-    assert ns["_channel_post_sent"] == {1: ch.sent[0].id} and any("will retry" in line for line in out)
+    assert ns["_channel_post_sent"] == {1: [ch.sent[0].id, None]} and any("will retry" in line for line in out)
     _run(ns["poll_channel_posts"]())                                                     # next tick
     assert [m.content for m in ch.sent] == ["Report: spam\nfrom X", "Tournament starts soon"]   # M2: no second copy
     assert sum(1 for c in api.calls if c[1].endswith("/notified")) == 2
@@ -420,20 +429,47 @@ def test_failed_ack_keeps_the_send_remembered_and_never_reposts():
 
 
 def test_unreachable_channel_or_a_refused_send_holds_the_queue_order():
+    """The order holds within one channel; the next channel's posts go out.
+    (One dead channel held back every post of every channel.)"""
     case_id = str(uuid.uuid4())
-    api = _Api([_plain_post(1, channel="404"), _case_post(case_id, 2)])
+    api = _Api([_plain_post(1, channel="404"), _case_post(case_id, 2), _plain_post(3, channel="404")])
     ch = _Channel(555)
     out = []
     ns = _bot_ns(api, _Bot({555: ch}), out=out)
     _run(ns["poll_channel_posts"]())
-    assert ch.sent == [] and len(api.posts) == 2 and not any(c[0] == "POST" for c in api.calls)
-    assert any("not found" in line for line in out)
+    assert len(ch.sent) == 1 and [p["id"] for p in api.posts] == [1, 3]
+    assert sum("not found" in line for line in out) == 1       # the later post of that channel was not tried
     api = _Api([_plain_post(1), _case_post(case_id, 2)])
     ch = _Channel(555, forbidden=True)
     ns = _bot_ns(api, _Bot({555: ch}), out=out)
     _run(ns["poll_channel_posts"]())
     assert len(api.posts) == 2 and not any(c[0] == "POST" for c in api.calls) and ns["_channel_post_sent"] == {}
     assert any("forbidden" in line for line in out)
+
+
+@pytest.mark.parametrize("fails", ["send", "ack", "stamp"])
+def test_one_channels_failure_holds_back_its_own_posts_only(fails):
+    """Red on the old code: each of the three ended the tick for everybody."""
+    case_id = str(uuid.uuid4())
+    api = _Api([_case_post(case_id, 1), _plain_post(2), _plain_post(3, channel="556")])
+    if fails == "stamp":
+        api.answers[f"/internal/moderation-cases/{case_id}/notified"] = [{"error": "boom", "status": 500}]
+    if fails == "ack":
+        api.answers["/internal/channel-posts/ack"] = [{"error": "boom", "status": 500}, {"status": "acked"}]
+    ch, other = _Channel(555, forbidden=fails == "send"), _Channel(556)
+    ns = _bot_ns(api, _Bot({555: ch, 556: other}), out=[])
+    _run(ns["poll_channel_posts"]())
+    assert [m.content for m in other.sent] == ["Tournament starts soon"]
+    assert [p["id"] for p in api.posts] == [1, 2] and len(ch.sent) == (0 if fails == "send" else 1)
+
+
+def test_an_api_that_gives_no_answer_ends_the_tick():
+    api = _Api([_plain_post(1), _plain_post(2, channel="556")])
+    api.answers["/internal/channel-posts/ack"] = [None]
+    ch, other = _Channel(555), _Channel(556)
+    ns = _bot_ns(api, _Bot({555: ch, 556: other}), out=[])
+    _run(ns["poll_channel_posts"]())
+    assert len(ch.sent) == 1 and other.sent == []
 
 
 def test_nothing_happens_without_an_api_session():
@@ -513,10 +549,11 @@ def test_truthy_error_answers_are_not_success():
     ns = _bot_ns(api, _Bot({555: ch}), out=out)
     _run(ns["poll_channel_posts"]())                                  # tick 0: the stamp answered an error dict
     assert len(ch.sent) == 1 and not any(c[1] == "/internal/channel-posts/ack" for c in api.calls)
-    assert api.posts == [_case_post(case_id, 1)] and ns["_channel_post_sent"] == {1: ch.sent[0].id}
+    sent = {1: [ch.sent[0].id, None]}                                  # the message, and no revision: a pre-338 row
+    assert api.posts == [_case_post(case_id, 1)] and ns["_channel_post_sent"] == sent
     assert any("will retry" in line for line in out)
     _run(ns["poll_channel_posts"]())                                  # tick 1: stamped; the ack answered an error dict
-    assert len(ch.sent) == 1 and api.posts == [_case_post(case_id, 1)] and ns["_channel_post_sent"] == {1: ch.sent[0].id}
+    assert len(ch.sent) == 1 and api.posts == [_case_post(case_id, 1)] and ns["_channel_post_sent"] == sent
     assert sum(1 for c in api.calls if c[1] == "/internal/channel-posts/ack") == 1
     assert any("row stays pending" in line for line in out)
     _run(ns["poll_channel_posts"]())                                  # tick 2: acked, and still one post

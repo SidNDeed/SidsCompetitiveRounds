@@ -35,7 +35,9 @@ from fastapi import HTTPException
 
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "api"))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import bot_memory  # noqa: E402
 import mail_discord  # noqa: E402
 import main  # noqa: E402
 import models  # noqa: E402
@@ -321,7 +323,7 @@ def _mail_dm(status=200, data=None, threads=None, thread_status=200):
     for fname in ("_escape_md", "_escape_text", "_mail_legacy_plain", "_api_refusal_text",
                   "relay_code_line", "normalize_relay_code", "_mail_sent_line",
                   "_mailpick_view", "_post_mail_reply", "_ask_which_mail",
-                  "_mailpick_click", "_handle_mail_dm"):
+                  "_mailpick_click", "_mailpick_buttons", "_handle_mail_dm"):
         _lift_bot(fname, ns)
     return ns["_handle_mail_dm"], posted, asked, ns
 
@@ -432,7 +434,15 @@ def _ack_fn(status=200, boom=False):
     return _lift_bot("_ack_pending_dms", ns), sess
 
 
-def _drain(rows, ack_ok=True, seen=None, unacked=None, boom_after=None,
+def _seen_rows():
+    """The rows whose ack has not landed, as the bot keeps them, over a store
+    of this process alone."""
+    return bot_memory.KeptIds(
+        bot_memory.BotMemory("no folder", log=lambda line: None,
+                             ismount=lambda p: False), "pending-dms")
+
+
+def _drain(rows, ack_ok=True, seen=None, boom_after=None,
            recheck=None, events=None):
     """`poll_pending_dms` against fakes. Returns (fn, ns, sent, acks, out)
     -- the loop's whole observable behaviour, so the map it builds while
@@ -450,7 +460,7 @@ def _drain(rows, ack_ok=True, seen=None, unacked=None, boom_after=None,
         def __init__(self, uid):
             self.id = uid
 
-        async def send(self, content):
+        async def send(self, content, *, nonce):
             sent.append((self.id, content))
             ev.append(("send", content))
             return types.SimpleNamespace(id=1000 + len(sent))
@@ -497,8 +507,7 @@ def _drain(rows, ack_ok=True, seen=None, unacked=None, boom_after=None,
           "discord": types.SimpleNamespace(
               NotFound=type("NotFound", (Exception,), {}),
               Forbidden=type("Forbidden", (Exception,), {})),
-          "_pdm_seen": seen if seen is not None else {},
-          "_pdm_unacked": unacked if unacked is not None else set(),
+          "_pdm_seen": seen if seen is not None else _seen_rows(),
           "_ack_pending_dms": _ack,
           "print": lambda *a, **k: out.append(" ".join(str(x) for x in a))}
     fn = _lift_bot("poll_pending_dms", ns)
@@ -676,7 +685,7 @@ def test_an_unlinked_player_falls_through_rather_than_being_swallowed():
     message exactly as it does today."""
     fn, _posted, _asked, _ns = _mail_dm(status=404, data={"detail": "not_linked"})
     msg = _Msg("yes", ref=_Ref(31, content=_dm_body(CODE_A)))
-    assert _run(fn(msg)) == "NOT_MAIL"
+    assert _run(fn(msg)) == "NOT_LINKED"
     assert msg.sent == [], "falling through must be silent"
 
 
@@ -1423,7 +1432,8 @@ def test_a_failed_fanout_never_takes_the_mail_with_it():
             return _Cm()
 
         async def execute(self, stmt, params=None):
-            self.codes.append((params or {}).get("code"))
+            if "code" in (params or {}):          # the fan-out; the other statement is the mail's mark
+                self.codes.append(params["code"])
             raise self.exc
 
     from sqlalchemy.exc import IntegrityError as _IE
@@ -1435,8 +1445,8 @@ def test_a_failed_fanout_never_takes_the_mail_with_it():
             db, mail_id=MAIL, sender_name="N", sender_steam_id="7",
             subject="S", body="B"))
         assert out == -1, "the fan-out escaped into the send path"
-        assert db.nested == 2, (
-            "each attempt must get its own savepoint: %s" % db.nested)
+        assert db.nested == 3, (
+            "each attempt, and then the mark, must get its own savepoint: %s" % db.nested)
         assert len(db.codes) == 2 and db.codes[0] != db.codes[1], (
             "the retry reused the colliding code: %s" % db.codes)
         # ...and an error that is NOT a collision is still fail-soft, with
@@ -1445,7 +1455,7 @@ def test_a_failed_fanout_never_takes_the_mail_with_it():
         assert _run(mail_discord.queue_mail_relay(
             db2, mail_id=MAIL, sender_name="N", sender_steam_id="7",
             subject="S", body="B")) == -1
-        assert db2.nested == 1, db2.nested
+        assert db2.nested == 2 and len(db2.codes) == 1, (db2.nested, db2.codes)   # one attempt, and the mark
     finally:
         mail_discord._BOUND["discord_safe"] = prev
 
@@ -1531,6 +1541,105 @@ def test_a_reply_from_discord_derives_its_key_from_the_message():
     assert len(posted) == 1, "a double tap became two replies"
 
 
+class _Answers:
+    """The reply route: each send gets the next answer; `during` runs while
+    the first one is under way."""
+
+    def __init__(self, *answers, during=None):
+        self.answers, self.during, self.posted = list(answers), during, []
+
+    async def __call__(self, payload):
+        self.posted.append(payload)
+        if self.during is not None:
+            during, self.during = self.during, None
+            await during()
+        return self.answers.pop(0)
+
+
+def _picked(route):
+    """A listing with one typed text behind it; (ns, the listing's id)."""
+    fn, _posted, _asked, ns = _mail_dm(threads=[_thread(CODE_A)])
+    ns["_mail_reply_post"] = route
+    assert _run(fn(_Msg("it broke again"))) == "ASK"
+    return ns, str(list(ns["_mailpick"])[0])
+
+
+def _tap(ns, key, user_id=5):
+    inter = _Interaction(user_id=user_id, message_id=key)
+    _run(ns["_mailpick_click"](inter, "scrmail:%s" % CODE_A))
+    return inter
+
+
+def _off(view):
+    return [b.disabled for b in view.children]
+
+
+@pytest.mark.parametrize("lost", [(0, None), (500, None), (503, {"detail": "starting"})])
+def test_a_reply_the_server_did_not_answer_is_kept_and_can_be_tapped_again(lost):
+    """Red on the old code: the text was gone and the buttons were dead."""
+    route = _Answers(lost, (200, {}))
+    ns, key = _picked(route)
+    first = _tap(ns, key)
+    assert "Your text is kept" in first.said[0]
+    assert [_off(v) for v in first.edited] == [[True], [False]]      # off while it ran, on again after
+    second = _tap(ns, key)
+    assert "Sent your reply" in second.said[0] and [_off(v) for v in second.edited] == [[True]]
+    assert route.posted[0] == route.posted[1]                        # the same text under the same source id
+    assert ns["_mailpick"] == {}
+
+
+def test_a_second_tap_while_the_first_runs_sends_nothing():
+    taps = []
+
+    async def tap_again():
+        inter = _Interaction(user_id=5, message_id=key)
+        await ns["_mailpick_click"](inter, "scrmail:%s" % CODE_A)
+        taps.append(inter)
+    route = _Answers((200, {}), during=tap_again)
+    ns, key = _picked(route)
+    _tap(ns, key)
+    assert len(route.posted) == 1 and len(taps) == 1
+    assert taps[0].ephemeral == [True] and "on its way" in taps[0].said[0]
+
+
+def test_a_refusal_is_an_answer_and_ends_the_listing():
+    ns, key = _picked(_Answers((403, {"detail": "blocked"})))
+    inter = _tap(ns, key)
+    assert "Couldn\u2019t send that reply" in inter.said[0]
+    assert ns["_mailpick"] == {} and [_off(v) for v in inter.edited] == [[True]]
+
+
+def test_a_player_who_is_not_linked_is_told_and_keeps_the_text():
+    ns, key = _picked(_Answers((404, {"detail": "not_linked"}), (200, {})))
+    inter = _tap(ns, key)
+    assert "isn\u2019t linked" in inter.said[0] and [_off(v) for v in inter.edited] == [[True], [False]]
+    assert "Sent your reply" in _tap(ns, key).said[0]
+
+
+@pytest.mark.parametrize("listed", [None, []])
+def test_a_tapped_mail_the_server_does_not_find_says_nothing_about_the_link(listed):
+    """The code is not known, and the list that is asked for then is empty or
+    did not come. Red on the old code: "Your Discord isn't linked", to a
+    player whose account is linked."""
+    ns, key = _picked(_Answers((404, {"detail": "unknown_code"}), (200, {})))
+
+    async def threads(discord_id):
+        return listed
+    ns["_relay_threads"] = threads
+    inter = _tap(ns, key)
+    assert len(inter.said) == 1 and "linked" not in inter.said[0]
+    assert "couldn\u2019t find that mail" in inter.said[0] and "Your text is kept" in inter.said[0]
+    assert [_off(v) for v in inter.edited] == [[True], [False]]
+    assert "Sent your reply" in _tap(ns, key).said[0]
+
+
+def test_a_reply_that_no_listing_holds_promises_nothing():
+    fn, posted, _asked, _ns = _mail_dm(status=0)
+    msg = _Msg("hi", ref=_Ref(31, content=_dm_body(CODE_A)))
+    assert _run(fn(msg)) == "HANDLED" and len(posted) == 1
+    assert len(msg.sent) == 1 and "unreachable" in msg.sent[0] and "kept" not in msg.sent[0]
+
+
 def test_a_tap_from_somebody_else_is_refused():
     """The listing lives in one player's DMs, so this is belt-and-braces --
     but the check costs nothing and the thing it protects is a mail sent in
@@ -1575,17 +1684,17 @@ def test_a_reacked_queue_row_keeps_the_outcome_it_had():
         "the re-ack path does not read the recorded outcome"
     # ...and by running it: a refused row re-acks as undeliverable, not as
     # delivered, which is the whole of the defect.
-    seen, unacked = {}, set()
+    seen = _seen_rows()
     fn, ns, _sent, _acks, _out = _drain(
-        [_queue_row("r1", did="nonsense")], ack_ok=False,
-        seen=seen, unacked=unacked)
+        [_queue_row("r1", did="nonsense")], ack_ok=False, seen=seen)
     _run(fn())
     assert seen == {"r1": True}, seen
     fn2, _n2, sent2, acks2, _o2 = _drain(
-        [_queue_row("r1", did="nonsense")], seen=seen, unacked=unacked)
+        [_queue_row("r1", did="nonsense")], seen=seen)
     _run(fn2())
     assert sent2 == []
     assert [a for a in acks2 if a["ids"] == ["r1"]][0]["und"] is True, acks2
+    assert seen == {}, "the ack landed, and the row is still remembered"
 
 
 
@@ -1731,22 +1840,30 @@ def test_a_malformed_thread_code_is_a_400_before_any_statement_sees_it():
     assert len(db.sql) == 1, "the thread lookup ran with a malformed code"
 
 
-def test_a_failed_ack_is_not_forgotten_by_the_trim():
-    """The >2000 trim cleared everything. A delivered row whose ack had
-    just failed was therefore forgotten while the server still had it
-    queued, and the next poll DMed it again -- a duplicate with no crash
-    involved, which is wider than the at-least-once window this queue
-    documents."""
-    src = (ast.get_source_segment(
-        BOT_SRC, _func(BOT_SRC, "poll_pending_dms")) or "").replace("\r\n", "\n")
-    i_keep = src.find("keep = {k: v for k, v in _pdm_seen.items() if k in _pdm_unacked}")
-    i_clear = src.find("_pdm_seen.clear()")
-    assert -1 < i_keep < i_clear, (
-        "the trim forgets rows whose ack never landed")
-    assert "_pdm_seen.update(keep)" in src, "the kept rows are not put back"
-    assert "_pdm_unacked.add(k)" in src and "_pdm_unacked.discard(k)" in src, (
-        "nothing records whether an ack landed, so every row looks the same "
-        "to the trim")
+def test_a_delivered_row_is_remembered_until_its_ack_lands():
+    """A row handed out and not acked comes back only when its claim has run
+    out, and this loop asks more often than that: polls in between do not
+    mention it. Forgotten in one of them -- by a trim, or because it was not
+    in the answer -- it is DMed again, a duplicate with no crash involved,
+    which is wider than the at-least-once window this queue documents. An
+    ack the server took is the one thing that ends the entry."""
+    seen = _seen_rows()
+    fn, _ns, sent, _acks, _out = _drain(
+        [_queue_row("r1", mail_id=MAIL)], ack_ok=False, seen=seen)
+    _run(fn())
+    assert len(sent) == 1 and seen == {"r1": False}, (sent, seen)
+    # The poll between: r1 is still claimed, another row is handed out.
+    fn2, _ns2, sent2, _a2, _o2 = _drain(
+        [_queue_row("g9", did="4243", content="answered")], seen=seen)
+    _run(fn2())
+    assert len(sent2) == 1 and seen == {"r1": False}, (
+        "another row's ack ended this row's entry, or left its own: %s" % seen)
+    # r1 comes back.
+    fn3, _ns3, sent3, acks3, _o3 = _drain(
+        [_queue_row("r1", mail_id=MAIL)], seen=seen)
+    _run(fn3())
+    assert sent3 == [] and acks3[0]["ids"] == ["r1"], (sent3, acks3)
+    assert seen == {}, "the ack landed, and the row is still remembered"
     # Whether the ack ANSWERS correctly is a question about its paths, and
     # a set of its return values cannot tell them apart -- flipping the
     # non-200 path to True left {True, False} unchanged. Run instead, in
@@ -1778,22 +1895,20 @@ def test_an_ack_that_never_reached_the_server_did_not_land():
 def test_a_row_whose_ack_failed_is_re_acked_and_not_delivered_twice():
     """The at-least-once window this queue documents is a crash between
     send and ack. A failed ack is not a crash, and must not widen it."""
-    seen, unacked = {}, set()
+    seen = _seen_rows()
     rows = [_queue_row("r1", mail_id=MAIL)]
-    fn, _ns, sent, _acks, _out = _drain(
-        rows, ack_ok=False, seen=seen, unacked=unacked)
+    fn, _ns, sent, _acks, _out = _drain(rows, ack_ok=False, seen=seen)
     _run(fn())
-    assert len(sent) == 1 and unacked == {"r1"}, (sent, unacked)
+    assert len(sent) == 1 and seen == {"r1": False}, (sent, seen)
     # The server still has it queued, so the next poll is handed it again.
-    fn2, _ns2, sent2, acks2, _out2 = _drain(rows, ack_ok=True, seen=seen,
-                                            unacked=unacked)
+    fn2, _ns2, sent2, acks2, _out2 = _drain(rows, ack_ok=True, seen=seen)
     _run(fn2())
     assert sent2 == [], "the row was delivered a second time"
     assert acks2[0]["ids"] == ["r1"], acks2
     assert acks2[0]["claims"].get("r1") == "claim-r1", (
         "the re-ack did not quote the claim this hand-out was made under, so "
         "the server cannot match it: %s" % acks2)
-    assert unacked == set(), "the landed ack did not clear the row"
+    assert seen == {}, "the landed ack did not clear the row"
 
 
 def test_the_relay_does_not_dm_a_deleted_envelope():
@@ -2425,23 +2540,18 @@ def test_a_batch_cut_short_acks_what_it_sent_and_credits_what_it_never_tried():
 
 
 
-def test_the_unacked_set_does_not_grow_once_a_row_is_retired():
-    """An id the server has stopped handing back hit the cap, or another
-    path acked it. Nothing will mention it again, so keeping it grows the
-    set until restart."""
-    seen, unacked = {}, set()
-    fn, _ns, _s, _a, _o = _drain(
-        [_queue_row("r1", mail_id=MAIL)], ack_ok=False,
-        seen=seen, unacked=unacked)
-    _run(fn())
-    assert unacked == {"r1"}, unacked
-    # The server retires r1 (cap) and hands back something else.
-    fn2, _ns2, _s2, _a2, _o2 = _drain(
-        [_queue_row("g9", did="4243", content="answered")],
-        seen=seen, unacked=unacked)
-    _run(fn2())
-    assert unacked == set(), (
-        "a row the server has stopped mentioning is still held: %s" % unacked)
+def test_the_map_does_not_grow_with_the_rows_that_were_acked():
+    """Three polls, every ack landed: nothing is held for any row, so the map
+    needs no limit. What stays is a row whose ack never landed and which the
+    server then retired (its cap): one entry each, and the store lets it go
+    with its keep time (test_bot_memory.py)."""
+    seen = _seen_rows()
+    for i in (0, 3, 6):
+        fn, _ns, sent, _a, _o = _drain(
+            [_queue_row("r%d" % n, did=str(4000 + n)) for n in range(i, i + 3)],
+            seen=seen)
+        _run(fn())
+        assert len(sent) == 3 and seen == {}, seen
 
 
 # -- Round 2 finding 7: a DM cancelled after its hand-out is not sent ------
@@ -3823,9 +3933,10 @@ def test_the_erasure_takes_a_relay_tombstone_from_either_side():
     delete_player_data binds it. The fan-out's sender_steam_id is checked
     on the tombstone first: it is what the sent-by half keys on.
 
-    Controls: erasing the recipient keeps another player's tombstone and
-    the erased player's own operational DM (relay rows, and theirs, only);
-    erasing the sender keeps a relay row somebody else sent.
+    Erasing the recipient takes the bot's own letters to them as well
+    (LETTER-GONE-1; until then this test pinned that they stay). Controls:
+    it keeps another player's tombstone; erasing the sender keeps a relay
+    row somebody else sent.
 
     Mutation control: key both statements on mail_id again -> the tombstone
     survives both erasures."""
@@ -3890,9 +4001,9 @@ def test_the_erasure_takes_a_relay_tombstone_from_either_side():
             "%s: the fan-out did not write who sent the mail: %r" % (side, tomb))
         assert "the DM body" not in left, (
             "erasing the %s left the tombstone: %s" % (side, left))
-    assert rec[1] == ["their copy", "your bug report was answered"], (
-        "erasing the recipient reached rows that are not their relay rows: "
-        "%s" % rec[1])
+    assert rec[1] == ["their copy"], (
+        "erasing the recipient left a letter to them, or reached a row that "
+        "is not addressed to them: %s" % rec[1])
     assert snd[1] == ["someone else wrote this"], (
         "erasing the sender reached a row somebody else sent: %s" % snd[1])
 

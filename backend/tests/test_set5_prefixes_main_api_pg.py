@@ -260,7 +260,7 @@ def _games(schema):
 
 
 def _earlier(schema, step):
-    """This round's game ended ten minutes before it did (main.py 11791 to 11834 measures from a series' first game)."""
+    """This round's game ended ten minutes before it did (main.py 11782 to 11834 measures from a series' first game)."""
     moved = trial._ask(schema, "UPDATE matches SET ended_at = ended_at - interval '10 minutes'"
                                " WHERE photon_room_id = $1::text RETURNING id", "set5pre%s_r1" % step)
     assert len(moved) <= 1, moved                # none: the report was not stored, which the round itself says

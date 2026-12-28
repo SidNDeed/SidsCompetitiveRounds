@@ -605,9 +605,8 @@ _OWN_ROW = sorted([("_pc_clear_portrait_unit", "pid"), ("_pc_clear_portrait_unit
 _GUARD_ROW = [("_deletion_lock_party_row", "player_id")]
 # A bet party's row: each statement right after the guard on the same player.
 _PARTY_ROW = sorted([("_credit_bet_fighter_tax", "fighter_id"), ("_return_stake_exactly", "player_id"),
-                     ("_reconcile_team_series_bets", "winner_id"),
+                     ("_lock_payees", "pid"),
                      ("_reconcile_team_series_bets", "b['player_id']"),
-                     ("_settle_ffa_bets_for_game", "winner_pid"),
                      ("_settle_ffa_bets_for_game", "b['player_id']")])
 
 
@@ -750,7 +749,7 @@ _NO_WAIT_FNS = sorted([
     "_deletion_lock_party_row", "_deletion_lock_ffa_bet", "_credit_bet_fighter_tax",
     "_credit_team_bet_fighter_tax", "_return_stake_exactly", "_reconcile_team_series_bets",
     "_settle_ffa_bets_for_game", "_refund_ffa_lobby_bets", "_reconcile_ffa_lobby_bets",
-    "_lobby_bet_pay_refund", "_refund_lobby_bets"])
+    "_lobby_bet_pay_refund", "_refund_lobby_bets", "_lock_payees"])
 # The deletion's calls that turn it on: (callee, how many).
 _NO_WAIT_ON = [("_reconcile_ffa_lobby_bets", 1), ("_reconcile_team_series_bets", 1), ("_refund_lobby_bets", 2)]
 
@@ -793,13 +792,13 @@ def _no_wait_calls(source):
 
 def test_the_no_wait_mode_is_off_by_default_turned_on_by_the_deletion_alone_and_handed_down():
     """Point 6. The functions that take no_wait are the two guards and the
-    nine bet helpers on the deletion's bet path, each keyword-only and False
+    ten bet helpers on the deletion's bet path, each keyword-only and False
     by default. In all of main.py a call to one of them passes it in one of
     three forms: not at all (every caller outside the deletion, which issues
     exactly the statements it issued before), no_wait=True (delete_player_data
     alone, four calls), or no_wait=no_wait inside a function that takes it.
     A function that takes it never calls another without handing it on, and
-    the hand-on edges from the deletion's four calls reach all eleven. A
+    the hand-on edges from the deletion's four calls reach all twelve. A
     dropped hand-on, a second caller turning the mode on, or a new function
     with the parameter fails here."""
     with open(main.__file__, encoding="utf-8") as fh:

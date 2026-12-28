@@ -889,3 +889,107 @@ def test_pg_k3_mutant_the_rows_own_status_alone_records_another_game(opened, mon
         monkeypatch, [("_121000_r3", ranked)]))
     assert got == [(200, "active")] and len(games) == 3 and games[2][1] is True, (got, games)
     assert games[2][2] not in (None, games[0][2]), games
+
+
+# -- the score in the stream post -------------------------------------------------
+
+@pytest.mark.parametrize("state, alone, beside", [
+    ("forfeit", None, "0-1"), ("double_forfeit", None, "0-1"),
+    ("completed", None, "0-1"), ("bye_auto", None, "0-1"),
+    ("ready", "0-0", "0-0"), ("scheduled", "0-0", "0-0")])
+def test_pg_the_stream_posts_score_leaves_out_the_series_of_a_closed_match(opened, state, alone, beside):
+    """RED BEFORE for the four closed states: a match that ended without play
+    leaves its series active, and the post of a later game of the pair said
+    0-0. CONTROL for an open match. `beside` is the score once the pair has an
+    older ordinary series too."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            await _bracket(sm, "async", ids[P1], ids[P2], status=state)
+            said = []
+            for own in (False, True):
+                if own:
+                    sid = await _series(sm, ids[P2], ids[P1], p1_series_wins=1)
+                    await _exec(sm, "UPDATE ranked_series SET created_at = NOW() - INTERVAL '1 hour',"
+                                    " last_activity_at = NULL WHERE id = :s", s=sid)
+                async with sm() as db:
+                    said.append(await main._stream_series_score(
+                        db, {"mode": "1v1", "source_ref": None, "roster_sids": [P1, P2]}))
+            return said
+    assert live._run(_go()) == [alone, beside]
+
+
+def test_pg_the_stream_posts_score_of_a_closed_match_by_its_reference(opened):
+    """CONTROL: the match's own last game is still on the stream when the match
+    closes. Its reference names the series, so its score stays."""
+    live._require_live_pg()
+
+    async def _go():
+        async with live._case() as (_schema, sm):
+            ids = await _players(sm)
+            tour = await _bracket(sm, "sync", ids[P1], ids[P2], status="completed")
+            await _exec(sm, "UPDATE ranked_series SET p1_series_wins = 2, status = 'completed'"
+                            " WHERE id = :s", s=tour["series"])
+            async with sm() as db:
+                return [await main._stream_series_score(
+                    db, {"mode": "1v1", "source_ref": str(tour[key]), "roster_sids": [P2, P1]})
+                    for key in ("match", "series")]
+    assert live._run(_go()) == ["0-2", "0-2"]
+
+
+# -- the answer after a bracket advance that failed ------------------------------
+
+async def _fails_after_a_write(db, series_id):
+    """One statement runs, then the advance raises."""
+    await db.execute(text("UPDATE tournament_matches SET status = 'completed'"
+                          " WHERE series_id = :s"), {"s": series_id})
+    raise RuntimeError("planted: the advance fails after a statement")
+
+
+async def _fails_in_a_flush(db, _series_id):
+    """A flush the server refuses: the session rolls itself back at once, before
+    the report route's own handler runs."""
+    db.add(main.GoldTransaction(player_id=None, amount=1, reason="planted"))
+    await db.flush()
+
+
+async def _deciding_game(advance):
+    """A timed match played to its end, with `advance` in the place of
+    tournaments.advance_tournament_match (None: the real one). Returns the
+    deciding report's result, its game's stored id, every recorded game, the
+    bracket match's row and the bracket."""
+    import tournaments
+    async with live._case() as (_schema, sm):
+        ids = await _players(sm)
+        tour = await _bracket(sm, "sync", ids[P1], ids[P2])
+        with pytest.MonkeyPatch.context() as mp:
+            if advance is not None:
+                mp.setattr(tournaments, "advance_tournament_match", advance)
+            first = await _report(sm, tour["room"] + "_120000_r1", ranked=True)
+            last = await _report(sm, tour["room"] + "_120500_r2", ranked=True)
+        assert _verdict(first) == (200, "active"), first
+        stored = await _rows(sm, "SELECT CAST(id AS text) FROM matches WHERE photon_room_id = :r",
+                             r=tour["room"] + "_120500_r2")
+        won = tour["sig"][ids[P1]]
+        return last, stored, await _games(sm), await _match_row(sm, tour), tour, won
+
+
+@pytest.mark.parametrize("advance", (_fails_after_a_write, _fails_in_a_flush))
+def test_pg_a_failed_bracket_advance_leaves_the_answer_as_it_is(opened, advance):
+    """RED BEFORE: the rollback expired the rows the answer was read from, so a
+    recorded game was answered with a 500. The answer equals the one given when
+    the advance works; the game stands once; the bracket's row is untouched."""
+    live._require_live_pg()
+    good, _stored, _g, row, _tour, won = live._run(_deciding_game(None))
+    assert _verdict(good) == (200, "completed") and row == ("completed", won), (good, row)
+    last, stored, games, row, tour, _won = live._run(_deciding_game(advance))
+    assert _verdict(last) == (200, "completed"), last
+    assert last[0].model_dump(exclude={"match_id"}) == good[0].model_dump(exclude={"match_id"}), (last, good)
+    assert last[0].winner_steam_id == P1 and "Series win" in " ".join(last[0].gold_bonuses), last
+    assert stored == [(str(last[0].match_id),)], (stored, last)
+    assert games == [(tour["room"] + s, True, str(tour["series"])) for s in ("_120000_r1", "_120500_r2")], games
+    assert row == ("ready", None), row
+    said = [ln for ln in last[2] if ln.startswith("[TOURNAMENT] advance FAILED for series %s;" % tour["series"])]
+    assert len(said) == 1, last[2]

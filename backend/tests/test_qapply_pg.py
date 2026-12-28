@@ -460,6 +460,7 @@ def test_a6_game_3_before_game_2_names_game_2_then_both_apply_in_order(monkeypat
 NEVER_WORDS = ("score_shape_mismatch", "v1_canonical_downgrade", "ffa_game_contradiction",
                "ffa_room_other_lobby", "ffa_replay_roster_mismatch", "late_reporter", "left_reporter",
                "lag_reporter", "ffa_lobby_no_roster", "lobby_game_limit", "lobby_open", "lobby_active")
+UNKNOWN_WORDS = ("ffa_word_of_a_later_server", "lobby_word_of_a_later_server")
 TEAM_WORDS = ("series_completed", "series_abandoned")
 
 
@@ -474,6 +475,17 @@ def test_a7_every_word_outside_the_set_and_a_team_row_are_refused_by_both(monkey
                 ans = await act(env, qid)
                 assert ans.status == 409 and ans.body == T["word"], ("A7", word, act.__name__, ans)
             assert await tables(env) == before, ("A7 nothing written", word)
+        # A word this server does not know: both refuse it too, and the list says to leave it.
+        for word in UNKNOWN_WORDS:
+            await env.conn.execute("UPDATE match_report_quarantine SET reason = $2 WHERE id = $1",
+                                   uuid.UUID(qid), word)
+            v = (await listing(env))[qid]
+            assert (v["can_accept"], v["can_credit"], v["accept_blocked_reason"], v["blocked_key"], v["recommend"]) == (
+                False, False, T["unknown_word"], "unknown_word", "wait"), ("A7 unknown, the list", word, v)
+            for act in (accept, credit):
+                ans = await act(env, qid)
+                assert ans.status == 409 and ans.body == T["unknown_word"], ("A7 unknown", word, act.__name__, ans)
+            assert await tables(env) == before, ("A7 nothing written (unknown)", word)
         for word in TEAM_WORDS:
             await env.conn.execute("UPDATE match_report_quarantine SET mode = 'team', reason = $2 WHERE id = $1",
                                    uuid.UUID(qid), word)
@@ -575,10 +587,13 @@ def _calls(fn):
 def test_a8_census_no_way_to_the_capture_skips_the_replay_guard():
     """R6: the ways from the report body to _quarantine_report. Its callers
     are itself, _ffa_record_and_refuse (whose replay guard stands before the
-    call) and the team settle, which the FFA body never reaches."""
+    call), the team settle and the two places that keep a game nobody
+    finished (submit_match, _team_unfinished), which the FFA body never
+    reaches."""
     fns = _functions(_tree())
     callers = sorted(name for name, fn in fns.items() if "_quarantine_report" in _calls(fn))
-    assert callers == ["_ffa_record_and_refuse", "_quarantine_report", "_settle_team_report"], callers
+    assert callers == ["_ffa_record_and_refuse", "_quarantine_report", "_settle_team_report",
+                       "_team_unfinished", "submit_match"], callers
     seen, todo = set(), ["submit_ffa_match"]
     while todo:
         f = todo.pop()
@@ -1295,11 +1310,26 @@ W_NEVER = frozenset({"score_shape_mismatch", "v1_canonical_downgrade", "ffa_game
                      "lag_reporter", "ffa_lobby_no_roster", "lobby_game_limit"})
 W_FORMED = {"lobby_{}": ("lobby_completed", "lobby_canceled", "lobby_open", "lobby_active"),
             "series_{}": ("series_",)}
+# Written on 30 Jul 2026 only; a row of that day can still hold them.
+W_ONCE = frozenset({"lobby_not_found", "lobby_no_roster"})
+
+
+def test_w2_a_known_word_is_told_from_one_this_server_does_not_know():
+    """Every word the code writes or ever wrote on an FFA row is known: served, or "word" (discard). Any other word
+    comes from a later server and is "unknown_word" (leave it)."""
+    def key(word):
+        return main._qapply_held_check({"mode": "ffa", "reason": word}, {"ok": False})
+    known = W_NEVER | W_ONCE | (set(W_FORMED["lobby_{}"]) - W_SERVED)
+    assert {w: key(w) for w in known} == {w: "word" for w in known}
+    assert {w: key(w) for w in W_SERVED} == {w: "body" for w in W_SERVED}
+    for word in UNKNOWN_WORDS + ("", "late", "LATE_REPORTER"):
+        assert key(word) == "unknown_word", word
+    assert (set(main._QDIG_REASON_WORDS) | main._QAPPLY_KNOWN_TOO) - W_SERVED == known
 
 
 def test_w1_every_reason_word_of_the_hold_sites_is_classed():
     tree = _tree()
-    words, formed = set(), set()
+    words, formed, named = set(), set(), set()
     for n in ast.walk(tree):
         if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                 and n.func.id in ("_ffa_record_and_refuse", "_quarantine_report")):
@@ -1312,7 +1342,9 @@ def test_w1_every_reason_word_of_the_hold_sites_is_classed():
             elif isinstance(k.value, ast.JoinedStr):
                 formed.add("".join(v.value if isinstance(v, ast.Constant) else "{}" for v in k.value.values))
             else:
-                assert isinstance(k.value, ast.Name) and k.value.id == "reason", ast.unparse(k.value)
+                assert isinstance(k.value, ast.Name), ast.unparse(k.value)
+                named.add(k.value.id)
+    assert named == {"reason", "REPORT_UNFINISHED"}, named      # the second is no word of an FFA row
     assert words == (W_SERVED | W_NEVER) - {"lobby_completed", "lobby_canceled"}, sorted(words ^ (W_SERVED | W_NEVER))
     assert formed == set(W_FORMED), formed
     assert main._QAPPLY_SERVABLE_REASONS == W_SERVED
@@ -3856,6 +3888,8 @@ F1_HELD_ROW_SITES = {
     ("_quarantine_scrub_pass", "lock", "_QSCRUB_SQL_ROWS"): (
         "item 43's walk: the batch's row lock, FOR NO KEY UPDATE SKIP LOCKED, in a transaction of its own that "
         "takes no identity key"),
+    ("_quarantine_scrub_pass", "update", "_QSCRUB_SQL_SEEN"): (
+        "item 43's walk: the mark of the rows its batch locked first and left as they were, no identity key on its path"),
     ("_qscrub_rewrite_row", "update", "_QSCRUB_SQL_WRITE"): (
         "item 43's walk: the rewrite of a row its batch locked first, with no identity key on its path"),
 }

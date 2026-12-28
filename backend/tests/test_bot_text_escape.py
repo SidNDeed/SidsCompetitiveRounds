@@ -333,6 +333,8 @@ def _discord():
 
 
 class _Sink:
+    id = 1
+
     def __init__(self):
         self.sent = []
 
@@ -351,6 +353,25 @@ async def _noop(*a, **kw):
     return None
 
 
+class _Marks:
+    """The bot's store, empty."""
+
+    def has(self, section, key):
+        return False
+
+    def get(self, section, key, default=None):
+        return default
+
+    def put(self, section, key, value):
+        return True
+
+    def mark(self, section, key):
+        return True
+
+    def nonce(self, section, key):
+        return f"{section}/{key}"
+
+
 def _run(coro):
     return asyncio.run(coro)
 
@@ -364,7 +385,8 @@ def test_a_bug_report_post_shows_the_description_as_typed():
 
     ns = _lift(("poll_bug_reports", "_escape_md", "_escape_text"), HELPER_PARTS, {
         "discord": _discord(), "BUG_REPORTS_CHANNEL_ID": 1, "api_get": api_get, "api_post": _noop,
-        "bot": types.SimpleNamespace(get_channel=lambda i: channel), "seen_bug_reports": set()})
+        "bot": types.SimpleNamespace(get_channel=lambda i: channel), "_ack_bug_report": _noop,
+        "_memory": _Marks()})
     _run(ns["poll_bug_reports"]())
     (embed,) = channel.sent
     assert embed.description == SHOWN
@@ -378,7 +400,8 @@ def test_a_long_bug_report_is_cut_on_the_escaped_text():
 
     ns = _lift(("poll_bug_reports", "_escape_md", "_escape_text"), HELPER_PARTS, {
         "discord": _discord(), "BUG_REPORTS_CHANNEL_ID": 1, "api_get": api_get, "api_post": _noop,
-        "bot": types.SimpleNamespace(get_channel=lambda i: channel), "seen_bug_reports": set()})
+        "bot": types.SimpleNamespace(get_channel=lambda i: channel), "_ack_bug_report": _noop,
+        "_memory": _Marks()})
     _run(ns["poll_bug_reports"]())
     (embed,) = channel.sent
     more = "... (truncated — full text in F5 admin viewer)"
@@ -394,7 +417,7 @@ def _bug_events(events):
 
     ns = _lift(("poll_bug_report_events", "_escape_md", "_escape_text"), HELPER_PARTS, {
         "discord": _discord(), "api_get": api_get, "_post_bug_event_to_thread": _noop,
-        "_ack_bug_events": _noop, "seen_bug_events": set(),
+        "_ack_bug_events": _noop, "_memory": _Marks(),
         "bot": types.SimpleNamespace(get_user=lambda i: user, fetch_user=_noop)})
     _run(ns["poll_bug_report_events"]())
     return user.sent
@@ -431,8 +454,8 @@ def _thread_post(event):
 
     ns = _lift(("_post_bug_event_to_thread", "_escape_md", "_escape_text"), HELPER_PARTS, {
         "BUG_REPORTS_CHANNEL_ID": 1, "_bug_thread_for": bug_thread_for,
-        "bot": types.SimpleNamespace(get_channel=lambda i: object())})
-    _run(ns["_post_bug_event_to_thread"](event))
+        "bot": types.SimpleNamespace(get_channel=lambda i: object()), "_memory": _Marks()})
+    _run(ns["_post_bug_event_to_thread"]({"event_id": "e4", **event}))
     (text,) = thread.sent
     return text
 
@@ -471,7 +494,8 @@ def test_a_ban_notice_shows_the_reason_as_typed():
         "API_SECRET_KEY": "k", "API_BASE_URL": "http://api", "ADMIN_CHANNEL_ID": 3,
         "aiohttp": types.SimpleNamespace(ClientTimeout=lambda **k: None),
         "bot": types.SimpleNamespace(get_channel=lambda i: channel),
-        "_last_ban_id_posted": "b1", "_ban_poller_initialized": True})
+        "_last_ban_id_posted": "b1", "_ban_poller_initialized": True,
+        "_memory": _Marks(), "_ban_feed_at": lambda ban_id, at: None})
     _run(ns["poll_new_bans"]())
     (embed,) = channel.sent
     assert "\nReason: **" + SHOWN + "**\n" in embed.description, embed.description
@@ -718,6 +742,8 @@ def test_a_bug_report_thread_name_is_raw_and_cut_to_100():
     names = []
 
     class _Msg:
+        id = 1
+
         async def create_thread(self, name=None, **kw):
             names.append(name)
 
@@ -731,7 +757,8 @@ def test_a_bug_report_thread_name_is_raw_and_cut_to_100():
 
     ns = _lift(("poll_bug_reports", "_escape_md", "_escape_text"), HELPER_PARTS, {
         "discord": _discord(), "BUG_REPORTS_CHANNEL_ID": 1, "api_get": api_get, "api_post": _noop,
-        "bot": types.SimpleNamespace(get_channel=lambda i: _Chan()), "seen_bug_reports": set()})
+        "bot": types.SimpleNamespace(get_channel=lambda i: _Chan()), "_ack_bug_report": _noop,
+        "_memory": _Marks()})
     _run(ns["poll_bug_reports"]())
     (name,) = names
     assert len(name) == 100 and "\\" not in name and name.startswith("#9 " + ("_x_*" * 10))
@@ -2215,7 +2242,7 @@ ATTR_CLASSES = {
         .display_name .global_name .labels .name .name_a .name_b .names .p1_name
         .p2_name .t1_label .t2_label .target_label""",
     "free": """
-        .content""",
+        .content .description""",
     "system": """
         .amount .cards_val .emojis .entries .hidden_inactive .id .jump_url .lobby_id .mention
         .mode .page .pages .rec_val .series_id .shape .status .text .total_pages .total_players
@@ -2247,9 +2274,10 @@ OVERRIDES = {
                                        "by the bot in the one-line page header"),
     ("_aer_message", "steam_id"): ("name", "the admin's own /evidence argument (a Steam id), shown by the "
                                            "bot in the one-line page header"),
-    ("poll_tournaments", "mod_version"): ("system", "players.mod_version, stored only when it fully "
-                                                    "matches [0-9]+(?:[.][0-9]+)* (main.py's "
-                                                    "_player_mod_version_stamp_value): digits and dots"),
+    # `tell`: poll_tournaments' own function for one tournament.
+    ("tell", "mod_version"): ("system", "players.mod_version, stored only when it fully matches "
+                                        "[0-9]+(?:[.][0-9]+)* (main.py's _player_mod_version_stamp_value): "
+                                        "digits and dots"),
     ("__init__", "label"): ("name", "a lobby's bet target: the player's display name (the api's "
                                     "bet_targets), in a select option's label, a plain slot"),
     ("_release_url", "tag_name"): (
@@ -2261,6 +2289,9 @@ OVERRIDES = {
     ("cmd_leaderboard", "param:page"): ("system", "turned into a whole number before it is shown"),
     ("_modcase_click", ".content"): ("api", "the case post's own text as the bot posted it (api-composed), "
                                             "kept as it stands when the outcome is added below it"),
+    ("_bet_post_closed", ".description"): ("api", "the bet post's own text as the bot posted it (each name "
+                                                  "escaped then), kept as it stands when its betting line "
+                                                  "is replaced"),
 }
 
 # What the walk cannot resolve, by kind, with the number of reads and why
@@ -2748,7 +2779,7 @@ def _site_link(src, typed):
         async def send(self, text, **kw):
             sent.append(text)
 
-    ns = _lift_bot(src, ("cmd_link",) + REFUSAL_PARTS, REFUSAL_ASSIGNS, {"api_post": api_post})
+    ns = _lift_bot(src, ("cmd_link",) + REFUSAL_PARTS, REFUSAL_ASSIGNS, {"api_post": api_post, "_maybe_defer": _noop})
     _run(ns["cmd_link"](_Ctx(), code="abc123"))
     return sent[0], typed, 300
 

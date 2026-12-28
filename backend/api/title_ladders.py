@@ -31,7 +31,7 @@ HOW PRODUCTION REACHES THIS MODULE. In three places, and no others:
 
   1. THE HOOK. main.py calls ``record_completed_games`` once in each of the
      three ranked game-reporting paths -- ``submit_match`` (1v1),
-     ``submit_team_match`` (2v2) and ``submit_ffa_match`` (FFA) -- each call
+     ``_settle_team_report`` (2v2) and ``submit_ffa_match`` (FFA) -- each call
      inside a savepoint of its own, so a failed credit is logged as
      ``[LADDER-CREDIT] ... dropped`` and never costs the report. The
      reference_id is the GAME's id at all three: the 1v1 ``matches`` row,
@@ -49,8 +49,9 @@ HOW PRODUCTION REACHES THIS MODULE. In three places, and no others:
      rungs and the two retired titles out of the shop-owner exemption, on the
      ``/shop/items`` listing and on the set-active ownership check.
 
-WHAT IS NOT HERE. No mail. ``record_completed_games`` RETURNS one event per
-rung-up and the caller decides what to do with it. No client rendering: rung
+WHAT IS NOT HERE. No mail. ``record_completed_games`` prints one ``[LADDER]``
+line and RETURNS one event per rung-up; no caller reads the event today. No
+client rendering: rung
 names are ``shop_items`` rows like every other title.
 """
 
@@ -911,6 +912,12 @@ async def record_completed_games(db: AsyncSession, player_ids, *, mode: str,
                 " WHERE si.sku = :sku AND players.id = :pid"
             ), {"sku": equipped_sku, "pid": pid})
 
+        # The log's one line for a rung that was reached: all three callers
+        # drop the events. Printed in the report's own transaction, so a
+        # report that is undone later has left the line as well.
+        print(f"[LADDER] {line} tier {tier_before} -> {earned} for {pid} at "
+              f"{games}: granted {granted}, "
+              f"{'now wearing ' + equipped_sku if equipped_sku else 'the worn title kept'}")
         events.append({
             "player_id": str(pid),
             "line": line,

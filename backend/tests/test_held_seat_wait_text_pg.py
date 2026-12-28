@@ -209,7 +209,6 @@ CENSUS = {
     ("team_queue_join", CROSS, "helper"): (1, "cross-mode", LAPSE, "changed, for the next client", "toast"),
     ("team_queue_join", LOCKED_2V2, "helper"): (1, "own row", LAPSE, "changed, for the next client", "toast"),
     ("ovt_queue_join", CROSS, "helper"): (1, "cross-mode", LAPSE, "changed, for the next client", "log"),
-    ("ffa_queue_join", CROSS, "helper"): (1, "cross-mode", LAPSE, "changed, for the next client", "log"),
     ("_lobby_enroll_caller", "You're locked into another {cfg['label']} game", "helper"):
         (1, "own row", LAPSE, "changed", "detail"),
     ("_lobby_enroll_caller", ELSEWHERE, "helper"): (1, "own row", LAPSE, "changed", "detail"),
@@ -220,10 +219,6 @@ CENSUS = {
     ("_ffa_lobby_create_core", CROSS, "helper"): (1, "cross-mode", LAPSE, "changed", "detail"),
     ("_ffa_lobby_join_core", CROSS, "helper"): (1, "cross-mode", LAPSE, "changed", "detail"),
     # KEPT, each with its reason.
-    ("ffa_queue_join", LOCKED_FFA_OLD, "text"): (
-        2, "own row", "61778: the row's lobby moved between the unlocked and the locked read, the next "
-           "request ends it; 61790: a rated active lobby and a version below the floor, ended by the "
-           "lobby leaving active or an update; no lease is read at either", "kept", "log"),
     ("_lobby_enroll_caller", OLD_CROSS, "text"): (
         1, "after the rollback", "the gate's cause (lease, locked row or seat hold) is not named and "
            "the refusing transaction is gone", "kept", "detail"),
@@ -253,6 +248,9 @@ CENSUS = {
         1, "roster", "another member's lease, asked by the host", "kept", "detail"),
     ("ovt_lobby_start", "A lobby member entered another live match", "text"): (
         1, "roster", "another member's lease, asked by the host", "kept", "detail"),
+    # NO SEAT: the pattern reads "finished" (small batch 3, a ranked 1v1 report whose winner has too few rounds).
+    ("submit_match", "Not recorded: a finished ranked game has a winner with at least four rounds. The report is kept for "
+                     "the staff.", "text"): (1, "no seat", "nothing: the game's own score", "kept", "log"),
 }
 CLASS_WORDS = re.compile(r"finish|locked into|in another|another live|Leave your|hold to end")
 
@@ -381,7 +379,7 @@ def test_b4_changed_sites_rebuild_the_base_text_byte_for_byte():
             assert isinstance(tail, ast.Constant)
             seen[_text_of(first) + tail.value] += 1
     assert seen == collections.Counter({
-        OLD_CROSS: 8,
+        OLD_CROSS: 7,
         LOCKED_2V2_OLD: 1,
         "You're locked into another {cfg['label']} game — finish or leave it first": 1,
         ELSEWHERE_OLD: 2,
@@ -1285,6 +1283,8 @@ STATUS_409 = {
     'main.py:_rules_admit': 1,
     'main.py:_sev_refusal': 1,
     'main.py:_team_evidence_intake': 1,
+    # A 2v2 game that nobody finished: the status its held row keeps, and the answer. No seat is held.
+    'main.py:_team_unfinished': 2,
     'main.py:acknowledge_recent_flag': 1,
     'main.py:admin_accept_quarantine': 1,
     'main.py:admin_discard_quarantine': 1,
@@ -1298,15 +1298,14 @@ STATUS_409 = {
     'main.py:admin_set_item_artist': 1,
     'main.py:artist_catalog_cosmetic_placement': 1,
     'main.py:artist_cosmetic_placement': 2,
-    'main.py:artist_gift': 3,
+    'main.py:artist_gift': 4,   # one of them small batch 3's: holds no seat
     'main.py:artist_set_stock': 2,
     'main.py:artist_submit_cosmetic_finalize': 2,
-    'main.py:artist_submit_cosmetic_frame': 1,
+    'main.py:artist_submit_cosmetic_frame': 2,   # one of them small batch 3's: holds no seat
     'main.py:ban_appeal_send': 2,
     'main.py:ffa_lobby_kick': 3,
     'main.py:ffa_lobby_settings': 2,
     'main.py:ffa_lobby_start': 5,
-    'main.py:ffa_queue_join': 3,
     'main.py:i18n_review': 4,
     'main.py:internal_modlog': 1,
     'main.py:internal_pc_lease': 2,
@@ -1319,7 +1318,7 @@ STATUS_409 = {
     'main.py:pc_portrait_upload': 2,
     'main.py:pc_set_setting': 1,
     'main.py:place_bet': 11,
-    'main.py:place_ffa_bet': 10,
+    'main.py:place_ffa_bet': 11,   # one of them small batch 3's: holds no seat
     'main.py:place_lobby_bet': 5,
     'main.py:place_team_bet': 9,
     'main.py:purchase_item': 7,
@@ -1337,8 +1336,9 @@ STATUS_409 = {
     # 2 before REPORT-ROOM-KIND: + a room issued to other players, + the ban
     # void's question asked again for a game the server made ranked, + the room
     # of a 2v2 or 1v2 sitting of both players. None is raised because the
-    # caller's lease or row holds a seat.
-    'main.py:submit_match': 5,
+    # caller's lease or row holds a seat. + 2, a ranked game that nobody finished:
+    # the status its held row keeps, and the answer.
+    'main.py:submit_match': 7,
     'main.py:submit_movement_evidence': 1,
     'main.py:submit_seat_evidence': 1,
     'main.py:team_lobby_start': 2,
@@ -1452,11 +1452,12 @@ WORDS_409 = {
     # 409, and the route's own refusals, whose one 409 is the store's `conflict` (another record is stored for
     # this seat and game). Neither is a lease refusal, so neither goes into CENSUS.
     'main.py:_sev_refusal': 10,
-    'main.py:ffa_queue_join': 0,
+    'main.py:_team_unfinished': 2,
     'main.py:ovt_queue_join': 0,
     'main.py:place_ffa_bet': 1,
     'main.py:queue_join': 0,
     'main.py:submit_ffa_match': 2,
+    'main.py:submit_match': 0,
     'main.py:team_queue_join': 0,
 }
 
@@ -1560,9 +1561,6 @@ LEASE_WRITERS = {
         "LEASE_TTL_ASSEMBLY", C_LOCK + "; " + C_OTHER),
     ("main.py", "ovt_queue_poll", "_lease_acquire_many"): (
         1, "GET /api/v1/ovt/queue/poll", "any queued member's poll", "the menu, in the 1v2 queue",
-        "LEASE_TTL_ASSEMBLY", C_LOCK),
-    ("main.py", "_ffa_queue_poll_inner", "_lease_acquire_many"): (
-        1, "GET /api/v1/ffa/queue/poll", "any queued member's poll", "the menu, in the FFA queue",
         "LEASE_TTL_ASSEMBLY", C_LOCK),
     ("main.py", "team_lobby_start", "_lease_acquire_many"): (
         1, "POST /api/v1/team/lobby/start", "the host's request", "the menu, a hosted lobby",
@@ -1844,6 +1842,9 @@ TRIPWIRE_LEASE = {
     # them. No lease is taken or renewed by the three.
     # 100 = 101 less the two statements of _left_room_free, which small batch 2 takes out (it was switched off), and one
     # read in _ovt_join_roster: does the seat of this series still stand. No lease is taken or renewed by it.
+    # 100 again with small batch 3: the lock of a free-for-all lobby in _ffa_queue_poll_inner is gone, with its call of
+    # _lease_acquire_many and the read of the players it could take; the DELETE of _lease_release_pruned names the
+    # table twice. No lease is taken or renewed by that one.
     'main.py': 100,
     'match_hold.py': 2,
 }
@@ -1863,7 +1864,9 @@ TRIPWIRE_409 = {
     # 284 = 283 and the ban that a stake on a tournament's series refuses (_ban_void_apply): no held seat.
     # 286 = 284 and two of small batch 2: a ban to change that is not there (_apply_ban_core), an invite to a
     # closed lobby (_invite_look). No held seat.
-    'main.py': 286,
+    # 290 = 286 and small batch 3: - 3 of ffa_queue_join, which is closed; + 2 each of _team_unfinished and of submit_match for a game
+    # that nobody finished; + 1 each of place_ffa_bet, artist_gift and artist_submit_cosmetic_frame. No held seat.
+    'main.py': 290,
     'movement_evidence.py': 1,
     'player_report_rules.py': 2,
     'player_reports.py': 1,
@@ -2147,7 +2150,6 @@ B2_BASE_SITES = {
     "53465 team queue join": (0, 1, 2, 3, 4, 5, 6, 4, 9, 6),
     "53486 team queue join": (0, 1, 2, 3, 4, 5, 6, 4, 9, 6, 10, 4, 9, 6),
     "57909 ovt queue join": (0, 1, 2, 4, 9, 6),
-    "61796 ffa queue join": (0, 1, 2, 11, 4, 9, 6),
     "62214 ovt create": (0, 1, 2, 12, 4, 9, 6, 13, 14, 4, 9, 6),
     "62214 team join": (0, 1, 2, 12, 4, 9, 6, 15, 16, 17, 4, 18, 6, 10, 4, 9, 6),
     "62240 ovt create": (0, 1, 2, 12, 4, 9, 6, 13, 14, 19),
@@ -2332,11 +2334,8 @@ def _queue_join(kind, p):
     if kind == "team":
         req = main.TeamQueueJoinRequest(steam_id=p.sid, display_name=p.name)
         return lambda db: main.team_queue_join(req, Req(p.sid), db)
-    if kind == "ovt":
-        req = main._OvtQueueJoinReq(steam_id=p.sid, display_name=p.name)
-        return lambda db: main.ovt_queue_join(req, Req(p.sid), db)
-    req = main._FfaQueueJoinReq(steam_id=p.sid, display_name=p.name)
-    return lambda db: main.ffa_queue_join(req, Req(p.sid), db)
+    req = main._OvtQueueJoinReq(steam_id=p.sid, display_name=p.name)
+    return lambda db: main.ovt_queue_join(req, Req(p.sid), db)
 
 
 LABEL = {"team": "2v2", "ovt": "1v2"}
@@ -2422,7 +2421,6 @@ CROSS_SITES = (
     ("21233 queue join", lambda env, p: _queue_join("ranked", p), "ovt", 0, 15),
     ("53465 team queue join", lambda env, p: _queue_join("team", p), "ovt", 61, 14),
     ("57909 ovt queue join", lambda env, p: _queue_join("ovt", p), "team", 121, 13),  # 779 s left
-    ("61796 ffa queue join", lambda env, p: _queue_join("ffa", p), "ovt", 241, 11),
     ("62393 team create", lambda env, p: _lobby_create("team", p), "ffa", 301, 10),
     ("62447 ovt join", lambda env, p: _lobby_join("ovt", p, uuid.uuid4()), "team", 361, 9),
     ("64197 ffa create", lambda env, p: _lobby_create("ffa", p), "team", 421, 8),

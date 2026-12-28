@@ -125,6 +125,7 @@ def _rig(fail=None):
                                    InteractionType=SimpleNamespace(component="component"),
                                    AllowedMentions=SimpleNamespace(none=lambda: "none"))
     extra = {"discord": fake_discord, "bot": client, "urllib": R.urllib,
+             "_memory": R.B.Memory("no folder", mounted=False), "KeptIds": R.B.bot_memory.KeptIds,
              "TOURNAMENT_CHANNEL_ID": R.ANNOUNCE, "SCR_TOURNAMENTS_CHANNEL": R.BOARD,
              "_tavail_view": lambda tid, steam: ("view", str(tid), str(steam))}
     rig = H.BotRig(api, funcs=FUNCS, assigns=R.ASSIGNS, extra=extra)

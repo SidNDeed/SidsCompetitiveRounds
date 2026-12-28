@@ -39,6 +39,7 @@ import sys
 import textwrap
 import threading
 import time
+import types
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -638,10 +639,13 @@ def test_after_anything_else_the_account_is_not_asked_again_for_a_minute(case, e
 
 @pytest.mark.parametrize("spaced", [True, False])
 def test_two_accounts_signing_in_one_after_the_other_are_asked_once(case, env, spaced):
-    """With the overall spacing on, the second account's sign-in right after
-    the first is not asked. Negative control: with the overall spacing at
-    zero both are asked."""
+    """With the overall spacing on, the second account's sign-in at the
+    first one's instant is not asked: main's clock stands still over both, so
+    the time the two take decides nothing. Negative control: with the overall
+    spacing at zero both are asked."""
     one, two = R._sid(), R._sid()
+    at = time.monotonic()
+    env.setattr(main, "time", types.SimpleNamespace(**{**vars(time), "monotonic": lambda: at}))
     if not spaced:
         env.setattr(main, "_ALT_BAN_SPACE_ALL_S", 0.0)
 

@@ -777,7 +777,7 @@ def test_the_read_budget_is_per_key_and_per_room_not_one_per_room():
     assert per_room >= ladder, "one key's whole ladder has to fit inside the room budget"
 
 
-def test_the_room_spacing_can_delay_the_one_retry_whose_delay_is_the_servers():
+def test_the_room_spacing_can_delay_the_one_retry_whose_delay_is_the_servers(monkeypatch):
     """r12 LOW. MIN_REQUEST_SPACING_SECONDS said it "never delays a retry",
     which held for the two delays this client picks and not for the third,
     which it does not pick: a 429 is re-sent retry_after + margin later, and
@@ -793,8 +793,11 @@ def test_the_room_spacing_can_delay_the_one_retry_whose_delay_is_the_servers():
     assert _cs_float_const("DEBOUNCE_RETRY_FALLBACK") > spacing
 
     # the smallest retry_after the endpoint will hand out, taken from the
-    # endpoint rather than assumed
-    main._h2h_last_read[(ME_SID, OPP_SID)] = time.monotonic() - (main._H2H_DEBOUNCE_SECONDS - 0.1)
+    # endpoint rather than assumed: the endpoint's clock stands still a tenth
+    # of a second before the end of its window
+    at = time.monotonic()
+    monkeypatch.setattr(main, "time", SimpleNamespace(**{**vars(time), "monotonic": lambda: at}))
+    main._h2h_last_read[(ME_SID, OPP_SID)] = at - (main._H2H_DEBOUNCE_SECONDS - 0.1)
     err = _raises(FakeSession(session_row=_good_session(), players=_players()))
     assert err.status_code == 429
     smallest = err.detail["retry_after"]

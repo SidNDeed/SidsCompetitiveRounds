@@ -128,7 +128,7 @@ async def scene(env, name):
         "SELECT status, resolve_reason FROM lobby_bets WHERE lobby_id = $1 AND player_id = $2", lid, early.id)
     assert tuple(got) == ("bound", "bound"), ("TO lobby bound", dict(got))
     lobby_odds = await _stored_odds(env, sid, early)
-    assert lobby_odds == pytest.approx(want[1], abs=1e-9), ("TO lobby odds", lobby_odds, want[1])
+    assert lobby_odds == pytest.approx(round(want[1], 2), abs=1e-9), ("TO lobby odds", lobby_odds, want[1])     # as the panel shows them
 
     # The live panel.
     ans = await env.ok(lambda db: main.get_active_team_series(db))
@@ -146,10 +146,13 @@ async def scene(env, name):
             sig=_sig("team-bet:%s:%s:%d:100" % (p.sid, sid, team)), db=db))
         assert ans.status == 200, ("TO bet", team, ans)
         odds = await _stored_odds(env, sid, p)
-        assert odds == pytest.approx(want[team], abs=1e-9), ("TO bet odds", team, odds, want[team])
+        assert odds == pytest.approx(round(want[team], 2), abs=1e-9), ("TO bet odds", team, odds, want[team])
         assert ans["odds_multiplier"] == row["t%d_odds" % team], ("TO bet and panel", team, ans)
 
-    # The queue list's note "1v1 rating used" for the same record.
+    # The queue list's note "1v1 rating used" for the same record. The list leaves out a player who holds a seat
+    # in a game, so the series ends first and the seat is given back.
+    await env.conn.execute("UPDATE team_series SET status = 'cancelled' WHERE id = $1", sid)
+    await env.conn.execute("DELETE FROM queue_leases WHERE player_id = $1", ps[0].id)
     await env.conn.execute(
         "UPDATE team_queue SET status = 'searching', series_id = NULL, last_polled = NOW()"
         " WHERE player_id = $1", ps[0].id)
@@ -243,6 +246,9 @@ MUTANTS = {
     # deviation 150 for everybody: the wager binds, at 1.55 in place of 1.50
     "TO.ODDS_RD_NEAR": ("early_and_settled", "_team_odds_inputs",
                         'rd = float(r["rating_deviation"] or 350.0)', "rd = 150.0", "TO lobby odds"),
+    # the price kept as it was computed: a win would pay another sum than the panel shows (878)
+    "TO.ROUND_BIND": ("early_and_settled", "_bind_one_lobby_bet", '"mult": round(mult, 2)})).scalar()   # as shown',
+                      '"mult": mult})).scalar()   # as shown', "TO lobby odds"),
     "TO.BROWSER_OLD": ("early_and_settled", "_lobby_browser_impl",
                        '_team_rating_trusted(int(m["completed_series"] or 0), m["rating_deviation"])',
                        'int(m["completed_series"] or 0) >= TEAM_TRUST_2V2_RATING_AFTER', "TO browser"),

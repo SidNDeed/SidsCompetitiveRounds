@@ -112,11 +112,14 @@ class AdminCaller:
             "admin_steam_id": self.admin, "hmac_signature": self._sig("read_gate_mode", mode),
             "mode": mode})
 
-    def issue_key(self, operator_name: str, contact: str):
+    def issue_key(self, operator_name: str, contact: str, replaces: int | None = None):
+        """`replaces`: the id of a live key of this operator whose answer was lost; it ends in the same step."""
         name = operator_name.strip().lower()
+        more = {} if replaces is None else {"replaces": int(replaces)}
+        signed = name if replaces is None else f"{name}:{int(replaces)}"
         return self.t("POST", "/api/v1/admin/operators/keys", body={
-            "admin_steam_id": self.admin, "hmac_signature": self._sig("operator_key_issue", name),
-            "operator_name": name, "contact": contact})
+            "admin_steam_id": self.admin, "hmac_signature": self._sig("operator_key_issue", signed),
+            "operator_name": name, "contact": contact, **more})
 
     def revoke_key(self, key_id: int):
         return self.t("POST", "/api/v1/admin/operators/keys/revoke", body={

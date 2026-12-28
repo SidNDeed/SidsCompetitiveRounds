@@ -212,7 +212,7 @@ def test_pt4_a_refused_report_supersedes_its_own_row_only(monkeypatch):
         lob = await env.lobby(4)
         # control first, on game 80: the predicate changed to state = 'superseded' leaves the refused row held
         src = textwrap.dedent(inspect.getsource(main._ffa_settle_window))
-        old = "\"   AND reporter_id = :pid AND state = 'held'\"),"
+        old = "\"   AND reporter_id = :pid AND state = 'held'\"\n"
         assert src.count(old) == 1, "the update's predicate moved"
         ns = dict(main.__dict__)
         exec(compile(src.replace(old, old.replace("'held'", "'superseded'")), "<mutant>", "exec"), ns)
@@ -241,8 +241,8 @@ def test_pt4_a_refused_report_supersedes_its_own_row_only(monkeypatch):
 def test_pt7_an_ffa_second_account_is_never_called_journaled(monkeypatch):
     """lx6 line 10, the FFA sibling: a lagged seat's report is journaled; another payload of the same seat for the
     same game answers 503 while the window can still settle the first, and the first sent again answers journaled.
-    Once the first is superseded (refused at settlement) the other payload answers 202 not_journaled with the
-    lobby's progress. The journal holds the first throughout. The mutant in the same body: any row of the reporter
+    Once the first is superseded (refused at settlement) it can settle nothing any more: the other payload takes its
+    place and answers journaled, with the lobby's progress. The mutant in the same body: any row of the reporter
     counts as this payload."""
     import test_ffa_report_journal_pg as J
 
@@ -268,7 +268,7 @@ def test_pt7_an_ffa_second_account_is_never_called_journaled(monkeypatch):
         assert (a.status, a["status"], await points()) == (202, "journaled", 3), ("PT7 FFA the first again", a.body)
         await env.conn.execute("UPDATE ffa_report_journal SET state = 'superseded' WHERE lobby_id = $1", lob.lid)
         a = await J._file(env, lob, 3, results=other)
-        assert (a.status, a["status"], a["expected_game"], await points()) == (202, "not_journaled", 1, 3), \
+        assert (a.status, a["status"], a["expected_game"], await points()) == (202, "journaled", 1, 4), \
             ("PT7 FFA decided", a.status, a.body)
         assert await J._matches(env, lob) == []
     J.run_env(monkeypatch, body)

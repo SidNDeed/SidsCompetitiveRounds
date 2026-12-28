@@ -224,7 +224,6 @@
     "ffa_lobby_release",
     "ffa_lobby_settings",
     "ffa_lobby_start",
-    "ffa_queue_join",
     "ffa_queue_leave",
     "ffa_queue_poll",
     "ffa_readmit_offer",
@@ -921,18 +920,87 @@
     "B"
    ]
   },
+  "_lock_payees | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
+   "class": "READ",
+   "entries": [
+    "_ffa_readmit_janitor",
+    "admin_accept_quarantine",
+    "admin_ban",
+    "admin_moderation_case_act",
+    "admin_resolve_team_series",
+    "admin_reverse_team_series",
+    "ffa_queue_leave",
+    "ffa_queue_poll",
+    "get_active_series",
+    "internal_moderation_case_act",
+    "ovt_lobby_leave",
+    "queue_cleanup_loop",
+    "submit_ffa_match",
+    "submit_match",
+    "submit_team_match",
+    "team_lobby_leave",
+    "team_lobby_start",
+    "team_queue_cleanup_loop",
+    "team_queue_leave",
+    "team_queue_poll",
+    "team_series_report_dc",
+    "team_series_state"
+   ],
+   "fallback": "READ",
+   "held": [
+    "chat_mutes",
+    "ffa_assembly_seats",
+    "ffa_bets",
+    "ffa_lobbies",
+    "ffa_queue",
+    "ffa_report_journal",
+    "ffa_report_windows",
+    "ffa_seat_readmissions",
+    "i18n_portal_sessions",
+    "lobby_bets",
+    "lobby_invites",
+    "mail_censor_hits",
+    "mail_inbox_rev",
+    "mail_recipients",
+    "mail_send_receipts",
+    "match_report_journal",
+    "match_report_windows",
+    "match_seat_holds",
+    "moderation_cases",
+    "ovt_lobbies",
+    "ovt_queue",
+    "ovt_series",
+    "pending_dms",
+    "player_bans",
+    "players",
+    "queue_leases",
+    "ranked_queue",
+    "steam_sessions",
+    "team_bets",
+    "team_lobbies",
+    "team_queue",
+    "team_series"
+   ],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0",
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "A",
+    "B"
+   ],
+   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle.; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here nothing that the deletion waits for but the FOR KEY SHARE of its own inserts on players rows, so what it adds is the class UPGRADE: the deletion's wait at its tombstone ends at 0.5 s and both finish; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish"
+  },
   "_lock_series_bettors | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
    "class": "READ",
    "entries": [
     "admin_reverse_series",
     "admin_reverse_team_series",
-    "get_active_series",
     "submit_match"
    ],
    "fallback": "READ",
    "held": [
     "players",
-    "queue_leases",
     "team_series"
    ],
    "keys": [],
@@ -941,7 +1009,7 @@
    ],
    "why": "phase A: the one sorted pass over the bettors of a series that is reversed, settled or given back waits for each bettor's row, P's when P has bet on it, while the entry holds the fighters' players rows, the series' row and, in the match report, the pair's lease rows; the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it ends P's own games and deletes P's leases. Those are other rows than the ones held here as long as P is a bettor and no fighter, and a fighter's row is held before this pass, so a circle needs a third transaction between the two; it is not excluded: bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends"
   },
-  "_mail_censor_or_raise | INSERT INTO mail_censor_hits (sender_id) VALUES (:sid) | 0": {
+  "_mail_censor_or_raise | INSERT INTO mail_censor_hits (sender_id, idempotency_key) SELECT CAST(:s | 0": {
    "class": "KEY",
    "covers": "key = the sender's: mail_send and _mail_reply_core lock their caller through _mail_lock_identities; row = the sender's players row (mail_censor_hits.sender_id, the statement's only players reference), so when the row is P's the key is P's",
    "entries": [
@@ -1798,6 +1866,8 @@
     "admin_accept_quarantine",
     "admin_credit_quarantine",
     "submit_ffa_match",
+    "submit_match",
+    "submit_ovt_match",
     "submit_team_match"
    ],
    "fallback": "CLEAR",
@@ -1812,6 +1882,8 @@
     "admin_accept_quarantine",
     "admin_credit_quarantine",
     "submit_ffa_match",
+    "submit_match",
+    "submit_ovt_match",
     "submit_team_match"
    ],
    "fallback": "CLEAR",
@@ -1826,7 +1898,19 @@
     "admin_accept_quarantine",
     "admin_credit_quarantine",
     "submit_ffa_match",
+    "submit_match",
+    "submit_ovt_match",
     "submit_team_match"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_queue_cosmetic_review_dm | INSERT INTO pending_dms (steam_id, content) SELECT p.steam_id, CAST(:c A | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_cosmetic_review"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -1909,60 +1993,6 @@
     "B"
    ],
    "why": "phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
-  },
-  "_reconcile_team_series_bets | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "READ",
-   "entries": [
-    "admin_ban",
-    "admin_moderation_case_act",
-    "admin_resolve_team_series",
-    "admin_reverse_team_series",
-    "internal_moderation_case_act",
-    "queue_cleanup_loop",
-    "team_lobby_start",
-    "team_queue_cleanup_loop",
-    "team_queue_leave",
-    "team_queue_poll",
-    "team_series_state"
-   ],
-   "fallback": "READ",
-   "held": [
-    "chat_mutes",
-    "ffa_bets",
-    "ffa_lobbies",
-    "ffa_queue",
-    "i18n_portal_sessions",
-    "lobby_bets",
-    "lobby_invites",
-    "mail_censor_hits",
-    "mail_inbox_rev",
-    "mail_recipients",
-    "mail_send_receipts",
-    "match_seat_holds",
-    "moderation_cases",
-    "ovt_lobbies",
-    "ovt_queue",
-    "ovt_series",
-    "pending_dms",
-    "player_bans",
-    "players",
-    "queue_leases",
-    "ranked_queue",
-    "steam_sessions",
-    "team_bets",
-    "team_lobbies",
-    "team_queue",
-    "team_series"
-   ],
-   "keys": [
-    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0",
-    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
-   ],
-   "phases": [
-    "A",
-    "B"
-   ],
-   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
   },
   "_reconcile_team_series_bets | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :p WHERE id = | 0": {
    "class": "READ",
@@ -2084,11 +2114,13 @@
     "queue_cleanup_loop",
     "submit_ffa_match",
     "submit_match",
+    "submit_team_match",
     "team_lobby_leave",
     "team_lobby_start",
     "team_queue_cleanup_loop",
     "team_queue_leave",
     "team_queue_poll",
+    "team_series_report_dc",
     "team_series_state",
     "tournament_stuck:advance_stuck_match"
    ],
@@ -2131,11 +2163,13 @@
     "queue_cleanup_loop",
     "submit_ffa_match",
     "submit_match",
+    "submit_team_match",
     "team_lobby_leave",
     "team_lobby_start",
     "team_queue_cleanup_loop",
     "team_queue_leave",
     "team_queue_poll",
+    "team_series_report_dc",
     "team_series_state",
     "tournament_stuck:advance_stuck_match"
    ],
@@ -2156,6 +2190,8 @@
     "mail_inbox_rev",
     "mail_recipients",
     "mail_send_receipts",
+    "match_report_journal",
+    "match_report_windows",
     "match_seat_holds",
     "moderation_cases",
     "ovt_lobbies",
@@ -2299,61 +2335,6 @@
     "B"
    ],
    "why": "phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
-  },
-  "_settle_ffa_bets_for_game | SELECT deleted_at FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "READ",
-   "entries": [
-    "_ffa_readmit_janitor",
-    "admin_accept_quarantine",
-    "admin_ban",
-    "admin_moderation_case_act",
-    "ffa_queue_leave",
-    "ffa_queue_poll",
-    "internal_moderation_case_act",
-    "queue_cleanup_loop",
-    "submit_ffa_match"
-   ],
-   "fallback": "READ",
-   "held": [
-    "chat_mutes",
-    "ffa_assembly_seats",
-    "ffa_bets",
-    "ffa_lobbies",
-    "ffa_queue",
-    "ffa_report_journal",
-    "ffa_report_windows",
-    "ffa_seat_readmissions",
-    "i18n_portal_sessions",
-    "lobby_bets",
-    "lobby_invites",
-    "mail_censor_hits",
-    "mail_inbox_rev",
-    "mail_recipients",
-    "mail_send_receipts",
-    "match_seat_holds",
-    "moderation_cases",
-    "ovt_lobbies",
-    "ovt_queue",
-    "ovt_series",
-    "pending_dms",
-    "player_bans",
-    "players",
-    "queue_leases",
-    "ranked_queue",
-    "steam_sessions",
-    "team_bets",
-    "team_lobbies",
-    "team_queue",
-    "team_series"
-   ],
-   "keys": [
-    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
-   ],
-   "phases": [
-    "A",
-    "B"
-   ],
-   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
   },
   "_settle_ffa_bets_for_game | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :g WHERE id = | 0": {
    "class": "READ",
@@ -3331,16 +3312,6 @@
    "keys": [],
    "phases": []
   },
-  "ffa_queue_join | INSERT INTO ffa_queue (player_id, steam_id, display_name, rating, rating | 0": {
-   "class": "CLEAR",
-   "entries": [
-    "ffa_queue_join"
-   ],
-   "fallback": "CLEAR",
-   "held": [],
-   "keys": [],
-   "phases": []
-  },
   "generate_link_code | LinkCode(...) | 0": {
    "class": "CLEAR",
    "entries": [
@@ -3664,6 +3635,16 @@
    "entries": [
     "submit_ovt_match",
     "submit_team_match"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "min_version_autoraise_loop | INSERT INTO pending_dms (steam_id, content) SELECT p.steam_id, CAST(:c A | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "min_version_autoraise_loop"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -4153,7 +4134,17 @@
    "keys": [],
    "phases": []
   },
-  "purchase_item | PlayerItem(...) | 0": {
+  "purchase_item | INSERT INTO player_items (player_id, item_id, purchased_at, purchase_pri | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "purchase_item"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "purchase_item | SELECT id, deleted_at FROM players WHERE id = ANY(CAST(:ids AS uuid[]))  | 0": {
    "class": "CLEAR",
    "entries": [
     "purchase_item"
@@ -4178,14 +4169,18 @@
    ]
   },
   "purchase_item | UPDATE players SET gold_spent = COALESCE(gold_spent, 0) + :amt WHERE id  | 0": {
-   "class": "CLEAR",
+   "class": "UPGRADE",
    "entries": [
     "purchase_item"
    ],
-   "fallback": "CLEAR",
-   "held": [],
+   "fallback": "UPGRADE",
+   "held": [
+    "players"
+   ],
    "keys": [],
-   "phases": []
+   "phases": [
+    "A"
+   ]
   },
   "queue_cleanup_loop | GoldTransaction(...) | 0": {
    "class": "READ",
@@ -4204,43 +4199,6 @@
     "B"
    ],
    "why": "phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
-  },
-  "queue_cleanup_loop | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "READ",
-   "entries": [
-    "queue_cleanup_loop"
-   ],
-   "fallback": "READ",
-   "held": [
-    "ffa_bets",
-    "ffa_lobbies",
-    "ffa_queue",
-    "lobby_bets",
-    "lobby_invites",
-    "mail_censor_hits",
-    "mail_inbox_rev",
-    "mail_recipients",
-    "mail_send_receipts",
-    "match_seat_holds",
-    "moderation_cases",
-    "ovt_lobbies",
-    "ovt_queue",
-    "ovt_series",
-    "pending_dms",
-    "players",
-    "queue_leases",
-    "ranked_queue",
-    "team_bets",
-    "team_lobbies",
-    "team_queue",
-    "team_series"
-   ],
-   "keys": [],
-   "phases": [
-    "A",
-    "B"
-   ],
-   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
   },
   "queue_cleanup_loop | UPDATE ffa_lobbies SET host_player_id=:h WHERE id=:lid | 0": {
    "class": "READ",
@@ -5233,7 +5191,27 @@
    "keys": [],
    "phases": []
   },
+  "toggle_color | select(Player).with_for_update | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "toggle_color"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
   "toggle_nametag_style | ORM player.nametag_style_ids = | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "toggle_nametag_style"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "toggle_nametag_style | select(Player).with_for_update | 0": {
    "class": "CLEAR",
    "entries": [
     "toggle_nametag_style"
@@ -5607,6 +5585,7 @@
   "admin_evidence:_section_rows | text(sql)": "no lock: every caller passes one of the section statements admin_evidence builds for the page (keys, records, games, switches, by_match, contrib_keys, daily), each a SELECT with no FOR clause, no advisory key and no write; the module's one write (AUDIT_SQL) runs elsewhere (test_mdpl_census reads them all)",
   "alt_relations | text(_alt_relation_sql('addr_mark'))": "no lock: alt_relations (the links route's read, ALT-BAN-1 step 6) runs _alt_relation_sql's text, _ALT_RELATION_SQL with {mark} replaced by addr_mark (the helper refuses any other column), a SELECT over conn_markers and players with no FOR clause, no advisory key and no write (test_mdpl_census reads the helper, its two calls and the text)",
   "alt_relations | text(_alt_relation_sql('block_mark'))": "no lock: alt_relations (the links route's read, ALT-BAN-1 step 6) runs _alt_relation_sql's text, _ALT_RELATION_SQL with {mark} replaced by block_mark (the helper refuses any other column), a SELECT over conn_markers and players with no FOR clause, no advisory key and no write (test_mdpl_census reads the helper, its two calls and the text)",
+  "get_player_stats | text(RANKED_DCS_OF_ONE_SQL)": "no lock: models.RANKED_DCS_OF_ONE_SQL is one SELECT over players with a LEFT JOIN of a count over dc_events and ranked_series, with no FOR clause, no advisory key and no write (test_mdpl_census reads the text)",
   "mode_evidence:_day_rows | text(sql)": "no lock: the statement is rs.mode_statement(rule), built by review_measures, whose source holds no FOR clause, no advisory key and no write; the pass's own writes (the DELETE and the UPDATE of the findings a run did not produce) are separate statements (test_mdpl_census reads the builder's source and the function's one binding of the text)",
   "report_play:rplay_rows | text(sql)": "no lock: every caller passes one of RPLAY_STATEMENTS (the seats statement, or AN_SQL through aim_normal's runner), each a SELECT with no FOR clause, no advisory key and no write; it runs in a savepoint (test_mdpl_census reads the five and every caller)",
   "seat_evidence:_sitting_rows | text(sql)": "no lock: the statement is rs.sitting_statement(rule, \"days_back\"), built by review_measures, whose source holds no FOR clause, no advisory key and no write; the pass's own write (the DELETE of the findings a run did not produce) is a separate statement the census reads (test_mdpl_census reads the builder's source)"

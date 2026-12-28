@@ -17,7 +17,7 @@ The second row (B7, the LEAST form):
   test_a_change_only_request_judges_the_ban_after_its_wait (409 no_active_ban, nothing written)
 
 MUTANTS (env.rewriting), each with its control in the same test; a mutant arm whose rewrite changed no statement is red:
-  the reading is NOW(): the first test answers the hold too long (603 or more; expires_in 86400 for a year).
+  the reading is NOW(): the first test answers the hold too long (603 or more).
   a floor of 0: the second test answers 0 where its control answers 1.
   the LEAST removed, the bound kept: the waited full year's write is refused by the table's CHECK
   player_bans_max_one_year (backend/sql/418_player_bans_max_one_year.sql:179-181).
@@ -169,9 +169,8 @@ def test_a_reader_held_through_a_writers_commit_answers_at_most_the_length(monke
     read under the key, and the reader's _active_ban_details, admin_list_bans and _ban_session_ban, read after the
     commit in the transaction opened before it, answer at most the seconds from the writer's reading to the end and
     at least that less BAND_S (600 seconds: 580 to 600). The mint's expires_in is its ban_seconds_left (600 seconds),
-    or the session's seconds from the reading (a year: 86377 to 86397).
-    MUTANT: the reading is NOW(), each statement's transaction start: every answer counts the hold (603 or more;
-    expires_in 86400)."""
+    or the session's whole day (a year: 86400): its end is written by the clock after the wait, so it loses nothing.
+    MUTANT: the reading is NOW(), each statement's transaction start: every answer counts the hold (603 or more)."""
     out = {}
 
     async def body(env):
@@ -209,23 +208,21 @@ def test_a_reader_held_through_a_writers_commit_answers_at_most_the_length(monke
     if mutant:
         # the mutant reached the statements: red, by the hold every answer counts
         assert out["hits"] >= 1 and all(v >= lim + HOLD_S for v in got.values()), (out, got)
-        if end == "a year":
-            assert ans["expires_in"] == DAY_S, ans
         return
     assert all(lim - BAND_S <= v <= lim for v in got.values()), (lim, got)
     if end == "600 seconds":
         assert lim == 600 and ans["expires_in"] == ans["ban_seconds_left"], ans
     else:
-        assert DAY_S - HOLD_S - BAND_S <= ans["expires_in"] <= DAY_S - HOLD_S, ans
+        assert ans["expires_in"] == DAY_S, ans
 
 
 @pytest.mark.parametrize("mutant", [None, "a floor of 0"])
 def test_a_ban_that_ends_inside_the_readers_transaction_answers_one(monkeypatch, mutant):
     """Section 6, the second test; section 3's case B. The readers: an end two seconds after the reader's now(), read
-    three seconds after that now(); the ban is active by NOW() and the reading is past its end, so each reader
-    answers it with 1 second left. The mint: its key's writer sets the end two seconds after the waiting mint's
-    transaction start (pg_stat_activity.xact_start, that backend's now()) and commits once its clock is three seconds
-    past it; the mint answers 200 with ban_seconds_left 1 and expires_in 1.
+    three seconds after that now(); the ban is active by NOW() and the reading is past its end, so the check and the
+    list answer it with 1 second left. The ban session asks one clock: its reader answers None. The mint: its key's
+    writer sets the end two seconds after the waiting mint's transaction start (pg_stat_activity.xact_start, that
+    backend's now()) and commits once its clock is three seconds past it; the mint answers 409 not_banned.
     MUTANT: a floor of 0 (GREATEST(0, ...)): 0 where the control answers 1."""
     out = {}
 
@@ -263,14 +260,15 @@ def test_a_ban_that_ends_inside_the_readers_transaction_answers_one(monkeypatch,
         out["mint"] = (r.status_code, r.json()) if hasattr(r, "status_code") else (None, repr(r))
     case(monkeypatch, body, prefix="bclock")
     status, ans = out["mint"]
-    assert status == 200 and out["waiters"], out
+    assert (status, ans.get("detail")) == (409, "not_banned") and out["waiters"], out
     assert out["t0_after"] == out["t0"], "the reader's transaction ended before its reads"
     rd = out["readers"]
-    got = [rd["details"], *rd["list"], rd["session"], ans["ban_seconds_left"]]
+    assert rd["session"] is None, rd
+    got = [rd["details"], *rd["list"]]
     if mutant:
-        assert out["hits"] >= 1 and got == [0, 0, 0, 0] and ans["expires_in"] == 1, out   # the mutant reached: red
+        assert out["hits"] >= 1 and got == [0, 0], out   # the mutant reached: red
         return
-    assert got == [1, 1, 1, 1] and ans["expires_in"] == 1, out
+    assert got == [1, 1], out
 
 
 def test_each_reference_reads_the_one_clock(monkeypatch):
@@ -278,8 +276,8 @@ def test_each_reference_reads_the_one_clock(monkeypatch):
     (_active_ban_details, _BAN_LIST_SQL, _ban_set_length_core's UPDATE, _BAN_SESSION_BAN_SQL) each hold the one
     module constant main._BAN_CLOCK_SQL and one clock_timestamp(). Each plan (EXPLAIN (FORMAT JSON) with the
     statement's own binds, run just before it) holds ONE CTE ban_clock and a CTE Scan of it per reference: one in
-    the first two, two in the UPDATE (the second row's SET and the RETURNING), two in the mint's read (seconds_left
-    and read_at). A WITH holding a volatile function is computed once for all its references: OPEN-ONCE's statement,
+    the first two, two in the UPDATE (the second row's SET and the RETURNING), three in the mint's read (seconds_left,
+    read_at and the ban's end). A WITH holding a volatile function is computed once for all its references: OPEN-ONCE's statement,
     built from the module constant, reads probe 1, control above 1, pair true."""
     out, plans = {}, []
 
@@ -321,7 +319,7 @@ def test_each_reference_reads_the_one_clock(monkeypatch):
     case(monkeypatch, body, prefix="bclock")
     assert out["constant"] == CLOCK, out["constant"]
     assert out["shapes"] == {"details": [(True, 1, 1, 1)], "list": [(True, 1, 1, 1)],
-                             "session": [(True, 1, 1, 2)], "update": [(True, 1, 1, 2)]}, out["shapes"]
+                             "session": [(True, 1, 1, 3)], "update": [(True, 1, 1, 2)]}, out["shapes"]
     once = out["once"]
     assert once["probe"] == 1 and once["control"] > 1 and once["pair"] is True, once
 

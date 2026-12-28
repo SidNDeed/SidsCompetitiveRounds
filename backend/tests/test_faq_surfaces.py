@@ -439,8 +439,8 @@ _ATTRIBUTION_SHAPES = (
 )
 _NOT_PEOPLE = frozenset([
     "Sid",
-    "Aug", "GameStateWatcher", "Games", "Match", "None", "Not", "Nothing",
-    "Question", "Queue", "That", "The",
+    "Accept", "Aug", "GameStateWatcher", "Games", "Match", "None", "Not",
+    "Nothing", "Question", "Queue", "That", "The", "Twitch",
 ])
 
 
@@ -1235,6 +1235,18 @@ def test_the_uploader_error_texts_quote_the_limits_they_enforce():
 _THIS_FILE = os.path.abspath(__file__)
 
 
+def test_the_ranked_answer_says_what_to_do_when_the_queue_finds_nobody_after_a_failed_join():
+    """R-254. The words name a button of the game: the name is read from the
+    client, so an answer that sends a player to a button that does not exist
+    fails here."""
+    bot = _read("backend/discord_bot.py")
+    entry = bot[bot.index('"key": "play_ranked"'):]
+    entry = re.sub(r'"\s*\n\s*"', "", entry[:entry.index('"short":')])
+    assert ("If a ranked match could not be joined and the queue finds nobody, press **Leave Queue** once "
+            "and join again.") in entry
+    assert '"Leave Queue"' in _read("plugin/NativeUI.cs")
+
+
 def test_the_scoped_residuals_are_stated_where_the_next_reader_meets_them():
     """A residual this branch chose to carry has to survive a tidy-up.
 
@@ -1747,6 +1759,47 @@ def _channel_post_table():
         "       || ':' || COALESCE(claimed_token::text, '-')"
         "       || ':' || md5(content), E'\\n' ORDER BY sort_order) "
         "  FROM pending_channel_posts;").stdout
+
+
+_SQL_499 = "499_faq_leave_queue_once.sql"
+_SWEPT_BESIDE += (
+    "backend/sql/499_faq_leave_queue_once.sql",
+    "backend/sql/rollback_499_faq_leave_queue_once.sql",
+)
+
+
+@pytest.mark.skipif(not DSN, reason=_DSN_REASON)
+def test_499_and_its_rollback_apply_twice_and_refuse_another_text():
+    """Message 4 is revised once and handed to the bot as an edit (posted_at
+    stands, posted_revision lags); a second run changes no column of any row;
+    the rollback sets the text back the same way; a text neither file knows is
+    refused and stays."""
+    forward = os.path.join(REPO, "backend", "sql", _SQL_499)
+    back = os.path.join(REPO, "backend", "sql", "rollback_" + _SQL_499)
+    old, new = dict(_faq_bodies())["4"], dict(_faq_sections())[4]
+    assert old != new
+    row4 = ("SELECT revision || ':' || (md5(content) = md5($t$%s$t$)) || ':' ||"
+            " (posted_at IS NOT NULL AND posted_revision IS DISTINCT FROM revision)"
+            "  FROM pending_channel_posts"
+            " WHERE channel_id = '1159243585309384805' AND sort_order = 4;")
+    _psql(_BASE_TABLE)
+    _psql_file(MIGRATION)
+    no_row = _psql_file(forward, expect_ok=False)
+    assert no_row.returncode != 0 and "not exactly one row" in no_row.stderr, no_row.stderr
+    _psql("INSERT INTO pending_channel_posts (channel_id, content, sort_order, posted_at, posted_revision)"
+          " VALUES ('1159243585309384805', $t$%s$t$, 4, now(), 1);" % old)
+    for path, body, revision in ((forward, new, 2), (back, old, 3)):
+        _psql_file(path)
+        assert _psql(row4 % body).stdout.strip() == "%d:true:true" % revision
+        once = _channel_post_table()
+        _psql_file(path)
+        assert _channel_post_table() == once, "a second run of %s changed a row" % os.path.basename(path)
+    _psql("UPDATE pending_channel_posts SET content = 'another text' WHERE sort_order = 4;")
+    other = _channel_post_table()
+    for path in (forward, back):
+        refused = _psql_file(path, expect_ok=False)
+        assert refused.returncode != 0 and "not exactly one row" in refused.stderr, refused.stderr
+        assert _channel_post_table() == other
 
 
 @pytest.mark.skipif(not DSN, reason=_DSN_REASON)
@@ -4188,7 +4241,13 @@ def test_340_refuses_a_review_that_approves_during_the_retirement():
 import ast          # noqa: E402  (kept beside the harness it belongs to)
 import asyncio      # noqa: E402
 import copy         # noqa: E402
+import sys          # noqa: E402
 import types        # noqa: E402
+
+if os.path.join(REPO, "backend") not in sys.path:
+    sys.path.append(os.path.join(REPO, "backend"))
+
+import bot_memory   # noqa: E402
 
 _BOT_SRC = os.path.join(REPO, "backend", "discord_bot.py")
 _WANT_FUNC = {"_modcase_parse", "poll_channel_posts", "_channel_post_ack_params",
@@ -4372,8 +4431,12 @@ def _lift_bot():
 
 
 def _bot_ns(api, bot, out=None):
+    # The bot's store is one of this namespace alone: a new namespace is a
+    # start without it (test_bot_restart_queues.py restarts it).
     out = [] if out is None else out
-    ns = {"discord": _FAKE_DISCORD, "bot": bot, "api_get": api.get, "api_post": api.post,
+    ns = {"_memory": bot_memory.BotMemory("no folder", log=out.append, ismount=lambda p: False),
+          "KeptIds": bot_memory.KeptIds,
+          "discord": _FAKE_DISCORD, "bot": bot, "api_get": api.get, "api_post": api.post,
           "http_session": object(), "API_SECRET_KEY": "internal-key", "re": re,
           "print": lambda *a, **k: out.append(" ".join(str(x) for x in a))}
     exec(compile(ast.Module(body=_lift_bot(), type_ignores=[]), _BOT_SRC, "exec"), ns)
@@ -5090,8 +5153,8 @@ def test_a_restart_between_the_edit_and_the_ack_still_finds_the_message():
     """The recovery this ordering buys.
 
     Tick one adopts, binds the id, edits, and then loses the revision ack —
-    the bot dies, or the api does. Tick two runs in a fresh process, so the
-    in-memory id is gone, and the fingerprint no longer describes the live
+    the bot dies, or the api does. Tick two runs in a start without the bot's
+    store, so the id is gone, and the fingerprint no longer describes the live
     message because tick one already replaced its text. The durable id is the
     only thing left, and it is enough: the row is edited to the same content
     and acked, with no second message anywhere."""

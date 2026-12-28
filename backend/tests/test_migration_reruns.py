@@ -441,6 +441,43 @@ def _492_prereq():
     return _491_prereq() + "\nUPDATE runtime_settings SET value = '0' WHERE key = 'player_reports_accept';"
 
 
+def _497_prereq():
+    """The six tables that 497 alters or indexes, each as the file that made it
+    has it (players and mail_messages: _mail_tables_prereq), with a row in
+    each, so that a second run which wrote a row of any of them is seen."""
+    def made(name, table):
+        return _one_statement(name, r"CREATE TABLE IF NOT EXISTS %s \(.*?\n\);" % table)
+    return "\n".join((
+        _mail_tables_prereq(), _shop_items_table(),
+        made("018_deleted_steam_ids.sql", "deleted_steam_ids"),
+        made("021_shop.sql", "player_items"),
+        # 083 takes its id from an extension that this schema's search path does not reach.
+        made("083_bug_reports.sql", "bug_reports").replace("uuid_generate_v4()", "gen_random_uuid()"),
+        made("169_match_report_quarantine.sql", "match_report_quarantine"),
+        made("297_mail.sql", "mail_censor_hits"),
+        """
+        INSERT INTO deleted_steam_ids (steam_id_hash) VALUES (repeat('4', 64));
+        INSERT INTO bug_reports (description, log_filename) VALUES ('a report', 'a_report.log.gz');
+        INSERT INTO match_report_quarantine (mode, reason, http_status, payload)
+             VALUES ('ffa', 'lobby_completed', 409, '{}'::jsonb);
+        INSERT INTO mail_censor_hits (sender_id) VALUES ('00000000-0000-0000-0000-0000000004a1');
+        INSERT INTO shop_items (sku, kind, name, price) VALUES ('rerun_497', 'title', 'a title', 0);
+        INSERT INTO player_items (player_id, item_id, purchase_price)
+             SELECT '00000000-0000-0000-0000-0000000004a1', id, 0 FROM shop_items;
+        """))
+
+
+def _499_prereq():
+    """_427_prereq's table, whose messages 1 and 2 499 does not touch, and FAQ
+    message 4 as 338 wrote it (read from 338, never typed here)."""
+    s338 = (SQL_DIR / "338_faq_channel_post_revisions.sql").read_text(encoding="utf-8")
+    was = re.findall(r"\$faq4\$(.*?)\$faq4\$", s338, re.S)
+    assert len(was) == 1 and "$p499$" not in was[0]
+    return _427_prereq() + (
+        "\nINSERT INTO pending_channel_posts (channel_id, content, sort_order, revision, posted_revision)"
+        " SELECT channel_id, $p499$%s$p499$, 4, 2, 2 FROM pending_channel_posts WHERE sort_order = 2;" % was[0])
+
+
 def _507_prereq():
     """runtime_settings as 242 makes it, with one row of another key and no row
     of 507's: no migration and no route of the api writes 507's key."""
@@ -837,6 +874,12 @@ PREREQ = {
             status VARCHAR(16) NOT NULL DEFAULT 'pending');
         INSERT INTO tournament_matches (status) VALUES ('ready');
     """,
+    # 497 adds four columns and three indexes to six tables that hold rows. It is
+    # not among _LOCK_CASES: ADD COLUMN IF NOT EXISTS asks for its lock before it
+    # looks, and the file says so (STOPPED HALF WAY).
+    "497": _497_prereq(),
+    # 499 revises FAQ message 4 once (_499_prereq: the row as 338 wrote it).
+    "499": _499_prereq(),
     # 501 rewrites the ffa_lobbies rows of the old region_detail form: one such
     # row, one error form and one NULL, so the first run writes one row and the
     # second finds none.
@@ -932,6 +975,9 @@ TABLES = {
     "492": ("runtime_settings",),
     rmi.NUMBER: (rmi.TABLE,),
     "496": ("tournament_matches",),
+    "497": ("mail_messages", "mail_censor_hits", "deleted_steam_ids", "match_report_quarantine",
+            "bug_reports", "player_items"),
+    "499": ("pending_channel_posts",),
     "501": ("ffa_lobbies",),
     "493": ("rating_history",),
     "494": ("pc_trades", "pc_prints"),
@@ -990,6 +1036,8 @@ MIGRATION_FILES = {
     "492": "492_player_reports_open.sql",
     rmi.NUMBER: rmi.NAME,
     "496": "496_tournament_matches_stuck_posted_at.sql",
+    "497": "497_mail_log_and_held_marks.sql",
+    "499": "499_faq_leave_queue_once.sql",
     "501": "501_region_detail_without_pings.sql",
     "493": "493_rating_history_reversed.sql",
     "494": "494_pc_trade_marks.sql",
@@ -1004,7 +1052,7 @@ MIGRATION_FILES = {
 # entered here once; test_migration_headers.py holds the cases against the folder.
 _SINCE_440 = ("440", "441", "447", "448", "449", "472", "473", "475",
               fff.NUMBER, "477", fuf.NUMBER, "479", "483", "485", "487", "489", "491", "492", "496",
-              "501", "507", "520", "521", "522", rmi.NUMBER, "533", "534",
+              "497", "499", "501", "507", "520", "521", "522", rmi.NUMBER, "533", "534",
               "442", "493", "494")
 
 
@@ -1125,8 +1173,8 @@ class Applied:
 async def _run_file(conn, sql):
     """The file as psql runs it. One execute() of the whole text is one
     implicit transaction, which CREATE INDEX CONCURRENTLY refuses, so a file
-    that holds such a statement (489) goes statement by statement; every other
-    file goes whole, as before (336 only names the word in a comment)."""
+    that holds such a statement (489, 497) goes statement by statement; every
+    other file goes whole, as before (336 only names the word in a comment)."""
     concurrent = re.search(r"^(CREATE|DROP) INDEX CONCURRENTLY\b", sql, re.M)
     for statement in _top_level_statements(sql) if concurrent else [sql]:
         await conn.execute(statement)
@@ -1282,6 +1330,29 @@ def test_426_seeds_the_credited_row_once_and_its_second_run_finds_it_held():
     assert applied.second["ffa_game_claims"] == claims
 
 
+def test_497_adds_four_empty_columns_and_three_indexes_beside_rows():
+    """497's rerun cases run on a state the file writes to: after the first run
+    each of the four tables has the new column, last and empty in every row,
+    and the three indexes stand."""
+    applied = _run(_apply_twice("497"))
+    for table in ("mail_messages", "mail_censor_hits", "deleted_steam_ids", "match_report_quarantine"):
+        rows = [r["row_text"] for r in applied.first[table]]
+        assert rows and all(row.endswith(",)") for row in rows), (table, rows)
+    assert all(applied.first[table] for table in TABLES["497"]), "a table without a row"
+    indexes = {name for what, name in applied.objects_first if what == "index"}
+    assert {"ix_mail_messages_relay_owed", "ix_bug_reports_log_filename", "idx_player_items_item"} <= indexes
+
+
+def test_499_revises_message_4_once_and_no_other():
+    """499's rerun cases run on a state the file writes to: the first run sets
+    message 4's text and moves its revision from 2 to 3, so that the bot is
+    handed it again, and leaves messages 1 and 2."""
+    applied = _run(_apply_twice("499"))
+    one, two, four = [r["row_text"] for r in applied.first["pending_channel_posts"]]
+    assert [row[-5:] for row in (one, two, four)] == [",2,2)", ",2,2)", ",3,2)"], (one, two, four)
+    assert ["**Leave Queue** once" in row for row in (one, two, four)] == [False, False, True]
+
+
 def test_432_run_again_over_held_readings_changes_no_row():
     """432 run again over a table that HOLDS readings changes no row. Three
     readings are written between the two runs, the shape the activity loop
@@ -1334,6 +1405,33 @@ def test_416s_four_rerun_cases_fail_a_planted_second_run_defect(monkeypatch):
                             lambda number, plant=plant: real(number) + "\n" + plant + "\n")
         with pytest.raises(AssertionError, match=message):
             test("416")
+
+
+# 497 owns mail_messages too, without 415's trigger, so 415's plants fit it.
+# 499 owns the channel's posts; its second run refuses another text of message
+# 4, so the plant that changes a text changes message 2's.
+_PLANTS_499 = (
+    (test_a_second_run_writes_no_row, "rewrote",
+     "UPDATE pending_channel_posts SET content = content;"),
+    (test_a_second_run_leaves_every_row_byte_identical, "changed the contents of",
+     "UPDATE pending_channel_posts SET content = content || '.' WHERE sort_order = 2;"),
+    (test_a_second_run_replaces_no_constraint_or_index, "dropped and recreated",
+     "DROP INDEX IF EXISTS planted_idx; CREATE INDEX planted_idx ON pending_channel_posts (sort_order);"),
+    _PLANTS_415[3],
+)
+
+
+@pytest.mark.parametrize("number,plants", [("497", _PLANTS_415), ("499", _PLANTS_499)], ids=["497", "499"])
+def test_497s_and_499s_four_rerun_cases_fail_a_planted_second_run_defect(number, plants, monkeypatch):
+    """The negative control of the four measurements' 497 and 499 cases: each
+    fails on a copy of the file that carries the one defect it measures, while
+    the file itself passes all four (the parametrized runs above)."""
+    real = migration_text
+    for test, message, plant in plants:
+        monkeypatch.setitem(globals(), "migration_text",
+                            lambda number, plant=plant: real(number) + "\n" + plant + "\n")
+        with pytest.raises(AssertionError, match=message):
+            test(number)
 
 
 # 416 creates lobby_invites and invite_receipts and marks both, or finds both

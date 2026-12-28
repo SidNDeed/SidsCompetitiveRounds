@@ -2889,7 +2889,7 @@ def test_a_failed_probe_never_blocks_the_board():
 # -- round 4, finding 24: an empty board is an answer, not a failed read -------
 
 ONE_SHOT_FUNC = {"rank_emoji", "get_rank_name", "_escape_md", "_lb_line", "_split_lb_descriptions",
-                 "get_lb_position", "cmd_leaderboard", "_faq_top_player"}
+                 "_lb_find", "get_lb_position", "cmd_leaderboard", "_faq_top_player"}
 ME = "76561190000000042"
 TOP3 = "/leaderboard?limit=3&min_matches=1"
 ACTIVE = "/leaderboard?limit=200&min_matches=1"
@@ -2911,7 +2911,10 @@ def _one_shot(payloads):
     mapped to None is a failed read (api_get returns None for a non-200 or a
     transport error)."""
     api = _Api(payloads)
-    ns = {"discord": FAKE_DISCORD, "re": re, "api_get": api.get, "LB_ACTIVE_DAYS": 90}
+
+    async def no_defer(ctx, private=False):
+        return None
+    ns = {"discord": FAKE_DISCORD, "re": re, "api_get": api.get, "LB_ACTIVE_DAYS": 90, "_maybe_defer": no_defer}
     body = _lift(want_func=ONE_SHOT_FUNC, want_assign={"RANK_ROLES"}, want_class=set())
     exec(compile(ast.Module(body=body, type_ignores=[]), SRC, "exec"), ns)
     ns["_api"] = api
@@ -2953,6 +2956,38 @@ def test_a_failed_read_is_a_question_mark_on_the_profile_footer_never_unranked()
     assert _run(ns["get_lb_position"](ME)) == "?"
     ns = _one_shot({ACTIVE: {"entries": [_row(ME, 7)], "total_players": 9}})
     assert _run(ns["get_lb_position"](ME)) == "7"
+
+
+def _others(first, n):
+    return [_row(str(76561190100000000 + i), i) for i in range(first, first + n)]
+
+
+def test_a_player_below_the_first_page_gets_the_place_on_that_same_board():
+    """The api serves 200 and 500 rows a read. An active player at 250 was
+    looked up on the board of everyone next and shown the place there (380);
+    a player at 730 of everyone was "Unranked".
+
+    MUTATION: the lookup stops after its first page. Must fail."""
+    ns = _one_shot({ACTIVE: {"entries": _others(1, 200), "total_players": 320},
+                    ACTIVE + "&offset=200": {"entries": _others(201, 49) + [_row(ME, 250)] + _others(251, 70),
+                                             "total_players": 320},
+                    EVERYONE: {"entries": [_row(ME, 380)], "total_players": 1}})
+    assert _run(ns["get_lb_position"](ME)) == "250"
+    assert ns["_api"].calls == [ACTIVE, ACTIVE + "&offset=200"]
+    ns = _one_shot({ACTIVE: {"entries": [], "total_players": 0},
+                    EVERYONE: {"entries": _others(1, 500), "total_players": 731},
+                    EVERYONE + "&offset=500": {"entries": _others(501, 229) + [_row(ME, 730, inactive=True)],
+                                               "total_players": 731}})
+    assert _run(ns["get_lb_position"](ME)) == "730 (inactive 90d+)"
+
+
+def test_a_later_page_that_fails_is_unknown_and_the_last_page_ends_the_lookup():
+    ns = _one_shot({ACTIVE: {"entries": _others(1, 200), "total_players": 320}, ACTIVE + "&offset=200": None})
+    assert _run(ns["get_lb_position"](ME)) == "?"
+    ns = _one_shot({ACTIVE: {"entries": _others(1, 200), "total_players": 200},
+                    EVERYONE: {"entries": _others(1, 500), "total_players": 500}})
+    assert _run(ns["get_lb_position"](ME)) == "Unranked"
+    assert ns["_api"].calls == [ACTIVE, EVERYONE]
 
 
 def test_lb_shows_an_honest_empty_board_and_says_it_failed_only_when_the_read_fails():
@@ -3380,3 +3415,21 @@ def test_the_url_fixture_can_fail(ns):
     _tick(ns)
     assert ns["_api"].unexpected == ["/team/leaderboard?limit=500&min_series=999"]
     assert ns["_ch"].titles() == [T_1V1, T_FFA]
+
+
+def test_the_boards_rank_is_the_place_on_the_whole_board_on_every_page():
+    """What /lb and the lookup of one player rely on: get_leaderboard hands out
+    the row's own rank, counted before the page is cut, and adds no offset to
+    it. (The bot's comments said the opposite until the bug they described was
+    long gone.)
+
+    MUTATION: `rank=row["rank"] + offset` in main.py. Must fail."""
+    api = open(os.path.join(os.path.dirname(SRC), "api", "main.py"), encoding="utf-8").read()
+    body = api[api.index("async def get_leaderboard("):]
+    body = body[:body.index("\n@app.")]
+    assert "ROW_NUMBER() OVER (ORDER BY gr.rating DESC, p.id) AS rank" in body
+    assert 'rank=row["rank"],' in body and '"rank"] + offset' not in body
+    assert "rank=row[\"rank\"] + offset" not in TEXT_OF_BOT
+
+
+TEXT_OF_BOT = open(SRC, encoding="utf-8").read()

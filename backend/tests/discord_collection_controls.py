@@ -86,6 +86,7 @@ _META_RETURN = "                meta.update(parsed)\n                return r.st
 _RENDER_CALL = '_functools.partial(_pcf.render_face, spec, ctx["labels"], pbytes, size))'
 _CONSENT_IMAGE = '    if not (is_owner or bool(getattr(owner, "pc_collection_public", True))):'
 _KEY_CHECK = "    _require_internal_key(x_internal_key)\n"
+_RENDERER_CHECK = "    await _pcp.in_lookup(_pc_require_renderer)\n"
 
 ROWS = [
     # -- 1-4: ownership and consent ------------------------------------------------------
@@ -298,7 +299,7 @@ ROWS = [
          '            + "page AS ( SELECT * FROM live "',
          '            + "page AS ( SELECT *, count(*) OVER () AS live_total" + per_rarity\n'
          '            + ", count(*) FILTER (WHERE rarity <> ALL(CAST(:rall AS text[]))) OVER () AS n_other FROM live "'),
-       E(M, "_pc_binder_page_sql", '            + "SELECT m.*, p.* FROM meta m LEFT JOIN page p ON true "',
+       E(M, "_pc_binder_page_sql", '            + "SELECT m.*, p.* FROM meta m LEFT JOIN drawn p ON true "',
          '            + "SELECT p.* FROM page p "')],
       note="the window terms on the page statement, the handler unchanged"),
     V("14s", "test_the_binder_rarity_totals_sum_to_the_count",
@@ -391,21 +392,21 @@ ROWS = [
          "        return await _storable_text.stx_gate(request, call_next)   # authorized bot",
          "            pass\n        return await _storable_text.stx_gate(request, call_next)   # authorized bot")]),
     V("20", "test_renderer_unavailable_503s_before_ownership_is_read",
-      [E(M, "internal_pc_pack_strip", _KEY_CHECK + "    _pc_require_renderer()\n", _KEY_CHECK),
+      [E(M, "internal_pc_pack_strip", _KEY_CHECK + _RENDERER_CHECK, _KEY_CHECK),
        E(M, "internal_pc_pack_strip", "    actor = await _pc_player_by_discord(db, discord_id)\n",
-         "    actor = await _pc_player_by_discord(db, discord_id)\n    _pc_require_renderer()\n")],
+         "    actor = await _pc_player_by_discord(db, discord_id)\n" + _RENDERER_CHECK)],
       label="strip"),
     V("20", "test_renderer_unavailable_503s_before_ownership_is_read",
-      [E(M, "internal_pc_packs", _KEY_CHECK + "    _pc_require_renderer()\n", _KEY_CHECK),
+      [E(M, "internal_pc_packs", _KEY_CHECK + _RENDERER_CHECK, _KEY_CHECK),
        E(M, "internal_pc_packs", "    actor = await _pc_player_by_discord(db, discord_id)\n",
-         "    actor = await _pc_player_by_discord(db, discord_id)\n    _pc_require_renderer()\n")],
+         "    actor = await _pc_player_by_discord(db, discord_id)\n" + _RENDERER_CHECK)],
       label="packs"),
     V("20", "test_renderer_unavailable_503s_before_ownership_is_read",
-      [E(M, "internal_pc_binder_page", _KEY_CHECK + "    _pc_require_renderer()\n", _KEY_CHECK),
+      [E(M, "internal_pc_binder_page", _KEY_CHECK + _RENDERER_CHECK, _KEY_CHECK),
        E(M, "internal_pc_binder_page",
          "        Player.id == uuid.UUID(owner_ref), Player.deleted_at.is_(None)))).scalar_one_or_none()\n",
          "        Player.id == uuid.UUID(owner_ref), Player.deleted_at.is_(None)))).scalar_one_or_none()\n"
-         "    _pc_require_renderer()\n")],
+         + _RENDERER_CHECK)],
       label="page"),
     # -- 21-24e: the bot's own reads -----------------------------------------------------------
     V("21", "test_prefix_pack_with_private_true_sends_one_line_and_nothing_else",
@@ -532,10 +533,10 @@ ROWS = [
               r"the builder: IndexError: Replacement index 17 out of range"]),
     V("26d", "test_the_binder_statement_restates_its_order_at_depth_zero",
       [E(M, "_pc_binder_page_sql",
-         '            + "SELECT m.*, p.* FROM meta m LEFT JOIN page p ON true "\n'
+         '            + "SELECT m.*, p.* FROM meta m LEFT JOIN drawn p ON true "\n'
          "            + \"ORDER BY CASE p.rarity WHEN 'legendary' THEN 0 WHEN 'epic' THEN 1 WHEN 'rare' THEN 2 WHEN"
          " 'uncommon' THEN 3 ELSE 4 END, p.signed DESC, p.foil DESC, p.pool_rank, p.minted_at, p.print_id\")",
-         '            + "SELECT m.*, p.* FROM meta m LEFT JOIN page p ON true ")')],
+         '            + "SELECT m.*, p.* FROM meta m LEFT JOIN drawn p ON true ")')],
       expect=["the last ORDER BY sits at parenthesis depth"],
       unmutated=["test_c26d_the_intact_statement_returns_one_sequence_under_both_plans"]),
     V("25f", "test_the_face_context_carries_the_rank_colour_map",

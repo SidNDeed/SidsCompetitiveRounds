@@ -55,7 +55,7 @@ def hold(anchor, until=None, closed=None):
 
 
 def today(row, now):
-    """The freshness of today (backend/api/main.py:46977-46983 at 9267b1fe)."""
+    """The freshness of today (backend/api/main.py:46968-46974 at 9267b1fe)."""
     return any(row.get(c) is not None and (now - row[c]) < W30
                for c in ("created_at", "room_issued_at", "last_game_at"))
 

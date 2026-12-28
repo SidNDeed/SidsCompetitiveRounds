@@ -13,8 +13,12 @@ replaced, to count the passes and to end it.
   the stored floor         restored while the raise is held;
   migration 507's time     a hold until 6 Jan 2027, 08:00 UTC, by the loop's own
                            reader.
+
+The note of a raise goes to one fixed account, and only while that account is a
+living player (LETTER-GONE-1): the raise itself does not ask.
 """
 import asyncio
+import inspect
 import os
 import re
 import sys
@@ -59,10 +63,16 @@ async def _set_row(sm, key, value):
         await db.commit()
 
 
-def _run(schema, monkeypatch, capsys, holds, stored=None):
+def _noted():
+    """The account the loop writes its note to, read in the loop."""
+    return re.search(r'"sid": "(\d{17})"', inspect.getsource(main.min_version_autoraise_loop)).group(1)
+
+
+def _run(schema, monkeypatch, capsys, holds, stored=None, noted_deleted=False):
     """One pass of the loop for each of `holds`, the row's value at that pass
     (None: no row). Answers (the floor after each pass, the stored floor, the
-    raise notes written, the log lines that name the hold)."""
+    raise notes written, the log lines that name the hold). The noted account
+    is a player; with noted_deleted its row says deleted."""
     monkeypatch.setattr(main, "LATEST_MOD_VERSION", NEWEST)
     monkeypatch.setattr(main, "MIN_MOD_VERSION", OLD)
     monkeypatch.setattr(main, "MIN_MOD_VERSION_EFFECTIVE", OLD)
@@ -74,6 +84,10 @@ def _run(schema, monkeypatch, capsys, holds, stored=None):
             await db.execute(text("UPDATE players SET mod_version = NULL"))
             for _ in range(10):
                 await L._player(db, L._sid(), mod_version=NEWEST)
+            if not (await db.execute(text("SELECT 1 FROM players WHERE steam_id = :s"), {"s": _noted()})).scalar():
+                await L._player(db, _noted())
+            await db.execute(text("UPDATE players SET deleted_at = CASE WHEN CAST(:gone AS boolean) THEN NOW() END"
+                                  " WHERE steam_id = :s"), {"s": _noted(), "gone": noted_deleted})
             await db.execute(text("UPDATE players SET last_seen = NOW()"))
             await db.commit()
         await _set_row(sm, "min_mod_version", stored)
@@ -128,6 +142,10 @@ def test_another_time_to_come_is_said_too(case, monkeypatch, capsys):
 @pytest.mark.parametrize("value", (None, "", "  "), ids=("no_row", "empty", "blank"))
 def test_control_without_a_time_the_floor_is_raised(case, monkeypatch, capsys, value):
     assert _run(case, monkeypatch, capsys, [value]) == ([NEWEST], NEWEST, 1, [])
+
+
+def test_a_noted_account_that_is_deleted_gets_no_note_and_the_floor_is_raised(case, monkeypatch, capsys):
+    assert _run(case, monkeypatch, capsys, [None], noted_deleted=True) == ([NEWEST], NEWEST, 0, [])
 
 
 # Written eleven hours ahead of UTC, the clock face of a passed time lies ahead.

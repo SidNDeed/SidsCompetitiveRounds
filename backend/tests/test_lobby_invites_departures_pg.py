@@ -686,17 +686,26 @@ def test_a_bump_moves_a_live_invitees_revision_while_their_players_row_is_held(m
 
 # -- expiry decided after the lock waits ------------------------------------
 
+async def _expire_and_let_go(side, iid):
+    """`side` holds the lock a call waits on. It sets the invite's expires_at
+    to the present instant and commits, which lets the lock go: the invite
+    was in date when the call's transaction began, and has expired when the
+    call reads on. No time is waited for, so a slow run decides nothing.
+    (Only a test moves an expires_at: the product fixes it at the send.)"""
+    until = await side.fetchval(
+        "UPDATE lobby_invites SET expires_at = clock_timestamp() WHERE id = $1 RETURNING expires_at", iid)
+    assert until is not None, ("no such invite", iid)
+    await side.execute("COMMIT")
+
+
 async def _past_expiry_behind_a_lock(env, iid, hold_sql, hold_arg, call):
-    """The invite's expires_at 2.5 s ahead; a second session holds a lock
-    (`hold_sql`, with `hold_arg` as its one parameter, or with none when it
-    is None) while `call` starts and waits on it, the wait confirmed while
-    the invite is still unexpired; the expiry passes; the lock is released.
-    Returns the call's answer. The time left is computed from the expires_at
-    the update returned, so nothing here reads lobby_invites while a second
-    session holds a lock on the table itself."""
-    until = await env.conn.fetchval(
-        "UPDATE lobby_invites SET expires_at = clock_timestamp() + make_interval(secs => 2.5)"
-        " WHERE id = $1 RETURNING expires_at", iid)
+    """A second session holds a lock (`hold_sql`, with `hold_arg` as its one
+    parameter, or with none when it is None) while `call` starts and waits on
+    it; once the wait is seen, the invite expires and the lock is let go
+    (_expire_and_let_go). Returns the call's answer. The session that holds
+    the lock writes the expiry itself, so no third session touches
+    lobby_invites while the lock is on the table. Not for a lock on the
+    invite's own row: see _past_expiry_behind_the_row_lock."""
     side = await env.side()
     await side.execute("BEGIN")
     if hold_arg is None:
@@ -706,14 +715,42 @@ async def _past_expiry_behind_a_lock(env, iid, hold_sql, hold_arg, call):
     task = asyncio.ensure_future(call())
     try:
         waiters = await waiting_on(env, side.get_server_pid())
-        ahead = await env.conn.fetchval(
-            "SELECT EXTRACT(EPOCH FROM (CAST($1 AS timestamptz) - clock_timestamp()))", until)
-        assert waiters and not task.done() and ahead > 0, (
-            "the call was not seen waiting before the expiry", waiters, task.done(), ahead)
-        await asyncio.sleep(float(ahead) + 0.3)
+        assert waiters and not task.done(), (
+            "the call was not seen waiting on the lock", waiters, task.done())
+        await _expire_and_let_go(side, iid)
+    except BaseException:
+        await side.execute("ROLLBACK")
+        raise
+    return await asyncio.wait_for(task, BOUND)
+
+
+async def _past_expiry_behind_the_row_lock(env, iid, lead, call):
+    """The same for a lock on the invite's own row. Here the expiry must
+    stand in the row before the call waits: a locking statement whose row
+    changed during its wait evaluates its columns again, which would hide a
+    decision taken from them. So the invite expires `lead` seconds ahead,
+    while the call waits, and the row is let go unchanged. Returns the call's
+    answer, or None when the wait was not seen before the expiry: that answer
+    says nothing, and the scene is made again with more time."""
+    until = await env.conn.fetchval(
+        "UPDATE lobby_invites SET expires_at = clock_timestamp()"
+        "       + make_interval(secs => CAST($2 AS double precision))"
+        " WHERE id = $1 RETURNING expires_at", iid, lead)
+    side = await env.side()
+    await side.execute("BEGIN")
+    await side.fetch(_INVITE_HOLD, iid)
+    task = asyncio.ensure_future(call())
+    try:
+        waiters = await waiting_on(env, side.get_server_pid())
+        ahead = float(await env.conn.fetchval(
+            "SELECT EXTRACT(EPOCH FROM (CAST($1 AS timestamptz) - clock_timestamp()))", until))
+        seen = bool(waiters) and not task.done() and ahead > 0
+        if seen:
+            await asyncio.sleep(ahead + 0.3)
     finally:
         await side.execute("ROLLBACK")
-    return await asyncio.wait_for(task, BOUND)
+    ans = await asyncio.wait_for(task, BOUND)
+    return ans if seen else None
 
 
 def _lobby_hold(mode="team"):
@@ -756,11 +793,13 @@ def test_a_decline_held_behind_the_invite_row_lock_past_the_expiry_is_refused_ex
         lid, (h,) = await env.lobby("team", 1)
 
         async def scene():
-            p = await env.player()
-            iid = await env.invite(h, p, "team", lid)
-            ans = await _past_expiry_behind_a_lock(env, iid, _INVITE_HOLD, iid,
-                                                   lambda: env.decline(p, iid))
-            return ans, (await env.row(iid))["state"]
+            for lead in (2.5, 10.0):
+                p = await env.player()
+                iid = await env.invite(h, p, "team", lid)
+                ans = await _past_expiry_behind_the_row_lock(env, iid, lead, lambda: env.decline(p, iid))
+                if ans is not None:
+                    return ans, (await env.row(iid))["state"]
+            raise AssertionError("the decline was not seen waiting on the invite's row before the expiry, twice")
 
         ans, state = await scene()
         assert (ans.status, ans.body, state) == (410, "invite_expired", "pending"), (ans, state)
@@ -939,29 +978,27 @@ def test_an_ending_after_a_refused_accept_decides_expiry_after_its_lobby_lock(mo
     clock: an invite that expired while that transaction waited is left
     pending (every read calls it expired), not ended lobby_closed. The wait
     is a real one: inside the ending's transaction, between its first
-    statement and its lobby lock, a second session takes the lobby row and
-    holds it past the expiry, and the ending is seen waiting on it before the
-    expiry. Mutant: the read on NOW() ends it void, lobby_closed."""
+    statement and its lobby lock, a second session takes the lobby row, and
+    once the ending is seen waiting on it the invite expires and the row is
+    let go. Mutant: the read on NOW() ends it void, lobby_closed."""
     async def body(env):
         real_lock = main._invite_lock_lobby
-        hold = {"until": None, "seen": None, "task": None}
+        hold = {"invite": None, "seen": None, "task": None}
 
         async def contested_lock(db, mode, lobby_id):
-            until, hold["until"] = hold["until"], None
-            if until is not None:
+            held, hold["invite"] = hold["invite"], None
+            if held is not None:
                 side = await env.side()
                 await side.execute("BEGIN")
                 await side.fetch(_lobby_hold(mode), lobby_id)
 
                 async def release():
                     try:
-                        waiters = await waiting_on(env, side.get_server_pid())
-                        ahead = await env.conn.fetchval(
-                            "SELECT EXTRACT(EPOCH FROM (CAST($1 AS timestamptz) - clock_timestamp()))", until)
-                        hold["seen"] = (bool(waiters), ahead > 0)
-                        await asyncio.sleep(max(0.0, float(ahead)) + 0.3)
-                    finally:
+                        hold["seen"] = bool(await waiting_on(env, side.get_server_pid()))
+                        await _expire_and_let_go(side, held)
+                    except BaseException:
                         await side.execute("ROLLBACK")
+                        raise
                 hold["task"] = asyncio.ensure_future(release())
             return await real_lock(db, mode, lobby_id)
         env.mp.setattr(main, "_invite_lock_lobby", contested_lock)
@@ -970,17 +1007,13 @@ def test_an_ending_after_a_refused_accept_decides_expiry_after_its_lobby_lock(mo
             lid, (h,) = await env.lobby("team", 1)
             p = await env.player()
             iid = await env.invite(h, p, "team", lid)
-            hold["seen"], hold["task"] = None, None
-            hold["until"] = await env.conn.fetchval(
-                "UPDATE lobby_invites SET expires_at = clock_timestamp() + make_interval(secs => 1.5)"
-                " WHERE id = $1 RETURNING expires_at", iid)
+            hold["invite"], hold["seen"], hold["task"] = iid, None, None
             await env.conn.execute("UPDATE %s SET status = 'canceled' WHERE id = $1" % LOBBY_TABLE["team"],
                                    lid)
             ans = await asyncio.wait_for(env.accept(p, iid), BOUND)
             assert hold["task"] is not None, "the ending never took the lobby lock"
             await asyncio.wait_for(hold["task"], BOUND)
-            assert hold["seen"] == (True, True), (
-                "the ending was not seen waiting on the lobby row before the expiry", hold["seen"])
+            assert hold["seen"], "the ending was not seen waiting on the lobby row"
             r = await env.row(iid)
             return ans.status, r["state"], r["end_reason"]
 
@@ -1036,8 +1069,8 @@ def test_each_ending_statement_reads_the_clock_once_and_never_now():
 
 _TABLE_HOLD = "LOCK TABLE lobby_invites IN ACCESS EXCLUSIVE MODE"
 # The per-sender mail lock a send takes after its identity barrier and before
-# it reads its key's receipt. (The barrier's own wait is bounded at 2.5 s, so
-# a hold there would refuse the send 503 before the invite expired.)
+# it reads its key's receipt. (The barrier's own wait is bounded at 2.5 s and
+# ends in a 503, so the hold is not put there.)
 _SENDER_HOLD = "SELECT pg_advisory_xact_lock(hashtext('mail:' || CAST(CAST($1 AS uuid) AS text)))"
 _VIEW_FROM = "FROM lobby_invites i JOIN players s ON s.id = i.sender_player_id"
 _LIST_FROM = "FROM lobby_invites i JOIN players p ON p.id = i.invitee_player_id"

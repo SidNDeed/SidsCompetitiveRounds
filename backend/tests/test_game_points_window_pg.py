@@ -210,8 +210,8 @@ def _team_two_claim(s, i, g):
     body = R.team_report(s, i, g)
     room = body["photon_room_id"]
     body["t1a"], body["t1b"] = body["t1b"], body["t1a"]
-    body.update(t1_rounds_won=1, t2_rounds_won=3, winner_team=2)
-    body["hmac_signature"] = R._sig("%s:%s:%s:%s:1:3:true:%s:%s:2:%s" % (
+    body.update(t1_rounds_won=1, t2_rounds_won=5, winner_team=2)
+    body["hmac_signature"] = R._sig("%s:%s:%s:%s:1:5:true:%s:%s:2:%s" % (
         s.steam(1), s.steam(0), s.steam(2), s.steam(3), s.steam(i), room, s.sid))
     return body
 
@@ -317,7 +317,7 @@ async def _settled_team_one(env):
 
 
 def test_pt6_a_later_room_suffix_finds_the_settled_game(monkeypatch):
-    """lx5 Q9: the window settled seat 0's 3-1; seat 1 reports the same game (its signed G) as 3-0 from a later
+    """lx5 Q9: the window settled seat 0's 5-1; seat 1 reports the same game (its signed G) as 5-0 from a later
     room suffix. The answer names the stored game (its id) and its winner, team one. Then the mutant: with the signed
     G not read, nothing shows that the two reports are of one game, and this one is ended with no match id."""
     async def body(env):
@@ -326,7 +326,7 @@ def test_pt6_a_later_room_suffix_finds_the_settled_game(monkeypatch):
         def later(s, g):
             b = R.team_report(s, 1, g, token="654321")
             b.update(t2_rounds_won=0)
-            b["hmac_signature"] = R._sig("%s:%s:%s:%s:3:0:true:%s:%s:1:%s" % (
+            b["hmac_signature"] = R._sig("%s:%s:%s:%s:5:0:true:%s:%s:1:%s" % (
                 s.steam(0), s.steam(1), s.steam(2), s.steam(3), s.steam(1), b["photon_room_id"], s.sid))
             return b
         s, g, mid = await _settled_team_one(env)
@@ -345,7 +345,7 @@ def test_pt6_a_later_room_suffix_finds_the_settled_game(monkeypatch):
 
 def test_pt6_a_retry_with_the_teams_reversed_scores_from_its_own_side(monkeypatch):
     """lx5 Q10: team one (seats 0 and 1) won G; seat 0 retries listing the teams the other way round (its own
-    team as team two, 1-3, winner_team 2). The answer: the stored game's id, series_score 1-0 from seat 0's side,
+    team as team two, 1-5, winner_team 2). The answer: the stored game's id, series_score 1-0 from seat 0's side,
     and the winner in seat 0's own labels (2, its team). Then the mutant: the side taken from the report's labels
     scores 0-1."""
     async def body(env):
@@ -354,8 +354,8 @@ def test_pt6_a_retry_with_the_teams_reversed_scores_from_its_own_side(monkeypatc
         def reversed_(s, g):
             b = R.team_report(s, 0, g)
             b["t1a"], b["t1b"], b["t2a"], b["t2b"] = b["t2a"], b["t2b"], b["t1a"], b["t1b"]
-            b.update(t1_rounds_won=1, t2_rounds_won=3, winner_team=2)
-            b["hmac_signature"] = R._sig("%s:%s:%s:%s:1:3:true:%s:%s:2:%s" % (
+            b.update(t1_rounds_won=1, t2_rounds_won=5, winner_team=2)
+            b["hmac_signature"] = R._sig("%s:%s:%s:%s:1:5:true:%s:%s:2:%s" % (
                 s.steam(2), s.steam(3), s.steam(0), s.steam(1), s.steam(0), b["photon_room_id"], s.sid))
             return b
         s, g, mid = await _settled_team_one(env)

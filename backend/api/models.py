@@ -649,6 +649,9 @@ class PlayerItem(Base):
     purchased_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     purchase_price = Column(Integer, nullable=False)
 
+    # How many copies of an item are sold: the key begins with the player (migration 497).
+    __table_args__ = (Index("idx_player_items_item", "item_id"),)
+
 
 class Bet(Base):
     __tablename__ = "bets"
@@ -1018,6 +1021,22 @@ def player_ban_active_sql(alias: str, at: str | None = None) -> str:
     return (f"({alias}.banned_at <= {at}"
             f" AND ({alias}.unbanned_at IS NULL OR {alias}.unbanned_at > {at})"
             f" AND ({alias}.expires_at IS NULL OR {alias}.expires_at > {at}))")
+
+
+# A player's 1v1 disconnects as every page shows them, over a players row
+# aliased `p`: RANKED_DCS_SQL with RANKED_DCS_BACK_JOIN in the FROM behind it.
+# players.ranked_dc_count is the sum of all that were ever taken and is never
+# lowered. This is that sum less the player's dc_events rows whose series is
+# voided for another reason than 'no_match_reported'.
+RANKED_DCS_SQL = "GREATEST(COALESCE(p.ranked_dc_count, 0) - COALESCE(dcb.n, 0), 0)"
+RANKED_DCS_BACK_JOIN = (
+    " LEFT JOIN (SELECT de.disconnected_player_id AS pid, COUNT(*) AS n"
+    " FROM dc_events de JOIN ranked_series dv ON dv.id = de.series_id"
+    " WHERE dv.invalidated_at IS NOT NULL"
+    " AND COALESCE(dv.invalidation_reason, '') <> 'no_match_reported'"
+    " GROUP BY de.disconnected_player_id) dcb ON dcb.pid = p.id")
+RANKED_DCS_OF_ONE_SQL = (
+    "SELECT " + RANKED_DCS_SQL + " FROM players p" + RANKED_DCS_BACK_JOIN + " WHERE p.id = :pid")
 
 
 class AdminAction(Base):
@@ -1692,6 +1711,9 @@ class MailMessage(Base):
     # (430's CREATE OR REFUSE). test_ban_mail_migration_pg requires the two
     # literals equal.
     appeal_of = Column(UUID(as_uuid=True), nullable=True, comment="ban mail appeal mark, migration 430")
+    # When the queueing of this mail's Discord copies first failed; NULL when
+    # none is owed (migration 497; mail_discord.relay_owed_sweep).
+    relay_owed_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint("kind IN ('direct', 'system_broadcast', 'invite', 'ban_appeal')", name="ck_mail_messages_kind"),
@@ -1827,6 +1849,8 @@ class MailCensorHit(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     sender_id = Column(UUID(as_uuid=True), ForeignKey("players.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    # The key of the send that was refused; NULL on a hit from before migration 497.
+    idempotency_key = Column(UUID(as_uuid=True), nullable=True)
 
 
 class MailInboxRev(Base):

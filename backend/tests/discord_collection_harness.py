@@ -954,6 +954,21 @@ async def pool(env, n, *, base=2000.0, step=10.0, tag="s", **kw):
     return out
 
 
+def binder_in_heap_order(env, mp):
+    """Both binder routes read their page under one forced plan (as row 26d
+    forces its second): the tables read as they lie and joined by nested loops,
+    so rows that tie in the page's key come in the order of the heap. Without
+    it the planner may read the page's prints through the primary key, and the
+    very term rows 14k and 14l take out of the ORDER BY would not be missed."""
+    page = env.main._pc_binder_page
+
+    async def forced(db, *args):
+        for name in ("indexscan", "bitmapscan", "hashjoin", "mergejoin"):
+            await db.execute(text("SET LOCAL enable_" + name + " = off"))
+        return await page(db, *args)
+    mp.setattr(env.main, "_pc_binder_page", forced)
+
+
 # -- pixels ---------------------------------------------------------------------
 
 def image_of(data: bytes):

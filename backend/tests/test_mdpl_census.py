@@ -325,6 +325,10 @@ def test_the_unread_judgements_premises_hold(src):
     assert "{mark}" in alt_sql
     for col in ("addr_mark", "block_mark"):
         assert not rx.search(alt_sql.replace("{mark}", col)), col
+    # get_player_stats: models.RANKED_DCS_OF_ONE_SQL, put together from models.py's own constants.
+    one = _put_together(_api_tree("models"), ast.Name(id="RANKED_DCS_OF_ONE_SQL"))
+    assert one.startswith("SELECT ") and " FROM players p " in one and one.endswith(" WHERE p.id = :pid"), one
+    assert not rx.search(one), one
 
 
 def _numbered_migrations():

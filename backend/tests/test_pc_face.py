@@ -266,14 +266,38 @@ def test_prepare_portrait_rejections():
             pc_face.prepare_portrait(data)
 
 
+def _encodes_once(monkeypatch, prepare):
+    """What `prepare` stores for each portrait is what canonical_png makes of
+    those pixels, and the encoder ran once for it."""
+    real, calls = pc_face._encode_rgba, []
+    monkeypatch.setattr(pc_face, "_encode_rgba", lambda image: calls.append(image.size) or real(image))
+    hidden = Image.new("RGBA", (1180, 1180), (90, 80, 70, 0))       # colour under a zero alpha
+    ImageDraw.Draw(hidden).rectangle((200, 100, 900, 700), fill=(10, 200, 30, 129))
+    for sent in (BASE_PORTRAIT.read_bytes(), COS_PORTRAIT.read_bytes(),
+                 _png(hidden, compress_level=1, optimize=False)):
+        del calls[:]
+        stored, _meta = prepare(sent)
+        assert calls == [(1180, 1180)], ("A8-ENCODES", calls)
+        assert pc_face.canonical_png(stored, (1180, 1180)) == stored
+
+
+def test_prepare_portrait_encodes_once(monkeypatch):
+    """The pixels are encoded once. They were encoded, decoded and encoded
+    again by the same encoder, which gives the same bytes: time on the pool
+    that draws the cards. Mutant: twice again."""
+    from pc_pictures_kit import mutant, red
+    _encodes_once(monkeypatch, pc_face.prepare_portrait)
+    monkeypatch.undo()
+    twice = mutant(pc_face.prepare_portrait, "canonical = _encode_rgba(portrait)",
+                   "canonical = canonical_png(_encode_rgba(portrait), (PORTRAIT_SRC, PORTRAIT_SRC))")
+    red("A8-ENCODES", lambda: _encodes_once(monkeypatch, twice))
+    monkeypatch.undo()
+    for sent in (BASE_PORTRAIT.read_bytes(), COS_PORTRAIT.read_bytes()):
+        assert pc_face.prepare_portrait(sent) == twice(sent)        # the bytes stored are the same
+
+
 def test_prepare_portrait_rejects_post_canonical_oversize(monkeypatch):
-    original = pc_face.canonical_png
-
-    def oversized(data, expect_size=None):
-        original(data, expect_size)
-        return b"x" * ((1 << 20) + 1)
-
-    monkeypatch.setattr(pc_face, "canonical_png", oversized)
+    monkeypatch.setattr(pc_face, "_encode_rgba", lambda image: b"x" * ((1 << 20) + 1))
     # Coverage is made legal without constructing a megabyte of random pixels.
     image = Image.new("RGBA", (1180, 1180), (0, 0, 0, 0))
     ImageDraw.Draw(image).rectangle((0, 0, 1179, 235), fill=(1, 2, 3, 255))
@@ -923,7 +947,7 @@ def test_the_name_budget_follows_the_chips_and_the_tile_shrinks_before_it_cuts()
     assert pc_face._chip_width("LEGENDARY", "LEG", 1.0, False) == 696 - left_leg      # the width the renderer asks for
     assert pc_face._chip_width("LEGENDARY", "LEG", 0.5, True) == 348 - left_leg_t
     assert edge_t * 2.0 > edge_c   # the short chip leaves more room: the doubled tile edge was the wrong oracle
-    assert 'card_edge=(card_chip_left - NAME_CHIP_GAP) if size == "tile" else None' in inspect.getsource(pc_face.render_face)
+    assert 'card_edge=(card_chip_left - NAME_CHIP_GAP) if size == "tile" else None' in inspect.getsource(pc_face._face_over)
     assert pc_face._name_fit("Wm" * 20, "tile", edge_t) == pc_face._name_fit("Wm" * 20, "tile", edge_t, card_edge=edge_t * 2.0)   # the stand-in when no card edge is given
     flips = 0
     for n in range(1, 41):

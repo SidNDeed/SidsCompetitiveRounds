@@ -11157,6 +11157,12 @@ def test_a_second_upload_for_one_account_waits_its_turn_and_no_longer(
 # the ceiling's name, the site, the site with the ceiling lifted, the inert
 # twin, and the line its refusal prints (`%s` is the ceiling).
 _AUTO_PRE_SPAN_HOPS = {
+    "read": (
+        "auto_logs", "_read_upload", "AUTO_LOG_CPU_WAIT_S",
+        "        req = await _hop(_CPU_POOL, AUTO_LOG_CPU_WAIT_S, _read_upload, raw)\n",
+        "        req = await _hop(_CPU_POOL, 10 ** 6, _read_upload, raw)\n",
+        "        req = await _hop(_CPU_POOL, float(AUTO_LOG_CPU_WAIT_S), _read_upload, raw)\n",
+        "was not read within %ss; nothing was written"),
     "directory": (
         "main", "_bug_report_log_path", "AUTO_LOG_VOLUME_WAIT_S",
         "            path = await _hop(_VOLUME_POOL, AUTO_LOG_VOLUME_WAIT_S,\n",
@@ -11184,12 +11190,13 @@ def test_an_automatic_upload_refuses_503_when_a_hop_before_its_span_does_not_ret
     """R7-M4: EVERY WAIT BEFORE THE MARKED SPAN HAS A CEILING, AND PAST IT
     THE ANSWER IS THE PROMISED 503 -- not a request that never answers.
 
-    Three hops precede the span: the scrub and the gzip on the CPU pool, and
-    the blob directory's resolution on the volume pool (the hop R7-M4 named).
+    Four hops precede the span: the body's reading, the scrub and the gzip on
+    the CPU pool, and the blob directory's resolution on the volume pool (the
+    hop R7-M4 named).
     Each is held in its thread past its ceiling. The upload must answer 503
     within the ceiling, having written nothing -- no row, no blob, no marker
     -- and with its transaction ENDED before the wait: the last thing its
-    session did was a rollback. The two CPU hops come before admission, so
+    session did was a rollback. The three CPU hops come before admission, so
     their refusal has not taken the advisory lock either.
 
     CONTROL: the ceiling lifted at that one site, and the upload waits for
@@ -11199,15 +11206,17 @@ def test_an_automatic_upload_refuses_503_when_a_hop_before_its_span_does_not_ret
     owner_name, attr, ceiling, site, lifted, twin, line = _AUTO_PRE_SPAN_HOPS[hop]
     owner = main if owner_name == "main" else auto_logs
     HOLD, CEILING = 1.0, 0.2
-    # The scrub and the gzip both spell AUTO_LOG_CPU_WAIT_S, so the one not
-    # held is spared at the production ceiling (`_shrink_ceiling`). The
+    # The three CPU hops all spell AUTO_LOG_CPU_WAIT_S, so the two not held
+    # are spared at the production ceiling (`_shrink_ceiling`). The
     # directory is the only hop under AUTO_LOG_VOLUME_WAIT_S that the
     # control needs to finish: the post-commit clear spells it too, and a
     # clear past its ceiling leaves the upload accepted (the marker-clear
     # case), so nothing is spared there.
     spared = _shrink_ceiling(
         monkeypatch, ceiling, CEILING,
-        spare={"scrub": ("_compress_blob",), "gzip": ("_scrub_pass_one",),
+        spare={"read": ("_scrub_pass_one", "_compress_blob"),
+               "scrub": ("_read_upload", "_compress_blob"),
+               "gzip": ("_read_upload", "_scrub_pass_one"),
                "directory": ("_clear_marker",)}[hop])
     monkeypatch.setattr(auto_logs, "_BLOB_RESERVE_LOCK", asyncio.Lock())
     monkeypatch.setattr(auto_logs, "_BLOB_WRITE_STARTED", [0.0])
@@ -11260,9 +11269,10 @@ def test_an_automatic_upload_refuses_503_when_a_hop_before_its_span_does_not_ret
     assert isinstance(out, HTTPException) and out.status_code == 503, out
     assert took < HOLD, took
     # The gzip follows the scrub, so it is reached only in the control that
-    # lifts the scrub's ceiling; the scrub precedes the gzip in all three.
-    assert spared == {"scrub": {"_compress_blob": 1},
-                      "gzip": {"_scrub_pass_one": 3},
+    # lifts the scrub's ceiling; the reading precedes both in all three.
+    assert spared == {"read": {"_scrub_pass_one": 1, "_compress_blob": 1},
+                      "scrub": {"_read_upload": 3, "_compress_blob": 1},
+                      "gzip": {"_read_upload": 3, "_scrub_pass_one": 3},
                       "directory": {"_clear_marker": 1}}[hop], spared
 
 

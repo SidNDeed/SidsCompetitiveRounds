@@ -255,7 +255,10 @@ def test_the_card_preview_draws_the_minted_projection(monkeypatch):
     specs = []
 
     class _Cache:
-        async def get_or_render(self, key, render):
+        def read(self, key):
+            return None
+
+        async def fly(self, key, place, render):
             specs.append(render.args[0])
             return b"\x89PNG\r\n\x1a\n" + b"rest"
     monkeypatch.setattr(main, "_pc_face_cache", _Cache())

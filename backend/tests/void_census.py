@@ -209,7 +209,7 @@ NO_SELECT = {
     ("backend/api/review_measures.py", "<module>", "JOIN ranked_series rs ON rs.id = m.series_id"): (
         1, "the join beside FRAGMENT's text in the same _sitting_sql call; its filter is the "
            "fragment FRAGMENT names"),
-    ("backend/api/review_calibrate.py", "<module>", "md5 acb84e0453bcac93ecded32829066a2f"): (
+    ("backend/api/review_calibrate.py", "<module>", "md5 e358e159becee24d4710f842024340ae"): (
         1, "the module's own opening text: English, no statement"),
 }
 

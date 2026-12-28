@@ -1393,6 +1393,10 @@ def test_the_helper_closure_stays_affordable():
     # team_pairs.MODES. Each GET grows by these five at the least, and the median stands on the GET side: that is the
     # whole of its growth. The six new routes, all POST, do not move it. The gate runs none of the five: they are in
     # the surface by name alone. The bound moves from 93 to 95, the measured value, with no room above it, for that reason.
+    # The tournament part (27 Dec 2026), the median: 98 of 9057, measured on its tree. The gate's text uses the names
+    # `router` and `OPEN`; the walk folds in every module's binding of such a name, and the part brings three:
+    # tournament_noshow.router, tournament_stuck.router and tournament_stuck.OPEN. That is the whole of the growth
+    # (95 + 3); the gate runs none of them. The bound moves from 95 to 98, the measured value, for that reason.
     # The tournament part (measured on 27 Dec 2026), the median: 98 of 9057. The gate's text uses the names `router`
     # and `OPEN`; the walk folds in every module's binding of such a name, and the part brings three:
     # tournament_noshow.router, tournament_stuck.router and tournament_stuck.OPEN. That is the whole of the growth
@@ -2340,7 +2344,8 @@ def test_the_helper_closure_stays_affordable():
     # The report batch behind the pack (26 Dec 2026), measured at the join: 1094 at GET /api/v1/admin/cheat-tab/game.
     # The reversals (measured on 27 Dec 2026): 1094 and 1, by name modlog._reversal_tail.
     # The tournament part (measured): 1095 and 4, by name modlog.bracket_text and the median's three.
-    assert code_worst <= 1099, f"worst code closure {code_worst} of {total}"
+    # Small batch 3 (measured on 27 Dec 2026): 1099 and 2, by name apt_lock._LINE and apt_lock.read_lock.
+    assert code_worst <= 1101, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2783,7 +2788,8 @@ def test_the_helper_closure_stays_affordable():
     # rule: 25 names of sample_rule, schemas, flag_evidence, build_manifest and game_identity.
     # The report batch behind the pack (26 Dec 2026), measured at the join: 544 at GET /api/v1/internal/evidence-report/pair.
     # The tournament part (measured): 572, from 543: the same, and five more routes.
-    assert all_p90 <= 572, f"p90 closure {all_p90} of {total}"
+    # Small batch 3 (measured): 575, from 572: what its new modules import.
+    assert all_p90 <= 575, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write
     # and its blob locks) is ~20 real bindings on top of the face path the
@@ -3066,7 +3072,8 @@ def test_the_helper_closure_stays_affordable():
     # DLL_ID), and no import line. The bound moves to 1392, the measured value, for that reason and no other.
     # The report batch behind the pack (26 Dec 2026), measured at the join: 1415 at GET /api/v1/admin/cheat-tab/game.
     # The tournament part (measured): 1434, from 1415: the four names of the limit above and the imports they stand on.
-    assert all_worst <= 1434, f"worst closure {all_worst} of {total}"
+    # Small batch 3 (measured): 1448, from 1434: the two names above and what its new modules import.
+    assert all_worst <= 1448, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
@@ -3632,10 +3639,10 @@ def test_discord_game_formatter_does_not_consume_net_seat_columns(monkeypatch):
     sentinels = storage_sentinels()
     game = _discord_game(sentinels)
 
-    async def fake_api_get(_path):
-        return game
+    async def fake_api_read(_path):
+        return "found", game
 
-    monkeypatch.setattr(discord_bot, "api_get", fake_api_get)
+    monkeypatch.setattr(discord_bot, "_api_read", fake_api_read)
     monkeypatch.setattr(discord_bot, "_MPL_AVAILABLE", False)
     context = _DiscordContext()
     callback = getattr(discord_bot.cmd_game, "callback", discord_bot.cmd_game)

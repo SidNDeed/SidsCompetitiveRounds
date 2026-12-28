@@ -494,8 +494,8 @@ def test_no_invite_answer_carries_a_room_name_or_a_password(monkeypatch):
         # the negative control: a probe in an answer is seen
         real = main._invite_object
 
-        async def leaky(db, row):
-            out = await real(db, row)
+        async def leaky(*args):
+            out = await real(*args)
             out["room"] = probe
             return out
         monkeypatch.setattr(main, "_invite_object", leaky)

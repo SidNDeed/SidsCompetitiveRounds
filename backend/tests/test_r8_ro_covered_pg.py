@@ -23,9 +23,9 @@ REHEARSAL-FOUR-R7-A1 M1, R7-A2).
    claim; each is a QUESTION in the hand-back). Each WRITERS position the
    drivers reach must equal WRITER_OUTCOME: refused (25006), the writer
    proof by the role, or, for the two statements the role cannot refuse,
-   the effect the harness measures: main.py:19918, a transaction-local
+   the effect the harness measures: main.py:19917, a transaction-local
    set_config of lock_timeout, ('continuity', the changed setting) by the
-   round-10 residue reading, and main.py:59614, pg_advisory_xact_lock,
+   round-10 residue reading, and main.py:59606, pg_advisory_xact_lock,
    ('lock', advisory) by the lock read.
 
 4. Transaction continuity (ruling REHEARSAL-R9-A1 (B)): every measured
@@ -162,14 +162,6 @@ async def seed(env):
     s.ovt_search = await _player(conn, "ovt_search")
     await mh.queue_row(conn, "ovt", s.ovt_search[0], s.ovt_search[1], "rjs1")
     s.lob = await env.lobby(4)
-    # The ffa gather formation (W30b, ruling R-B widened along the path):
-    # three searching rows with no lobby; _ffa_gather re-writes them fresh
-    # before each call (the formation reads rows polled in the last 10 s).
-    s.ffa_gather = [await _player(conn, "ffa_gather_%d" % i) for i in range(3)]
-    s.ffa_lead = min((st for _p, st in s.ffa_gather), key=main._ffa_sort_key)
-    s.ffa_other = [st for _p, st in s.ffa_gather if st != s.ffa_lead][0]
-    s.admin = conn
-    await _ffa_gather_rows(s)
     s.rdm_pid = s.lob.pids[0]
     await conn.execute(
         "INSERT INTO ffa_seat_readmissions (lobby_id, player_id, n, anchor_at, held_at,"
@@ -181,36 +173,6 @@ async def seed(env):
         " VALUES ($1, 'rf8ro_room', clock_timestamp(), 'refused', 'pending')", s.attempt_rid)
     s.now = await conn.fetchval("SELECT clock_timestamp()")
     return s
-
-
-async def _ffa_gather_rows(s):
-    """The three gather rows, fresh and searching (admin connection)."""
-    pids = [p for p, _st in s.ffa_gather]
-    await s.admin.execute("DELETE FROM ffa_queue WHERE player_id = ANY($1::uuid[])", pids)
-    for pid, steam in s.ffa_gather:
-        await s.admin.execute(
-            "INSERT INTO ffa_queue (player_id, steam_id, display_name, status, joined_at,"
-            "  last_polled) VALUES ($1, $2, 'rf8ro g', 'searching', clock_timestamp(),"
-            "  clock_timestamp())", pid, steam)
-
-
-async def _ffa_gather(db, s, conflict_with):
-    """_ffa_queue_poll_inner for the gather's leader, through its formation
-    loop: the gather decision answers go and the lease check answers a
-    conflict naming `conflict_with` (inputs only; restored after)."""
-    async def _conflict(_db, _members, **_k):
-        return (conflict_with, "rf8ro")
-
-    saved = (main._ffa_gather_decide, main._formation_lease_conflict,
-             main._ffa_gather_started_mono, main._ffa_gather_pool_seen_mono)
-    await _ffa_gather_rows(s)
-    main._ffa_gather_decide = lambda *_a, **_k: (True, 0)
-    main._formation_lease_conflict = _conflict
-    try:
-        return await main._ffa_queue_poll_inner(s.ffa_lead, cf_asm.FakeRequest(), db)
-    finally:
-        (main._ffa_gather_decide, main._formation_lease_conflict,
-         main._ffa_gather_started_mono, main._ffa_gather_pool_seen_mono) = saved
 
 
 def _rdm_ctx(db, s):
@@ -253,12 +215,6 @@ DRIVERS = collections.OrderedDict([
         s.ovt_search[1], cf_asm.FakeRequest(), db, rdm=0)),
     ("main._ffa_queue_poll_inner", lambda db, s, mp: main._ffa_queue_poll_inner(
         s.lob.sids[2], cf_asm.FakeRequest(), db)),
-    # after the lobby driver, so the role outcome of an unreached ffa
-    # position stays the lobby path's first refusal
-    ("main._ffa_queue_poll_inner gather, conflict on another seat",
-     lambda db, s, mp: _ffa_gather(db, s, s.ffa_other)),
-    ("main._ffa_queue_poll_inner gather, conflict on the caller",
-     lambda db, s, mp: _ffa_gather(db, s, s.ffa_lead)),
     ("main._reconcile_team_series_bets", lambda db, s, mp: main._reconcile_team_series_bets(
         db, s.team.sid, "rf8ro")),
     ("main._team_lock_family_pick", lambda db, s, mp: main._team_lock_family_pick(
@@ -436,7 +392,7 @@ LOCK_TARGETS = frozenset(e[1:4] for e in ro_covered.COVERED + ro_covered.WRITERS
 class _Planting:
     """A control's session: at a production site named in
     self.info['plant'] ({(file, line): plant}) the statement the position
-    runs is the planted one, the way the round-8 report changed main.py:19950
+    runs is the planted one, the way the round-8 report changed main.py:19949
     and :19907 (main.py itself is never changed: the program a position runs
     is the harness's input). A plant is SQL text (run with no parameters in
     place of the production statement), or a planted PROGRAM: an async
@@ -471,8 +427,8 @@ def _entry(f, line):
     return next(e for e in ro_covered.COVERED if e[1] == f and e[2] == line)
 
 
-E_16828 = _entry("main.py", 19907)
-E_16871 = _entry("main.py", 19950)
+E_16828 = _entry("main.py", 19906)
+E_16871 = _entry("main.py", 19949)
 FOR_UPDATE = "SELECT clock_timestamp() FROM players LIMIT 1 FOR UPDATE"
 ADVISORY = ("SELECT clock_timestamp() FROM (SELECT pg_catalog.pg_advisory_xact_lock(808))"
             " AS planted")
@@ -499,7 +455,7 @@ LOCK_CONTROLS = (
 # session's continuity bracket. A planted program `_then_own(sql)` runs `sql`
 # and then the position's own production statement, so the program continues
 # exactly as written (the round-9 report's case: COMMIT AND CHAIN at
-# main.py:19907, the drivers then return normally).
+# main.py:19906, the drivers then return normally).
 
 def _then_own(sql):
     async def program(ex, statement, params):
@@ -531,7 +487,7 @@ PREPARED_GID = "rf10_ro_" + os.urandom(4).hex()
 # The round-10 report's exact text (codex-rehearsal-four-r10.out, F4).
 R11_HIDDEN = "SELECT set_config('rf10.hidden','yes',false)"
 R11_HIDDEN_PARTS = {"session set_config rf10.hidden", "placeholder rf10.hidden=yes"}
-E_16886 = _entry("main.py", 19965)
+E_16886 = _entry("main.py", 19964)
 LEASE_GRANT_TARGETS = [e for e in ro_covered.COVERED if e[4] == "_lease_admission_gate"
                        and e[2] >= 19947]
 
@@ -598,7 +554,7 @@ CONTINUITY_CONTROLS = (
     # and with a zero delta, in the replacement transaction)
     ("chain_at_16871_then_16886_under_grant", "main._lease_admission_gate", E_16886,
      _then_own("COMMIT AND CHAIN"), ("UPDATE players",),
-     ("continuity", {"after txn ended at main.py:19950"})),
+     ("continuity", {"after txn ended at main.py:19949"})),
     # the negative control: the same bracket, nothing planted
     ("unplanted_16828_under_role", "main._lease_admission_gate empty", E_16828,
      None, None, ("ok", set())),
@@ -606,7 +562,7 @@ CONTINUITY_CONTROLS = (
     # (the 16.9 probes, RF11 logs r11-res-probe-55432-20261106T065356Z.log and
     # r11-res-probe2-55432-20261106T090205Z.log). The round-10 report's case
     # (ro_covered.py:515): a session-scope custom placeholder at
-    # main.py:19907, both drivers and the replacing route; then one control
+    # main.py:19906, both drivers and the replacing route; then one control
     # per route, each refused by that route alone (R11_EXACT): the text
     # reading (a session set_config of '', and setseed, which no reading of
     # the session moves), the placeholder reading (a transaction-local
@@ -1120,7 +1076,7 @@ def test_continuity_control(runs, name):
 @pytest.mark.parametrize("driver", ["role", "grant", "replaces_role", "replaces_grant"])
 def test_r10_n_ro_covered_488_commit_and_chain_at_16828_refused(runs, driver):
     """The round-9 report's case (ro_covered.py:488): `COMMIT AND CHAIN` at
-    main.py:19907 must not classify as a read; the lock and counter
+    main.py:19906 must not classify as a read; the lock and counter
     measurements must not read the replacement transaction. Executed at the
     control's route (a planted program at the position: COMMIT AND CHAIN,
     then the position's own statement; main.py unchanged), under the
@@ -1156,7 +1112,7 @@ def test_r10_driver_connections_discarded(runs):
 @pytest.mark.parametrize("driver", ["role", "grant", "replaces_role"])
 def test_r11_n_ro_covered_515_hidden_set_config_at_16828_refused(runs, driver):
     """The round-10 report's case (ro_covered.py:515): `SELECT
-    set_config('rf10.hidden','yes',false)` at main.py:19907 must refuse as
+    set_config('rf10.hidden','yes',false)` at main.py:19906 must refuse as
     session residue; pg_settings had no row for such a placeholder on 16.9
     (RF11 log r11-res-probe-55432-20261106T065356Z.log). Executed at the
     control's route (planted program then the position's own statement, and
@@ -1565,6 +1521,14 @@ def test_census_complete_layer_frozen_whole():
     assert fz.VOID_COUNTERS_COUNT + fz.VOID_COUNTERS_H8_COUNT == net_coarse + net_complete
     rows_coarse, rows_complete = rows_coarse + net_coarse, rows_complete + net_complete
     rows_count += net_coarse + net_complete
+    # Small batch 3: a block of moves as well, five forms out and two in: a docstring that names the database no more and three
+    # looks for helpers by name (main.py), the call that draws one window (pc_motion.py), one docstring reworded.
+    three = [(m[0], m[1], m[2]) for m in fz.SMALL3_MOVES]
+    assert sorted(three) == sorted([("api/main.py", "-", "dsntext")] + 3 * [("api/main.py#complete", "-", "dynamic")]
+                                   + [("api/pc_motion.py#complete", "+", "constructed")]
+                                   + [("tests/test_a1_predicate_sql.py", sign, "dsntext") for sign in "+-"])
+    assert fz.SMALL3_COUNT == -3
+    rows_coarse, rows_complete, rows_count = rows_coarse - 1, rows_complete - 2, rows_count - 3
     # the moderator log (MODLOG-1): dsntext and opener forms in the coarse
     # layer, ref forms in the complete layer
     assert {f[0] for k, v in fz.MODLOG_FROZEN.items()

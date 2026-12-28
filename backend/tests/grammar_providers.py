@@ -44,6 +44,7 @@ PROVIDERS = {
     "bool": ((_BI, "bool"),),
     "datetime.now": (("datetime", "datetime"), ("datetime", "datetime.now")),
     "dict": ((_BI, "dict"),),
+    "dict.fromkeys": ((_BI, "dict"), (_BI, "dict.fromkeys")),
     "enumerate": ((_BI, "enumerate"),),
     "float": ((_BI, "float"),),
     "getattr": ((_BI, "getattr"),),
@@ -77,7 +78,7 @@ PROVIDERS = {
     "zip": ((_BI, "zip"),),
 }
 
-# Each family's spellings: round 9's frozensets, unchanged.
+# Each family's spellings: round 9's frozensets, and in a1's plain calls dict.fromkeys (small batch 3, _refused_bettors).
 FAMILIES = {
     "closed_walk.PLAIN_BODY_CALLS": frozenset({
         "Counter", "_json.dumps", "_json.loads", "abs", "all", "any", "dict",
@@ -88,7 +89,7 @@ FAMILIES = {
         "GoldTransaction", "HTTPException", "QueuePollResponse",
         "StakeRefundRefused", "TeamQueuePollResponse", "ValueError",
         "_json.loads", "all", "any", "bool", "datetime.now", "dict",
-        "enumerate", "float", "int", "isinstance", "len", "list", "min",
+        "dict.fromkeys", "enumerate", "float", "int", "isinstance", "len", "list", "min",
         "next", "print", "random.choice", "round", "set", "sorted", "str",
         "text", "time.monotonic", "time.time", "type", "uuid.UUID",
         "uuid.uuid4", "uuid_mod.uuid4"}),

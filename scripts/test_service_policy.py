@@ -128,7 +128,7 @@ def run_static(root: Path) -> None:
         "admin_resolve_team_series", "admin_reverse_team_series",
         "admin_rebuild_team_glicko", "team_series_report_dc",
         "team_series_continuation", "ovt_queue_join", "ovt_queue_poll",
-        "ovt_series_continuation", "submit_ovt_match", "ffa_queue_join",
+        "ovt_series_continuation", "submit_ovt_match",
         "ffa_queue_poll", "team_lobby_create", "team_lobby_join", "team_lobby_start",
         "ovt_lobby_create", "ovt_lobby_join", "ovt_lobby_start",
         "ffa_lobby_create", "ffa_lobby_join", "ffa_lobby_start", "submit_ffa_match",

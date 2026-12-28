@@ -22,9 +22,10 @@ one frozen clock. Status, headers and body must be equal.
 MAY DIFFER, and is masked on both sides: ids, times, content-length.
 MUST DIFFER, by name: the two good answers to a seat record also carry "takes",
 the optional record keys this api accepts. All else in them is equal.
-MUST DIFFER, by name: what is stored as the lifetime bullets and blocks of the
-player who did NOT report (since 479 both seats of a game count). The rest of
-the two players' rows, the games, the series and the evidence rows are equal.
+MUST DIFFER, by name: what is stored of the player who did NOT report: the
+lifetime bullets and blocks (since 479 both seats of a game count), and the name
+(a report names its sender; the other's own name stays). The rest of the two
+players' rows, the games, the series and the evidence rows are equal.
 
 CONTROLS on B after that: the seat lane switched off and a NOT NULL column on
 matches. A new report and a new seat record are then answered differently, a
@@ -359,6 +360,9 @@ def test_whole_posts_of_1411_are_answered_as_before_set_5(sides, tmp_path):
         for p in db["players"]:
             for t in TOTALS:
                 del p[t]
+    names = [{p["steam_id"]: p.pop("display_name") for p in db["players"]} for db in (old_db, new_db)]
+    own = {p["steam_id"]: p["display_name"] for p in was["players"]}
+    assert names == [{P1: "Post one", P2: "Post two"}, {P1: "Post one", P2: own[P2]}] and own[P2] != "Post two", names
     unlike = [(t, x, y) for t in old_db for x, y in zip(old_db[t], new_db[t]) if x != y]
     assert not unlike and old_db == new_db, [
         (t, {k: (x.get(k), y.get(k)) for k in set(x) | set(y) if x.get(k) != y.get(k)}) for t, x, y in unlike]

@@ -228,11 +228,38 @@ async def check_empty(db):
     assert a["b_month"] == [0] * 12 and a["versions"] == [] and a["version_players"] == [] and a["last"] == []
 
 
+async def ffa_seat(db, lobby, status, polled):
+    """A player's FFA row; `lobby` None = in no lobby."""
+    pid, sid = await player(db)
+    seat = {"series_id": lobby} if lobby else {}
+    await ins(db, "ffa_queue", player_id=pid, steam_id=sid, display_name="Q", status=status,
+              last_polled=polled, **seat)
+
+
+async def ffa_lobby(db, status):
+    lid = uuid.uuid4()
+    await ins(db, "ffa_lobbies", id=lid, status=status)
+    return lid
+
+
+async def check_ffa_waiting(db):
+    """The players of open FFA lobbies, 75 s fresh. None are: a silent one, one
+    whose lobby closed ('searching', in no lobby), a seat of a lobby that is no
+    longer open, a seat locked for a game."""
+    now = await db_now(db)
+    opened, active = await ffa_lobby(db, "open"), await ffa_lobby(db, "active")
+    for lobby, status, age in [(opened, "lobby", 74)] * 4 + [
+            (opened, "lobby", 76), (None, "searching", 0), (active, "lobby", 0), (opened, "ready_join", 0)]:
+        await ffa_seat(db, lobby, status, now - timedelta(seconds=age))
+    a = await build(db)
+    assert a["queue_ffa"] == 4, a["queue_ffa"]
+
+
 async def check_queues(db):
     """Each queue by its own freshness rule, one second inside and outside."""
     now = await db_now(db)
     want = {"queue_1v1": ("ranked_queue", 30, 1), "queue_2v2": ("team_queue", 90, 2),
-            "queue_1v2": ("ovt_queue", 75, 3), "queue_ffa": ("ffa_queue", 75, 4)}
+            "queue_1v2": ("ovt_queue", 75, 3)}
     for table, limit, n in want.values():
         rows = [("searching", limit - 1)] * n + [("searching", limit + 1), ("matched", 0)]
         for status, age in rows:
@@ -528,7 +555,8 @@ async def check_last(db):
     assert [x["action"] for x in last] == [r["action_label"] for r in log["rows"]]
 
 
-OVERVIEW_CHECKS = [check_empty, check_queues, check_live_games, check_bans, check_mutes, check_lockdown_and_alert,
+OVERVIEW_CHECKS = [check_empty, check_queues, check_ffa_waiting, check_live_games, check_bans, check_mutes,
+                   check_lockdown_and_alert,
                    check_waiting, check_days, check_day_sums, check_hours, check_months, check_versions, check_last]
 
 
@@ -886,6 +914,44 @@ async def check_usual_is_the_files_share(db):
     assert a["dc_share"] == a["dc_share_usual"] == round(5 / (14 + 3 + 5), 4), (a["dc_share"], a["dc_share_usual"])
 
 
+async def check_dcs_of_voided_series(db):
+    """RED BEFORE: seven disconnects were taken, three count. One is older than
+    dc_events, one stands in a live series, one in a series that ended because
+    no game was reported; the other four series were voided since, by a person's
+    own words, by a ban, by the check, and one with no reason. The other seat's
+    row in one of the four is that seat's own, and a sum that was put lower by
+    hand shows no number below 0. The player's page, the staff file and the
+    usual share hold one number, and the stored sums stay."""
+    now = await db_now(db)
+    pid, sid = await player(db, ranked_dc_count=7)
+    foe, foe_sid = await player(db, ranked_dc_count=2)
+    low, low_sid = await player(db)
+    for state, void in (("active", {}), ("abandoned", {"invalidation_reason": "no_match_reported"}),
+                        ("completed", {"invalidation_reason": "the wrong player was named"}),
+                        ("abandoned", {"invalidation_reason": "member_banned"}),
+                        ("completed", {"invalidation_reason": "short_duration_pattern_retro"}),
+                        ("active", {"invalidated_at": now})):
+        when = {} if not void else {"invalidated_at": now}
+        s = await ins(db, "ranked_series", player1_id=foe, player2_id=pid, status=state, **{**void, **when})
+        await ins(db, "dc_events", series_id=s["id"], disconnected_player_id=pid, reporter_player_id=foe)
+    for who in (foe, low):
+        await ins(db, "dc_events", series_id=s["id"], disconnected_player_id=who, reporter_player_id=pid)
+    others = [(await player(db))[0] for _ in range(2)]
+    for k in range(ao.USUAL_MIN_GAMES):                  # `pid` alone has the twenty games of the usual share
+        await ins(db, "matches", player1_id=pid, player2_id=others[k % 2], p1_rounds_won=5, p2_rounds_won=1,
+                  winner_id=pid, photon_room_id=room(), is_ranked=True, ended_at=now)
+    got = {}
+    for who in (sid, foe_sid, low_sid):
+        page = await main.get_player_stats(steam_id=who, viewer_steam_id=None, db=db)
+        got[who] = (page if isinstance(page, dict) else page.model_dump())["ranked_dc_count"]
+    assert got == {sid: 3, foe_sid: 1, low_sid: 0}, got
+    a = await pfile(db, sid)
+    assert a["dc_share"] == a["dc_share_usual"] == round(3 / (20 + 3), 4), (a["dc_share"], a["dc_share_usual"])
+    assert [(await pfile(db, x))["dc_share"] for x in (foe_sid, low_sid)] == [1.0, None]
+    kept = (await db.execute(text("SELECT id, ranked_dc_count FROM players WHERE ranked_dc_count > 0"))).all()
+    assert {r[0]: r[1] for r in kept} == {pid: 7, foe: 2}, kept
+
+
 # -- the loop's statements ------------------------------------------------------
 
 class _NoCommit:
@@ -903,6 +969,11 @@ class _NoCommit:
 
 async def _search(db, table, n):
     now = await db_now(db)
+    if table == "ffa_queue":                   # FFA's waiting players sit in an open lobby
+        lobby = await ffa_lobby(db, "open")
+        for _ in range(n):
+            await ffa_seat(db, lobby, "lobby", now)
+        return
     for _ in range(n):
         pid, sid = await player(db)
         await ins(db, table, player_id=pid, steam_id=sid, display_name="Q", status="searching", last_polled=now)
@@ -993,7 +1064,7 @@ async def check_file_reports(db):
 FILE_CHECKS = [check_ended, check_ended_page_and_search, check_ended_kept_name, check_ended_search_kept_name_not_details,
                check_file_numbers, check_file_presence,
                check_file_held_and_reversed, check_file_record, check_file_accounts, check_usual, check_usual_is_the_files_share,
-               check_reading, check_prune, check_file_reports]
+               check_dcs_of_voided_series, check_reading, check_prune, check_file_reports]
 
 
 @pytest.mark.parametrize("check", OVERVIEW_CHECKS + FILE_CHECKS)
@@ -1016,13 +1087,19 @@ def _m(check, attr, old, new, count=1):
 MUTANTS = [
     # the queues: the status and the freshness of each
     *[_m(check_queues, "SQL_NOW", f"FROM {t} WHERE status = 'searching' AND", f"FROM {t} WHERE")
-      for t in ("ranked_queue", "team_queue", "ovt_queue", "ffa_queue")],
+      for t in ("ranked_queue", "team_queue", "ovt_queue")],
+    *[_m(check_ffa_waiting, "SQL_NOW", old, new) for old, new in (
+        ("WHERE q.status = 'lobby' AND l.status", "WHERE l.status"), ("AND l.status = 'open' AND q.last_polled", "AND q.last_polled"),
+        ("q.last_polled > NOW() - INTERVAL '75 seconds'", "q.last_polled > NOW() - INTERVAL '135 seconds'"),
+        ("q.last_polled > NOW() - INTERVAL '75 seconds'", "q.last_polled > NOW() - INTERVAL '30 seconds'"),
+        ("FROM ffa_queue q JOIN ffa_lobbies l ON l.id = q.series_id WHERE q.status = 'lobby' AND l.status = 'open' AND",
+         "FROM ffa_queue q WHERE q.status = 'searching' AND"))],
     *[_m(check_queues, "SQL_NOW", f"FROM {t} WHERE status = 'searching' AND last_polled > NOW() - INTERVAL '{s} seconds'",
          f"FROM {t} WHERE status = 'searching' AND last_polled > NOW() - INTERVAL '{s + 60} seconds'")
-      for t, s in (("ranked_queue", 30), ("team_queue", 90), ("ovt_queue", 75), ("ffa_queue", 75))],
+      for t, s in (("ranked_queue", 30), ("team_queue", 90), ("ovt_queue", 75))],
     *[_m(check_queues, "SQL_NOW", f"FROM {t} WHERE status = 'searching' AND last_polled > NOW() - INTERVAL '{s} seconds'",
          f"FROM {t} WHERE status = 'searching' AND last_polled > NOW() - INTERVAL '30 seconds'")
-      for t, s in (("team_queue", 90), ("ovt_queue", 75), ("ffa_queue", 75))],
+      for t, s in (("team_queue", 90), ("ovt_queue", 75))],
     _m(check_live_games, "SQL_NOW", "ended_at IS NULL AND " + FRESH, FRESH),
     _m(check_live_games, "SQL_NOW", "ended_at IS NULL AND " + FRESH, "ended_at IS NULL"),
     _m(check_bans, "SQL_NOW", ACTIVE_AT, "FROM player_bans pb WHERE TRUE) AS active_bans"),
@@ -1266,19 +1343,19 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 # window. A refresh that falls due inside a counted call adds its statement to that call's count:
 # - the rank colours, main._rank_colors_cache (main.py:409), refreshed by main._rank_colors (main.py:429, due at
 #   :411) through main._rank_info (main.py:476), which admin_overview.player_file calls for a live account
-#   (admin_overview.py:682): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:408; a failed read is kept the same
+#   (admin_overview.py:687): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:408; a failed read is kept the same
 #   300 s, main.py:447). On the file's and the route's paths. Its read reaches Counted as one statement
 #   (_whole_colours_read); its savepoint and release go through the session's begin_nested, which Counted does
 #   not see (the engine's observer test holds them).
-# - the usual share, admin_overview._usual (admin_overview.py:607), refreshed by dc_share_usual
-#   (admin_overview.py:622, called for every answer at :668): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
+# - the usual share, admin_overview._usual (admin_overview.py:612), refreshed by dc_share_usual
+#   (admin_overview.py:627, called for every answer at :668): 600 s (USUAL_KEEP_S, admin_overview.py:54). Set
 #   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
 #   test's own reset, never by the clock.
-# - the kept overview, admin_overview._kept (admin_overview.py:534): 20 s (KEEP_S, admin_overview.py:48). Read by
-#   shared_overview alone (the overview route, main.py:96108 since _activity_online_count, 90654 at a0c73376); the
+# - the kept overview, admin_overview._kept (admin_overview.py:539): 20 s (KEEP_S, admin_overview.py:48). Read by
+#   shared_overview alone (the overview route, main.py:95745 since _activity_online_count, 90654 at a0c73376); the
 #   measure calls build directly, so no measured path reads it.
-# The log's read (main._modlog_answer, main.py:29292), the admin check (main._require_admin, main.py:54162) and
-# build (admin_overview.py:464) keep nothing by time.
+# The log's read (main._modlog_answer, main.py:29268), the admin check (main._require_admin, main.py:54150) and
+# build (admin_overview.py:469) keep nothing by time.
 # THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
 # and one whole call of the same shape, the other player's where the call names one, runs through the same path
 # on the uncounted session, so the counted call a moment later finds every time-kept state of its path fresh, a

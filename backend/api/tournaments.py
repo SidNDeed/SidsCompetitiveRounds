@@ -1686,14 +1686,14 @@ async def lock_tournament(db: AsyncSession, t: Tournament, force: bool = False) 
                   f"{kicked_names}")
             # DM each kicked player directly (pending_dms queue) — they're
             # exactly the cohort NOT watching the tab at the agreed time,
-            # so a channel post alone would never reach them.
+            # so a channel post alone would never reach them. None to a deleted
+            # account, nor to one whose row is held (main._LETTER_SQL says why).
             try:
                 async with db.begin_nested():
-                    for kr in kicked_rows:
-                        await db.execute(text(
-                            "INSERT INTO pending_dms (steam_id, content) "
-                            "VALUES (:sid, :c)"
-                        ), {"sid": kr.steam_id, "c": (
+                    await db.execute(text(
+                        "INSERT INTO pending_dms (steam_id, content) SELECT k.steam_id, CAST(:c AS text) FROM ("
+                        "SELECT p.steam_id FROM players p WHERE p.id = ANY(CAST(:pids AS uuid[])) AND p.deleted_at IS NULL "
+                        "ORDER BY p.id FOR KEY SHARE OF p SKIP LOCKED) k"), {"pids": kicked_ids, "c": (
                             f"The {_kind_label(t.kind)} tournament locked for "
                             f"{_dts(winning_slot)} — a time you didn't mark as "
                             f"available — so your signup was removed. No "
@@ -1918,7 +1918,7 @@ async def lock_tournament(db: AsyncSession, t: Tournament, force: bool = False) 
     # Each of them is told so, once per tournament: the notice row is the mark
     # (UNIQUE by tournament, player and type; notified_at at once keeps it out of
     # the bot's notice feed). It names no time, because the force path sets the
-    # start after this. A message that fails does not hold the lock.
+    # start after this. A message that fails does not hold the lock. None to a held row (main._LETTER_SQL says why).
     try:
         async with db.begin_nested():
             await db.execute(text("""
@@ -1930,7 +1930,7 @@ async def lock_tournament(db: AsyncSession, t: Tournament, force: bool = False) 
                      WHERE ts.tournament_id = CAST(:tid AS uuid) AND ts.is_speculative
                        AND p.deleted_at IS NULL
                        AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = p.steam_id
-                                          AND """ + player_ban_active_sql("pb") + """)
+                                          AND """ + player_ban_active_sql("pb") + """) ORDER BY p.id FOR KEY SHARE OF p SKIP LOCKED
                     ON CONFLICT (tournament_id, player_id, notice_type) DO NOTHING
                     RETURNING player_id
                 )
@@ -5641,11 +5641,11 @@ async def _tell_called_up(db: AsyncSession, t: Tournament, player_id: uuid.UUID)
     """Queue that message, and keep which one it was: _recompute_player_penalty
     asks whether it was sent. Both rows stand or fall with the promotion itself.
     The notice is only that link; notified_at is set at once, so the bot's
-    notice feed never hands it out."""
+    notice feed never hands it out. A deleted account gets neither row (main._LETTER_SQL)."""
     await db.execute(text("""
         WITH dm AS (
             INSERT INTO pending_dms (steam_id, content)
-            SELECT p.steam_id, CAST(:c AS text) FROM players p WHERE p.id = CAST(:pid AS uuid)
+            SELECT p.steam_id, CAST(:c AS text) FROM players p WHERE p.id = CAST(:pid AS uuid) AND p.deleted_at IS NULL FOR KEY SHARE OF p
             RETURNING id
         )
         INSERT INTO tournament_notices (tournament_id, player_id, notice_type, payload, notified_at)

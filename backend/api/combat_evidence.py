@@ -33,6 +33,7 @@ gold. Every finding is advisory.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -373,21 +374,15 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     evaluated = None
     findings = None
     faults = {}
-    tally = {}
     other_keys = [r["id"] for r in rows if match is not None and r["attach_key"] != attach]
     if other_keys:
         faults["other_attach_key"] = other_keys
     if match is not None and not purged:
-        try:
-            for r in records:
-                faults[str(r["seat"])] = {"own_gun": cm.rebuild_faults(r["rec"], "s"),
-                                          "other_gun": cm.rebuild_faults(r["rec"], "o"),
-                                          "sections": cm.section_faults(r["rec"])}
-            findings, _fired, raised = rs.evaluate_combat(records, None, tally)
-            errors = raised
-        except Exception as exc:              # noqa: BLE001 -- stored; the records stay
-            faults["derive"] = type(exc).__name__
-            findings = None
+        # Off the event loop, as seat_evidence reads its records: the work is
+        # plain Python, so the loop has its turns while it runs.
+        read, findings, raised, tally = await asyncio.to_thread(_read_records, rs, records)
+        faults.update(read)
+        errors = raised
         if findings is None:
             # A derivation fault: the stored records, earlier findings,
             # contributions and daily rows are left exactly as they were,
@@ -438,6 +433,25 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
          "fin": bool(final), "n": len(rows), "k": key, "lo": lo, "hi": hi})
     state = "final" if final else ("evaluated" if match else "waiting")
     return state, fired, errors, evaluated is not None
+
+
+def _read_records(rs, records):
+    """(faults by seat, findings, errors, tally) of one game's records; touches
+    no session and changes none of its arguments. The tally is what
+    evaluate_combat counted of each rule's answers (seat_evidence.judged_rules).
+    A reading that raises is stored as the fault `derive` beside the faults
+    found before it, and its findings are None; the records stay."""
+    faults, findings, errors, tally = {}, None, 0, {}
+    try:
+        for r in records:
+            faults[str(r["seat"])] = {"own_gun": cm.rebuild_faults(r["rec"], "s"),
+                                      "other_gun": cm.rebuild_faults(r["rec"], "o"),
+                                      "sections": cm.section_faults(r["rec"])}
+        findings, _fired, errors = rs.evaluate_combat(records, None, tally)
+    except Exception as exc:                  # noqa: BLE001 -- stored; the records stay
+        faults["derive"] = type(exc).__name__
+        findings = None
+    return faults, findings, errors, tally
 
 
 async def _write_contributions(db, key, lo, hi, records, match, paired):

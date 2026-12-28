@@ -500,7 +500,7 @@ def test_the_face_route_has_its_own_rate_bucket_and_health_reports_the_renderer(
     src = _src(main._rl_charge)
     assert "_RL_FACE_PREFIX" in src and '|f"' in src
     assert main._RL_FACE_PREFIX == "/api/v1/pc-face/" and main._RL_FACE[0] >= 60
-    assert "pc_renderer_fp=_pc_renderer_fp()" in _src(main.health_check)
+    assert "pc_renderer_fp=await _pcp.in_lookup(_pc_renderer_fp)" in _src(main.health_check)
 
 
 def test_the_print_face_select_carries_every_resolver_input():

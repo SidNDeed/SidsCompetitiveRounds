@@ -152,14 +152,15 @@ async def held(env, *, w=1, plant=1, unexpected=True, keep_rep=False):
 async def snap(env, qid):
     """(the row's other columns, payload, review_note, scrub_record) as text."""
     r = await env.conn.fetchrow(
-        "SELECT (to_jsonb(q) - 'payload' - 'review_note' - 'scrub_record')::text AS rest, q.payload::text AS body,"
+        "SELECT (to_jsonb(q) - 'payload' - 'review_note' - 'scrub_record' - 'scrub_seen')::text AS rest, q.payload::text AS body,"
         " q.review_note AS note, q.scrub_record::text AS rec"
         "  FROM match_report_quarantine q WHERE q.id = $1", uuid.UUID(qid))
     return r["rest"], r["body"], r["note"], r["rec"]
 
 
 async def whole(env, qid):
-    return await env.conn.fetchval("SELECT to_jsonb(q)::text FROM match_report_quarantine q WHERE id = $1",
+    """The whole row but the walk's own mark (scrub_seen), which says that a walk left it as it was."""
+    return await env.conn.fetchval("SELECT (to_jsonb(q) - 'scrub_seen')::text FROM match_report_quarantine q WHERE id = $1",
                                    uuid.UUID(qid))
 
 

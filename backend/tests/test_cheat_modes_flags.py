@@ -41,6 +41,13 @@ def test_the_payload_marks_one_player_and_names_no_1v1_match(mode):
     assert not {"p1_steam_id", "p2_steam_id", "suspect_steam_ids"} & set(p)
 
 
+class _Pending(dict):
+    """The map of posted flags whose ack is still out (bot_memory.KeptIds)."""
+
+    def nonce(self, key):
+        return "nonce of %s" % (key,)
+
+
 class _Feed:
     """The bot's http session: answers the feed, records what it was asked."""
 
@@ -64,7 +71,7 @@ def _poll(source, flags):
                                "_flag_embed_text", "_escape_text", "_escape_md"), bt.HELPER_PARTS,
                       {"http_session": feed, "API_SECRET_KEY": "x", "ADMIN_CHANNEL_ID": 1, "API_BASE_URL": "http://made.up",
                        "aiohttp": bt._AIOHTTP, "discord": discord, "datetime": dt.datetime,
-                       "_flag_posts_pending_ack": {}, "_ack_anticheat_flag": ack,
+                       "_flag_posts_pending_ack": _Pending(), "_ack_anticheat_flag": ack,
                        "bot": types.SimpleNamespace(get_channel=lambda _i: sink)})
     asyncio.run(ns["poll_anticheat_flags"]())
     return sink.sent, acked, feed.asked

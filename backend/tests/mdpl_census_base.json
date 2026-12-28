@@ -185,7 +185,6 @@
     "ffa_lobby_release",
     "ffa_lobby_settings",
     "ffa_lobby_start",
-    "ffa_queue_join",
     "ffa_queue_leave",
     "ffa_queue_poll",
     "ffa_readmit_offer",
@@ -538,15 +537,6 @@
    "keys": [],
    "phases": []
   },
-  "_ffa_queue_poll_inner | INSERT INTO ffa_lobbies (id, status, photon_room_id, region, player_coun | 0": {
-   "class": "CLEAR",
-   "entries": [
-    "ffa_queue_poll"
-   ],
-   "held": [],
-   "keys": [],
-   "phases": []
-  },
   "_ffa_report_gate | INSERT INTO ffa_report_journal (lobby_id, game, reporter_id, cls, receiv | 0": {
    "class": "CLEAR",
    "entries": [
@@ -575,6 +565,15 @@
     "_ffa_readmit_janitor",
     "admin_accept_quarantine",
     "submit_ffa_match"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_ffa_settle_window | INSERT INTO ffa_report_windows (lobby_id, game, opened_at, settle_after) | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "_ffa_readmit_janitor"
    ],
    "held": [],
    "keys": [],
@@ -789,17 +788,84 @@
    "keys": [],
    "phases": []
   },
+  "_lock_payees | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
+   "class": "READ",
+   "entries": [
+    "_ffa_readmit_janitor",
+    "admin_accept_quarantine",
+    "admin_ban",
+    "admin_moderation_case_act",
+    "admin_resolve_team_series",
+    "admin_reverse_team_series",
+    "ffa_queue_leave",
+    "ffa_queue_poll",
+    "get_active_series",
+    "internal_moderation_case_act",
+    "ovt_lobby_leave",
+    "queue_cleanup_loop",
+    "submit_ffa_match",
+    "submit_match",
+    "submit_team_match",
+    "team_lobby_leave",
+    "team_lobby_start",
+    "team_queue_cleanup_loop",
+    "team_queue_leave",
+    "team_queue_poll",
+    "team_series_report_dc",
+    "team_series_state"
+   ],
+   "held": [
+    "?",
+    "admin_users",
+    "chat_mutes",
+    "ffa_assembly_seats",
+    "ffa_bets",
+    "ffa_lobbies",
+    "ffa_queue",
+    "ffa_report_journal",
+    "ffa_report_windows",
+    "ffa_seat_readmissions",
+    "i18n_portal_sessions",
+    "lobby_bets",
+    "lobby_invites",
+    "mail_censor_hits",
+    "mail_inbox_rev",
+    "mail_messages",
+    "mail_recipients",
+    "mail_send_receipts",
+    "match_seat_holds",
+    "moderation_cases",
+    "ovt_lobbies",
+    "ovt_queue",
+    "ovt_series",
+    "player_bans",
+    "players",
+    "queue_leases",
+    "ranked_queue",
+    "steam_sessions",
+    "team_bets",
+    "team_lobbies",
+    "team_queue",
+    "team_series"
+   ],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0",
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "A",
+    "B"
+   ]
+  },
   "_lock_series_bettors | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
    "class": "READ",
    "entries": [
     "admin_reverse_series",
     "admin_reverse_team_series",
-    "get_active_series",
     "submit_match"
    ],
    "held": [
     "players",
-    "queue_leases",
     "team_series"
    ],
    "keys": [],
@@ -807,7 +873,7 @@
     "A"
    ]
   },
-  "_mail_censor_or_raise | INSERT INTO mail_censor_hits (sender_id) VALUES (:sid) | 0": {
+  "_mail_censor_or_raise | INSERT INTO mail_censor_hits (sender_id, idempotency_key) SELECT CAST(:s | 0": {
    "class": "KEY",
    "entries": [
     "ban_appeal_send",
@@ -1441,6 +1507,8 @@
     "admin_accept_quarantine",
     "admin_credit_quarantine",
     "submit_ffa_match",
+    "submit_match",
+    "submit_ovt_match",
     "submit_team_match"
    ],
    "held": [],
@@ -1454,6 +1522,8 @@
     "admin_accept_quarantine",
     "admin_credit_quarantine",
     "submit_ffa_match",
+    "submit_match",
+    "submit_ovt_match",
     "submit_team_match"
    ],
    "held": [],
@@ -1467,11 +1537,26 @@
     "admin_accept_quarantine",
     "admin_credit_quarantine",
     "submit_ffa_match",
+    "submit_match",
+    "submit_ovt_match",
     "submit_team_match"
    ],
    "held": [],
    "keys": [],
    "phases": []
+  },
+  "_queue_cosmetic_review_dm | INSERT INTO pending_dms (steam_id, content) SELECT p.steam_id, CAST(:c A | 0": {
+   "class": "READ",
+   "entries": [
+    "admin_cosmetic_review"
+   ],
+   "held": [
+    "mail_messages"
+   ],
+   "keys": [],
+   "phases": [
+    "B"
+   ]
   },
   "_queue_join_upsert | INSERT INTO ranked_queue (player_id, steam_id, display_name, rating, rat | 0": {
    "class": "CLEAR",
@@ -1543,59 +1628,6 @@
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
-    "B"
-   ]
-  },
-  "_reconcile_team_series_bets | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "READ",
-   "entries": [
-    "admin_ban",
-    "admin_moderation_case_act",
-    "admin_resolve_team_series",
-    "admin_reverse_team_series",
-    "internal_moderation_case_act",
-    "queue_cleanup_loop",
-    "team_lobby_start",
-    "team_queue_cleanup_loop",
-    "team_queue_leave",
-    "team_queue_poll",
-    "team_series_state"
-   ],
-   "held": [
-    "?",
-    "admin_users",
-    "chat_mutes",
-    "ffa_bets",
-    "ffa_lobbies",
-    "ffa_queue",
-    "i18n_portal_sessions",
-    "lobby_bets",
-    "lobby_invites",
-    "mail_censor_hits",
-    "mail_inbox_rev",
-    "mail_messages",
-    "mail_recipients",
-    "mail_send_receipts",
-    "moderation_cases",
-    "ovt_lobbies",
-    "ovt_queue",
-    "ovt_series",
-    "player_bans",
-    "players",
-    "queue_leases",
-    "ranked_queue",
-    "steam_sessions",
-    "team_bets",
-    "team_lobbies",
-    "team_queue",
-    "team_series"
-   ],
-   "keys": [
-    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0",
-    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
-   ],
-   "phases": [
-    "A",
     "B"
    ]
   },
@@ -1714,11 +1746,13 @@
     "queue_cleanup_loop",
     "submit_ffa_match",
     "submit_match",
+    "submit_team_match",
     "team_lobby_leave",
     "team_lobby_start",
     "team_queue_cleanup_loop",
     "team_queue_leave",
     "team_queue_poll",
+    "team_series_report_dc",
     "team_series_state"
    ],
    "held": [
@@ -1759,11 +1793,13 @@
     "queue_cleanup_loop",
     "submit_ffa_match",
     "submit_match",
+    "submit_team_match",
     "team_lobby_leave",
     "team_lobby_start",
     "team_queue_cleanup_loop",
     "team_queue_leave",
     "team_queue_poll",
+    "team_series_report_dc",
     "team_series_state"
    ],
    "held": [
@@ -1898,60 +1934,6 @@
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
-    "B"
-   ]
-  },
-  "_settle_ffa_bets_for_game | SELECT deleted_at FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "READ",
-   "entries": [
-    "_ffa_readmit_janitor",
-    "admin_accept_quarantine",
-    "admin_ban",
-    "admin_moderation_case_act",
-    "ffa_queue_leave",
-    "ffa_queue_poll",
-    "internal_moderation_case_act",
-    "queue_cleanup_loop",
-    "submit_ffa_match"
-   ],
-   "held": [
-    "?",
-    "admin_users",
-    "chat_mutes",
-    "ffa_assembly_seats",
-    "ffa_bets",
-    "ffa_lobbies",
-    "ffa_queue",
-    "ffa_report_journal",
-    "ffa_report_windows",
-    "ffa_seat_readmissions",
-    "i18n_portal_sessions",
-    "lobby_bets",
-    "lobby_invites",
-    "mail_censor_hits",
-    "mail_inbox_rev",
-    "mail_messages",
-    "mail_recipients",
-    "mail_send_receipts",
-    "moderation_cases",
-    "ovt_lobbies",
-    "ovt_queue",
-    "ovt_series",
-    "player_bans",
-    "players",
-    "queue_leases",
-    "ranked_queue",
-    "steam_sessions",
-    "team_bets",
-    "team_lobbies",
-    "team_queue",
-    "team_series"
-   ],
-   "keys": [
-    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
-   ],
-   "phases": [
-    "A",
     "B"
    ]
   },
@@ -2657,15 +2639,6 @@
     "A"
    ]
   },
-  "ffa_queue_join | INSERT INTO ffa_queue (player_id, steam_id, display_name, rating, rating | 0": {
-   "class": "CLEAR",
-   "entries": [
-    "ffa_queue_join"
-   ],
-   "held": [],
-   "keys": [],
-   "phases": []
-  },
   "generate_link_code | LinkCode(...) | 0": {
    "class": "CLEAR",
    "entries": [
@@ -2765,6 +2738,19 @@
    "held": [],
    "keys": [],
    "phases": []
+  },
+  "min_version_autoraise_loop | INSERT INTO pending_dms (steam_id, content) SELECT p.steam_id, CAST(:c A | 0": {
+   "class": "READ",
+   "entries": [
+    "min_version_autoraise_loop"
+   ],
+   "held": [
+    "mail_messages"
+   ],
+   "keys": [],
+   "phases": [
+    "B"
+   ]
   },
   "music_rate | INSERT INTO music_ratings (player_id, sku, track_idx, pending_stars, pen | 0": {
    "class": "CLEAR",
@@ -3200,7 +3186,16 @@
    "keys": [],
    "phases": []
   },
-  "purchase_item | PlayerItem(...) | 0": {
+  "purchase_item | INSERT INTO player_items (player_id, item_id, purchased_at, purchase_pri | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "purchase_item"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "purchase_item | SELECT id, deleted_at FROM players WHERE id = ANY(CAST(:ids AS uuid[]))  | 0": {
    "class": "CLEAR",
    "entries": [
     "purchase_item"
@@ -3223,13 +3218,17 @@
    ]
   },
   "purchase_item | UPDATE players SET gold_spent = COALESCE(gold_spent, 0) + :amt WHERE id  | 0": {
-   "class": "CLEAR",
+   "class": "UPGRADE",
    "entries": [
     "purchase_item"
    ],
-   "held": [],
+   "held": [
+    "players"
+   ],
    "keys": [],
-   "phases": []
+   "phases": [
+    "A"
+   ]
   },
   "queue_cleanup_loop | GoldTransaction(...) | 0": {
    "class": "READ",
@@ -3243,39 +3242,6 @@
    ],
    "keys": [],
    "phases": [
-    "B"
-   ]
-  },
-  "queue_cleanup_loop | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
-   "class": "READ",
-   "entries": [
-    "queue_cleanup_loop"
-   ],
-   "held": [
-    "ffa_bets",
-    "ffa_lobbies",
-    "ffa_queue",
-    "lobby_bets",
-    "lobby_invites",
-    "mail_censor_hits",
-    "mail_inbox_rev",
-    "mail_messages",
-    "mail_recipients",
-    "mail_send_receipts",
-    "ovt_lobbies",
-    "ovt_queue",
-    "ovt_series",
-    "players",
-    "queue_leases",
-    "ranked_queue",
-    "team_bets",
-    "team_lobbies",
-    "team_queue",
-    "team_series"
-   ],
-   "keys": [],
-   "phases": [
-    "A",
     "B"
    ]
   },
@@ -3878,7 +3844,25 @@
    "keys": [],
    "phases": []
   },
+  "toggle_color | select(Player).with_for_update | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "toggle_color"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
   "toggle_nametag_style | ORM player.nametag_style_ids = | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "toggle_nametag_style"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "toggle_nametag_style | select(Player).with_for_update | 0": {
    "class": "CLEAR",
    "entries": [
     "toggle_nametag_style"
@@ -4011,6 +3995,7 @@
   "_discord_fix_probe | text(_DISCORD_FIX_PROBE)",
   "_report_rows | text(sql)",
   "alt_relations | text(_alt_relation_sql('addr_mark'))",
-  "alt_relations | text(_alt_relation_sql('block_mark'))"
+  "alt_relations | text(_alt_relation_sql('block_mark'))",
+  "get_player_stats | text(RANKED_DCS_OF_ONE_SQL)"
  ]
 }

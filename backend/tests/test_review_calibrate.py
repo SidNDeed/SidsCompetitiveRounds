@@ -1179,7 +1179,7 @@ def test_a_combat_game_whose_fault_rebuild_raises_is_not_evaluated_as_the_pass_d
         planted, monkeypatch, fn):
     """The combat pass rebuilds every record's fault rows before it
     evaluates, in one try, and evaluates nothing when a rebuild raises
-    (combat_evidence.py:379-386). The tool counts that game under its own
+    (combat_evidence.py::_read_records `"own_gun":`). The tool counts that game under its own
     word and evaluates no rule on it; the other domains are unaffected."""
     _path, rs = planted
     assert rc.cev.cm is rc.cbm               # the tool calls the pass's own rebuild functions

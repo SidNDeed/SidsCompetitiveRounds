@@ -18,6 +18,7 @@ PostgreSQL test that is red when it is false. Each fact form has a mutant
 here: another key expression, a stronger mode, an unbounded new key.
 """
 import ast
+import copy
 import os
 import sys
 
@@ -301,7 +302,9 @@ PROOFS = {
                  "main.queue_cleanup_loop", "main.submit_ffa_match", "main.submit_team_match"},
         facts=_CAPTURE),
     ("_guard_identities", "_qscrub_take_keys"): dict(
-        how="P1", base=False, entries={"main.submit_team_match"}, facts=_CAPTURE),
+        # submit_ovt_match reaches the pair by a name alone: both modes call _report_window_receive, whose call behind the
+        # guard stands under `mode == "team"`. The facts are the same.
+        how="P1", base=False, entries={"main.submit_ovt_match", "main.submit_team_match"}, facts=_CAPTURE),
     ("_guard_identities", "_ban_lock_and_gate", "_qscrub_take_keys"): dict(
         how="P2a-typed", base=False, entries={"main.submit_team_match"},
         typed=("the report window's guard (_guard_identities, exclusive) holds every id the settle's "
@@ -540,8 +543,10 @@ def test_v_no_unkeyed_sort_over_ids_that_are_then_locked():
 
 # ---------------------------------------------------------------- class VI: slow steps
 
-# Sites that stand at the base unchanged (not changed in this lane): the step,
-# the key held across it and its mode, and the step's own time bound.
+# Each step, the key held across it and its mode, and the step's own time bound.
+# The first two stand at the base unchanged. The third holds no key: the walk does
+# not read the condition it stands under. The fourth holds one, and has no bound of
+# its own: the same file work ran in the same places on the event loop itself.
 SLOW_LISTED = {
     ("_pc_lease_drain", "sleep"): (
         "the ban core's (or deletion's) EXCLUSIVE identity key on the target",
@@ -549,6 +554,20 @@ SLOW_LISTED = {
     ("_pc_steam_prime", "wait"): (
         "the bot actor's SHARED identity key (_pc_bot_actor)",
         "_PC_STEAM_PRIME_DEADLINE_S = 4.0 s"),
+    ("_start", "run_in_executor"): (
+        "none: submit_bug_report queues the marker's clear in its `finally` under `if committed`, behind the commit "
+        "that gave its SHARED identity key back (_clear_problems)",
+        "the call is queued and not awaited; the wait for it is AUTO_LOG_VOLUME_WAIT_S"),
+    ("in_lookup", "run_in_executor"): (
+        "the actor's SHARED identity key (_pc_verified_actor, _pc_bot_actor), on the routes of SLOW_ENTRIES",
+        "no bound of its own; two threads (pc_portrait.LOOKUP_POOL); one folder walk or one file read a call"),
+}
+# Who reaches the two last ones: another route is another question.
+SLOW_ENTRIES = {
+    "_start": {"main.submit_bug_report"},
+    "in_lookup": {"main." + n for n in (
+        "internal_pc_open_pack", "pc_card_face", "pc_collection", "pc_open_pack", "pc_pack_result", "pc_packs_history",
+        "pc_trade_accept", "pc_trade_cancel", "pc_trade_decline", "pc_trade_propose", "pc_trades")},
 }
 
 
@@ -559,7 +578,55 @@ def _slow_sites(w):
 def test_vi_no_slow_step_under_a_key_but_the_listed_base_sites():
     got = _slow_sites(_walk())
     assert got <= set(SLOW_LISTED), sorted(got - set(SLOW_LISTED))
-    assert ("_pc_lease_drain", "sleep") in got     # the list is not stale
+    assert got == set(SLOW_LISTED), sorted(set(SLOW_LISTED) - got)     # the list is not stale
+    reach = {}
+    for (where, _step), found in K.slow_report(_walk()).items():
+        reach.setdefault(where.split(":")[0], set()).update(entry for entry, _tk in found)
+    assert {f: reach[f] for f in SLOW_ENTRIES} == SLOW_ENTRIES, reach
+
+
+def _clear_problems(fn):
+    """What is wrong with the claim that submit_bug_report's `finally` queues work on the volume behind the commit
+    alone: each _start in a `finally` stands under `if committed:`, and `committed` becomes true in one place, right
+    behind `await db.commit()`."""
+    out, seen = [], []
+
+    def walk(node, under):
+        if isinstance(node, ast.Call) and K._name_of(node) == "_start":
+            seen.append(node.lineno)
+            if not under:
+                out.append("line %d: queued whether the row is committed or not" % node.lineno)
+        for ch in ast.iter_child_nodes(node):
+            walk(ch, under or (isinstance(node, ast.If) and ast.unparse(node.test) == "committed" and ch in node.body))
+    for t in ast.walk(fn):
+        for st in t.finalbody if isinstance(t, ast.Try) else ():
+            walk(st, False)
+    if len(seen) != 1:
+        out.append("%d calls in a `finally`, not 1" % len(seen))
+    lists = [v for n in ast.walk(fn) for v in vars(n).values() if isinstance(v, list) and v and isinstance(v[0], ast.stmt)]
+    where = [(b[i - 1] if i else None) for b in lists for i, st in enumerate(b) if ast.unparse(st) == "committed = True"]
+    if [ast.unparse(p) if p is not None else None for p in where] != ["await db.commit()"]:
+        out.append("`committed` becomes true somewhere else than right behind the commit")
+    if len(_stores(fn, "committed")) != 2:
+        out.append("`committed` is set %d times, not at the start and behind the commit" % len(_stores(fn, "committed")))
+    return out
+
+
+def test_vi_the_bug_reports_marker_is_cleared_behind_the_commit_alone():
+    """SLOW_LISTED's `_start` holds no key because of a condition the walk does not read. Two planted changes are seen:
+    the condition left out, and the word set in front of the commit."""
+    fn = _fn("submit_bug_report")
+    assert _clear_problems(fn) == []
+    without = copy.deepcopy(fn)
+    (cond,) = [n for n in ast.walk(without) if isinstance(n, ast.If) and ast.unparse(n.test) == "committed"
+               and "_start(" in ast.unparse(n)]
+    cond.test = ast.Constant(True)
+    assert any("queued whether" in p for p in _clear_problems(without)), _clear_problems(without)
+    early = copy.deepcopy(fn)
+    (body, i) = next((v, i) for n in ast.walk(early) for v in vars(n).values() if isinstance(v, list)
+                     for i, st in enumerate(v) if isinstance(st, ast.stmt) and ast.unparse(st) == "committed = True")
+    body[i - 1], body[i] = body[i], body[i - 1]
+    assert any("somewhere else" in p for p in _clear_problems(early)), _clear_problems(early)
 
 
 def test_vi_planted_slow_step_is_found_and_control_is_not():

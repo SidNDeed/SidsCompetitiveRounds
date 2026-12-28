@@ -152,7 +152,7 @@ def test_a_reply_reaches_the_ban_page_as_admin_whatever_mail_from_and_names_no_a
             r = await K.thread(c, token)
             out["page"] = (r.status_code, r.json(), r.text)
             r = await c.get(K.ME, headers=K.bh(token))
-            out["rev"] = r.json()["appeal_rev"]
+            out["rev"] = (r.json()["appeal_rev"], await K.revision(env, mid, rid))
             out["admins"] = (a1, a2)
     case(monkeypatch, body, prefix="bmail")
     assert out["reply"][0] == 200, out["reply"]
@@ -163,7 +163,7 @@ def test_a_reply_reaches_the_ban_page_as_admin_whatever_mail_from_and_names_no_a
         ("admin", "Re: Page subject", "Reply from the admins"), ("you", "Page subject", "Page body")], page
     assert all(list(i) == K.ITEM_KEYS for i in page["items"]), page
     assert _no_admin_in(raw, out["admins"]) == [], raw
-    assert out["rev"] == 2
+    assert out["rev"][0] == out["rev"][1], out["rev"]
 
 
 def test_a_block_stops_the_reply_and_a_suppressed_copy_is_never_shown(monkeypatch):
@@ -181,9 +181,10 @@ def test_a_block_stops_the_reply_and_a_suppressed_copy_is_never_shown(monkeypatc
             out["copy"] = await env.conn.fetchval(
                 "SELECT delivery FROM mail_recipients WHERE message_id = $1::uuid AND recipient_id = $2", rid, p.id)
             out["page"] = [i["from"] for i in (await K.thread(c, token)).json()["items"]]
-            out["rev"] = (await c.get(K.ME, headers=K.bh(token))).json()["appeal_rev"]
+            rev = (await c.get(K.ME, headers=K.bh(token))).json()["appeal_rev"]
+            out["rev"] = rev == await K.revision(env, mid)
     case(monkeypatch, body, prefix="bmail")
-    assert out["copy"] == "suppressed" and out["page"] == ["you"] and out["rev"] == 1, out
+    assert out["copy"] == "suppressed" and out["page"] == ["you"] and out["rev"] is True, out
 
 
 @pytest.mark.parametrize("mutant", [False, True])
@@ -493,7 +494,7 @@ def test_a_purged_root_leaves_the_thread_on_the_page_and_out_of_every_other_read
             out["page"] = [(i["from"], i["body"]) for i in r.json()["items"]]
             r = await c.get(K.ME, headers=K.bh(token))
             raws.append(r.text)
-            out["rev"] = r.json()["appeal_rev"]
+            out["rev"] = r.json()["appeal_rev"] == await K.revision(env, ra, rb)
             await env.conn.execute("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = $1", p.sid)
             await K.session(env, p)
             _t, reads = await K.player_reads(c, p, [root, ra, rb])
@@ -522,7 +523,7 @@ def test_a_purged_root_leaves_the_thread_on_the_page_and_out_of_every_other_read
         assert out["page"] == [] and out["rb_copies"]["player"] == "ban_page", out
         return
     assert out["rb_copies"] == {"player": "ban_page", "A": "delivered"}, out["rb_copies"]          # (a)
-    assert out["page"] == [("admin", "B answers A"), ("admin", "A answers")] and out["rev"] == 2, out   # (b)
+    assert out["page"] == [("admin", "B answers A"), ("admin", "A answers")] and out["rev"] is True, out   # (b)
     assert out["leaks"] == [] and (out["status"]["unread"], out["status"]["revision"]) == (0, ""), out  # (c)
     assert out["rc_copy"] == "delivered" and out["status_after"] == 1, out                             # E3
 
@@ -813,7 +814,9 @@ MARK_STATEMENTS = {
         '372a34ea6bf003f0': "reads: the ban page's items and appeal_rev select by m.appeal_of = the caller",
     },
     ('main.py', '_MAIL_FANOUT_SQL'): {
-        '911c9456f7ef16a4': 'reads: the ban_page arm, the mark of the message being written',
+        # Moved on 2 January 2027: the friends' arm of the same statement leaves out a game in which one of the two was
+        # absent (ffa_match_players.absent). What it reads of the mark is the same.
+        '64a88e13876fd057': 'reads: the ban_page arm, the mark of the message being written',
     },
     ('main.py', '_mail_finish_send'): {
         '9a1873c6a9e6ce8a': "the parameter: the caller's value, passed on",

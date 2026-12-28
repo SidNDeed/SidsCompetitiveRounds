@@ -40,6 +40,8 @@ U = _load("_srv_seat_runner", HERE / "evidence" / "match-hold-mutation-runner.py
 CASES = [("C", row["row"], row) for row in C.ROWS]
 CASES += [("U", mid, row) for mid, row in U.MUTANTS.items()]
 
+# H3.fq.G and H3.fq.R left this set on 2 January 2027: their ground is gone. The automatic free-for-all queue is closed,
+# POST /ffa/queue/join answers everybody 404, so the route has no gate that a seat could be let through or refused at.
 BASE_C = frozenset(('L1.BOUND',
  'F1.M2.ROSTER',
  'MERGED.FIX1.M1.ROLLBACK',
@@ -72,8 +74,6 @@ BASE_C = frozenset(('L1.BOUND',
  'H3.fe.R',
  'H3.fl.G',
  'H3.fl.R',
- 'H3.fq.G',
- 'H3.fq.R',
  'F1.H4.RECEIPT',
  'F1.H4.DELETE_WINDOW',
  'F1.H4.RETRY',
@@ -370,7 +370,7 @@ def test_srv_registry_census(capsys):
     u_ids = list(U.MUTANTS)
     assert len(c_ids) == len(set(c_ids)) and len(u_ids) == len(set(u_ids))
     assert BASE_C <= set(c_ids) and BASE_U <= set(u_ids), "a pre-existing registry row disappeared"
-    assert len(BASE_C) == 38 and len(BASE_U) == 73
+    assert len(BASE_C) == 36 and len(BASE_U) == 73
     assert len(CASES) == len(c_ids) + len(u_ids)
     assert len({(family, mid) for family, mid, row in CASES}) == len(CASES)
     _check_intended_sources()

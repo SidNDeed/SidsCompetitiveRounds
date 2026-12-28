@@ -1084,6 +1084,7 @@ N8_ANSWERS = {
     ("POST", "/api/v1/team/queue/leave"): (200, "left"),
     ("POST", "/api/v1/ovt/queue/leave"): (200, "ok"),
     ("POST", "/api/v1/ffa/queue/leave"): (200, "ok"),
+    ("POST", "/api/v1/ffa/queue/join"): (404, "The FFA queue is closed"),     # it answers everybody the same: the automatic queue is gone
     ("POST", "/api/v1/team/lobby/leave"): (200, "ok"),
     ("POST", "/api/v1/ovt/lobby/leave"): (200, "ok"),
     # LEAVE-FREE-1's two room exits, each sent for a seat the account holds in the series it names
@@ -1137,6 +1138,7 @@ def _n8_requests(p, ids):
         ("POST", "/api/v1/team/queue/leave"): ("/api/v1/team/queue/leave", {"params": q, "headers": held}),
         ("POST", "/api/v1/ovt/queue/leave"): ("/api/v1/ovt/queue/leave", {"params": q, "headers": held}),
         ("POST", "/api/v1/ffa/queue/leave"): ("/api/v1/ffa/queue/leave", {"params": q, "headers": held}),
+        ("POST", "/api/v1/ffa/queue/join"): ("/api/v1/ffa/queue/join", {"json": {"steam_id": sid}, "headers": held}),
         ("POST", "/api/v1/team/lobby/leave"): ("/api/v1/team/lobby/leave", {"params": q, "headers": held}),
         ("POST", "/api/v1/ovt/lobby/leave"): ("/api/v1/ovt/lobby/leave", {"params": q, "headers": held}),
         ("POST", "/api/v1/team/queue/room-exit"): ("/api/v1/team/queue/room-exit", {
@@ -1674,7 +1676,7 @@ stuck match_ref longest | 404 Not Found | 422 match_ref is missing or not valid 
 # id does not complete (M:19336). No statement of the route's own handler binds the id, in either mode of the
 # check (test_n3_the_eight_held_rows_...). Not repaired here: they join the filed class item.
 SWEEP_HELD = ("signup", "unsignup", "force_vote", "forfeit")
-SWEEP_5XX = {(label, "steam_id", probe): "main.py:19336 session_check_unavailable"
+SWEEP_5XX = {(label, "steam_id", probe): "main.py:19335 session_check_unavailable"
              for label in SWEEP_HELD for probe in ("nul", "lone")}
 
 
