@@ -162,7 +162,7 @@ class _Savepoint:
 _SLOTS = ("t1a", "t1b", "t2a", "t2b")
 _SERIES = {"series_id": "series-1", "completed_at": None, "created_at": None, "rules": None,
            "t1_series_wins": 2, "t2_series_wins": 1, "winner_team": 1}
-_GAME = {"match_id": "game-1", "ended_at": None, "t1_rounds_won": 3, "t2_rounds_won": 1,
+_GAME = {"series_id": "series-1", "match_id": "game-1", "ended_at": None, "t1_rounds_won": 3, "t2_rounds_won": 1,
          "t1_points_total": 9, "t2_points_total": 4, "duration_seconds": 300}
 for _p in _SLOTS:
     _SERIES.update({f"{_p}_id": f"pid-{_p}", f"{_p}_sid": f"sid-{_p}", f"{_p}_name": _p,

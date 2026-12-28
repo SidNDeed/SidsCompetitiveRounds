@@ -33,6 +33,13 @@ ids that a change moved go to the moderator log, which an admin can read. A buil
 of an account on the admin roster, and never one that is registered as a release
 (ob_markable); once it is there, the account is not asked about again.
 
+A record may also state the module id and the length of its file
+(seat_evidence.DLL_ID). Beside a release that is registered with its own
+(migration 523) they say whether the file is that release changed after the
+build, or a file that we do not know (ob_file_words). The player's game states
+both, so the words name that player and say so; no check reads them and no
+state here rests on them.
+
 `run` is the caller's way to send one statement: await run(sql, binds) -> a
 list of dicts (the page's own, which holds each statement to the read's
 deadline).
@@ -51,8 +58,27 @@ OB_TABLE_SQL = "SELECT to_regclass('own_test_builds') IS NOT NULL t"
 # tests of a build and of an account are the ones judging and the admin check
 # use: the registered tuple (review_measures seat.build_registered) and
 # admin_users. `released` goes by the build id alone.
+# Then the name of the record's player; what the record states of its file's
+# module id and length; `released_file`: its file is registered, under whatever
+# version and source; the release that has the stated module id (both looks take the same
+# row); `release_known`: every release of the stated version and variant has a
+# module id, null when there is none. A tester build (source beta) is no
+# release here. The two columns are read out of the whole row, so a table
+# without them (before migration 523, or after its rollback) reads as null.
 OB_RECORDS_SQL = """
-SELECT w.fid, e.dll_sha256 sha, e.build_commit,
+SELECT w.fid, e.dll_sha256 sha, e.build_version, e.build_commit,
+       (SELECT p.display_name FROM players p WHERE p.id = e.seat_player_id) AS player,
+       e.payload->'dll_id'->>0 AS module_id, e.payload->'dll_id'->>1 AS file_length,
+       EXISTS (SELECT 1 FROM mod_release_digests d WHERE d.dll_sha256 = e.dll_sha256) AS released_file,
+       (SELECT d.version FROM mod_release_digests d
+         WHERE d.source = 'release' AND to_jsonb(d)->>'module_id' = e.payload->'dll_id'->>0
+         ORDER BY d.version, d.variant, d.commit_sha, d.dll_sha256 LIMIT 1) AS same_version,
+       (SELECT to_jsonb(d)->>'file_length' FROM mod_release_digests d
+         WHERE d.source = 'release' AND to_jsonb(d)->>'module_id' = e.payload->'dll_id'->>0
+         ORDER BY d.version, d.variant, d.commit_sha, d.dll_sha256 LIMIT 1) AS same_length,
+       (SELECT bool_and(to_jsonb(d)->>'module_id' IS NOT NULL) FROM mod_release_digests d
+         WHERE d.source = 'release' AND d.version = e.build_version
+           AND d.variant = COALESCE(e.build_variant, '')) AS release_known,
        EXISTS (SELECT 1 FROM mod_release_digests d
                 WHERE d.version = e.build_version AND d.variant = COALESCE(e.build_variant, '')
                   AND d.commit_sha = COALESCE(e.build_commit, '')
@@ -181,10 +207,50 @@ def ob_id_words(recs, listed):
                         for sha, commit in sorted(ours)) or None
 
 
-def ob_block(state, can_mark=False, can_unmark=False, id_words=None) -> dict:
+OB_NAME_MAX = 64                              # the page's own cut of a name (admin_cheat_page.CP_NAME_MAX)
+OB_FILE_CHANGED = ("The game of %s states the module id of release %s and another file, %s: "
+                   "changed after the build.")
+OB_FILE_ELSEWHERE = ("The game of %s states version %s and a module id that is not that release's: "
+                     "a file that we do not know. It can be a build of ours that is neither registered nor on the list, "
+                     "a build made elsewhere, or a file to which a tool gave a new id.")
+OB_FILE_STATED = "This is what a player's game stated. It is no proof."
+
+
+def _ob_who(rec) -> str:
+    name = rec.get("player")
+    return '"%s"' % name[:OB_NAME_MAX] if name else "one of the two players"
+
+
+def _ob_length_words(stated, release) -> str:
+    by = int(stated) - int(release)
+    if by == 0:
+        return "of the same length"
+    return "%d byte%s %s" % (abs(by), "" if abs(by) == 1 else "s", "longer" if by > 0 else "shorter")
+
+
+def ob_file_words(recs, listed):
+    """How the files of a finding's game that are neither registered nor on our list came to be, as far as their
+    records state it, each with the name of the record's player, or None: no such file, a record without a module id,
+    or a stated version of which a release stands without one. Nothing is said of a file on an account of the admin
+    roster (ob_id_words names it as ours), nor of a release's own file that a record states with another version."""
+    said = set()
+    for r in recs:
+        if not r.get("sha") or r.get("registered") is True or r["sha"] in listed or not r.get("module_id"):
+            continue
+        if r.get("on_roster") is True or r.get("released_file") is True:
+            continue
+        if r.get("same_version"):
+            said.add(OB_FILE_CHANGED % (_ob_who(r), r["same_version"],
+                                        _ob_length_words(r["file_length"], r["same_length"])))
+        elif r.get("release_known") is True:
+            said.add(OB_FILE_ELSEWHERE % (_ob_who(r), r["build_version"]))
+    return " ".join([*sorted(said), OB_FILE_STATED]) if said else None
+
+
+def ob_block(state, can_mark=False, can_unmark=False, id_words=None, file_words=None) -> dict:
     """What an answer says of one finding's build."""
     return {"state": state, "words": OB_STATE_WORDS.get(state), "can_mark": can_mark, "can_unmark": can_unmark,
-            "id_words": id_words}
+            "id_words": id_words, "file_words": file_words}
 
 
 def ob_blocks(recs, listed, have_table) -> dict:
@@ -196,7 +262,7 @@ def ob_blocks(recs, listed, have_table) -> dict:
     return {fid: ob_block(ob_state_of(rs, listed),
                        bool(have_table and set(ob_markable(rs)) - listed),
                        bool(have_table and any(r.get("sha") in listed for r in rs)),
-                       ob_id_words(rs, listed))
+                       ob_id_words(rs, listed), ob_file_words(rs, listed))
             for fid, rs in by.items()}
 
 

@@ -59,6 +59,10 @@ def test_the_version_answer_says_that_the_age_of_a_leave_is_read(monkeypatch, se
     async def _mode():
         return "off"
     monkeypatch.setattr(main.read_gate, "current_mode", _mode)
+
+    async def _no_switch(*_names):
+        return 0
+    monkeypatch.setattr(main.read_gate, "advert_switch_bits", _no_switch)      # no database here
     request = SimpleNamespace(headers={} if sent is None else {"x-mod-version": sent})
     body = asyncio.run(main.get_mod_version(request))
     assert body.get("leave_seen_ago") is (True if told else None)

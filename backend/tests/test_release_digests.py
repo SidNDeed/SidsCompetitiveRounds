@@ -155,6 +155,8 @@ def test_d1_server_rules_equal_the_server_modules():
     assert se._BUILD_PART.pattern == rrd.BUILD_PART.pattern
     assert se._HEX64.pattern == rrd.HEX64.pattern
     assert tuple(se.RELEASE_SOURCES) == rrd.SOURCES
+    assert rrd.MODULE_ID.fullmatch(fx.MODULE_ID) and not rrd.MODULE_ID.fullmatch(fx.MODULE_ID.upper())
+    assert se.DLL_ID([fx.MODULE_ID, rrd.FILE_BYTES_MAX]) and not se.DLL_ID([fx.MODULE_ID, rrd.FILE_BYTES_MAX + 1])
     assert ice.W["id_max"] >= len(rrd.GAME_FILES) + len(rrd.LOADER_FILES)
     main_src = _src("backend", "api", "main.py")
     assert '@app.post("%s", tags=["Admin"])' % rrd.RELEASE_ROUTE in main_src
@@ -173,6 +175,35 @@ def test_d2_build_identity_reads_the_fixture(pe32plus, wide_heaps, pad):
     assert got["dll_sha256"] == hashlib.sha256(data).hexdigest()
     assert got["guid"] == fx.GUID and got["plugin_type"] == ("CompetitiveRounds", "Plugin")
     assert got["informational"] == "1.0.0+" + fx.FULL_SHA
+    assert (got["module_id"], got["length"]) == (fx.MODULE_ID, len(data))
+
+
+def test_d2_a_module_id_outside_its_heap_is_refused_and_a_changed_file_keeps_it():
+    data = fx.build_assembly(version="1.41.0")
+    md = rrd._Metadata(data)
+    assert md.module_id() == fx.MODULE_ID                            # control
+    md._guids = (md._guids[0], 15)
+    with pytest.raises(rrd.Refused, match="outside its heap"):
+        md.module_id()
+    longer = rrd.build_identity(data + b"\0")                        # bytes added after the build: another digest,
+    assert longer["module_id"] == fx.MODULE_ID and longer["length"] == len(data) + 1      # the same module id
+    assert longer["dll_sha256"] != hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize("wide_heaps", [False, True])
+@pytest.mark.parametrize("module_guid, want", [(1, fx.MODULE_ID), (2, fx.MODULE_ID_2)])
+def test_d2_the_module_id_is_the_one_the_module_row_names(module_guid, want, wide_heaps):
+    """Two different GUIDs in the heap, and the row names the first or the
+    second: neither the heap's first nor its last is taken for granted."""
+    data = fx.build_assembly(guids=2, module_guid=module_guid, wide_heaps=wide_heaps)
+    assert fx.MODULE_ID != fx.MODULE_ID_2 and rrd.MODULE_ID.fullmatch(fx.MODULE_ID_2)
+    assert rrd.build_identity(data)["module_id"] == want
+
+
+@pytest.mark.parametrize("module_guid", [0, 3])
+def test_d2_a_module_row_that_names_no_guid_of_the_heap_is_refused(module_guid):
+    with pytest.raises(rrd.Refused, match="outside its heap"):
+        rrd.build_identity(fx.build_assembly(guids=2, module_guid=module_guid))
 
 
 @pytest.mark.parametrize("informational,infos,commit", [
@@ -352,9 +383,9 @@ def test_d5_dry_run_prints_every_row_and_sends_nothing(tmp_path, install):
                            "--dry-run"), {}, rec)
     assert code == rrd.EXIT_OK and rec.calls == []
     sha = hashlib.sha256(data).hexdigest()
-    assert ("WOULD    release   version=1.41.0 variant=standalone commit=%s dll_sha256=%s source=release"
-            % (fx.FULL_SHA[:12], sha)) in out
-    assert "signs target 1.41.0|standalone|%s|%s\n" % (fx.FULL_SHA[:12], sha) in out
+    assert ("WOULD    release   version=1.41.0 variant=standalone commit=%s dll_sha256=%s source=release "
+            "module_id=%s file_length=%d\n" % (fx.FULL_SHA[:12], sha, fx.MODULE_ID, len(data))) in out
+    assert "signs target 1.41.0|standalone|%s|%s|%s|%d\n" % (fx.FULL_SHA[:12], sha, fx.MODULE_ID, len(data)) in out
     for fid, (name, digest) in expected.items():
         assert "game_file id=%-2d game_version=steam.%s sha256=%s  %s" % (fid, fx.BUILD_ID, digest, name) in out
         assert "signs target %d|steam.%s|%s\n" % (fid, fx.BUILD_ID, digest) in out
@@ -407,6 +438,7 @@ class _Server:
         if parts.path == rrd.RELEASE_ROUTE:
             action, key = "release_digest", (q["version"], q["variant"], q["commit"], q["dll_sha256"])
             target = "|".join(key) + ("" if q.get("source", "release") == "release" else "|" + q["source"])
+            target += "|%s|%s" % (q["module_id"], q["dll_length"])
         else:
             action, key = "game_file_digest", (int(q["file_id"]), q["game_version"], q["sha256"])
             target = "%d|%s|%s" % key
@@ -435,6 +467,29 @@ def test_d6_a_second_run_inserts_nothing_and_says_so(tmp_path, install):
     assert out.count("(already registered)") == 18
 
 
+def test_d6_a_release_that_is_given_its_module_id_is_said_apart(tmp_path):
+    dll, _data = _dll(tmp_path)
+    code, out = _run(_argv(dll, "1.41.0", None, "--admin", _admin()),
+                     {"ADMIN_HMAC_SECRET": SECRET, "SCR_API_BASE": "http://t"},
+                     lambda _url, _headers: (200, '{"status":"completed"}'))
+    assert code == rrd.EXIT_OK and "FILLED   release   version=1.41.0" in out and "INSERTED" not in out
+    assert "DONE     1 rows: 0 inserted, 0 already registered, 1 given its module id." in out
+
+
+def test_d6_a_release_that_stands_with_another_module_id_stops_the_run(tmp_path, install):
+    root, _expected = install
+    dll, _data = _dll(tmp_path)
+    asked = []
+
+    def server(url, _headers):
+        asked.append(url)
+        return 200, '{"status":"differs"}'
+    code, out = _run(_argv(dll, "1.41.0", root, "--admin", _admin()),
+                     {"ADMIN_HMAC_SECRET": SECRET, "SCR_API_BASE": "http://t"}, server)
+    assert code == rrd.EXIT_SERVER and len(asked) == 1
+    assert "DIFFERS  release   version=1.41.0" in out and "DONE" not in out and "HELD" not in out
+
+
 def test_d6_a_refused_row_stops_the_run(tmp_path, install):
     root, _expected = install
     dll, _data = _dll(tmp_path)
@@ -456,6 +511,33 @@ def test_d6_beta_source_signs_its_source(tmp_path):
 
 # -- D7: the emitted migration ----------------------------------------------------------------
 
+# The limits every migration of the house sets behind its BEGIN, written out here: a generated file too waits a bounded
+# time for a lock and runs a bounded time, and its COMMIT never waits for a standby.
+LIMITS = ("SET LOCAL lock_timeout = '5s'", "SET LOCAL idle_in_transaction_session_timeout = '5s'",
+          "SET LOCAL statement_timeout = '25s'", "SET LOCAL synchronous_commit = local")
+
+
+def _runs_in_its_limits(sql):
+    """One BEGIN, and the four limits right behind it, before any other statement."""
+    code = [line for line in sql.splitlines() if line.strip() and not line.startswith("--")]
+    return code.count("BEGIN;") == 1 and code[:5] == ["BEGIN;", *(s + ";" for s in LIMITS)]
+
+
+def test_d7_every_committed_file_of_the_step_runs_in_its_limits():
+    """Three were made before the limits were in the generator, and are applied:
+    they are named, not made anew. A new one has to have them."""
+    folder = os.path.join(REPO, "backend", "sql")
+    made = {}
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".sql"):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                sql = f.read()
+            if "-- Generated by tools/register_release_digests.py " in sql[:4000]:
+                made[name] = _runs_in_its_limits(sql)
+    older = {"400_card_pool_census.sql", "411_release_digests_v1410.sql", "412_release_digests_v1410_ts.sql"}
+    assert older <= set(made) and {name for name, limited in made.items() if not limited} == older, made
+
+
 def test_d7_emit_sql_shape_and_no_overwrite(tmp_path, install):
     root, expected = install
     dll, data = _dll(tmp_path)
@@ -471,10 +553,12 @@ def test_d7_emit_sql_shape_and_no_overwrite(tmp_path, install):
     assert ("RAISE NOTICE 'migration fixture_release_digests.sql: 1 release row(s) and 17 game-file row(s) present';"
             in blocks[0])
     statements = [s for s in re.split(r";\s*\n", body.replace(blocks[0], "DO;")) if s.strip()]
-    assert [s.split()[0] for s in statements] == ["BEGIN", "INSERT", "INSERT", "DO", "COMMIT"]
+    assert tuple(s.strip() for s in statements[1:5]) == LIMITS, "the file runs without its limits"
+    assert [s.split()[0] for s in statements[:1] + statements[5:]] == ["BEGIN", "INSERT", "UPDATE", "INSERT", "DO", "COMMIT"]
+    assert "module_id IS NULL" in statements[6]                      # a release that has one keeps it
     assert sql.count("ON CONFLICT DO NOTHING;") == 2
-    assert ("('1.41.0', 'standalone', '%s', '%s', 'release')" % (fx.FULL_SHA[:12], hashlib.sha256(data).hexdigest())
-            in sql)
+    assert ("('1.41.0', 'standalone', '%s', '%s', 'release', '%s', %d)"
+            % (fx.FULL_SHA[:12], hashlib.sha256(data).hexdigest(), fx.MODULE_ID, len(data)) in sql)
     for fid, (name, digest) in expected.items():
         assert "(%d, 'steam.%s', '%s')" % (fid, fx.BUILD_ID, digest) in sql
     before = target.read_bytes()
@@ -505,7 +589,7 @@ def test_d7_a_value_the_landing_refuses_is_refused_before_anything_is_written(tm
     assert code == rrd.EXIT_OK and "DRY RUN  18 rows would be registered" in out, out
     game = {"kind": "game_file", "file_id": 0, "game_version": label, "sha256": "a" * 64, "name": "x.dll", "size": 1}
     release = {"kind": "release", "version": label, "variant": "standalone", "commit": "0" * 12,
-               "source": "release", "dll_sha256": "b" * 64}
+               "source": "release", "dll_sha256": "b" * 64, "module_id": fx.MODULE_ID, "file_length": 5}
     for rows in ([game], [release], [release, game]):
         with pytest.raises(rrd.Refused, match="names search_path or set_config"):
             rrd.migration_text("401_safe.sql", rows)
@@ -535,6 +619,8 @@ def test_real_dll_when_named():
     full = re.findall(rb"\+([0-9a-f]{40})\x00\x00", data)
     assert len(set(full)) == 1 and got["commit"] == full[0].decode()[:12]
     assert got["variant"] == "standalone" and got["dll_sha256"] == hashlib.sha256(data).hexdigest()
+    import uuid
+    assert data.count(uuid.UUID(got["module_id"]).bytes_le) >= 1 and got["length"] == len(data)
     print("real DLL: version %s variant %s commit %s sha256 %s"
           % (got["version"], got["variant"], got["commit"], got["dll_sha256"]))
 

@@ -155,6 +155,8 @@ KIND = _I(0, 9)
 PID = _I(0, I32_MAX)
 SINCE = _I(-1, 600000)
 DLL = _A(_S(re.compile(r"(?:[0-9a-f]{64})?"), 64), _ENUM("ok", "no_location", "read_failed"))
+# The module id that the compiler wrote into the file, as the client prints one, and the file's length in bytes
+DLL_ID = _A(_S(re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"), 36), _I(1, 2 ** 26))
 
 ENTRY = {
     "blk_sent": _A(I32, KIND, ORD, MS),
@@ -175,6 +177,8 @@ RECORD_SPEC = (
     ("end", _ENUM("left", "other_left", "lost", "closing")),
     ("build", _A(_S(_BUILD_PART, 16), _S(_BUILD_PART, 16), _S(_BUILD_PART, 12))),
     ("dll", DLL),
+    # OPTIONAL, and when present exactly here (after dll); a client sends it once an answer said RECORD_TAKES
+    ("dll_id", DLL_ID),
     ("game_dll", DLL),
     ("compat", _ENUM("pass", "not_run")),
     ("foreign", _A(_I(0, 9999), _I(0, 9999))),
@@ -187,7 +191,8 @@ RECORD_SPEC = (
     ("age_b", _L(ENTRY["age_b"])),
     ("drift", _A(_I(-100000000, 100000000), CNT, CNT)),
     ("cad", _A(_I(0, 600000), _I(0, 600000), _I(0, 600000), _I(0, 600000), _I(0, 600000))),
-    ("obs", _A(*([CNT] * 10))),
+    # null: no view batch of the other player was read. Ten numbers, zeros too, are a row as before
+    ("obs", _N(_A(*([CNT] * 10)))),
     ("other_build", _S(_OTHER_BUILD, 46)),
     ("other_caps", _L(_S(_CAP_NAME, 32), 64)),
     ("other_pub", _N(_A(*([CNT] * 6)))),
@@ -205,7 +210,7 @@ RECORD_SPEC = (
     ("omit", _O(tuple((k, CNT) for k in LIST_ORDER))),
 )
 RECORD_KEYS = tuple(k for k, _ in RECORD_SPEC)
-OPTIONAL_KEYS = ("end",)
+OPTIONAL_KEYS = ("end", "dll_id")
 
 
 # blk_sent's fourth element, `own_open`, in contract 2 AS SHIPPED (1.41.0): a
@@ -1741,6 +1746,11 @@ async def purge_pass(session_factory) -> dict:
 
 # -- the route's store (called by main.submit_seat_evidence) -----------------
 
+# The optional keys a client may send only to a server that knows them: an older one refuses a record with a key it
+# does not know. Each accept answer names them, since it comes from the box that stores the record.
+RECORD_TAKES = ("dll_id",)
+
+
 async def store_record(db, env: dict, rec: dict, seat_id, other_id, header_version) -> dict:
     """Insert the first record for (stable key, seat), or answer the repeat.
     Serialized per seat by a transaction advisory lock, so the hourly cap and
@@ -1756,7 +1766,7 @@ async def store_record(db, env: dict, rec: dict, seat_id, other_id, header_versi
     if prior is not None:
         if (prior["attach_key"] == env["attach"] and prior["other_player_id"] == other_id
                 and prior["payload_sha256"] == digest):
-            return {"status": "already_recorded"}
+            return {"status": "already_recorded", "takes": list(RECORD_TAKES)}
         kind = ("attach_key" if prior["attach_key"] != env["attach"]
                 else "other_seat" if prior["other_player_id"] != other_id else "payload")
         await db.execute(text(
@@ -1781,7 +1791,7 @@ async def store_record(db, env: dict, rec: dict, seat_id, other_id, header_versi
          "sha": dll[0] or None, "st": dll[1], "co": rec["compat"],
          "p": env["record_text"], "dg": digest, "n": len(env["record_bytes"])})
     await db.commit()
-    return {"status": "recorded"}
+    return {"status": "recorded", "takes": list(RECORD_TAKES)}
 
 
 # -- the compat-outcome store and the release registry -----------------------
@@ -1839,10 +1849,15 @@ async def store_compat(db, c: dict, player_id, mod_version) -> dict:
 RELEASE_SOURCES = ("release", "beta")
 
 
-async def register_digest(db, version, variant, commit, sha, source="release") -> dict:
+async def register_digest(db, version, variant, commit, sha, source="release", module_id=None,
+                          file_length=None) -> dict:
     """Admin registration of one release tuple (the uploaded release asset's
     digest is the authority, never a local rebuild). `source` is `release`,
-    or `beta` for a tester build the maintainer names."""
+    or `beta` for a tester build the maintainer names. `module_id` and
+    `file_length`, both or neither, are that file's own (migration 523): a
+    release that stands without them is given them (`completed`), one that has
+    them keeps them, and `differs` says that they are others than the ones
+    given. Without them no statement names their columns."""
     if source not in RELEASE_SOURCES:
         raise EvidenceRefused(422, "release_source")
     if not (isinstance(version, str) and _BUILD_PART.fullmatch(version) and 0 < len(version) <= 16
@@ -1850,12 +1865,31 @@ async def register_digest(db, version, variant, commit, sha, source="release") -
             and isinstance(commit, str) and _BUILD_PART.fullmatch(commit) and len(commit) <= 12
             and isinstance(sha, str) and _HEX64.fullmatch(sha)):
         raise EvidenceRefused(422, "release_tuple")
+    given = module_id is not None or file_length is not None
+    if given and not DLL_ID([module_id, file_length]):
+        raise EvidenceRefused(422, "release_module")
+    key = {"v": version, "var": variant, "c": commit, "s": sha}
+    own = {"m": module_id, "l": file_length} if given else {}
     got = (await db.execute(text(
+        "INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source, module_id, file_length) "
+        "VALUES (:v, :var, :c, :s, :src, :m, :l) ON CONFLICT DO NOTHING RETURNING version" if given else
         "INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
         "VALUES (:v, :var, :c, :s, :src) ON CONFLICT DO NOTHING RETURNING version"),
-        {"v": version, "var": variant, "c": commit, "s": sha, "src": source})).first()
+        {**key, "src": source, **own})).first()
+    word = "registered" if got else "already_registered"
+    if given and not got:
+        if (await db.execute(text(
+                "UPDATE mod_release_digests SET module_id = :m, file_length = :l "
+                "WHERE version = :v AND variant = :var AND commit_sha = :c AND dll_sha256 = :s "
+                "  AND module_id IS NULL RETURNING version"), {**key, **own})).first():
+            word = "completed"
+        elif not (await db.execute(text(
+                "SELECT version FROM mod_release_digests "
+                "WHERE version = :v AND variant = :var AND commit_sha = :c AND dll_sha256 = :s "
+                "  AND module_id = :m AND file_length = :l"), {**key, **own})).first():
+            word = "differs"
     await db.commit()
-    return {"status": "registered" if got else "already_registered"}
+    return {"status": word}
 
 
 # -- the admin read ----------------------------------------------------------

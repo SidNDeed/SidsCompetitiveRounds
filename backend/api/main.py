@@ -43,7 +43,7 @@ import card_evidence as _cev, movement_evidence as _mev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
 import identity_clock_evidence as _ice, team_evidence as _tev
-import conn_ranges as _conn_ranges, seen_play as _seen_play; import mode_evidence as _mode, team_attach as _tatt  # noqa: E702 (one line: main.py's line keys stay put)
+import conn_ranges as _conn_ranges, seen_play as _seen_play; import mode_evidence as _mode, team_attach as _tatt; import strict_blocks as _strict_blocks  # noqa: E702 (one line: main.py's line keys stay put)
 import build_manifest as _build_manifest   # standard library only: /health `build_manifest`
 import modlog as _modlog   # the moderator log's closed action list, labels and sentences (MODLOG-1)
 import discord_text as _dtext   # typed text in a Discord message the api composes (BOT-TEXT-ESCAPE-1)
@@ -121,7 +121,7 @@ from schemas import (
 # schema name (45 handlers to re-review for an import line). Kept apart, the
 # only route whose fingerprint moves is the one that reaches these: h2h_summary.
 # The observation rule's name walk, in its own statement for the same reason.
-from schemas import not_recorded_fields as _schema_not_recorded_fields
+from schemas import not_recorded_fields as _schema_not_recorded_fields, without_nulls as _schema_without_nulls
 from schemas import (
     H2HProfileBlock,
     H2HModesBlock,
@@ -5291,7 +5291,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:62291 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:62334 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5357,7 +5357,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:62108 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:62151 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5427,7 +5427,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:61105 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:61148 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -5721,7 +5721,7 @@ async def queue_cleanup_loop():
             print(f"[HOLD] report window janitor error: {type(e).__name__}: {e}")
         # Multiplayer region maps (migration 307, Sept 10): a row outlives its
         # last write by ONE HOUR at most — the consent copy's promise; the
-        # rule itself reads only maps under 180 s old. SKIP LOCKED so the
+        # rule itself reads only maps under 15 minutes old. SKIP LOCKED so the
         # sweep never waits behind a live upsert. Static literal on purpose:
         # the boot self-test EXPLAINs it (deploy the migration before the api).
         try:
@@ -6490,31 +6490,31 @@ async def queue_cleanup_loop():
         except Exception as e:
             print(f"[LOBBY-BETS] janitor sweep error: {e}")
         # ── Queue-lease hygiene (migration 174) ─────────────────────────
-        # Its OWN try/except: a raise here must not kill the sweeps after it
-        # (learning #228 — one shared handler once silently killed every sweep
-        # behind it for a day).
+        # Its OWN try/except: a raise here must not kill the sweeps after it (learning #228 — one shared
+        # handler once silently killed every sweep behind it for a day).
         #
         # Note what this is NOT. It is not a strand-recovery path; leases
         # expire on read and a player is free the moment theirs lapses whether
         # or not this ever runs. It only (a) reclaims table space and (b)
         # releases a lease EARLY when its group has properly finished, so a
-        # normal sitting ending via a janitor close or the sitting-over heal
-        # frees its members immediately instead of after the 10-minute TTL.
+        # normal sitting ending via a janitor close or the sitting-over heal frees its members immediately instead of when their
+        # leases run out. A lease in use is left for the next minute; one taken anew since the snapshot ends this sweep, deleting nothing.
         try:
             async with async_session() as db:
+                await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
                 gone = await db.execute(text("""
-                    DELETE FROM queue_leases l
+                    DELETE FROM queue_leases WHERE player_id IN (SELECT l.player_id FROM queue_leases l
                      WHERE l.expires_at <= NOW() - INTERVAL '10 minutes'
                         OR (l.mode = 'ffa' AND l.group_id IS NOT NULL AND EXISTS (
                               SELECT 1 FROM ffa_lobbies x
                                WHERE x.id = l.group_id
                                  AND x.status NOT IN ('active', 'open')))
                         OR (l.mode = 'team' AND l.group_id IS NOT NULL AND EXISTS (
-                              SELECT 1 FROM team_series x
-                               WHERE x.id = l.group_id AND x.status <> 'active'))
+                              SELECT 1 FROM team_series x WHERE x.id = l.group_id AND x.status <> 'active'))
                         OR (l.mode = 'ovt' AND l.group_id IS NOT NULL AND EXISTS (
-                              SELECT 1 FROM ovt_series x
-                               WHERE x.id = l.group_id AND x.status <> 'active'))
+                              SELECT 1 FROM ovt_series x WHERE x.id = l.group_id AND x.status <> 'active'))
+                        OR (l.mode = 'ranked' AND l.acquired_at < NOW() - INTERVAL '30 seconds' AND EXISTS (SELECT 1
+                              FROM ranked_series x WHERE x.id = l.group_id AND (x.status <> 'active' OR x.invalidated_at IS NOT NULL))) FOR UPDATE SKIP LOCKED)
                     RETURNING mode
                 """))
                 n = len(gone.fetchall())
@@ -6522,7 +6522,7 @@ async def queue_cleanup_loop():
                 if n:
                     print(f"[LEASE-CLEANUP] released {n} finished/expired lease(s)")
         except Exception as e:
-            print(f"[QUEUE-CLEANUP] lease sweep error: {e}")
+            print(f"[QUEUE-CLEANUP] lease sweep error: {str(e).partition(chr(10))[0]}")   # its first line; the statement is long
         # ── Spectate game closure (bug 199 adjacent finding) ────────────
         # Own try/except, same reason as the lease sweep above (#228).
         #
@@ -8680,7 +8680,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD, server_batch3_build=_SERVER_BATCH3_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -8766,7 +8766,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               music_delist_build=_MUSIC_DELIST_BUILD,
                               server_fix_1114_build=_SERVER_FIX_1114_BUILD,
                               ask6_invites_build=_ASK6_INVITES_BUILD,
-                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD,
+                              casual_streak_build=_CASUAL_STREAK_BUILD, qclose_build=_QCLOSE_BUILD, server_batch2_build=_SERVER_BATCH2_BUILD, server_batch3_build=_SERVER_BATCH3_BUILD,
                               ban_expiry_build=_BAN_EXPIRY_BUILD, ban_left_clock_build=_BAN_LEFT_CLOCK_BUILD,
                               qdig_build=_QDIG_BUILD,
                               quarantine_needs_decision=_qdig_needs_decision_word(),
@@ -8871,20 +8871,17 @@ async def get_mod_version(request: Request = None):
         _INVOLUNTARY_CAUSE_CAPABILITY_FIELD: _involuntary,
         "leaderboard_active_days": LEADERBOARD_ACTIVE_DAYS,
     }
-    # Verified reads: the stage this box acts on (off | log | enforce |
-    # unknown), which a running client polls to learn a flip or a rollback, and
-    # the GET templates the gate never refuses for want of a read credential
-    # (from the live routing table). Present only for a request whose
-    # X-Mod-Version is READ_GATE_ADVERT_MIN or later; any other request (older,
-    # absent, unparseable) and a bare call with no request get the body above
-    # byte for byte. The header selects the response SHAPE only: both fields
-    # are readable by anyone, and nothing is admitted or refused on it.
+    # Only for a request whose X-Mod-Version is READ_GATE_ADVERT_MIN or later; any other one (older, absent, unparseable) and a bare call get the body above byte for byte. The header selects the response SHAPE only: nothing
+    # is admitted or refused on it. The stage this box acts on, polled to learn a flip or a rollback; the GET templates never refused for want of a read credential (the live routing table); the highest `caps` of a combat record and
+    # the highest `schema` of a card record, each the ingest's own; that a seat record may say "not observed"; that this build stores the stricter block count and the presses it is counted against (strict_blocks.py); the movement records the accept switches let in: 1 of 1v1 games, 2 of team games, 3 both, no key for neither; and, while the team switch is on, the highest `caps` of a team game's combat record, which is the 1v1 number: team_evidence._check_combat asks the same check_record.
     sent_version = request.headers.get("x-mod-version") if request is not None else None
     if read_gate.advert_requested(sent_version):
         body["read_gate"] = await read_gate.current_mode()
         body["read_gate_open"] = read_gate.ungated_templates(app.routes)
-        # POST /report-disconnect of this build reads `seen_ago_s`, so a client
-        # may keep a leave report that names no series and send it later. The
+        body["combat_caps_hi"] = _cbev.cm.WA3["caps_hi"]
+        body["card_schema_hi"] = _cev.cm.CARD_WIRE_2["schema"]
+        body["seat_obs_null"] = True    # `obs` of a seat record, 1v1 and team, may be null: no view batch of that player was read (seat_evidence.RECORD_SPEC)
+        # POST /report-disconnect of this build reads `seen_ago_s`, so a client may keep a leave report that names no series and send it later. The
         # server that answers here need not be the one that takes the report. The
         # one that takes it is always deployed first, so True means that it reads
         # the value, until a rollback: after one, a client can hold True until its
@@ -8893,6 +8890,9 @@ async def get_mod_version(request: Request = None):
         # report (400) and does not guess: in the place of a series id it carries
         # DC_AT_LEAVE_SERIES, which is a malformed id there.
         body["leave_seen_ago"] = True
+        body["blocks_strict"] = _strict_blocks.BLKSTRICT_TAKEN
+        if _moves := await read_gate.advert_switch_bits(_mev.MVE_SWITCH, _tev.SWITCH):
+            body.update(movement_evidence=_moves, **({"team_combat_caps_hi": _cbev.cm.WA3["caps_hi"]} if _moves & 2 else {}))
     # The joiner's region guard (connect-failure D3): advertised only while
     # this server enforces it. JOIN_REGION_GUARD ships False, so the answer
     # carries no such key and a gated joiner only logs a region mismatch.
@@ -10850,18 +10850,18 @@ async def admin_register_release_digest(
     variant: str = Query(..., max_length=16),
     commit: str = Query("", max_length=12),
     dll_sha256: str = Query(..., max_length=64),
-    source: str = Query("release", max_length=16),
+    source: str = Query("release", max_length=16), module_id: str = Query("", max_length=36), dll_length: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
     """Register one released build's tuple for the build comparison. The
     digest must be of the uploaded release asset. `source` is `release`
-    (the default) or `beta` (a tester build the maintainer names)."""
+    (the default) or `beta` (a tester build the maintainer names). `module_id` and `dll_length`, both or neither, are that file's own."""
     # The signed target names the source only when it is not the default, so
     # every existing release registration signs exactly as before.
-    target = f"{version}|{variant}|{commit}|{dll_sha256}" + ("" if source == "release" else f"|{source}")
+    target = f"{version}|{variant}|{commit}|{dll_sha256}" + ("" if source == "release" else f"|{source}") + (f"|{module_id}|{dll_length}" if module_id else "")
     await _require_admin(db, admin_steam_id, "release_digest", target, hmac_signature)
     try:
-        return await _sev.register_digest(db, version, variant, commit, dll_sha256, source)
+        return await _sev.register_digest(db, version, variant, commit, dll_sha256, source, module_id or None, dll_length or None)
     except _sev.EvidenceRefused as r:
         return _sev_refusal(r)
 
@@ -11893,7 +11893,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         # ADVISORY, outside the frozen 7-field HMAC canonical, groups nothing
         # here — the report endpoint resolves sittings from this column only.
         session_uuid=report.session_uuid,
-        **_match_net_seat_values(report, reporter_is_p1), **_seen_play.seenplay_columns(report, reporter_is_p1),
+        **_match_net_seat_values(report, reporter_is_p1), **_seen_play.seenplay_columns(report, reporter_is_p1), **_strict_blocks.blkstrict_columns(report, reporter_is_p1),
     )
     # Plain values for the duplicate answer, taken BEFORE anything can roll
     # back (a rollback expires every ORM object of this request).
@@ -17536,64 +17536,16 @@ async def get_player_build_type(
     )
 
 
-@app.get("/api/v1/players/{steam_id}/similar", response_model=SimilarPlayersResponse, tags=["Players"])
-async def get_similar_players(
-    steam_id: str,
-    limit: int = Query(5, ge=1, le=10),
-    db: AsyncSession = Depends(get_db),
-):
-    """Aug 6 item 1 — most similar players by profile vector: lifetime hit%,
-    block success %, ranked DPS, avg keys/sec, and build-type bucket shares.
+# What GET /api/v1/players/{id}/similar keeps (_shared_answer): who is in the
+# pool and what is worked out from their ranked games. Names and the lifetime
+# counters of the players row are read for each answer.
+_SIMILAR_POOL = 200   # how many are compared with the asked player
+_SIMILAR_KEPT = 220   # those, the asked player, and 19 to spare for players deleted since
+_SIMILAR_KEEP_S = 1800.0    # a pool as old as this is not given: the caller waits
 
-    Candidate pool: the 200 most-active players by non-invalidated RANKED
-    match count, floor 10 ranked matches (the >=10-completed-series bar
-    excluded too many real profiles). The pool bound keeps this a three-query
-    endpoint: one pool select, one batched DPS aggregate, one batched card
-    aggregate — scoring happens in Python over <=201 vectors.
 
-    The answer does not depend on whether any player carries a review flag
-    (small docket item c): the pool reads no flagged_matches row, so a
-    flagged player is pooled, scored and listed exactly as an unflagged one
-    with the same record. The pool used to leave out every player with an
-    undismissed suspected_macro flag, which made this public list change
-    with a flag that is reviewed in private. A review outcome reaches the
-    answer only through what it changes in the record itself: an
-    invalidated match leaves the ranked match count, DPS and card
-    aggregates this route reads."""
-    player = (await db.execute(
-        select(Player).where(Player.steam_id == steam_id)
-    )).scalar_one_or_none()
-    if not player:
-        raise HTTPException(status_code=404, detail="Player not found")
-
-    pool = (await db.execute(text("""
-        WITH rm AS (
-            SELECT m.player1_id AS pid FROM matches m
-             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
-            UNION ALL
-            SELECT m.player2_id FROM matches m
-             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
-        ),
-        counts AS (
-            SELECT rm.pid, COUNT(*) AS ranked_matches FROM rm GROUP BY rm.pid
-        )
-        SELECT p.id, p.steam_id, p.display_name,
-               p.bullets_fired, p.bullets_hit,
-               p.blocks_activated, p.blocks_successful,
-               p.keys_pressed_total, p.active_seconds_total,
-               c.ranked_matches
-          FROM counts c
-          JOIN players p ON p.id = c.pid
-         WHERE p.deleted_at IS NULL
-           AND p.id != :pid
-           AND c.ranked_matches >= 10
-         ORDER BY c.ranked_matches DESC
-         LIMIT 200
-    """), {"pid": player.id})).mappings().all()
-    if not pool:
-        return SimilarPlayersResponse()
-
-    all_ids = [r["id"] for r in pool] + [player.id]
+async def _similar_figures(db, pids: list) -> dict:
+    """{player id: (ranked DPS or None, build-type shares)} for each of `pids`."""
     # Batched ranked DPS per player — numerator and denominator share ONE
     # filter (#257: only rows carrying damage telemetry count, in both).
     dps_rows = (await db.execute(text("""
@@ -17616,7 +17568,7 @@ async def get_similar_players(
                AND COALESCE(m.duration_seconds, m.match_duration, 0) > 0
           ) s
          GROUP BY s.pid
-    """), {"pids": all_ids})).mappings().all()
+    """), {"pids": pids})).mappings().all()
     dps_by_pid = {}
     for r in dps_rows:
         dur = float(r["dur"] or 0)
@@ -17624,7 +17576,7 @@ async def get_similar_players(
             dps_by_pid[r["pid"]] = float(r["dmg"] or 0) / dur
 
     # Batched ranked card picks -> build-type shares per player. Bounded:
-    # <=201 players x <=~70 distinct cards.
+    # <=_SIMILAR_KEPT players x <=~70 distinct cards.
     card_rows = (await db.execute(text("""
         SELECT mc.player_id, mc.card_name, COUNT(*) AS picks
           FROM match_cards mc
@@ -17633,7 +17585,7 @@ async def get_similar_players(
            AND COALESCE(m.is_ranked, false)
            AND m.invalidated_at IS NULL
          GROUP BY mc.player_id, mc.card_name
-    """), {"pids": all_ids})).mappings().all()
+    """), {"pids": pids})).mappings().all()
     picks_by_pid: dict = {}
     for r in card_rows:
         picks_by_pid.setdefault(r["player_id"], {})[r["card_name"]] = int(r["picks"] or 0)
@@ -17644,6 +17596,97 @@ async def get_similar_players(
         if tot <= 0:
             return {b: 0.0 for b in BUILD_TYPE_BUCKETS}
         return {b: counts[b] / tot for b in BUILD_TYPE_BUCKETS}
+
+    return {pid: (dps_by_pid.get(pid), _shares(pid)) for pid in pids}
+
+
+async def _similar_pool(db) -> tuple:
+    """((player id, ranked DPS or None, build-type shares), ...) of the players
+    with 10 ranked games or more, most games first, equal counts by id. The
+    same for everybody: the asked player is left out by the route."""
+    pids = list((await db.execute(text("""
+        WITH rm AS (
+            SELECT m.player1_id AS pid FROM matches m
+             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
+            UNION ALL
+            SELECT m.player2_id FROM matches m
+             WHERE COALESCE(m.is_ranked, false) AND m.invalidated_at IS NULL
+        ),
+        counts AS (
+            SELECT rm.pid, COUNT(*) AS ranked_matches FROM rm GROUP BY rm.pid
+        )
+        SELECT p.id
+          FROM counts c
+          JOIN players p ON p.id = c.pid
+         WHERE p.deleted_at IS NULL
+           AND c.ranked_matches >= 10
+         ORDER BY c.ranked_matches DESC, p.id
+         LIMIT :kept
+    """), {"kept": _SIMILAR_KEPT})).scalars().all())
+    figures = await _similar_figures(db, pids)
+    return tuple((pid, *figures[pid]) for pid in pids)
+
+
+@app.get("/api/v1/players/{steam_id}/similar", response_model=SimilarPlayersResponse, tags=["Players"])
+async def get_similar_players(
+    steam_id: str,
+    limit: int = Query(5, ge=1, le=10),
+    db: AsyncSession = Depends(get_db),
+):
+    """Aug 6 item 1 — most similar players by profile vector: lifetime hit%,
+    block success %, ranked DPS, avg keys/sec, and build-type bucket shares.
+
+    Candidate pool: the 200 most-active players by non-invalidated RANKED
+    match count, floor 10 ranked matches (the >=10-completed-series bar
+    excluded too many real profiles). Who is in it, their DPS and their
+    build shares are the same for every caller and are kept
+    (_similar_pool through _shared_answer): ten minutes old, or up to 30
+    minutes when nobody asked in between. An answer that finds one of them
+    deleted drops the pool; the next answer works it out anew, or the one
+    after it when a renewal was under way. Who asks then, or after the 30 minutes, waits for the
+    work and for the one turn over all keys. When it fails with nothing kept, each request tries
+    again at once, without the 60 s between; with a pool past its 30 minutes still kept, each gets
+    503 for the rest of the 60 s. The pool is asked for before the player: an unknown Steam id gets
+    its 404 after that work, or the work's error instead. Read for each answer: the names and
+    lifetime counters of the pool, so that a deleted player is out and a new name shows at once,
+    and all figures of the asked player. Scoring happens in Python over <=201 vectors.
+
+    The answer does not depend on whether any player carries a review flag
+    (small docket item c): the pool reads no flagged_matches row, so a
+    flagged player is pooled, scored and listed exactly as an unflagged one
+    with the same record. The pool used to leave out every player with an
+    undismissed suspected_macro flag, which made this public list change
+    with a flag that is reviewed in private. A review outcome reaches the
+    answer only through what it changes in the record itself: an
+    invalidated match leaves the ranked match count, DPS and card
+    aggregates this route reads."""
+    # Before the first read: who waits here holds no connection, and the work needs one.
+    kept = await _shared_answer("similar pool", _similar_pool, _SIMILAR_KEEP_S)
+    player = (await db.execute(
+        select(Player).where(Player.steam_id == steam_id)
+    )).scalar_one_or_none()
+    if not player:
+        raise HTTPException(status_code=404, detail="Player not found")
+
+    living = {r["id"]: r for r in (await db.execute(text("""
+        SELECT p.id, p.steam_id, p.display_name,
+               p.bullets_fired, p.bullets_hit,
+               p.blocks_activated, p.blocks_successful,
+               p.keys_pressed_total, p.active_seconds_total
+          FROM players p
+         WHERE p.id = ANY(CAST(:pids AS uuid[]))
+           AND p.deleted_at IS NULL
+    """), {"pids": [row[0] for row in kept if row[0] != player.id]})).mappings().all()}
+    # Somebody of this pool is deleted since: it goes, if it is still the one kept.
+    if len(living) < sum(row[0] != player.id for row in kept) and _shared_kept.get("similar pool", (0, None))[1] is kept:
+        _shared_kept.pop("similar pool", None)
+    pool = [living[row[0]] for row in kept if row[0] in living][:_SIMILAR_POOL]
+    if not pool:
+        return SimilarPlayersResponse()
+
+    figures = {pid: (dps, shares) for pid, dps, shares in kept}
+    figures.update(await _similar_figures(db, [player.id]))
+    dps_by_pid = {pid: dps for pid, (dps, _s) in figures.items() if dps is not None}
 
     def _scalars(row_like) -> tuple:
         fired = int(row_like["bullets_fired"] or 0)
@@ -17668,7 +17711,7 @@ async def get_similar_players(
     }
     t_hit, t_block, t_kps = _scalars(target_row)
     t_dps = dps_by_pid.get(player.id, 0.0)
-    t_shares = _shares(player.id)
+    t_shares = figures[player.id][1]
 
     # Min-max style normalization for the unbounded dims (DPS, keys/sec) so
     # neither dominates the 0..1 hit/block/share dims. Pool max includes the
@@ -17690,7 +17733,7 @@ async def get_similar_players(
     scored = []
     for r in pool:
         c_hit, c_block, c_kps = _scalars(r)
-        c_shares = _shares(r["id"])
+        c_shares = figures[r["id"]][1]
         d2 = (t_hit - c_hit) ** 2 + (t_block - c_block) ** 2
         dims = 2
         if t_has_dps and r["id"] in dps_by_pid:
@@ -21189,7 +21232,7 @@ def _region_agreed(a, b, now=None):
 # `region_pings_age_s`) and, while it keeps polling, as the request header
 # `X-Region-Pings: us=42,eu=31;age=12` on every poll while the map is young
 # enough to be worth sending (the client stopped counting sends; it now caps on
-# age instead, mirroring REGION_PINGS_ISSUANCE_MAX_AGE_S below).
+# age instead, at no more than REGION_PINGS_ISSUANCE_MAX_AGE_S below).
 # Both arrive through ONE validator; a map that fails it is stored as NULL at
 # join and ignored at poll (a poll never clears the columns). The columns are
 # deliberately NOT declared on the RankedQueue ORM model — raw SQL on both
@@ -21231,10 +21274,10 @@ def _region_agreed(a, b, now=None):
 REGION_PINGS_MAX_ENTRIES = 24
 REGION_PINGS_MAX_MS = 5000
 REGION_PINGS_MAX_AGE_S = 900           # accepted at join / poll
-REGION_PINGS_ISSUANCE_MAX_AGE_S = 180  # the group picker's window; the client's poll-header cap mirrors it (7/3-1)
-# A stored map may decide a 1v1 room for as long as the join would have
-# accepted it. Until 2026-11-05 this path read the 180 s window above, so a
-# pair matched on a join-body map older than that got the ladder.
+REGION_PINGS_ISSUANCE_MAX_AGE_S = REGION_PINGS_MAX_AGE_S  # the group picker's window; the client's poll header stays inside it
+# A stored map may decide a room for as long as the join would have accepted
+# it. Until 2026-11-05 the 1v1 path read a window of 180 s, the group picker until 2026-12-22: an older
+# map left a 1v1 room to the ladder and a group's room on its baseline (region_pick.py, rules 1 and 2).
 REGION_PINGS_ROOM_MAX_AGE_S = REGION_PINGS_MAX_AGE_S
 REGION_PINGS_MARGIN_MS = 20            # the candidate must beat the ladder's worst ping by more
 _REGION_PINGS_DIGITS_RE = _re.compile(r"^[0-9]{1,6}$")
@@ -44972,7 +45015,7 @@ async def update_ffa_live_points(
     lobby_id: str,
     request: Request,
     game_number: int = Query(..., ge=1, le=99),
-    total_points: int = Query(..., ge=0, le=200),
+    total_points: int = Query(..., ge=0, le=1100),   # ten players to ten: 91 rounds of at most 11 points = 1001
     reporter_steam_id: str = Query(...),
     sig: str = Query(...),
     db: AsyncSession = Depends(get_db),
@@ -64028,10 +64071,10 @@ def _quarantine_same_payload(stored, incoming: str) -> bool:
 
     Used only where (mode, photon_room_id) already holds a row: the question
     is "is this the outbox delivering the same report again", and the answer
-    decides whether a second, differing account of that room is kept or
-    dropped. Compared as VALUES, not as text — `stored` arrives as a decoded
-    object or as JSON text depending on the driver's codec, and two encodings
-    of one report (key order, separator spacing) are the same report.
+    decides whether a second, differing account of that room is kept or dropped. Compared as VALUES, not as text
+    — `stored` arrives as a decoded object or as JSON text depending on the driver's codec, and two encodings of one
+    report (key order, separator spacing) are the same report. So are a field left out and the same field as null: a
+    copy holds the fields of the build that kept it, and a later build adds its own (schemas.without_nulls).
 
     Returns False when the stored side cannot be read at all. That is the
     conservative direction: an unreadable comparison keeps the new payload as
@@ -64046,7 +64089,7 @@ def _quarantine_same_payload(stored, incoming: str) -> bool:
         right = _json.loads(incoming)
     except Exception:
         return False
-    # SR-CEIL7: also equal when today's model stores both the same
+    left, right = _schema_without_nulls(left), _schema_without_nulls(right)   # SR-CEIL7: also equal when today's model stores both the same
     return (_same_game_points_aside(left, right)
             or _same_game_points_aside(_report_as_stored(left), _report_as_stored(right)))
 
@@ -65914,16 +65957,16 @@ async def _lobby_browser_impl(mode: str, db: AsyncSession, viewer_steam_id: str 
          WHERE l.status = 'open'
          GROUP BY l.id, l.host_player_id, l.created_at, l.password_hash
         HAVING COUNT(q.player_id) FILTER (WHERE {LOBBY_MEMBER_FRESH_SQL}) > 0
-         ORDER BY l.created_at DESC
+         ORDER BY l.created_at DESC, l.id DESC
          LIMIT 20
     """))).mappings().all()
     now = datetime.now(timezone.utc)
+    members_of = await _lobby_members_for_page(db, mode, [l["id"] for l in lobbies])
     lobby_live = []
     for l in lobbies:
-        live = await _lobby_live_members(db, mode, l["id"])
-        if not live:
-            continue   # started/emptied between the two reads
-        lobby_live.append((l, live))
+        live = members_of.get(l["id"])
+        if live:   # none: started/emptied between the two reads
+            lobby_live.append((l, live))
     titles = await _lobby_browser_titles(
         db, [m["steam_id"] for _, live in lobby_live for m in live])
     # One batched lookup for the whole page (never per-lobby).
@@ -67773,16 +67816,16 @@ async def ffa_lobby_browser(steam_id: str | None = Query(None),
          WHERE l.status = 'open'
          GROUP BY l.id, l.host_player_id, l.created_at, l.is_ranked, l.password_hash
         HAVING COUNT(q.player_id) FILTER (WHERE {FFA_LOBBY_MEMBER_FRESH_SQL}) > 0
-         ORDER BY l.created_at DESC
+         ORDER BY l.created_at DESC, l.id DESC
          LIMIT 20
     """))).mappings().all()
     now = datetime.now(timezone.utc)
+    members_of = await _lobby_members_for_page(db, "ffa", [l["id"] for l in lobbies])
     lobby_live = []
     for l in lobbies:
-        live = await _ffa_live_lobby_members(db, l["id"])
-        if not live:
-            continue   # started/emptied between the two reads — skip, not "?"
-        lobby_live.append((l, live))
+        live = members_of.get(l["id"])
+        if live:   # none: started/emptied between the two reads — skip, not "?"
+            lobby_live.append((l, live))
     titles = await _lobby_browser_titles(
         db, [m["steam_id"] for _, live in lobby_live for m in live])
     # One batched lookup for the whole page (never per-lobby).
@@ -75598,11 +75641,11 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                 blocks_activated, blocks_successful, keys_pressed, active_seconds,
                 fps_timeline, ping_timeline, hit_timeline, block_timeline,
                 damage_dealt, damage_dealt_timeline, kill_timeline, absent, exclusion_reasons, end_stats,
-                game_points_at_leave, left_early_involuntary, deaths, death_times)
+                game_points_at_leave, left_early_involuntary, deaths, death_times, blocks_strict, blocks_strict_presses)
             VALUES (:m, :p, :slot, :rw, :pt, :k, :pl, :le, :rb, :ra, :rc, :xp, :g, :fps, :ping,
                     :bf, :bh, :ba, :bs, :kp, :asec, :ft, :pt2, :ht, :bt,
                     :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei,
-                    :deaths, :dtl)
+                    :deaths, :dtl, :bstr, :bstrp)
         """), {"m": match_id, "p": pid, "slot": p.slot, "rw": p.rounds_won, "pt": p.points_total,
                "k": int(getattr(p, "kills", 0) or 0),
                # Aug 12 item 1 (migration 216) — this player's end-of-game
@@ -75664,7 +75707,7 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                "fps": p.fps, "ping": tel.ping_avg if tel else None,
                "bf": tel.bullets_fired if tel else None, "bh": tel.bullets_hit if tel else None,
                "ba": tel.blocks_activated if tel else None,
-               "bs": tel.blocks_successful if tel else None,
+               "bs": tel.blocks_successful if tel else None, "bstr": tel.blocks_strict if tel else None, "bstrp": tel.blocks_strict_presses if tel else None,
                "kp": tel.keys_pressed if tel else None,
                "asec": tel.active_seconds if tel else None,
                "ft": tel.fps_timeline if tel else None, "pt2": tel.ping_timeline if tel else None,
@@ -76418,11 +76461,11 @@ async def ffa_recent(page: int = Query(0, ge=0), page_size: int = Query(5, ge=1,
     cards_by_match_player: dict = {}
     if match_ids:
         # Title join mirrors the leaderboard's (live rank-title resolution via
-        # _display_title_sync needs the 1v1 rating for title_rank skus).
+        # _display_title_sync needs the 1v1 rating for title_rank skus). Columns by name: a prepared star read fails when its table gets a column.
         prow = (await db.execute(text("""
-            SELECT fmp.*, p.steam_id, p.display_name,
-                   si.name AS title_name, si.preview_color AS title_pcolor,
-                   si.sku AS title_sku, gr.rating AS rating_1v1
+            SELECT fmp.match_id, fmp.player_id, fmp.slot, fmp.placement, fmp.rounds_won, fmp.points_total, fmp.kills, fmp.left_early, fmp.left_early_involuntary, fmp.absent, fmp.rating_change, fmp.rating_before, fmp.rating_after, fmp.xp_gained, fmp.gold_gained, fmp.fps_avg, fmp.ping_avg, fmp.bullets_fired, fmp.bullets_hit, fmp.blocks_activated,
+                   fmp.blocks_successful, fmp.keys_pressed, fmp.active_seconds, fmp.fps_timeline, fmp.ping_timeline, fmp.hit_timeline, fmp.block_timeline, fmp.damage_dealt, fmp.damage_dealt_timeline, fmp.kill_timeline, fmp.color_name, fmp.color_hex, fmp.end_stats,
+                   p.steam_id, p.display_name, si.name AS title_name, si.preview_color AS title_pcolor, si.sku AS title_sku, gr.rating AS rating_1v1
               FROM ffa_match_players fmp
               JOIN players p ON p.id = fmp.player_id
               LEFT JOIN shop_items si ON si.id = p.active_title_id
@@ -76492,14 +76535,14 @@ async def ffa_recent(page: int = Query(0, ge=0), page_size: int = Query(5, ge=1,
                 "damage_dealt_timeline": _sample_out(r["damage_dealt_timeline"], 1),
                 "kill_timeline": _sample_out(r["kill_timeline"], 1),
                 # Aug 8 (Sid): match-time body-colour stamp for point tinting.
-                # fmp.* carries the columns once migration 206 lands; .get so a
-                # pre-migration row degrades to vanilla, and "" (not null) so
+                # The statement names the columns of migration 206; .get so a row
+                # without them degrades to vanilla, and "" (not null) so
                 # the client's flat JsonUtility parse stays parser-free (#73).
                 "color_name": r.get("color_name") or "",
                 "color_hex": r.get("color_hex") or "",
                 # Aug 12 item 1 (migration 216) — this player's end-of-game
                 # build, beside the cards it is rendered with. `.get` so a
-                # pre-216 row (the query is `fmp.*`) degrades to "" rather
+                # row without the column degrades to "" rather
                 # than KeyError-ing the whole feed, and "" — not null —
                 # because the flat value keeps the client parser-free (#73).
                 "end_stats": r.get("end_stats") or "",
@@ -76621,7 +76664,7 @@ def _ffa_field_odds(field: list[tuple[str, float, float]],
     steam_id -> payout multiplier (uncapped by lobby size here; caller caps).
     score_target is the lobby's first-to-N — the race length changes true win
     probabilities materially (§8b), so it is part of the price."""
-    n = len(field)
+    field, n = sorted(field), len(field)   # one order of the sums for the list and for the bet
     if n < 2:
         return {s: 1.01 for s, _, _ in field}
     _ck = (int(score_target or 5),
@@ -77143,8 +77186,8 @@ async def _reconcile_ffa_lobby_bets(db: AsyncSession, lobby_id, reason: str, rai
 
 @app.get("/api/v1/ffa/bettable", tags=["Betting"])
 async def ffa_bettable(steam_id: str = Query(""), db: AsyncSession = Depends(get_db)):
-    """Active FFA lobbies with per-player odds for the bet UI. Lobbies the
-    requester is a member of are flagged (client hides the buttons)."""
+    """Active FFA lobbies with per-player odds for the bet UI. Lobbies the requester is a member of,
+    also one they have left, are flagged: the bet route refuses them (client hides the buttons)."""
     lobbies = (await db.execute(text("""
         SELECT l.id, l.member_ids, l.departed_ids, l.player_count, l.games_played,
                l.created_at, l.score_target, l.live_total_points, l.live_points_game,
@@ -77157,47 +77200,47 @@ async def ffa_bettable(steam_id: str = Query(""), db: AsyncSession = Depends(get
                                     -- no rating stakes to price)
            AND NOT l.bets_disabled  -- a re-formed or short-started lobby
                                     -- takes no new wagers (connect-failure I3)
-         ORDER BY l.created_at DESC LIMIT 20
+         ORDER BY l.created_at DESC, l.id DESC LIMIT 20
     """))).mappings().all()
     me = None
     if steam_id:
         me = (await db.execute(text(
             "SELECT id FROM players WHERE steam_id = :sid"
         ), {"sid": steam_id})).scalar()
-    out = []
+    page = []
     for l in lobbies:
-        if not _ffa_lobby_is_live(l):
-            continue
-        # Codex wave-5 finding 6: listing a lobby whose per-game window has
-        # closed made the shipped client render live Bet buttons that the POST
-        # then rejected with a 409. The listing and the enforcement must use the
-        # SAME predicate; `bets_open` lets the panel dim rather than lie.
-        window_open = _ffa_bet_window_open(l)
-        # Review CRITICAL: a lobby with any member unable to report live
-        # points can never reach the 2-point cutoff, so betting is CLOSED for
-        # it rather than open until the result lands.
-        if window_open and not await _live_points_capable(db, list(l["member_ids"] or [])):
-            window_open = False
         # Departed members are out of the field: no odds, no bet target
         # (round-2 review find 6).
         departed = set(l["departed_ids"] or [])
         live_ids = [m for m in (l["member_ids"] or []) if m not in departed]
-        if len(live_ids) < 2:
-            continue
-        field_rows = await _ffa_lobby_field(db, live_ids)
+        if _ffa_lobby_is_live(l) and len(live_ids) >= 2:
+            # Codex wave-5 finding 6: the listing and the POST use the SAME
+            # predicate; `bets_open` lets the panel dim rather than lie.
+            page.append((l, live_ids, _ffa_bet_window_open(l)))
+    # Three questions for the page: who can report live points, the players,
+    # the caller's own wagers.
+    able = await _live_points_capable_bulk(
+        db, [m for l, _ids, window_open in page if window_open for m in l["member_ids"]])
+    player_of = {f["player_id"]: f for f in await _ffa_lobby_field(
+        db, [m for _l, live_ids, _open in page for m in live_ids])}
+    my_bets = await _ffa_bets_for_page(db, me, [l["id"] for l, _ids, _open in page])
+    out = []
+    for l, live_ids, window_open in page:
+        await asyncio.sleep(0)   # other requests get a turn before each lobby's odds
+        # Review CRITICAL: a lobby with any member unable to report live points
+        # can never reach the 2-point cutoff, so betting is CLOSED for it.
+        members = [m for m in l["member_ids"] if m is not None]
+        window_open = window_open and bool(members) and all(able.get(m, False) for m in members)
+        field_rows = [player_of[m] for m in dict.fromkeys(live_ids) if m in player_of]
         field = [(f["steam_id"], f["rating"], f["rd"]) for f in field_rows]
         mults = _ffa_field_odds(field, _ffa_lobby_config(l)["score_target"])
         next_game = int(l["games_played"] or 0) + 1
-        already = False
-        if me is not None:
-            already = bool((await db.execute(text(
-                "SELECT 1 FROM ffa_bets WHERE lobby_id = :lid AND game_number = :g AND player_id = :pid"
-            ), {"lid": l["id"], "g": next_game, "pid": me})).scalar())
+        already = (l["id"], next_game) in my_bets
         out.append({
             "lobby_id": str(l["id"]),
             "player_count": int(l["player_count"] or len(field)),
             "game_number": next_game,
-            "is_member": bool(me is not None and any(f["player_id"] == me for f in field_rows)),
+            "is_member": me is not None and me in members,   # who left too, as the bet route asks
             "already_bet": already,
             "bets_open": window_open,
             "players": [
@@ -78834,7 +78877,7 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
             bullets_fired=tele.bullets_fired,
             bullets_hit=tele.bullets_hit,
             blocks_activated=tele.blocks_activated,
-            blocks_successful=tele.blocks_successful,
+            blocks_successful=tele.blocks_successful, blocks_strict=tele.blocks_strict, blocks_strict_presses=tele.blocks_strict_presses,
             keys_pressed=tele.keys_pressed,
             active_seconds=tele.active_seconds,
             # Ask 9 (migration 403): combat facts per slot, same NULL rule.
@@ -79757,30 +79800,30 @@ async def get_player_team_matches(
         LEFT JOIN team_series ts ON ts.id = tm.series_id
         WHERE :pid IN (tm.t1a_id, tm.t1b_id, tm.t2a_id, tm.t2b_id)
           AND tm.invalidated_at IS NULL
-        ORDER BY tm.ended_at DESC
+        ORDER BY tm.ended_at DESC, tm.id DESC
         LIMIT :lim
     """)
     rows = (await db.execute(q, {"pid": player.id, "lim": limit})).mappings().all()
 
+    # Card picks of the page's games, at most 200 games a question.
+    picks: dict[str, dict] = {}
+    for at in range(0, len(rows), 200):
+        for c in (await db.execute(text("""
+            SELECT match_id, player_id, card_name, card_rarity, pick_order, round_number
+              FROM team_match_cards
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id, round_number, pick_order, id
+        """), {"mids": [str(r["match_id"]) for r in rows[at:at + 200]]})).mappings().all():
+            picks.setdefault(str(c["match_id"]), {}).setdefault(str(c["player_id"]), []).append({
+                "card_name": c["card_name"], "card_rarity": c["card_rarity"],
+                "pick_order": c["pick_order"], "round_number": c["round_number"]})
     entries: list[TeamMatchHistoryEntry] = []
-    for r in rows:
+    for n, r in enumerate(rows):
+        if n % 200 == 0:
+            await asyncio.sleep(0)   # other requests get a turn before each 200 games
         my_team = 1 if player.id in (r["t1a_id"], r["t1b_id"]) else 2
         won = (r["winner_team"] == my_team)
-        # Card picks per (match_id, player_id)
-        cards_q = await db.execute(
-            text("""SELECT player_id, card_name, card_rarity, pick_order, round_number
-                   FROM team_match_cards
-                   WHERE match_id = :mid
-                   ORDER BY player_id, round_number, pick_order"""),
-            {"mid": r["match_id"]},
-        )
-        cards_by_player: dict[str, list] = {}
-        for c in cards_q.mappings().all():
-            pid_str = str(c["player_id"])
-            cards_by_player.setdefault(pid_str, []).append({
-                "card_name": c["card_name"], "card_rarity": c["card_rarity"],
-                "pick_order": c["pick_order"], "round_number": c["round_number"],
-            })
+        cards_by_player = picks.get(str(r["match_id"]), {})
         # Re-key by Steam ID for the response (client doesn't know UUIDs).
         pid_to_sid = {
             str(r["t1a_id"]): r["t1a_sid"], str(r["t1b_id"]): r["t1b_sid"],
@@ -80041,11 +80084,14 @@ async def team_all_series_paged(
     _pmap, _pmap2, _pmapf = await _podium_maps_for(
         db, (r[f"{pfx}_title_sku"]
              for r in rows for pfx in ("t1a", "t1b", "t2a", "t2b")))
-    out_series = []
-    for r in rows:
-        # Per-series matches.
-        m_q = text("""
-            SELECT id AS match_id, ended_at, t1_rounds_won, t2_rounds_won,
+    # The games of all series of the page in one question, then their cards and
+    # their telemetry, each at most 200 games a question.
+    games_of: dict[str, list] = {}
+    page_mids: list[str] = []
+    if rows:
+        for m in (await db.execute(text("""
+            SELECT series_id, id AS match_id, ended_at,
+                   t1_rounds_won, t2_rounds_won,
                    t1_points_total, t2_points_total, duration_seconds,
                    t1a_fps_avg, t1b_fps_avg, t2a_fps_avg, t2b_fps_avg,
                    -- Aug 12 item 1 (migration 216) — per-slot end-of-game
@@ -80053,65 +80099,62 @@ async def team_all_series_paged(
                    t1a_end_stats, t1b_end_stats, t2a_end_stats, t2b_end_stats,
                    t1a_id, t1b_id, t2a_id, t2b_id
               FROM team_matches
-             WHERE series_id = :sid AND invalidated_at IS NULL
-             ORDER BY ended_at ASC
-        """)
-        m_rows = (await db.execute(m_q, {"sid": r["series_id"]})).mappings().all()
-        matches = []
-        # Per-(match, player) cards + telemetry lookups.
-        match_ids = [m["match_id"] for m in m_rows]
+             WHERE series_id = ANY(CAST(:sids AS uuid[])) AND invalidated_at IS NULL
+             ORDER BY series_id, ended_at, id
+        """), {"sids": [str(r["series_id"]) for r in rows]})).mappings().all():
+            games_of.setdefault(str(m["series_id"]), []).append(m)
+            page_mids.append(str(m["match_id"]))
+    cards_of: dict[str, list] = {}
+    tele_of: dict[str, list] = {}
+    for at in range(0, len(page_mids), 200):
+        mids = {"mids": page_mids[at:at + 200]}
+        for c in (await db.execute(text("""
+            SELECT match_id, player_id, card_name FROM team_match_cards
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id, round_number, pick_order, id
+        """), mids)).mappings().all():
+            cards_of.setdefault(str(c["match_id"]), []).append(c)
+        # July 22 (migration 142): per-player telemetry for the game-row stats
+        # line + hover graphs on the 2v2 tab.
+        for t in (await db.execute(text("""
+            SELECT match_id, player_id, fps_timeline, ping_timeline, ping_avg,
+                   hit_timeline, block_timeline, damage_dealt_timeline,
+                   bullets_fired, bullets_hit, blocks_activated, blocks_successful
+              FROM team_match_telemetry
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id
+        """), mids)).mappings().all():
+            tele_of.setdefault(str(t["match_id"]), []).append(t)
+    out_series = []
+    for r in rows:
+        await asyncio.sleep(0)   # other requests get a turn before each series
+        m_rows, matches = games_of.get(str(r["series_id"]), []), []
+        # Only the four players of THIS series are shown in its games.
         pid_to_sid = {
             str(r["t1a_id"]): r["t1a_sid"], str(r["t1b_id"]): r["t1b_sid"],
             str(r["t2a_id"]): r["t2a_sid"], str(r["t2b_id"]): r["t2b_sid"],
         }
-        cards_by_match: dict = {}
-        tele_by_match: dict = {}
-        if match_ids:
-            c_q = text("""
-                SELECT match_id, player_id, card_name, pick_order, round_number
-                  FROM team_match_cards
-                 WHERE match_id = ANY(:mids)
-                 ORDER BY match_id, player_id, round_number, pick_order
-            """)
-            c_rows = (await db.execute(c_q, {"mids": match_ids})).mappings().all()
-            for c in c_rows:
-                mid_key = str(c["match_id"])
-                sid_for = pid_to_sid.get(str(c["player_id"]))
-                if not sid_for: continue
-                cards_by_match.setdefault(mid_key, {}).setdefault(sid_for, []).append(c["card_name"])
-            # July 22 (migration 142): per-player telemetry for the game-row
-            # stats line + hover graphs on the 2v2 tab.
-            t_rows = (await db.execute(text("""
-                SELECT match_id, player_id, fps_timeline, ping_timeline, ping_avg,
-                       hit_timeline, block_timeline, damage_dealt_timeline,
-                       bullets_fired, bullets_hit,
-                       blocks_activated, blocks_successful
-                  FROM team_match_telemetry
-                 WHERE match_id = ANY(:mids)
-            """), {"mids": match_ids})).mappings().all()
-            for t in t_rows:
-                sid_for = pid_to_sid.get(str(t["player_id"]))
-                if not sid_for: continue
-                tele_by_match.setdefault(str(t["match_id"]), {})[sid_for] = {
-                    "fps_timeline": _sample_out(t["fps_timeline"], 1),
-                    "ping_timeline": _sample_out(t["ping_timeline"], 1),
-                    # Client fold fix 1 (R2-M1) and landing 2 fix R1: a counter
-                    # not recorded (NULL, schemas.NotRecordedWhenInvalid) is
-                    # null to a caller that reads "not recorded" (the fold
-                    # client reads these five as nullable) and main's integer
-                    # 0 to every other caller (_history_counter).
-                    "ping_avg": _history_counter(t["ping_avg"], reads_null),
-                    "hit_timeline": _sample_out(t["hit_timeline"], 2),
-                    "block_timeline": _sample_out(t["block_timeline"], 2),
-                    # Aug-7b item 3 — NULL passes straight through (no `or ""`):
-                    # a row with no timeline must register no hover graph at all
-                    # rather than an empty one.
-                    "damage_dealt_timeline": _sample_out(t["damage_dealt_timeline"], 1),
-                    "bullets_fired": _history_counter(t["bullets_fired"], reads_null),
-                    "bullets_hit": _history_counter(t["bullets_hit"], reads_null),
-                    "blocks_activated": _history_counter(t["blocks_activated"], reads_null),
-                    "blocks_successful": _history_counter(t["blocks_successful"], reads_null),
-                }
+        cards_by_match, tele_by_match = {}, {}
+        for mid_key in (str(m["match_id"]) for m in m_rows):
+            for c in cards_of.get(mid_key, ()):
+                if sid_for := pid_to_sid.get(str(c["player_id"])):
+                    cards_by_match.setdefault(mid_key, {}).setdefault(sid_for, []).append(c["card_name"])
+            for t in tele_of.get(mid_key, ()):
+                if sid_for := pid_to_sid.get(str(t["player_id"])):
+                    # Aug-7b item 3: a NULL timeline stays NULL (no `or ""`): the
+                    # client draws no hover graph for it, not an empty one.
+                    # Landing 2 fix R1: a counter not recorded is null to a
+                    # caller that reads "not recorded" and 0 to every other.
+                    tele_by_match.setdefault(mid_key, {})[sid_for] = {
+                        "fps_timeline": _sample_out(t["fps_timeline"], 1), "ping_timeline": _sample_out(t["ping_timeline"], 1),
+                        "ping_avg": _history_counter(t["ping_avg"], reads_null),
+                        "hit_timeline": _sample_out(t["hit_timeline"], 2), "block_timeline": _sample_out(t["block_timeline"], 2),
+                        "damage_dealt_timeline": _sample_out(t["damage_dealt_timeline"], 1),
+                        "bullets_fired": _history_counter(t["bullets_fired"], reads_null),
+                        "bullets_hit": _history_counter(t["bullets_hit"], reads_null),
+                        "blocks_activated": _history_counter(t["blocks_activated"], reads_null),
+                        "blocks_successful": _history_counter(t["blocks_successful"], reads_null),
+                    }
         for m in m_rows:
             # Review [5]: key FPS by the MATCH row's own slot ids (mid-series
             # auto-balance and slot realigns make series-row slots diverge from
@@ -94189,7 +94232,7 @@ _QSCRUB_SEAT = frozenset(_QSCRUB_TEAM_SEATS)
 _QSCRUB_TELEMETRY_TEXT = frozenset({"fps_timeline", "ping_timeline", "hit_timeline", "block_timeline",
                                     "damage_dealt_timeline", "kill_timeline", "death_times"})
 _QSCRUB_TELEMETRY_NUM = frozenset({"ping_avg", "bullets_fired", "bullets_hit", "blocks_activated",
-                                   "blocks_successful", "keys_pressed", "active_seconds", "damage_dealt", "kills", "deaths"})
+                                   "blocks_successful", "keys_pressed", "active_seconds", "damage_dealt", "kills", "deaths", "blocks_strict", "blocks_strict_presses"})
 _QSCRUB_TEAM_FPS = frozenset({"t1a_fps", "t1b_fps", "t2a_fps", "t2b_fps"})
 _QSCRUB_TEAM_TELEMETRY = frozenset({"t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry"})
 
@@ -96068,7 +96111,7 @@ def _bigint_pairs(ids: list, claims: list) -> dict:
 
 # ── One answer kept for every caller (CARDS-HELD) ──────────────────────────
 # For an answer that is the same for everybody and slow to work out. It goes by
-# its age ALONE: what could clear it (a report, a deletion, a new name) happens
+# its age (get_similar_players drops its own too): what could clear it (a report, a deletion, a new name) happens
 # on the primary, and the read-only box never hears of it. So what is kept holds
 # no name of a player and nothing of one caller, and nothing that decides gold,
 # a rating or a prize may ask here. The keys are the few written below, never a
@@ -96451,3 +96494,49 @@ async def submit_movement_evidence(request: Request, db: AsyncSession = Depends(
         # an unexpected error: the field `internal` left for the gate's 500
         _evc_leave(request, field="internal")
         raise
+
+
+async def _lobby_members_for_page(db: AsyncSession, mode: str, lobby_ids) -> dict:
+    """{lobby id: its fresh 'lobby' members} for the lobbies of one browser
+    page, in one question: the rows and the order _lobby_live_members (2v2,
+    1v2) and _ffa_live_lobby_members (FFA) give for one lobby, with the columns the
+    browsers show, and rating_deviation. A lobby without a fresh member is not in the answer."""
+    if not lobby_ids:
+        return {}
+    # Both names are of closed sets, never from a request (learning #188).
+    queue, played = (("ffa_queue", "games_played") if mode == "ffa"
+                     else (_lobby_cfg(mode)["queue"], "completed_series"))
+    out: dict = {}
+    for m in (await db.execute(text(f"""
+        SELECT series_id, player_id, steam_id, display_name, rating, rating_deviation,
+               {played}, fallback_rating
+          FROM {queue}
+         WHERE series_id = ANY(CAST(:lids AS uuid[])) AND status = 'lobby'
+           AND {LOBBY_MEMBER_FRESH_SQL}
+         ORDER BY series_id, joined_at, player_id::text
+    """), {"lids": [str(x) for x in lobby_ids]})).mappings().all():
+        out.setdefault(m["series_id"], []).append(m)
+    return out
+
+
+async def _ffa_bets_for_page(db: AsyncSession, player_id, lobby_ids) -> set:
+    """{(lobby id, game number)} of ONE player's wagers on the listed lobbies.
+    A wager is on one game: a caller asks for the pair, never for the lobby
+    alone. No player or no lobby: no question."""
+    if player_id is None or not lobby_ids:
+        return set()
+    return {(b["lobby_id"], int(b["game_number"])) for b in (await db.execute(text("""
+        SELECT lobby_id, game_number FROM ffa_bets
+         WHERE player_id = CAST(:pid AS uuid) AND lobby_id = ANY(CAST(:lids AS uuid[]))
+    """), {"pid": str(player_id), "lids": [str(x) for x in lobby_ids]})).mappings().all()}
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of server batch 3 (1v1 holds of players who never met or have left,
+# one question a page for the 2v2 lists, the lobby browsers and the betting
+# list, a kept pool for the similar players). Build identity only. A code
+# constant, equal on both boxes by construction, probed by the release train
+# and read by nothing else (#306). Reported on /health as
+# `server_batch3_build`; absent before it.
+# At the end of the file, so that no line key of this module moves.
+_SERVER_BATCH3_BUILD = 1

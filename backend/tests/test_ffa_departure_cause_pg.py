@@ -896,8 +896,12 @@ def test_the_shipped_render_projections_select_the_qualifier(renderer):
             assert len(projection) == 1
             sql = projection[0].replace(":mid", "CAST(:mid AS uuid)")
         else:
-            # /ffa/recent selects fmp.* — the qualifier must arrive through the star.
-            sql = ("SELECT fmp.*, p.steam_id FROM ffa_match_players fmp"
+            # /ffa/recent names its columns: every one it names is read here,
+            # off the real table.
+            shipped = _sql_literals(_function("ffa_recent"), "FROM ffa_match_players fmp")
+            assert len(shipped) == 1 and "fmp.*" not in shipped[0], shipped
+            names = re.findall(r"\bfmp\.(\w+)", shipped[0].split("FROM ffa_match_players fmp")[0])
+            sql = ("SELECT " + ", ".join("fmp." + n for n in names) + ", p.steam_id FROM ffa_match_players fmp"
                    "  JOIN players p ON p.id = fmp.player_id"
                    " WHERE fmp.match_id = CAST(:mid AS uuid)")
         rows = (await conn.execute(text(sql), {"mid": str(match_id)})).mappings().all()

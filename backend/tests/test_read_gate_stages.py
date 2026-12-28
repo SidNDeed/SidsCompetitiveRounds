@@ -139,3 +139,29 @@ def test_advertised_mode(client, lane, clock):
     health = client.get("/api/v1/health")
     assert health.status_code == 200
     assert health.json()["read_gate"] == "log" and health.json()["read_gate_build"] == "vr1"
+
+
+def test_the_movement_key_by_the_rows_postgresql_holds(client, lane, clock, monkeypatch):
+    """The statement itself, on a real server: a read that fails is answered
+    like switches that are off, so no stub can show that the text is good."""
+    monkeypatch.setattr(read_gate, "ADVERT_SWITCH_WAIT", 10)      # what the rows say, not how fast the seat is
+    names = ("movement_evidence_accept", "team_evidence_accept")
+    held = [tuple(r) for r in lane.fetch("SELECT key, value FROM runtime_settings WHERE key IN ($1, $2)", *names)]
+
+    def told(one, team):
+        for key, value in zip(names, (one, team)):
+            lane.execute("DELETE FROM runtime_settings WHERE key = $1", key)
+            if value is not None:
+                lane.execute("INSERT INTO runtime_settings (key, value) VALUES ($1, $2)", key, value)
+        clock.advance(16)
+        r = client.get("/api/v1/mod-version", headers=K.headers(version=K.ADVERT_VERSION))
+        assert r.status_code == 200, r.text
+        return r.json().get("movement_evidence")
+
+    try:
+        assert [told("1", "1"), told("1", "0"), told(None, "1"), told(None, None), told("0", "0")] == [3, 1, 2, None, None]
+    finally:
+        for key in names:
+            lane.execute("DELETE FROM runtime_settings WHERE key = $1", key)
+        for key, value in held:
+            lane.execute("INSERT INTO runtime_settings (key, value) VALUES ($1, $2)", key, value)

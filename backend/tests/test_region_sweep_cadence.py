@@ -57,8 +57,9 @@ def _const(name, signature=SWEEP_CLASS, source=SWEEP):
 
 
 def test_the_client_refresh_threshold_fits_the_instant_match_case():
-    """A map put on the JOIN body must still be inside the server's issuance
-    window when the room is actually issued.
+    """A map put on the JOIN body must still be as young as the maps the client
+    sends in its poll header when the room is actually issued. (The server's own
+    window has been wider than that since 2026-12-22.)
 
     SCOPE, and it is narrow: this defends the INSTANT-MATCH case only -- the
     join body is the last upload before issuance only when the match lands on
@@ -69,12 +70,12 @@ def test_the_client_refresh_threshold_fits_the_instant_match_case():
     """
     join_stale = _const("const float JOIN_STALE_S")
     poll = float(initialiser(API, API_CLASS, "private static float queuePollInterval").rstrip("f"))
-    window = float(main.REGION_PINGS_ISSUANCE_MAX_AGE_S)
+    window = _const("const float HEADER_MAX_AGE_S")
     ready = float(main.READY_TIMEOUT_SECONDS)
 
     assert join_stale + ready + poll < window, (
         f"a join-body map can age {join_stale} + {ready} + {poll} = "
-        f"{join_stale + ready + poll}s before issuance, past the server's {window}s"
+        f"{join_stale + ready + poll}s before issuance, past the header's {window}s"
     )
 
 
@@ -82,20 +83,20 @@ def test_negative_control_the_shipped_threshold_fails_that_same_inequality():
     """#391. Test 1 is only worth reading if it could have failed: the value
     this batch replaced must NOT satisfy the expression test 1 asserts."""
     poll = float(initialiser(API, API_CLASS, "private static float queuePollInterval").rstrip("f"))
-    window = float(main.REGION_PINGS_ISSUANCE_MAX_AGE_S)
     ready = float(main.READY_TIMEOUT_SECONDS)
 
-    assert not (PRE_FIX_JOIN_STALE_S + ready + poll < window), (
-        "the pre-fix threshold now passes test 1 -- either the server window "
+    assert not (PRE_FIX_JOIN_STALE_S + ready + poll < _const("const float HEADER_MAX_AGE_S")), (
+        "the pre-fix threshold now passes test 1 -- either the header's cap "
         "grew or test 1 stopped measuring anything"
     )
 
 
-def test_the_upload_header_cap_tracks_the_servers_issuance_window():
+def test_the_client_sends_a_map_no_older_than_the_server_takes():
     """The poll header rides EVERY poll now rather than three after a sweep, so
     its own age cap is what stops a client paying for an upload the server
-    cannot use. It must mirror the server's window, not merely be near it."""
-    assert _const("const float HEADER_MAX_AGE_S") == float(
+    cannot use. At most, not equal: the server's window may grow first, and a
+    released client goes on sending its younger maps."""
+    assert 0 < _const("const float HEADER_MAX_AGE_S") <= float(
         main.REGION_PINGS_ISSUANCE_MAX_AGE_S
     )
 
@@ -220,10 +221,8 @@ def test_the_join_body_is_bounded_by_acceptance_not_by_issuance():
     JOIN_STALE_S decides when a join TRIGGERS a refresh. It does not decide what
     rides the body: JoinBodyFields caps on UPLOAD_MAX_AGE_S, which mirrors the
     server's ACCEPTANCE bound (REGION_PINGS_MAX_AGE_S), not its ISSUANCE bound
-    (REGION_PINGS_ISSUANCE_MAX_AGE_S). That is deliberate on both sides -- the
-    server stores a map it will not decide a room with -- but it means a join
-    body can legitimately carry a map far too old to pick a region, and the
-    freshness that matters is delivered by the poll header instead.
+    (REGION_PINGS_ISSUANCE_MAX_AGE_S). The two are the same number since
+    2026-12-22, and they are two rules: what is stored, and what decides a room.
     """
     upload = _const("const float UPLOAD_MAX_AGE_S")
     header = _const("const float HEADER_MAX_AGE_S")
@@ -232,12 +231,12 @@ def test_the_join_body_is_bounded_by_acceptance_not_by_issuance():
     assert upload == float(main.REGION_PINGS_MAX_AGE_S), (
         "the client's join-body cap no longer mirrors what the server accepts"
     )
-    assert header == float(main.REGION_PINGS_ISSUANCE_MAX_AGE_S), (
-        "the poll header, which IS the freshness channel, no longer mirrors the "
-        "server's issuance window"
+    assert header <= float(main.REGION_PINGS_ISSUANCE_MAX_AGE_S), (
+        "the poll header, which IS the freshness channel, carries maps the "
+        "server's issuance window refuses"
     )
-    assert join_stale < header < upload, (
-        "the three bounds are no longer ordered refresh < issuance < acceptance"
+    assert join_stale < header <= upload, (
+        "the three bounds are no longer ordered refresh < header <= acceptance"
     )
     body = mask_code(cs_block(SWEEP, "public static string JoinBodyFields()"))
     assert "UPLOAD_MAX_AGE_S" in body and "JOIN_STALE_S" not in body, (
@@ -300,17 +299,15 @@ def test_a_sweep_in_flight_is_never_silently_replaced():
 
 def test_the_room_window_is_the_acceptance_bound_and_the_header_cap_lies_inside_it():
     """Since 2026-11-05 the 1v1 room decision reads REGION_PINGS_ROOM_MAX_AGE_S
-    (the acceptance bound), no longer the 180 s window the tests above pin.
-    Those inequalities still say what they said about the poll header and the
-    group picker, which read REGION_PINGS_ISSUANCE_MAX_AGE_S; for the 1v1 room
-    they are now sufficient rather than necessary, because a header the client
-    is willing to send is always inside the room window. Both constants are
-    READ here, and so is the function that applies one of them."""
+    (the acceptance bound); the group picker reads REGION_PINGS_ISSUANCE_MAX_AGE_S,
+    which is the same bound since 2026-12-22: a group's room takes a map as old
+    as a pair's does. A header the client is willing to send lies inside both.
+    The constants are READ here, and so is the function that applies one."""
     import inspect
 
     reader = inspect.getsource(main._region_pings_at_issuance)
     assert "REGION_PINGS_ROOM_MAX_AGE_S" in reader
     assert "REGION_PINGS_ISSUANCE_MAX_AGE_S" not in reader
     assert main.REGION_PINGS_ROOM_MAX_AGE_S == main.REGION_PINGS_MAX_AGE_S
-    assert main.REGION_PINGS_ISSUANCE_MAX_AGE_S < main.REGION_PINGS_ROOM_MAX_AGE_S
+    assert main.REGION_PINGS_ISSUANCE_MAX_AGE_S == main.REGION_PINGS_ROOM_MAX_AGE_S
     assert _const("const float HEADER_MAX_AGE_S") <= float(main.REGION_PINGS_ROOM_MAX_AGE_S)

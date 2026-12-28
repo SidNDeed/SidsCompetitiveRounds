@@ -263,7 +263,9 @@ def _card(game, p, name, round_number, pick_order):
 
 async def _both(env, p, **kw):
     args = dict({"limit": 100, "offset": 0, "name_filter": None}, **kw)
+    await kit.held(env, main.get_player_matches, p.sid, limit=1, offset=0, name_filter=None)
     before, asked_before = await kit.ask(env, _old(), p.sid, **args)
+    await kit.held(env, main.get_player_matches, p.sid, limit=1, offset=0, name_filter=None)
     now, asked_now = await kit.ask(env, main.get_player_matches, p.sid, **args)
     # The order of the list is complete, so the two texts are equal whole.
     assert json.dumps(before) == json.dumps(now)
@@ -381,4 +383,12 @@ def test_the_entries_do_not_read_the_players_row(monkeypatch):
             (row,), _ = await kit.ask(env, main.get_player_matches, v.sid, limit=1, offset=0, name_filter=None)
         assert (_names(row["cards_picked"]), _names(row["opponent_cards_picked"])) == (["V"], ["A"])
         assert (row["series_score"], row["won"]) == ("2-1", True)
+    kit.case(monkeypatch, body)
+
+
+def test_without_the_hold_the_page_sends_the_colour_read_besides(monkeypatch):
+    async def body(env):
+        v, a = await env.players(2)
+        await kit.put(env, "matches", _game(v, a, v, _at(1)))
+        await kit.only_the_colours_fall_due(env, main.get_player_matches, v.sid, limit=5, offset=0, name_filter=None)
     kit.case(monkeypatch, body)

@@ -2319,7 +2319,13 @@ def test_the_helper_closure_stays_affordable():
     # here, at GET /api/v1/admin/cheat-tab/game: the batch's eleven are the one rule for stored streams (sample_rule's
     # sample_part, sample_rows, sample_tokens and sample_values, _sample_out in main, flag_evidence and
     # admin_cheat_game) and game_identity's room reader.
-    assert code_worst <= 1074, f"worst code closure {code_worst} of {total}"
+    # Server batch 3 (28 Dec 2026), measured by one walk over two trees: 1074 before "Join the server part of the next
+    # client", 1082 here, at GET /api/v1/admin/cheat-tab/game. Eight names came and none left:
+    #   own_builds.py: ob_file_words (called by ob_blocks), its three sentences OB_FILE_CHANGED, OB_FILE_ELSEWHERE and
+    #   OB_FILE_STATED, and what it calls, _ob_who with OB_NAME_MAX, and _ob_length_words;
+    #   seat_evidence.py: DLL_ID, the form of one key in RECORD_SPEC.
+    # The bound moves to 1082, the measured value, for that reason and no other.
+    assert code_worst <= 1082, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -3032,7 +3038,11 @@ def test_the_helper_closure_stays_affordable():
     # here, at GET /api/v1/admin/cheat-tab/game: the thirty-two are the names of the one rule for stored streams
     # (sample_rule, and the same names in schemas, flag_evidence and admin_cheat_game), of game_identity's room reader
     # and of that module's imports.
-    assert all_worst <= 1384, f"worst closure {all_worst} of {total}"
+    # Server batch 3 (28 Dec 2026), by the same walk: 1384 before "Join the server part of the next client", 1392 here,
+    # at GET /api/v1/admin/cheat-tab/game: the eight names counted in the code tier above (own_builds.py: ob_file_words,
+    # _ob_who, _ob_length_words, OB_FILE_CHANGED, OB_FILE_ELSEWHERE, OB_FILE_STATED, OB_NAME_MAX; seat_evidence.py:
+    # DLL_ID), and no import line. The bound moves to 1392, the measured value, for that reason and no other.
+    assert all_worst <= 1392, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

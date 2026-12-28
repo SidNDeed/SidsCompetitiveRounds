@@ -150,6 +150,11 @@ def _doubled(text):
     }
 
 
+def _said(kind, word):
+    """The accept answer of the kind's route: the 1v1 seat route also names the optional keys it takes."""
+    return {"status": word, "takes": ["dll_id"]} if kind == "seat" else {"status": word}
+
+
 def _check_record(mp, kind):
     """Each doubled record, sent twice, is refused with the one answer and nothing is bound; the good one is
     stored, and the same objects with two names in place of one name twice get the field's own word."""
@@ -165,7 +170,7 @@ def _check_record(mp, kind):
     got = _post(mp, kind, _raw(_body(kind, listed)), db)[:3]
     assert (got, db.stored) == ((422, {"detail": "schema"}, "schema"), []), (kind, got)
     got = _post(mp, kind, _raw(good), db)[:3]
-    assert (got, len(db.stored)) == ((200, {"status": "recorded"}, None), 1), (kind, got)
+    assert (got, len(db.stored)) == ((200, _said(kind, "recorded"), None), 1), (kind, got)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -183,11 +188,11 @@ def test_a_good_record_is_bound_as_it_was_sent_and_parsed_as_json_parses_it(monk
     text, db = body["record"], _db_for(body)
     plain = json.loads(text)
     assert set(plain) & set(plain["omit"]), kind
-    assert _post(monkeypatch, kind, _raw(body), db)[:2] == (200, {"status": "recorded"})
+    assert _post(monkeypatch, kind, _raw(body), db)[:2] == (200, _said(kind, "recorded"))
     (bound,) = db.stored
     assert (bound["p"], bound["n"]) == (text, len(text))
     assert bound["dg"] == hashlib.sha256(text.encode("ascii")).hexdigest()
-    assert _post(monkeypatch, kind, _raw(body), db)[:2] == (200, {"status": "already_recorded"})
+    assert _post(monkeypatch, kind, _raw(body), db)[:2] == (200, _said(kind, "already_recorded"))
     assert len(db.stored) == 1
     mod = getattr(main, ROUTE[kind][1])
     parse = getattr(mod, "ice_parse_record" if kind == "clock" else "parse_record")

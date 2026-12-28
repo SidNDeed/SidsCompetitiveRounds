@@ -55,6 +55,7 @@ import d2_seed  # noqa: E402
 import d2_seed_data  # noqa: E402
 import finding_first_found as fff  # noqa: E402
 import flag_unfound_pg as fuf  # noqa: E402
+import release_module_id_pg as rmi  # noqa: E402
 
 try:
     import asyncpg
@@ -740,6 +741,17 @@ PREREQ = {
              VALUES (gen_random_uuid(), gen_random_uuid()),
                     (gen_random_uuid(), gen_random_uuid());
     """,
+    # 520 adds columns to three tables, one transaction a table: a row stands
+    # in each, so the second run is measured against rows the first left NULL.
+    "520": """
+        CREATE TABLE matches (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), p1_blocks_successful INTEGER);
+        CREATE TABLE team_match_telemetry (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), blocks_successful INTEGER);
+        CREATE TABLE ffa_match_players (match_id UUID, player_id UUID, blocks_successful INTEGER);
+        INSERT INTO matches (p1_blocks_successful) VALUES (4);
+        INSERT INTO team_match_telemetry (blocks_successful) VALUES (4);
+        INSERT INTO ffa_match_players (match_id, player_id, blocks_successful)
+             VALUES (gen_random_uuid(), gen_random_uuid(), 4);
+    """,
     # 472 gives seat_evidence_findings and flagged_matches the two modes'
     # columns and checks (_472_prereq).
     "472": _472_prereq(),
@@ -788,6 +800,8 @@ PREREQ = {
     # 492 sets the row from 0 to 1: the first run writes the row and the second
     # finds it open.
     "492": _492_prereq(),
+    # The release registry of 368 with one release in it; the file writes no row.
+    rmi.NUMBER: rmi.prereq(),
     # 501 rewrites the ffa_lobbies rows of the old region_detail form: one such
     # row, one error form and one NULL, so the first run writes one row and the
     # second finds none.
@@ -798,6 +812,9 @@ PREREQ = {
     # it and the second finds it.
     "533": _release_digests_prereq(),
     "534": _release_digests_prereq(),
+    # 521 sets one row to 1. No migration writes that row, so it stands on the
+    # table without it: the first run makes the row and the second finds it.
+    "521": _507_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -835,6 +852,7 @@ TABLES = {
     "447": ("rule_cheat",),
     "448": ("admin_users", "admin_actions", "players"),
     "449": ("matches",),
+    "520": ("matches", "team_match_telemetry", "ffa_match_players"),
     "472": ("seat_evidence_findings", "flagged_matches", "team_matches", "ffa_matches"),
     "473": ("seat_evidence_games", "identity_clock_games", "seat_evidence_findings"),
     "475": ("team_evidence", "team_evidence_games", "rule_pair"),
@@ -846,10 +864,12 @@ TABLES = {
     "489": ("matches",),
     "491": ("runtime_settings",),
     "492": ("runtime_settings",),
+    rmi.NUMBER: (rmi.TABLE,),
     "501": ("ffa_lobbies",),
     "507": ("runtime_settings",),
     "533": ("mod_release_digests",),
     "534": ("mod_release_digests",),
+    "521": ("runtime_settings",),
 }
 
 MIGRATION_FILES = {
@@ -883,6 +903,7 @@ MIGRATION_FILES = {
     "447": "447_rule_cheat.sql",
     "448": "448_admin_roster_test_account.sql",
     "449": "449_matches_seen_play.sql",
+    "520": "520_blocks_strict.sql",
     "472": "472_cheat_modes.sql",
     "473": "473_cheat_read_indexes.sql",
     "475": "475_team_evidence_games.sql",
@@ -894,16 +915,19 @@ MIGRATION_FILES = {
     "489": "489_matches_ranked_no_series_index.sql",
     "491": "491_player_reports_closed.sql",
     "492": "492_player_reports_open.sql",
+    rmi.NUMBER: rmi.NAME,
     "501": "501_region_detail_without_pings.sql",
     "507": "507_min_version_hold.sql",
     "533": "533_release_digests_v1411.sql",
     "534": "534_release_digests_v1411_ts.sql",
+    "521": "521_movement_evidence_on.sql",
 }
 
 # The files from 440 on, for the four second-run cases below. A new file is
 # entered here once; test_migration_headers.py holds the cases against the folder.
 _SINCE_440 = ("440", "441", "447", "448", "449", "472", "473", "475",
-              fff.NUMBER, "477", fuf.NUMBER, "479", "485", "489", "491", "492", "501", "507", "533", "534")
+              fff.NUMBER, "477", fuf.NUMBER, "479", "485", "489", "491", "492", "501", "507", "520",
+              "521", rmi.NUMBER, "533", "534")
 
 
 def migration_text(number: str) -> str:
@@ -1594,6 +1618,40 @@ def test_533_and_534_enter_one_row_each_and_each_rollback_takes_only_its_own_awa
         ["standalone"], both, [kept], [kept], both]
 
 
+# A file that turns an accept switch on: its number, the key of its row, and the
+# module of the api with the constant that reads it.
+_SWITCH_FILES = {
+    "521": ("movement_evidence_accept", "movement_evidence.py", "MVE_SWITCH"),
+}
+
+
+@pytest.mark.parametrize("number", sorted(_SWITCH_FILES))
+def test_a_switch_file_writes_1_on_every_state_and_its_rollback_only_1_to_0(number):
+    """The file makes the row or sets it to 1, whatever it held. The rollback
+    sets 1 to 0 and changes nothing else: no row is made, another value stays.
+    Every step leaves the row of another key alone, and the key is the one that
+    the api reads."""
+    key, module, constant = _SWITCH_FILES[number]
+    api = (SQL_DIR.parent / "api" / module).read_text(encoding="utf-8")
+    assert len(re.findall('^%s = "%s"' % (constant, key), api, re.MULTILINE)) == 1, (module, constant)
+    sql = migration_text(number)
+    rollback = (SQL_DIR / ("rollback_" + MIGRATION_FILES[number])).read_text(encoding="utf-8")
+
+    async def steps(conn):
+        async def after(text):
+            await conn.execute(text)
+            return dict(await conn.fetch("SELECT key, value FROM runtime_settings"))
+        return [await after(text) for text in (
+            sql, sql, rollback, rollback, sql,
+            "UPDATE runtime_settings SET value = 'on' WHERE key = '%s'" % key, rollback, sql,
+            "DELETE FROM runtime_settings WHERE key = '%s'" % key, rollback, sql)]
+
+    none = {"another_key": "1"}
+    on, off, other = dict(none, **{key: "1"}), dict(none, **{key: "0"}), dict(none, **{key: "on"})
+    assert _run(_396_in_schema("msw", steps, PREREQ[number])) == [
+        on, on, off, off, on, other, other, on, none, none, on]
+
+
 def test_377_keeps_its_statistics_object_across_a_second_run():
     """The object census above can only see a replaced statistics object if
     one exists: 377 must leave `stx_matches_pair` after its first run and the
@@ -2253,7 +2311,8 @@ _BYSTANDERS = {
 
 _LOCK_CASES = [(number, table, who)
                for number in ("331", "332", "333", "336", "377", "391", "396", "397", "398", "399",
-                              "401", "410", "415", "416", "449", "472", fff.NUMBER, fuf.NUMBER, "489")
+                              "401", "410", "415", "416", "449", "472", fff.NUMBER, fuf.NUMBER, "489", "520",
+                              rmi.NUMBER)
                for table in TABLES[number]
                for who in sorted(_HOLDERS)]
 

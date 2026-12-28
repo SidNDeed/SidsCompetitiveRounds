@@ -319,6 +319,23 @@ def test_group_pick_stays_on_the_baseline_without_quorum(monkeypatch, capsys):
     assert " why=quorum baseline=eu " in line and line.endswith(" seats=[fresh][fresh][stale]")
 
 
+def test_a_group_takes_a_map_as_old_as_a_pair_does(monkeypatch, capsys):
+    """The group's window is the 1v1 room's, 900 s (180 s until 2026-12-22): a
+    seat measured ten minutes ago counts to the quorum, one past the bound does
+    not, and with the old window (the control) neither does the first."""
+    assert main.REGION_PINGS_ISSUANCE_MAX_AGE_S == main.REGION_PINGS_ROOM_MAX_AGE_S == 900
+    seats = [(A, {"us": 30, "ussc": 55, "eu": 200}), (B, {"us": 30, "ussc": 55, "eu": 200}),
+             (C, {"eu": 30, "ussc": 55, "us": 200})]
+    for age, want in ((600, "ussc"), (890, "ussc"), (905, "us")):
+        stored = [_stored(p, m, age_s=age if p == C else 5) for p, m in seats]
+        assert _pick(monkeypatch, ROWS, stored)[0] == want, age
+        line = _line(capsys)
+        assert (" why=quorum " in line) is (want == "us"), (age, line)
+    monkeypatch.setattr(main, "REGION_PINGS_ISSUANCE_MAX_AGE_S", 180)
+    stored = [_stored(p, m, age_s=600 if p == C else 5) for p, m in seats]
+    assert _pick(monkeypatch, ROWS, stored)[0] == "us" and " why=quorum " in _line(capsys)
+
+
 def test_group_pick_refuses_a_minority_gain_that_costs_the_others_over_the_bound(monkeypatch, capsys):
     # A gains 165 ms; B and C each pay 40 (> REGION_GROUP_REGRET_MS). One of
     # three is no majority, so eu is refused although the room's total would

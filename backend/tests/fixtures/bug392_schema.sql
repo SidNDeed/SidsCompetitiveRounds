@@ -83,5 +83,7 @@ CREATE TABLE ffa_match_players (
     game_points_at_leave  SMALLINT,
     deaths                SMALLINT,          -- migration 403 (ask 9): the reporter's
     death_times           VARCHAR(512),      -- death facts the settlement writes
+    blocks_strict         INTEGER,           -- migration 520: the stricter block count
+    blocks_strict_presses INTEGER,           -- migration 520: the presses it is counted against
     PRIMARY KEY (match_id, player_id)
 );

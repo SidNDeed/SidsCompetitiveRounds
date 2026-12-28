@@ -431,6 +431,8 @@ CREATE TABLE @S@.ffa_match_players (
     left_early_involuntary BOOLEAN NOT NULL DEFAULT false,
     deaths SMALLINT,
     death_times VARCHAR(512),
+    blocks_strict INTEGER,
+    blocks_strict_presses INTEGER,
     PRIMARY KEY (match_id, player_id)
 )
 ;;

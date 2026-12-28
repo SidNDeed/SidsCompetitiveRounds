@@ -325,6 +325,16 @@ class Match(Base):
     p2_seen_blocks_activated = Column(Integer, nullable=True)
     p2_seen_blocks_successful = Column(Integer, nullable=True)
     p2_seen_blocks_about = Column(Boolean, nullable=True)
+    # Successful blocks counted by the client's stricter rule (migration
+    # 520, strict_blocks.py), beside p1_/p2_blocks_successful and never in
+    # their place. NULL = nobody counted this way, never 0. No reader yet.
+    p1_blocks_strict = Column(Integer, nullable=True)
+    p2_blocks_strict = Column(Integer, nullable=True)
+    # The presses that count is counted against (same migration), another count
+    # than p1_/p2_blocks_activated. The side that did not report is NULL unless
+    # that player's game published its number.
+    p1_blocks_strict_presses = Column(Integer, nullable=True)
+    p2_blocks_strict_presses = Column(Integer, nullable=True)
     # Cumulative scoring timeline "p1Total:p2Total,..." (total = rounds*2+points)
     # in match-row p1/p2 orientation — drives the history score-hover graph.
     point_timeline = Column(String(512), nullable=True)
@@ -1410,6 +1420,11 @@ class TeamMatchTelemetry(Base):
     blocks_successful = Column(Integer, nullable=True)
     keys_pressed = Column(Integer, nullable=True)
     active_seconds = Column(Double, nullable=True)
+    # The stricter count of successful blocks and the presses it is counted
+    # against (migration 520), each as it was sent; NULL = not counted this
+    # way. No reader yet.
+    blocks_strict = Column(Integer, nullable=True)
+    blocks_strict_presses = Column(Integer, nullable=True)
     # Ask 9 (migration 403): combat facts per slot; NULL = not recorded (#257).
     damage_dealt = Column(Integer, nullable=True)
     kills = Column(SmallInteger, nullable=True)
@@ -1941,6 +1956,10 @@ class ModReleaseDigest(Base):
     commit_sha = Column(String(12), primary_key=True, default="", server_default="")
     dll_sha256 = Column(String(64), primary_key=True)
     source = Column(String(16), nullable=False, default="release", server_default="release")
+    # Migration 523: the module id the compiler wrote into the file, and the file's length in bytes. Both null for a
+    # release registered without them.
+    module_id = Column(String(36), nullable=True)
+    file_length = Column(Integer, nullable=True)
     registered_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 

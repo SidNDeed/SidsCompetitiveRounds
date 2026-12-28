@@ -6054,6 +6054,8 @@ ALTER TABLE ffa_match_players
     ADD COLUMN IF NOT EXISTS game_points_at_leave SMALLINT,
     ADD COLUMN IF NOT EXISTS deaths SMALLINT,
     ADD COLUMN IF NOT EXISTS death_times VARCHAR(512),
+    ADD COLUMN IF NOT EXISTS blocks_strict INTEGER,
+    ADD COLUMN IF NOT EXISTS blocks_strict_presses INTEGER,
     ADD COLUMN IF NOT EXISTS color_name VARCHAR(40),
     ADD COLUMN IF NOT EXISTS color_hex VARCHAR(9);
 

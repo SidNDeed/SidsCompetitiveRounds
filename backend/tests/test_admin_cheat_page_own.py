@@ -212,6 +212,67 @@ def test_a_check_on_unreleased_builds_is_known_by_what_its_test_reads():
     assert not cp.is_build_rule(fa._sitting())
 
 
+# -- how a file that is no registered release came to be, as its record states it ------------------------------------
+
+STATED = "This is what a player's game stated. It is no proof."
+EITHER = "one of the two players"
+
+
+def _elsewhere(who='"PlayerA"'):
+    return ("The game of %s states version 1.41.0 and a module id that is not that release's: a file that we do not know. "
+            "It can be a build of ours that is neither registered nor on the list, a build made elsewhere, or a file to "
+            "which a tool gave a new id." % who)
+
+
+def _changed(length_words, who='"PlayerA"'):
+    return ("The game of %s states the module id of release 1.41.0 and another file, %s: changed after the build."
+            % (who, length_words))
+
+
+def _stated(sha=OTHER, length=1000, same="1.41.0", known=True, player="PlayerA", on_roster=False, released_file=False):
+    """A record of `player` that states a module id: `same` is the release that has it, `known` whether every release of
+    the stated version has one."""
+    return dict(_rec(1, fa.PA, sha, on_roster=on_roster), build_version="1.41.0", module_id="made-up",
+                file_length=str(length), same_version=same, same_length="1000" if same else None, release_known=known,
+                player=player, released_file=released_file)
+
+
+@pytest.mark.parametrize("recs,said", [
+    ([_stated(length=1512)], [_changed("512 bytes longer")]),
+    ([_stated(length=999)], [_changed("1 byte shorter")]),
+    ([_stated()], [_changed("of the same length")]),
+    ([_stated(same=None)], [_elsewhere()]),
+    ([_stated(same=None, player="PlayerB"), _stated("d" * 64, same=None)], [_elsewhere(), _elsewhere('"PlayerB"')]),
+    ([_stated(same=None, player=None), _stated("d" * 64, same=None, player=None)], [_elsewhere(EITHER)]),   # said once
+    ([_stated(same=None), _stated("d" * 64)], [_changed("of the same length"), _elsewhere()]),
+    ([_stated(player="x" * 65)], [_changed("of the same length", '"%s"' % ("x" * 64))]),
+    ([_stated(released_file=True)], None),                      # a release's own file, stated with another version
+    ([_stated(on_roster=True)], None),                          # an admin's account: id_words names it as ours
+    ([_stated(same=None, known=False)], None),                                          # no release to compare with
+    ([_stated(same=None, known=None)], None),
+    ([dict(_stated(), module_id=None)], None),                                          # an older client's record
+    ([_rec(1, fa.PA, OTHER)], None),
+    ([dict(_stated(), registered=True)], None),
+    ([_stated(OURS)], None),                                                            # on our own list
+    ([dict(_stated(), sha=None)], None),
+])
+def test_how_an_unregistered_file_came_to_be_is_said_as_stated_and_never_as_proof(recs, said):
+    assert ob.ob_file_words(recs, {OURS}) == (" ".join([*said, STATED]) if said else None)
+    block = ob.ob_blocks([dict(r, fid=7) for r in recs], {OURS}, True)[7]
+    plain = ob.ob_blocks([dict(r, fid=7, module_id=None) for r in recs], {OURS}, True)[7]
+    assert block["file_words"] == ob.ob_file_words(recs, {OURS})
+    assert dict(block, file_words=None) == plain                 # nothing else of the block rests on what is stated
+    assert ob.OB_NAME_MAX == cp.CP_NAME_MAX
+
+
+def test_the_list_carries_the_words_of_a_changed_file(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    world.seats[3] = dict(_stated(length=1512), k="k3", room="room3", seat=fa.PA)
+    build = {it["id"]: it["build"] for it in _findings(world)["items"]}
+    assert build[4]["file_words"] == _changed("512 bytes longer") + " " + STATED and build[3]["file_words"] is None
+
+
 # -- /findings ---------------------------------------------------------------------------------------------------
 
 def _findings(world, **q):
@@ -232,9 +293,9 @@ def test_the_list_leaves_our_own_builds_out_and_says_how_many(loaded):
     build = {it["id"]: it["build"] for it in body["items"]}
     assert build[2] is None                                                   # another finding of the same game
     assert build[3] == {"state": "listed", "words": "a beta version, beside a build that is not known",
-                        "can_mark": False, "can_unmark": True, "id_words": A_WORDS}
+                        "can_mark": False, "can_unmark": True, "id_words": A_WORDS, "file_words": None}
     assert build[4] == {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False,
-                        "id_words": B_WORDS}
+                        "id_words": B_WORDS, "file_words": None}
     assert OURS not in json.dumps(body, default=str) and OTHER not in json.dumps(body, default=str)
 
 
@@ -251,7 +312,7 @@ def test_a_marked_build_is_left_out_on_an_account_that_is_no_admins(loaded):
         "2 findings say only that a beta version was played; this list does not leave them out."
     it = {i["id"]: i for i in body["items"]}[3]
     assert it["build"] == {"state": "own", "words": "beta version", "can_mark": False, "can_unmark": True,
-                           "id_words": A_WORDS}
+                           "id_words": A_WORDS, "file_words": None}
 
 
 SECOND = "r0ab00003"                                       # a second check on unreleased builds
@@ -1022,7 +1083,7 @@ def test_marking_a_finding_lists_its_admins_build_and_writes_one_log_row(door):
     assert r.status_code == 200, r.text
     assert r.json() == {"status": "listed", "finding_id": 4, "own": 1,
                         "build": {"state": "listed", "words": "a beta version, beside a build that is not known",
-                                  "can_mark": False, "can_unmark": True, "id_words": B_WORDS}}
+                                  "can_mark": False, "can_unmark": True, "id_words": B_WORDS, "file_words": None}}
     assert world.ran(ob.OB_ADD_SQL) == [{"shas": [OTHER], "note": "made-up note", "by": A1}]
     assert db.log == ["LOG ROW", "COMMIT"] and r.headers.get("Cache-Control") == "no-store"
     (row,) = db.logged
@@ -1078,7 +1139,7 @@ def test_the_way_back(door):
     r = _press("1", "0")
     assert r.json() == {"status": "removed", "finding_id": 1, "own": 0,
                         "build": {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False,
-                                  "id_words": A_WORDS}}
+                                  "id_words": A_WORDS, "file_words": None}}
     assert world.listed == set() and db.log == ["LOG ROW", "COMMIT"]
     assert json.loads(db.logged[0]["d"]) == {"op": "remove", "finding": 1, "builds": 1, "digests": [OURS]}
     r = _press("1", "0")

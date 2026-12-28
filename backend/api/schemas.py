@@ -8,7 +8,7 @@ import functools
 import types
 import typing
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
@@ -424,8 +424,31 @@ def _length_or_not_known(mode: str):
     return field_validator("match_duration", mode="wrap")(known)
 
 
-class PlayerMatchData(BaseModel):
+class KeptReport(BaseModel):
+    """A part of a match report that is kept as its dump (the held reports and
+    the two report journals). A copy on file is compared with the same report
+    sent again, maybe by a build from before migration 441: that one counts a
+    null key and a missing key as two different reports. So a field of
+    KEPT_BEFORE is always in the dump, null or not, as in every copy on file,
+    and any other field is in it only when the report carried a value for it.
+
+    KEPT_BEFORE holds the names that every build puts in its dump. A field that
+    comes later stays out of it: then nothing else is needed for that field."""
+    KEPT_BEFORE: ClassVar[frozenset] = frozenset()
+
+    @model_serializer(mode="wrap")
+    def _later_keys_only_when_sent(self, handler):
+        out = handler(self)
+        for name in type(self).model_fields:
+            if name not in self.KEPT_BEFORE and (out.get(name) is None or name not in self.model_fields_set):
+                out.pop(name, None)
+        return out
+
+
+class PlayerMatchData(KeptReport):
     """Data about one player in a match report."""
+    KEPT_BEFORE: ClassVar[frozenset] = frozenset((
+        "steam_id display_name cards card_offers end_stats").split())
     steam_id: str = Field(..., max_length=20, examples=["76561198012345678"])
     display_name: str = Field(..., max_length=64, examples=["PlayerOne"])
     cards: list[CardPick] = Field(default_factory=list, max_length=200)
@@ -538,6 +561,28 @@ class MatchReport(BaseModel):
             return v if isinstance(v, bool) else None
         whole = isinstance(v, int) and not isinstance(v, bool)
         return v if whole and 0 <= v <= 1_000_000 else None
+
+    # The stricter count of successful blocks (strict_blocks.py): the
+    # reporter's own, and the other player's as that player's game published
+    # it. Sent beside local_/opp_blocks_successful, whose meaning stays, and
+    # only when /mod-version names `blocks_strict`. Advisory, NOT in HMAC.
+    local_blocks_strict: int | None = Field(None, ge=0, le=1_000_000)
+    opp_blocks_strict: int | None = Field(None, ge=0, le=1_000_000)
+    # The presses that local_/opp_blocks_strict are counted against, each from the
+    # game of the player it speaks of; opp_ is NULL unless that game published it.
+    # local_/opp_blocks_activated are other counts: they have the presses between
+    # the points too, and not those with the mod's page open.
+    local_blocks_strict_presses: int | None = Field(None, ge=0, le=1_000_000)
+    opp_blocks_strict_presses: int | None = Field(None, ge=0, le=1_000_000)
+
+    @field_validator("local_blocks_strict", "opp_blocks_strict",
+                     "local_blocks_strict_presses", "opp_blocks_strict_presses", mode="before")
+    @classmethod
+    def _strict_or_absent(cls, v):
+        """Only a whole number from 0 to 1,000,000 is a count. Everything else
+        reads as absent, never as a refusal of the report."""
+        counted = isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1_000_000
+        return v if counted else None
 
     point_timeline: str | None = Field(None, max_length=512)
     # July 21 — FPS/lag exploit telemetry (advisory anti-cheat, NOT in HMAC).
@@ -1722,6 +1767,11 @@ class HealthResponse(BaseModel):
     # 2). Build identity only. A code constant, equal on both roles by
     # construction; probed by the release train alone (#306). No default.
     server_batch2_build: int
+    # server_batch3_build: release-train verification plumbing, not a design
+    # mechanism (main._SERVER_BATCH3_BUILD; 1 = this build carries server batch
+    # 3). Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    server_batch3_build: int
     # qclose_build: release-train verification plumbing, not a design
     # mechanism (main._QCLOSE_BUILD; 1 = this build stores a group's in-match
     # time from the presence ping and the 1v1 live-points POST, migration 437,
@@ -2626,6 +2676,22 @@ def carries_not_recorded_rule(info) -> bool:
 NOTHING_RECORDED = ("", SAMPLE_DIALECT)   # a stream the client sends when it measured nothing: no value
 
 
+def without_nulls(node: Any) -> Any:
+    """`node`, a decoded report, without its keys whose value is None, at
+    every depth. For comparing two kept copies of a report: a copy is the dump
+    of the build that kept it, so a copy from before a field of KEPT_BEFORE
+    came lacks it and a later one holds it as null (a field that came after
+    those is in no copy without its value: KeptReport). In the reports that
+    are kept (2v2 and FFA) every field that may be null is null by default, so
+    both say one thing. Every other value stays: 0, false, "", an empty list
+    or object, and a null that is an element of a list."""
+    if isinstance(node, dict):
+        return {k: without_nulls(v) for k, v in node.items() if v is not None}
+    if isinstance(node, list):
+        return [without_nulls(v) for v in node]
+    return node
+
+
 def not_recorded_fields(model: BaseModel, sent: Any, prefix: str = "") -> list[str]:
     """The dotted names ("t1a_telemetry.kills", "players[2].telemetry",
     "local_ping_avg") of the fields `model` holds as None although `sent`, the
@@ -2655,13 +2721,17 @@ def not_recorded_fields(model: BaseModel, sent: Any, prefix: str = "") -> list[s
     return out
 
 
-class TeamPlayerTelemetry(BaseModel):
+class TeamPlayerTelemetry(KeptReport):
     """Per-player 2v2 telemetry (July 22, migration 142); since migration 403
     the 1v2 seat blob too, and the FFA entry's telemetry. Advisory — NOT in
     any HMAC. The reporter's own slot comes from its counters; the other
     slots from each peer's cr_gstats Photon prop. Bounds mirror MatchReport's
     so a crafted value can't overflow a column and 500 the submit; a value
     its field's rule refuses is stored as NULL and never refuses the report."""
+    KEPT_BEFORE: ClassVar[frozenset] = frozenset((
+        "fps_timeline ping_timeline ping_avg hit_timeline block_timeline damage_dealt_timeline "
+        "bullets_fired bullets_hit blocks_activated blocks_successful keys_pressed active_seconds "
+        "damage_dealt kills deaths kill_timeline death_times").split())
     fps_timeline: str | None = Field(None, max_length=512)
     ping_timeline: str | None = Field(None, max_length=512)
     ping_avg: int | None = Field(None, ge=0, le=30000)
@@ -2678,6 +2748,18 @@ class TeamPlayerTelemetry(BaseModel):
     bullets_hit: int | None = Field(None, ge=0, le=1000000)
     blocks_activated: int | None = Field(None, ge=0, le=1000000)
     blocks_successful: int | None = Field(None, ge=0, le=1000000)
+    # The stricter count of the same blocks, and the presses it is counted
+    # against, which blocks_activated is not (migration 520): stored for 2v2
+    # and FFA. A 1v2 report may carry them and no row of 1v2 holds them.
+    blocks_strict: int | None = Field(None, ge=0, le=1000000)
+    blocks_strict_presses: int | None = Field(None, ge=0, le=1000000)
+
+    @field_validator("blocks_strict", "blocks_strict_presses", mode="before")
+    @classmethod
+    def _strict_whole(cls, v):
+        """As in 1v1: only a whole number is a count; the bound is the field's."""
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
     keys_pressed: int | None = Field(None, ge=0, le=10000000)
     active_seconds: float | None = Field(None, ge=0, le=86400)
     # Ask 9 (Nov 2026, migration 403): the combat facts every mode's session
@@ -2697,12 +2779,17 @@ class TeamPlayerTelemetry(BaseModel):
     death_times: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
 
 
-class TeamMatchReport(BaseModel):
+class TeamMatchReport(KeptReport):
     """
     Submitted by the lowest-Steam-ID participant after a 2v2 game ends.
     HMAC canonical (11 fields, ':' separated):
       t1a:t1b:t2a:t2b:t1_rounds:t2_rounds:is_ranked:reporter:room_id:winner_team:series_id
     """
+    KEPT_BEFORE: ClassVar[frozenset] = frozenset((
+        "series_id t1a t1b t2a t2b t1_rounds_won t2_rounds_won t1_points_total t2_points_total winner_team "
+        "photon_room_id game_version region match_duration started_at hmac_signature is_ranked "
+        "reported_by_steam_id t1a_fps t1b_fps t2a_fps t2b_fps t1a_telemetry t1b_telemetry t2a_telemetry "
+        "t2b_telemetry game_id game_id_sig point_timeline point_times t1_game_points t2_game_points").split())
     series_id: str
     t1a: PlayerMatchData
     t1b: PlayerMatchData
@@ -2807,13 +2894,19 @@ class Team2v2LeaderboardResponse(BaseModel):
 
 
 # ── 1v2 (solo vs duo) ────────────────────────────────────────────────
-class OvtMatchReport(BaseModel):
+class OvtMatchReport(KeptReport):
     """
     Submitted by the lowest-Steam-ID participant after a 1v2 game ends.
     HMAC canonical (10 fields, ':' separated) — NEW format, distinct from the
     1v1 (7) and 2v2 (11) formats which must never change (hard rule #5):
       solo:duo_a:duo_b:solo_rounds:duo_rounds:is_ranked:reporter:room_id:winner_side:series_id
     """
+    KEPT_BEFORE: ClassVar[frozenset] = frozenset((
+        "series_id solo duo_a duo_b solo_rounds_won duo_rounds_won solo_points_total duo_points_total "
+        "winner_side photon_room_id game_version region match_duration started_at hmac_signature is_ranked "
+        "reported_by_steam_id solo_fps duo_a_fps duo_b_fps solo_damage_timeline duo_a_damage_timeline "
+        "duo_b_damage_timeline game_id game_id_sig solo_telemetry duo_a_telemetry duo_b_telemetry "
+        "point_timeline point_times solo_game_points duo_game_points").split())
     series_id: str
     solo: PlayerMatchData
     duo_a: PlayerMatchData
@@ -2972,10 +3065,14 @@ class TeamMatchHistoryEntry(BaseModel):
 
 
 # ── FFA (free-for-all, 3-10 players) ─────────────────────────────────
-class FfaPlayerEntry(BaseModel):
+class FfaPlayerEntry(KeptReport):
     """One participant in an FFA match report. Rounds/points are that player's
     own tallies from the mod's FFA score engine; cards/telemetry mirror the
     2v2 per-slot surface so stat parity holds from day one."""
+    KEPT_BEFORE: ClassVar[frozenset] = frozenset((
+        "steam_id display_name slot rounds_won points_total kills damage_dealt kill_timeline "
+        "damage_dealt_timeline left_early absent game_points_at_leave fps cards card_offers telemetry "
+        "end_stats").split())
     steam_id: str = Field(..., max_length=20)
     display_name: str = Field("Player", max_length=64)
     slot: int = Field(0, ge=0, le=15)
@@ -3051,7 +3148,7 @@ class FfaPlayerEntry(BaseModel):
     end_stats: str | None = Field(None, max_length=END_STATS_MAX_LEN)
 
 
-class FfaMatchReport(BaseModel):
+class FfaMatchReport(KeptReport):
     """
     Submitted by the lowest-Steam-ID participant after an FFA game ends.
     HMAC canonical — variable-length format, domain-separated by the "ffa"
@@ -3063,6 +3160,9 @@ class FfaMatchReport(BaseModel):
     The server accepts BOTH for one release (main.py _verify_ffa_hmac); the
     kills tie-break applies only to v2-verified reports.
     """
+    KEPT_BEFORE: ClassVar[frozenset] = frozenset((
+        "lobby_id players winner_steam_id photon_room_id game_version region match_duration started_at "
+        "hmac_signature is_ranked reported_by_steam_id timeline self_lag").split())
     lobby_id: str
     players: list[FfaPlayerEntry] = Field(..., min_length=2, max_length=FFA_PLAYERS_MAX)
     winner_steam_id: str = Field(..., max_length=20)

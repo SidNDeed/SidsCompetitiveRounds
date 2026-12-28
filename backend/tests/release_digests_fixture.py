@@ -31,6 +31,8 @@ THUNDERSTORE = "SCR_BUILD_VARIANT=THUNDERSTORE"
 FULL_SHA = "0123456789abcdef0123456789abcdef01234567"
 GUID = "com.competitiverounds.mod"
 BUILD_ID = "21020021"
+MODULE_ID = "04030201-0605-0807-090a-0b0c0d0e0f10"     # the fixture's #GUID heap, bytes 1 to 16, as a Guid prints them
+MODULE_ID_2 = "14131211-1615-1817-191a-1b1c1d1e1f20"   # the second one of a heap of two, bytes 17 to 32
 
 
 def _cint(n):
@@ -85,19 +87,21 @@ def _pack(widths, values):
 
 def build_assembly(version="1.41.0", guid=GUID, plugin_name="Competitive ROUNDS",
                    informational="1.0.0+" + FULL_SHA, markers=(STANDALONE,), plugins=1, infos=1,
-                   wide_heaps=False, pe32plus=False, pad_typerefs=0):
+                   wide_heaps=False, pe32plus=False, pad_typerefs=0, guids=1, module_guid=1):
     """The bytes of a synthetic assembly. `plugins` BepInPlugin attributes (on
     as many Plugin types), `infos` InformationalVersion attributes (None as
     `informational` writes a null string), one #US banner per marker,
     `pad_typerefs` extra TypeRef rows (2048 or more widens the
     HasCustomAttribute coded index to 4 bytes), `wide_heaps` 4-byte heap
-    indexes, `pe32plus` a PE32+ optional header."""
+    indexes, `pe32plus` a PE32+ optional header, `guids` the GUIDs of the #GUID
+    heap (each another one), `module_guid` the one that the Module row names,
+    counted from 1."""
     S, B = _Strings(), _Blobs()
     us = bytearray(b"\0")
     for m in markers:
         raw = ("Competitive ROUNDS v%s loaded! [%s]" % (version, m)).encode("utf-16-le")
         us += _cint(len(raw) + 1) + raw + b"\0"
-    guid_heap = bytes(range(1, 17))
+    guid_heap = bytes(range(1, 16 * guids + 1))
 
     # Rows, by table. AssemblyRef: 1 netstandard, 2 BepInEx.
     assembly_refs = [("netstandard", (2, 1, 0, 0)), ("BepInEx", (5, 4, 19, 0))]
@@ -137,7 +141,7 @@ def build_assembly(version="1.41.0", guid=GUID, plugin_name="Competitive ROUNDS"
     cat_w = coded(3, (0x06, 0x0A))
 
     tables = bytearray()
-    tables += _pack((2, sw, gw, gw, gw), (0, S("CompetitiveRounds.dll"), 1, 0, 0))
+    tables += _pack((2, sw, gw, gw, gw), (0, S("CompetitiveRounds.dll"), module_guid, 0, 0))
     for scope, name, ns in type_refs:
         tables += _pack((rs_w, sw, sw), ((scope << 2) | 2, S(name), S(ns)))
     for flags, name, ns, extends, field_list, method_list in type_defs:

@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker  # noqa: E402
 import cf_pg  # noqa: E402
 import finding_first_found as fff  # noqa: E402
 import flag_unfound_pg as fuf  # noqa: E402
+import release_module_id_pg as rmi  # noqa: E402
 import ladder_pg_harness as harness  # noqa: E402
 import models  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
@@ -65,6 +66,8 @@ M472_NAME = "472_cheat_modes.sql"
 # 368 has run either; `build` applies it whole after 368.
 # fuf.NAME adds two columns to 368's findings table: held out of the replay as
 # 370 is, and applied whole by `build` after 368.
+# rmi.NAME adds two columns to 368's release registry: held out and applied by
+# `build` in the same way.
 SEV_TABLES = frozenset({"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
                         "mod_release_digests", "client_compat_events",
                         "review_sitting_dirty", "review_cursor", "review_seen",
@@ -100,7 +103,7 @@ def ddl_statements():
     them."""
     saved = cf_pg.HELD_OUT
     cf_pg.HELD_OUT = frozenset(saved | {M368_NAME, M370_NAME, M390_NAME, M401_NAME,
-                                          M472_NAME, M473_NAME, fff.NAME, fuf.NAME})
+                                          M472_NAME, M473_NAME, fff.NAME, fuf.NAME, rmi.NAME})
     try:
         return cf_pg.ddl_statements()
     finally:
@@ -175,6 +178,7 @@ async def build(case, dsn):
     again = await snapshot(conn)
     await conn.execute(fff.read())
     await conn.execute(fuf.read())
+    await conn.execute(rmi.read())
     return first, again
 
 

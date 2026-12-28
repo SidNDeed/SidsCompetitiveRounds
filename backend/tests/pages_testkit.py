@@ -21,18 +21,54 @@ import test_title_ladder_hooks_live as lh
 SAVEPOINT_WORDS = ("SAVEPOINT ", "RELEASE SAVEPOINT ", "ROLLBACK TO SAVEPOINT ")
 
 
+# What main keeps by time and reads again inside the call that finds it old: the
+# rank colours (300 s) and the podiums (60 s, asked only where a row of the
+# answer wears such a title).
+TIMED = ("_rank_colors_cache", "_podium_cache", "_podium_2v2_cache", "_podium_ffa_cache", "_ovt_podium_cache")
+
+
 def case(monkeypatch, body):
     """`body(env)` on an empty case of inv_pg, the rank colours read before it:
     that cache asks its one question at most every five minutes, so whether a
     counted call held it would depend on the case before."""
     async def warmed(env):
-        monkeypatch.setattr(main, "_rank_colors_cache", dict(main._rank_colors_cache))
+        for name in TIMED:
+            monkeypatch.setattr(main, name, dict(getattr(main, name)))
         main._rank_colors_invalidate()
         async with env.sm() as db:
             await main._rank_colors(db)
         assert main._rank_colors_cache["ok"], "the colour read of the case failed"
         await body(env)
     inv_pg.case(monkeypatch, warmed, prefix="pages")
+
+
+def all_due():
+    """Each state of TIMED counts as never read."""
+    for name in TIMED:
+        getattr(main, name)["ok"] = False
+    main._rank_colors_invalidate()
+
+
+async def held(env, fn, *args, **kwargs):
+    """The hold before a counted call, lesson 1395: every known state is made
+    due, then one whole call of the same shape that nobody counts reads it. It
+    walks the route's own path, so a state a later change adds there is fresh
+    too. What is left open: more than a minute (podiums) or five (colours)
+    between this call and the end of the counted one."""
+    all_due()
+    async with env.sm() as db:
+        await fn(*args, db=db, **kwargs)
+
+
+async def only_the_colours_fall_due(env, fn, *args, **kwargs):
+    """The control of `held`: without it the same call sends the colour read
+    besides, and nothing else (savepoint words are in no count)."""
+    await held(env, fn, *args, **kwargs)
+    _, fresh = await ask(env, fn, *args, **kwargs)
+    all_due()
+    _, due = await ask(env, fn, *args, **kwargs)
+    colours = [s for s in due if "FROM rank_role_colors" in s]
+    assert len(colours) == 1 and [s for s in due if s not in colours] == fresh, (fresh, due)
 
 
 def old(source):

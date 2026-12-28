@@ -1861,11 +1861,11 @@ _FMP_INSERT = (
     '                blocks_activated, blocks_successful, keys_pressed, active_seconds,\n'
     '                fps_timeline, ping_timeline, hit_timeline, block_timeline,\n'
     '                damage_dealt, damage_dealt_timeline, kill_timeline, absent, exclusion_reasons, end_stats,\n'
-    '                game_points_at_leave, left_early_involuntary, deaths, death_times)\n'
+    '                game_points_at_leave, left_early_involuntary, deaths, death_times, blocks_strict, blocks_strict_presses)\n'
     '            VALUES (:m, :p, :slot, :rw, :pt, :k, :pl, :le, :rb, :ra, :rc, :xp, :g, :fps, :ping,\n'
     '                    :bf, :bh, :ba, :bs, :kp, :asec, :ft, :pt2, :ht, :bt,\n'
     '                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei,\n'
-    '                    :deaths, :dtl)\n'
+    '                    :deaths, :dtl, :bstr, :bstrp)\n'
     '        """), {"m": match_id,')
 _FMP_VALUES = "                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei,\n"
 _FMP_ER = '               "er": sorted(_exclusion_reasons[p.steam_id]),\n'
