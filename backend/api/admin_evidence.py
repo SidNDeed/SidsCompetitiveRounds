@@ -1948,7 +1948,8 @@ async def _game_page(rep, games, cohort, subjects, game_set):
 
 async def _summary_page(rep, shape, rows, requested, subjects, accounts):
     """Page 1 of a pair or player report (design 5.5): the windows over the
-    covered games and one display cell per window key of each window."""
+    covered games and one display cell per window key of each window. Returns
+    them, the window source's time and the base keys that source was cut in."""
     db = rep.db
     index = {str(pid): s["i"] for pid, s in subjects.items()}
     steam_of = {str(pid): s["steam_id"] for pid, s in subjects.items()}
@@ -1991,7 +1992,7 @@ async def _summary_page(rep, shape, rows, requested, subjects, accounts):
                         "flag_obs": flag_obs(flags, steam_of.get(str(acc))),
                         "newest": _code(rows[0]["id"]), "oldest": _code(oldest["id"])})
         summary.append({"oi": oi, "cells": [wire_row("summary", c) for c in cells]})
-    return windows, summary, win_at
+    return windows, summary, win_at, sorted(source.truncated)
 
 
 # ── Evidence sections (phase 2, B10) ───────────────────────────────────────
@@ -2009,6 +2010,12 @@ async def _summary_page(rep, shape, rows, requested, subjects, accounts):
 # either deploy order of the api and the bot serves every page.
 SECTIONS_HEADER = "X-Evidence-Sections"
 SECTIONS_PHASE = "2"
+# A key added to a page behind that. The bot's reader refuses a page with a key
+# it does not know, at every depth, so such a key goes only to a caller that
+# names it here (words between commas). Another one gets the page without it:
+# either order of the api and the bot serves every page.
+KNOWS_HEADER = "X-Evidence-Knows"
+KNOWS = ("win_truncated",)
 SECTION_SOURCES = ("card", "combat", "identity_clock")
 SECTION_STATES = ("ok", "no_record", "unavailable")
 SECTION_SEAT_STATES = ("ok", "no_record", "conflict", "purged")
@@ -2599,6 +2606,7 @@ async def _aer_serve(shape, request, db, actor):
     gmax = AER_CONTRACT_BOUNDS["GAMES_MAX"]
     page = _aer_int(request, "page", 1, 1, 10 ** 6)
     sections_on = request.headers.get(SECTIONS_HEADER) == SECTIONS_PHASE
+    known = {w.strip() for w in (request.headers.get(KNOWS_HEADER) or "").split(",")}
     games_arg = None
     if shape in ("game", "series"):
         ident = _aer_ident(request.path_params.get("code"))
@@ -2673,9 +2681,11 @@ async def _aer_serve(shape, request, db, actor):
                              "scan": AER_CONTRACT_BOUNDS["BASELINE_SCAN"]},
                 "registry": registry_block()}
         if summary_page:
-            windows, summary, win_at = await _summary_page(
+            windows, summary, win_at, win_cut = await _summary_page(
                 rep, shape, rows, games_arg, subjects, accounts)
             body["population"]["win_computed_at"] = _iso(win_at)
+            if win_cut and "win_truncated" in known:      # KNOWS_HEADER; absent, not empty, when nothing was cut
+                body["population"]["win_truncated"] = win_cut
             body["catalog"] = [_catalog_row(e) for e in REPORT_REGISTRY
                                if e.is_window and e.scope == "seat"]
             body["windows"], body["summary"], body["games"] = windows, summary, []

@@ -56,6 +56,7 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # 491 (one value of runtime_settings, a data migration with no code
 # change) likewise.
 # 492 (the same value, set back) likewise.
+# 518 (one statement over ranked_series, a data migration with no column) likewise.
 # 440 (team evidence: two tables and the switch's row outside its guards, the
 # two keys to players inside them) likewise. 449 (ten columns on matches; its
 # guard counts the names, a spelling the omission arm does not read) likewise.
@@ -84,6 +85,7 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # transaction a table; its guards count the names, as 449's) likewise.
 # 521 (one row of runtime_settings, the switch of the 1v1 movement records,
 # a data migration behind its api) likewise.
+# 522 (the switch of the team records, in the same form) likewise.
 # 523 (two columns of the release registry and their CHECK, every step inside
 # a guard) likewise.
 OWNED = ("331_animal_title_ladders.sql",
@@ -122,8 +124,10 @@ OWNED = ("331_animal_title_ladders.sql",
          "501_region_detail_without_pings.sql",
          "502_indexes_once.sql",
          "507_min_version_hold.sql",
+         "518_deleted_account_open_series.sql",
          "520_blocks_strict.sql",
          "521_movement_evidence_on.sql",
+         "522_team_evidence_on.sql",
          "523_release_module_id.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
@@ -188,6 +192,9 @@ _LEFT_OUT_OF_RERUNS = {
         "test_migration_495_pg.py runs it twice and compares every index",
     "502_indexes_once.sql":
         "test_migration_502_pg.py runs it twice and compares every index",
+    "518_deleted_account_open_series.sql":
+        "test_delete_ends_pg.py runs it twice over four open series, three of "
+        "them of a deleted account, and reads each",
 }
 
 

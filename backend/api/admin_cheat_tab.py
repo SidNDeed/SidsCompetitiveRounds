@@ -37,6 +37,11 @@ row in the moderator log are one transaction; a call that changes nothing
 writes nothing. The note is the reason in that row, and the row's details name
 the build ids that the call put on the list or took off (`digests`); the answer
 repeats neither (of a build id it has the first digits, own_builds.ob_id_words).
+
+POST /api/v1/internal/beta-build is not the tab's: the drop tool's call ends in it.
+It puts one build on the same list by its id, before anybody has played on it. It
+requires the internal key and nothing else, takes nothing off, answers a status
+word alone and writes no build that is registered as a release.
 """
 
 from __future__ import annotations
@@ -45,10 +50,12 @@ from __future__ import annotations
 # admin_cheat_page.py: the route gate folds each import line that binds a name
 # a route reaches into that route's fingerprint, so a shared name here would
 # move every route's fingerprint.
+import re as _ct_re
 from inspect import isawaitable as _ct_isawaitable
 from urllib.parse import urlencode as _ct_urlencode
 
 from fastapi import APIRouter as _CtAPIRouter, Depends as _CtDepends
+from fastapi import Header as _CtHeader
 from fastapi import HTTPException as _CtHTTPException, Query as _CtQuery, Request as _CtRequest
 from fastapi.exception_handlers import request_validation_exception_handler as _ct_default_422
 from fastapi.encoders import jsonable_encoder as _ct_jsonable
@@ -80,7 +87,10 @@ CT_TARGET_PARAM = {"player": "steam_id", "game": "match_id", "play": "steam_id"}
 # the one action of the tab: its route and the action word of its signature
 CT_OWN_BUILD = CT_ROOT + "/own-build"
 CT_OWN_BUILD_ACTION = "cheat_tab_own_build"
-CT_PATHS = frozenset([CT_ROOT + "/" + r for r in CT_ACTIONS] + [CT_OWN_BUILD])
+# the drop tool's route: in CT_PATHS, so that a statement cut by the time limits answers 503 there too
+CT_BETA_BUILD = "/api/v1/internal/beta-build"
+CT_BETA_ARG = _ct_re.compile(r"[0-9a-f]{64}:[0-9a-f]{40}")
+CT_PATHS = frozenset([CT_ROOT + "/" + r for r in CT_ACTIONS] + [CT_OWN_BUILD, CT_BETA_BUILD])
 # never handed to the page's functions: the signature and the signer
 # (page_audit keeps every query name it is shown in its row's "asked")
 CT_SIGNING_PARAMS = ("admin_steam_id", "hmac_signature")
@@ -313,3 +323,34 @@ async def cheat_tab_own_build(finding_id: str = _CtQuery(...), own: str = _CtQue
     else:
         await db.rollback()
     return {"status": status, "finding_id": fid, "own": 1 if add else 0, "build": block}
+
+
+@cheat_tab_router.post(CT_BETA_BUILD, tags=["Internal"])
+async def cheat_tab_beta_build(build: str = _CtQuery(...),
+                               x_internal_key: str | None = _CtHeader(None, alias="X-Internal-Key"),
+                               db: _CtAsyncSession = _CtDepends(_ct_get_db)):
+    """`build` is "<sha256 of the dll>:<its commit>", both whole and in lower case. {"status": "marked"} when it was
+    put on the list now, with its one row in the moderator log in the same transaction; "already_marked" when it stood
+    there; "release" when a release is registered under this id: nothing is written then. A release registered between
+    that look and the insert leaves a row that no read shows, so no lock is held for it."""
+    from main import _modlog_write, _require_internal_key       # late import: main mounts this module
+    _require_internal_key(x_internal_key)
+    if not CT_BETA_ARG.fullmatch(build):
+        raise _CtHTTPException(422, "beta_build_form")
+    sha, commit = build.split(":")
+    await _ct_cp.cp_limits(db)
+    run = _ct_cp._own_run(db)
+    if not await _ct_ob.ob_ready(run):                # migration 485
+        raise _CtHTTPException(503, "own_builds_unavailable")
+    if await _ct_ob.ob_released(run, sha):
+        await db.rollback()
+        return {"status": "release"}
+    added = await _ct_ob.ob_add(run, [sha], _ct_ob.OB_COMMIT_NOTE + commit, _ct_ob.OB_DROP_TOOL)
+    if added:
+        # "internal_key" is modlog.ACTOR_INTERNAL_KEY
+        await _modlog_write(db, actor="internal_key", action="own_test_build",
+                            details={"op": "add", "by": "drop tool", "commit": commit, "builds": 1, "digests": added})
+        await db.commit()
+    else:
+        await db.rollback()
+    return {"status": "marked" if added else "already_marked"}

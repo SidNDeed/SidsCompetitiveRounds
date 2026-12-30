@@ -110,6 +110,23 @@ EXTRA_REQUESTS = {
     "team_attach|ATTACH_CANDIDATES.text": ["team_attach", "ATTACH_CANDIDATES.text", True],
     "team_attach|RECORDS_2V2.text": ["team_attach", "RECORDS_2V2.text", True],
     "team_attach|RECORDS_FFA.text": ["team_attach", "RECORDS_FFA.text", True],
+    # J20: what is owed of deleted accounts (evidence_forget), the closed games of the card windows (card_evidence)
+    # and the candidates of the four lanes: each a text() put together at import, whose text alone is read
+    "evidence_forget|BANNED.text": ["evidence_forget", "BANNED.text", True],
+    "evidence_forget|FINDINGS.text": ["evidence_forget", "FINDINGS.text", True],
+    "evidence_forget|FINDINGS_HELD.text": ["evidence_forget", "FINDINGS_HELD.text", True],
+    "evidence_forget|OWN_LEFT.text": ["evidence_forget", "OWN_LEFT.text", True],
+    "card_evidence|_CANDIDATES.text": ["card_evidence", "_CANDIDATES.text", True],
+    "card_evidence|_CLOSED_DAYS.text": ["card_evidence", "_CLOSED_DAYS.text", True],
+    "card_evidence|_ON_CLOSED.text": ["card_evidence", "_ON_CLOSED.text", True],
+    "combat_evidence|_CANDIDATES.text": ["combat_evidence", "_CANDIDATES.text", True],
+    "identity_clock_evidence|_ICE_CANDIDATES.text": ["identity_clock_evidence", "_ICE_CANDIDATES.text", True],
+    "seat_evidence|_CANDIDATES.text": ["seat_evidence", "_CANDIDATES.text", True],
+    # and the texts main.py builds for the copies of a deleted account's name: every one that is built, read whole
+    "main|_NAMES_IDS.texts": ["main", "[q.text for _t, q in _NAMES_STEAM_IDS + _NAMES_DISCORD_IDS]", True],
+    "main|_NAMES_GONE.texts": ["main", "[q.text for _i, q in _NAMES_GONE]", True],
+    "main|_DELETION_NAME_STEPS.changes": ["main", "[s[3].text for s in _DELETION_NAME_STEPS]", True],
+    "main|_DELETION_NAME_STEPS.asks": ["main", "[s[5].text for s in _DELETION_NAME_STEPS]", True],
 }
 
 
@@ -146,7 +163,7 @@ def _census_line(rows):
 
 # ---- the census line --------------------------------------------------------------------------------
 # At the stack lane's merge of the counting tool (2026-11-23), measured: bounded 25 -> 26 by the helper's SET LOCAL
-# lock_timeout statement, main._player_deletion_key_shared_bounded:92260 (named _identity_key_shared_bounded until
+# lock_timeout statement, main._player_deletion_key_shared_bounded:92262 (named _identity_key_shared_bounded until
 # round mdplg-r2, which measured the line unchanged); "bounded": every text the statement can send is known, a word
 # about its text and nothing about a wait; remaining 8 -> 11 by the counting program's three places (J13 to J15).
 # BAN-RECORD-1 (RULING-BAN-RECORD-R1 7.3, J03), measured by _measure at a9c1ac01 and at the fix tip, 270 rows each:
@@ -166,7 +183,7 @@ def _census_line(rows):
 # main._ban_notice_pair_tx' read of a pair under the other account's key (_BAN_NOTICE_PAIR_FACTS, step 7). The other
 # four counts stay.
 # ALT-BAN-1 fix 3 (2026-11-26, F3-A), measured by _measure at 82b1abfd (30), 776f22af (30), 2c689e49 (31), 3e5d62a7 (31)
-# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:93474, the due read
+# and bf9779b9 (31): bounded 30 -> 31 by one place, main.ban_link_notice_pass:93476, the due read
 # text(_BAN_NOTICE_DUE_SQL.format(active=player_ban_active_sql("pb"))). Fix 1's M1 (2c689e49) ranks due pairs by their
 # qualifying shared codes alone, so the read joins player_bans through player_ban_active_sql formatted from literals;
 # before it the statement was text(_BAN_NOTICE_DUE_SQL), read whole. The other four counts stay.
@@ -228,7 +245,7 @@ def _census_line(rows):
 # The marks of flagged findings (migration 478) stand above it in the module: the same statement, at :813.
 # Two lines for the bounded values then put the five places at items :1042, total :987, _card :1078, sittings :1010 and
 # read_cohort :1865, and the sitting statement stands at seat_evidence.sitting_pass:837 (counted in the file).
-# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1477
+# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1667
 # (counted in the file). Its text is the same one; the numbers of the line below are to be measured again.
 # The Cheats tab's play view (22 Dec 2026) brings one place, aim_normal._an_rows:163, the default runner of the normal
 # aim band: remaining 14 -> 15 (J16 below judges it). The other four counts stay, as measured on a tree that holds it.
@@ -256,11 +273,19 @@ def _census_line(rows):
 # session report's 1v1, 2v2 and 1v2 statements; they are plain columns of rows the statements read already, so the
 # tables are the same and no lock word comes in.
 # Server batch 3 (28 Dec 2026), measured by _measure on the batch's tree: expanded 125 -> 126 and remaining 24 -> 25.
-# expanded: seat_evidence.register_digest:1873, the INSERT of a release's row, is one of two literal texts now, with
-# or without the file's module id and length. remaining: main._lobby_members_for_page:96510, judged below. Five places
+# expanded: seat_evidence.register_digest:2090, the INSERT of a release's row, is one of two literal texts now, with
+# or without the file's module id and length. remaining: main._lobby_members_for_page:96512, judged below. Five places
 # of seat_evidence stand five lines lower, their statements as they were: stored_findings 756 -> 761, settle_unfound
 # 911 -> 916, _sitting_rows 1477 -> 1482, _sitting_details 1506 -> 1511 and sitting_pass 1679 -> 1684.
-CENSUS_LINE = {"bounded": 32, "expanded": 126, "judged": 5, "read": 133, "remaining": 25}
+# The report batch behind the pack (26 Dec 2026), printed by this file on the joined tree: remaining 25 -> 41, sixteen
+# places, each in the table below (J20): seven of evidence_forget; card_evidence._closed_days and ._on_closed; the
+# games_pass of the four lanes, whose candidate texts take their part about deleted accounts from
+# seat_evidence.open_or_untied; and the three texts main.py builds at import for the names a deletion leaves. expanded
+# grows by one, a closed reading.
+# The mends of 26 Dec 2026, printed by a run: remaining 41 -> 42, main._name_gone, in the table below (J20). read stays
+# 133: this line counts what the first census cannot read whole, and it reads the two selects of
+# main._report_window_janitor whole, their conditions as named texts of the module too.
+CENSUS_LINE = {"bounded": 32, "expanded": 127, "judged": 5, "read": 133, "remaining": 42}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -276,14 +301,14 @@ JUDGED = {
     "admin_evidence._aer_rows:1596": {
         "reading": "VALUE", "values": {"admin_evidence|GAME_ROWS_SQL": "e0db82c239a691c3"},
         "reason": "the place runs the statement its caller passes; GAME_ROWS_SQL is built at import"},
-    "main._discord_fix_probe:37889": {
+    "main._discord_fix_probe:37891": {
         "reading": "VALUE", "values": {"main|_DISCORD_FIX_PROBE": "5fdd7743d8c5d886"},
         "reason": "the probe is taken at import from the constants of the function whose statement it probes"},
-    "main._ffa_finishing_count_probe:76299": {
+    "main._ffa_finishing_count_probe:76301": {
         "reading": "VALUE", "values": {"main|_FFA_FINISHING_COUNT_LOBBY_COLUMNS": "bba789f6bf1d525a",
                                        "main|_FFA_FINISHING_COUNT_PLAYER_COLUMNS": "0f0ed910ba151a80"},
         "reason": "each probe selects harvested column names"},
-    "main._team_dc_fallback_probe:59607": {
+    "main._team_dc_fallback_probe:59609": {
         "reading": "VALUE", "values": {"main|_TEAM_DC_FALLBACK_COLUMNS": "b672923b95330f4b"},
         "reason": "as J3: the harvested value is (dc_fallback_at, dc_fallback_player_id)"},
     "main._janitor_check_statement:3776": {
@@ -299,15 +324,15 @@ JUDGED = {
     "admin_evidence.rebuild_window_source:1114": {
         "reading": "WIDEST", "reach": "b80fa6f95bcb977a", "tables": ["matches"],
         "reason": "every branch selects from the CTE g alone, and g reads matches"},
-    "admin_evidence._section_rows:2135": {
+    "admin_evidence._section_rows:2142": {
         "reading": "WIDEST", "reach": "e4a6001b33b5087e", "tables": ['card_contrib', 'card_evidence', 'card_games', 'card_player_daily', 'combat_contrib', 'combat_evidence', 'combat_games', 'combat_player_daily', 'identity_clock_evidence', 'identity_clock_games', 'runtime_settings'],
         "reason": "the place runs what a caller passes; the widest reading is the union of what any call can run"},
-    "main._report_rows:87338": {
+    "main._report_rows:87340": {
         "reading": "WIDEST", "reach": "a1554493a612dde6", "tables": ['ffa_lobbies', 'ffa_match_cards', 'ffa_match_players', 'ffa_matches', 'gold_transactions', 'match_cards', 'matches', 'ovt_match_cards', 'ovt_match_telemetry', 'ovt_matches', 'ovt_series', 'players', 'ranked_series', 'rating_history', 'spectate_games', 'spectate_watch_grants', 'team_match_cards', 'team_match_telemetry', 'team_matches', 'team_series', 'tournament_matches'],
         "reason": "as J8"},
     # get_recent_chat's statement: a literal, the arms joined by UNION ALL, a literal. The arms are one f-string over
     # range(len(channels)); its one hole is the arm's number, in the bind's name :c<number>. The channel itself is bound.
-    "main.get_recent_chat:26896": {
+    "main.get_recent_chat:26898": {
         "reading": "WIDEST", "reach": "502d7e0122989168", "tables": ["chat_messages", "glicko_ratings", "players", "shop_items"],
         "reason": "each arm is the same literal but for its number in a bind's name; no part holds a lock word"},
     # The fresh members of a browser page's lobbies in one question, where _lobby_live_members and _ffa_live_lobby_members
@@ -315,21 +340,21 @@ JUDGED = {
     # (ffa_queue and games_played, else the "queue" of _LOBBY_MODE_CFG and completed_series), and the constant
     # LOBBY_MEMBER_FRESH_SQL. The lobby ids are bound. The reach is every string of _LOBBY_MODE_CFG, its keys too, so the
     # widest reading also names the two lobby tables and players; the statement reads one of the three queues alone.
-    "main._lobby_members_for_page:96510": {
+    "main._lobby_members_for_page:96512": {
         "reading": "WIDEST", "reach": "9b1395758c4a4ff7",
         "tables": ["ffa_queue", "ovt_lobbies", "ovt_queue", "players", "team_lobbies", "team_queue"],
         "reason": "a plain read of one queue table that takes no lock; the table and the column are of closed sets, never "
                   "from a request, and no string of the reach is a lock word"},
     # expanded at main 98926126; remaining here, because card_evidence and combat_evidence pass a list named
     # `checks` whole to stored_fault and the analyzer reads that name as changed in every module. Pinned WIDEST.
-    "main._run_service_policy_audit:84164": {
+    "main._run_service_policy_audit:84166": {
         "reading": "WIDEST", "reach": "1bbd7c291d6acb2d",
         "tables": ["bets", "ffa_bets", "ffa_lobbies", "ffa_match_players", "ffa_matches", "glicko_ratings",
                    "glicko_ratings_1v2", "glicko_ratings_2v2", "glicko_ratings_ffa", "gold_transactions", "lobby_bets",
                    "matches", "ovt_matches", "ovt_series", "players", "ranked_series", "rating_history", "team_bets",
                    "team_matches", "team_series", "tournament_signups"],
         "reason": "each audit body is a literal of the checks table: COUNT(*) reads under a CTE of players"},
-    "main.read:81846": {
+    "main.read:81848": {
         "reading": "CALLERS", "reason": "judged by its callers: the union of the 25 handle calls' statements"},
     "admin_evidence.read_baseline:756": {
         "reading": "VALUE", "requested": True,
@@ -338,11 +363,11 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence._sitting_rows:1482": {
+    "seat_evidence._sitting_rows:1667": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
-    "mode_evidence._day_rows:158": {
+    "mode_evidence._day_rows:185": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches the statement of a 2v2 or FFA day only as a "
                                           "registry name given to R (J17)"},
     # J13 to J15 (the counting program, review_calibrate.py): each pin holds every text the place can run; the
@@ -405,40 +430,150 @@ JUDGED = {
     # same row (seat_evidence), or the index expression ROOM with its number (team_attach).
     # j19_failures scans them whole.
     # The worker alone runs them, never a route; no table of theirs is one that a ban changes (ban_sweep_tables).
-    "seat_evidence.stored_findings:761": {
+    "seat_evidence.stored_findings:803": {
         "reading": "VALUE", "values": {"seat_evidence|_MISSED": "ccbb6e3294f9a395"},
         "tables": ["seat_evidence_findings"],
         "reason": "a plain read of one game key's findings; every lane sets the limits of a judging before it"},
-    "seat_evidence.settle_unfound:916": {
+    "seat_evidence.settle_unfound:958": {
         "reading": "VALUE", "requested": True, "writes": True,
         "values": {"seat_evidence|_UNFOUND.text": "3a8b105189ac995e"}, "tables": ["seat_evidence_findings"],
         "reason": "marks the flagged findings of the judged keys that were not found again: it locks those rows and no "
                   "other, and waits for one at most as long as judging_limits says"},
-    "seat_evidence._sitting_details:1511": {
+    "seat_evidence._sitting_details:1696": {
         "reading": "VALUE", "requested": True,
         "values": {"seat_evidence|_SITTING_STORED.text": "016a74375baa6eb2"}, "tables": ["seat_evidence_findings"],
         "reason": "a plain read of one rule's findings under the keys its run produced; it takes no row lock and runs "
                   "behind judging_limits and before the first write"},
-    "seat_evidence.sitting_pass:1684": {
+    "seat_evidence.sitting_pass:1875": {
         "reading": "VALUE", "requested": True, "writes": True,
         "values": {"seat_evidence|_SITTING_UNFOUND.text": "39bfbbb75b6c5db4"}, "tables": ["seat_evidence_findings"],
         "reason": "marks one rule's flagged findings on the days its run judged that it did not find: the rows of that "
                   "rule alone, behind judging_limits, the last statement before the commit"},
-    "team_attach.attach_game:381": {
+    "team_attach.attach_game:401": {
         "reading": "VALUE", "requested": True,
         "values": {"team_attach|RECORDS_2V2.text": "c01c394413fb35e6"}, "tables": ["team_evidence"],
         "reason": "a plain read of one room's records by the expression of ix_team_evidence_room; the visit has "
                   "VISIT_S"},
-    "team_attach.attach_game:383": {
+    "team_attach.attach_game:403": {
         "reading": "VALUE", "requested": True,
         "values": {"team_attach|RECORDS_FFA.text": "ef218e80474ab748"}, "tables": ["team_evidence"],
         "reason": "as the 2v2 read, for one record key of the room"},
-    "team_attach.attach_pass:646": {
+    "team_attach.attach_pass:663": {
         "reading": "VALUE", "requested": True,
-        "values": {"team_attach|ATTACH_CANDIDATES.text": "f584e268654e3fcf"},
+        "values": {"team_attach|ATTACH_CANDIDATES.text": "03e0644dafd2fa6a"},
         "tables": ["team_evidence", "team_evidence_games"],
         "reason": "a plain read of the games with work, bounded by LIMIT CAST(:lim AS int) and by the time of the "
                   "attaching"},
+    # J20: what is owed of deleted accounts, the closed games of the card windows, and the candidates of the four lanes.
+    # Each VALUE text is put together at import from literals of its module and the parts it shares (seat_evidence's
+    # open_pair and open_or_untied, models.player_ban_active_sql); j20_failures scans them whole.
+    # The worker runs these thirteen; an account's deletion, behind that account's own key, runs _find and take_out too.
+    # ban_sweep_tables has no table of theirs as live state that a ban must end.
+    # The four of main.py, built at import from literals of main.py alone, for the copies of a deleted account's name.
+    # ban_sweep_tables: a ban leaves every one of these tables as it is. j20_name_failures scans each built text.
+    "main._name_ids:97555": {
+        "reading": "VALUE", "requested": True, "values": {"main|_NAMES_IDS.texts": "2ff7acf76fc7c487"},
+        "tables": ["admin_alerts", "artist_actions", "artist_users", "bridge_mutes", "bug_report_events", "bug_reports",
+                   "chat_mutes", "pending_channel_posts", "players", "tournament_notices"],
+        "reason": "plain reads of the ids that stand beside a name and have no living account; the worker's look runs "
+                  "each in a transaction of its own behind _NAMES_LIMITS"},
+    "main._name_gone:97586": {
+        "reading": "VALUE", "requested": True, "values": {"main|_NAMES_GONE.texts": "a1cd65df166069e3"},
+        "tables": ["admin_actions", "bug_reports", "players", "tournament_matches", "tournament_notices",
+                   "tournament_signups"],
+        "reason": "plain reads of the deleted accounts that a step finds a row of by the account's key or its new id; the "
+                  "worker's look runs each in a transaction of its own behind _NAMES_LIMITS"},
+    "main._name_step:97385": {
+        "reading": "VALUE", "requested": True, "writes": True, "locks_rows": True,
+        "values": {"main|_DELETION_NAME_STEPS.changes": "fc1bff5ae0ecef2a"},
+        "tables": ["admin_actions", "admin_alerts", "artist_actions", "artist_users", "bridge_mutes", "bug_report_events",
+                   "bug_reports", "chat_mutes", "pending_channel_posts", "tournament_matches", "tournament_notices",
+                   "tournament_signups"],
+        "reason": "each takes a deleted account's name out of the rows it finds and locks with SKIP LOCKED: it waits for "
+                  "no row, and it changes the text beside an id, no state of anything"},
+    "main._name_step:97387": {
+        "reading": "VALUE", "requested": True, "values": {"main|_DELETION_NAME_STEPS.asks": "70ceebc6ca2d7e59"},
+        "tables": ["admin_actions", "admin_alerts", "artist_actions", "artist_users", "bridge_mutes", "bug_report_events",
+                   "bug_reports", "chat_mutes", "pending_channel_posts", "tournament_matches", "tournament_notices",
+                   "tournament_signups"],
+        "reason": "asks without a lock whether such a row is left, which another transaction held"},
+    "evidence_forget._find:124": {
+        "reading": "WIDEST", "reach": "6bdd4a163e8cb44f",
+        "tables": ["card_contrib", "card_evidence", "card_hand_outside", "card_phase_outside", "card_player_daily",
+                   "client_compat_events", "combat_contrib", "combat_evidence", "combat_player_daily",
+                   "identity_clock_evidence", "movement_evidence", "seat_evidence", "team_evidence",
+                   "team_evidence_others"],
+        "reason": "built at import for the six names of TEXTS alone, fewer than the pin holds: it locks, in id order, "
+                  "the other players' records of games with a deleted account that hold its Steam id, to take the id out"},
+    "evidence_forget._strays:419": {
+        "reading": "WIDEST", "reach": "1129971b645546d1",
+        "tables": ["card_contrib", "card_evidence", "card_hand_outside", "card_phase_outside", "card_player_daily",
+                   "client_compat_events", "combat_contrib", "combat_evidence", "combat_player_daily",
+                   "identity_clock_evidence", "movement_evidence", "players", "seat_evidence", "team_evidence",
+                   "team_evidence_others"],
+        "reason": "built at import for the six names of TEXTS alone, fewer than the pin holds: a plain read of the "
+                  "records of games with accounts deleted lately; the worker runs it behind judging_limits"},
+    "evidence_forget.take_out:314": {
+        "reading": "VALUE", "requested": True, "locks_rows": True,
+        "values": {"evidence_forget|FINDINGS_HELD.text": "440aaf5f7667027c"}, "tables": ["seat_evidence_findings"],
+        "reason": "the findings whose key names the deleted account, locked in id order before each is cut or removed; "
+                  "a deletion's own deadline or judging_limits bounds the wait"},
+    "evidence_forget.strays:467": {
+        "reading": "VALUE", "requested": True,
+        "values": {"evidence_forget|BANNED.text": "0e31dd9ed4b3e9ac"}, "tables": ["player_bans"],
+        "reason": "a plain read of the standing bans: the moderators' log keeps the lines of an id that is banned now"},
+    "evidence_forget._left:527": {
+        "reading": "VALUE", "requested": True,
+        "values": {"evidence_forget|OWN_LEFT.text": "4b4e86a4204b994a"},
+        "tables": ["card_contrib", "card_evidence", "card_hand_outside", "card_phase_outside", "card_player_daily",
+                   "client_compat_events", "combat_contrib", "combat_evidence", "combat_player_daily",
+                   "identity_clock_evidence", "movement_evidence", "players", "seat_evidence", "team_evidence",
+                   "team_evidence_games"],
+        "reason": "a plain read of the ids of deleted accounts that still have records or sums; the worker's sweep runs "
+                  "it behind judging_limits"},
+    "evidence_forget._left:529": {
+        "reading": "VALUE", "requested": True,
+        "values": {"evidence_forget|FINDINGS.text": "398c4073c587ecf7"}, "tables": ["seat_evidence_findings"],
+        "reason": "take_out's read without its lock: the findings whose key names a deleted account, to say what is "
+                  "still owed"},
+    "evidence_forget._older:563": {
+        "reading": "VALUE", "requested": True,
+        "values": {"evidence_forget|BANNED.text": "0e31dd9ed4b3e9ac"}, "tables": ["player_bans"],
+        "reason": "the same read as in strays: while a ban from before a deletion stands, the records without a name "
+                  "from that time wait"},
+    "card_evidence._closed_days:691": {
+        "reading": "VALUE", "requested": True,
+        "values": {"card_evidence|_CLOSED_DAYS.text": "6a93ee5b37e1278f"}, "tables": ["card_contrib", "players"],
+        "reason": "a plain read of the days on which a subject's sums miss a game closed by a deletion; a card visit "
+                  "runs it behind judging_limits"},
+    "card_evidence._on_closed:698": {
+        "reading": "VALUE", "requested": True,
+        "values": {"card_evidence|_ON_CLOSED.text": "02be72410835b6fd"},
+        "tables": ["card_contrib", "players", "seat_evidence_findings"],
+        "reason": "a plain read of the card findings that rest on such a game, so that a visit leaves them as they "
+                  "are; behind judging_limits"},
+    "card_evidence.games_pass:1012": {
+        "reading": "VALUE", "requested": True,
+        "values": {"card_evidence|_CANDIDATES.text": "77717122b3598481"},
+        "tables": ["card_contrib", "card_evidence", "card_games", "card_pool_registry", "players",
+                   "seat_evidence_findings"],
+        "reason": "a plain read of the card lane's games with work, bounded by LIMIT CAST(:lim AS int); each visit has "
+                  "a session of its own"},
+    "combat_evidence.games_pass:520": {
+        "reading": "VALUE", "requested": True,
+        "values": {"combat_evidence|_CANDIDATES.text": "bb23e0f5c66549da"},
+        "tables": ["combat_evidence", "combat_games", "players"],
+        "reason": "as the card lane's read, for the combat lane; bounded by LIMIT"},
+    "identity_clock_evidence.ice_games_pass:731": {
+        "reading": "VALUE", "requested": True,
+        "values": {"identity_clock_evidence|_ICE_CANDIDATES.text": "48ead42cde1162a3"},
+        "tables": ["identity_clock_evidence", "identity_clock_games", "players", "seat_evidence"],
+        "reason": "as the card lane's read, for the identity and clock lane; bounded by LIMIT"},
+    "seat_evidence.games_pass:1579": {
+        "reading": "VALUE", "requested": True,
+        "values": {"seat_evidence|_CANDIDATES.text": "624a1421d1ac20c2"},
+        "tables": ["players", "seat_evidence", "seat_evidence_games"],
+        "reason": "as the card lane's read, for the seat lane; bounded by LIMIT"},
 }
 
 
@@ -932,19 +1067,19 @@ def test_every_kind_of_the_registry_is_read_or_holds_no_statement_text(base):
 
 
 # ---- one mutant per form, and a control per family ----------------------------------------------------
-_BAN_LOCK = ["main._ban_void_lock:54246", "main._ban_void_lock:54250", "main._ban_void_lock:54253",
-             "main._ban_void_lock:54256"]
+_BAN_LOCK = ["main._ban_void_lock:54248", "main._ban_void_lock:54252", "main._ban_void_lock:54255",
+             "main._ban_void_lock:54258"]
 _RANKED = '"ranked_series": {"active": "live", "completed": "terminal", "abandoned": "terminal"},'
 _CHECKS = '    checks = {\n'
 _OWN_CHECKS = '    o3_audit_checks = {\n'
 _OWN_LOOP = ('        for label, body in checks.items():\n', '        for label, body in o3_audit_checks.items():\n')
 _SETS = '        sets.append("present_at = CAST(:now AS timestamptz)")\n'
 _PC_RETURN = '    return _PC_PRINT_FACE_SELECT.replace(frag, cols, 1) + _pc_motion_servable_joins("s")\n'
-_PC_PLACES = ["main._pc_bot_face_row:38373", "main._pc_motion_atlas_job:40343", "main.pc_face_motion_atlas:40421",
-              "main.pc_face_motion_read:40387"]
+_PC_PLACES = ["main._pc_bot_face_row:38375", "main._pc_motion_atlas_job:40345", "main.pc_face_motion_atlas:40423",
+              "main.pc_face_motion_read:40389"]
 _FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:363"
-_ASM_PLACE = "main._asm_census_write:70212"
-_AUDIT_PLACE = "main._run_service_policy_audit:84164"
+_ASM_PLACE = "main._asm_census_write:70214"
+_AUDIT_PLACE = "main._run_service_policy_audit:84166"
 
 
 FORMS = ("DICT_PARTS", "EXPANSION", "PARAM", "MUTATION", "VALUE")
@@ -1125,7 +1260,7 @@ def test_value_control_a_name_with_a_second_binding_is_not_read_and_its_place_fa
     ns0, vals, _rows = base
     ns = _run(_sources(append="\n\n_PC_PRINT_MOTION_SELECT = _PC_PRINT_MOTION_SELECT\n"), values=vals)
     a, b = _rows_by_key(ns0["rows"]), _rows_by_key(ns["rows"])
-    readers = [k for k in _PC_PLACES if k != "main._pc_motion_atlas_job:40343"]   # the three that name it
+    readers = [k for k in _PC_PLACES if k != "main._pc_motion_atlas_job:40345"]   # the three that name it
     assert all(a[k]["verdict"] in ("read", "expanded") for k in readers), {k: a[k]["verdict"] for k in readers}
     assert all(b[k]["verdict"] not in ("read", "expanded") for k in readers), {k: b[k]["verdict"] for k in readers}
 
@@ -1138,10 +1273,10 @@ def test_value_a_name_the_closure_reads_changed_after_import_is_not_read_and_the
     module can change the text the place runs, so VALUE does not read it, the DICT_PARTS split ends, and the
     stored key's lock word reaches the place (MUTATION)."""
     ns0, vals, _rows = base
-    a = _rows_by_key(ns0["rows"])["main._ban_void_lock:54250"]
+    a = _rows_by_key(ns0["rows"])["main._ban_void_lock:54252"]
     assert a["verdict"] == "read" and not _locked(a), a
     ns = _run(_sources(append=_LOCK_KEY_STORE), values=vals)
-    b = _rows_by_key(ns["rows"])["main._ban_void_lock:54250"]
+    b = _rows_by_key(ns["rows"])["main._ban_void_lock:54252"]
     assert b["verdict"] != "read" and _locked(b), b
     why = [w for k, w in ns["VALUE_WHY"].items() if "BAN_RECORD_STATUSES" in str(w)]
     assert why and all("changed after import" in str(w) for w in why), why
@@ -1425,14 +1560,14 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
 
 
 # The places whose every verdict holds no table, by name, each a true answer by the code. "read": the text is
-# exact and names no table (main:1584 and main:24784, advisory key statements over _DC_PAIR_LOCK_KEY_SQL;
+# exact and names no table (main:1584 and main:24786, advisory key statements over _DC_PAIR_LOCK_KEY_SQL;
 # report_play:285, the page's time limit put back by set_config).
-# "bounded": every text the statement can send is known and none names a table (main:20154, main:20162 and
-# main:92260, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
+# "bounded": every text the statement can send is known and none names a table (main:20156, main:20164 and
+# main:92262, SET LOCAL lock_timeout statements whose one hole is a number of milliseconds); the word is about
 # the text, not a wait.
-NO_TABLE_PLACES = {"main._identity_lock_many:20154": "bounded", "main._identity_lock_many:20162": "bounded",
-                   "main._publish_pair_sitting:1584": "read", "main._report_disconnect_once:24784": "read",
-                   "main._player_deletion_key_shared_bounded:92260": "bounded", "report_play.rplay_rows:285": "read"}
+NO_TABLE_PLACES = {"main._identity_lock_many:20156": "bounded", "main._identity_lock_many:20164": "bounded",
+                   "main._publish_pair_sitting:1584": "read", "main._report_disconnect_once:24786": "read",
+                   "main._player_deletion_key_shared_bounded:92262": "bounded", "report_play.rplay_rows:285": "read"}
 
 
 def test_the_places_whose_verdicts_hold_no_table_are_the_named(base):
@@ -1669,9 +1804,9 @@ def test_j18_the_reports_seats_statement_is_one_text_with_no_lock_word(base):
 
 
 # ---- J19: the texts that hold a finding's mark or a room's index expression, scanned whole --------------------
-J19_PLACES = ("seat_evidence.stored_findings:761", "seat_evidence.settle_unfound:916",
-              "seat_evidence._sitting_details:1511", "seat_evidence.sitting_pass:1684", "team_attach.attach_game:381",
-              "team_attach.attach_game:383", "team_attach.attach_pass:646")
+J19_PLACES = ("seat_evidence.stored_findings:803", "seat_evidence.settle_unfound:958",
+              "seat_evidence._sitting_details:1696", "seat_evidence.sitting_pass:1875", "team_attach.attach_game:401",
+              "team_attach.attach_game:403", "team_attach.attach_pass:663")
 
 
 def j19_failures(ns, vals):
@@ -1706,6 +1841,85 @@ def test_j19_the_texts_of_the_marks_and_of_the_rooms_lock_nothing_but_the_marked
                 assert [b.split(": ")[0] for b in bad] == [place], (place, add, bad)
             bad = judged_table_failures(ns["rows"], v2)
             assert [b.split(": ")[0] for b in bad] == [place], (place, add, bad)
+
+
+# ---- J20: the texts about deleted accounts and the lanes' candidates, scanned whole ----------------------------
+J20_PLACES = ("evidence_forget.take_out:314", "evidence_forget.strays:467", "evidence_forget._left:527",
+              "evidence_forget._left:529", "evidence_forget._older:563", "card_evidence._closed_days:691",
+              "card_evidence._on_closed:698", "card_evidence.games_pass:1012", "combat_evidence.games_pass:520",
+              "identity_clock_evidence.ice_games_pass:731", "seat_evidence.games_pass:1579")
+_J20_LOCK = " FOR NO KEY UPDATE"
+
+
+def j20_failures(ns, vals):
+    """Each text names exactly its row's pinned tables, writes nothing and holds no lock word; a row with `locks_rows`
+    ends in the one row lock _J20_LOCK, and what stands before it holds none."""
+    names, out = [n for n, _rx in ns["VERDICT_RX"]], []
+    for place in J20_PLACES:
+        j = JUDGED[place]
+        (key,) = j["values"]
+        value = (vals.get(key) or {}).get("value") or ""
+        if j.get("locks_rows"):
+            if not value.endswith(_J20_LOCK):
+                out.append("%s: the text does not end in its row lock" % place)
+                continue
+            value = value[:-len(_J20_LOCK)]
+        got = ns["_vkey"](ns["verdicts"](value))
+        if got != ns["_vkey"](tuple(False for _n in names) + (j["tables"],)):
+            out.append("%s: the verdicts are %s" % (place, got))
+    return out
+
+
+def test_j20_the_texts_about_deleted_accounts_and_the_candidates_lock_only_the_findings_taken_out(base):
+    ns, vals, _rows = base
+    assert j20_failures(ns, vals) == []
+    assert [p for p in J20_PLACES if JUDGED[p].get("locks_rows")] == ["evidence_forget.take_out:314"]
+    for key in sorted({k for p in J20_PLACES for k in JUDGED[p]["values"]}):
+        places = sorted(p for p in J20_PLACES if key in JUDGED[p]["values"])       # one text may serve two places
+        # one planted defect per clause; the pin of the text names the places as well
+        for add in (" FOR UPDATE", " UNION ALL SELECT 1 FROM bets", ""):
+            v2 = json.loads(json.dumps(vals))
+            v2[key]["value"] = v2[key]["value"] + add if add else ""
+            for bad in (j20_failures(ns, v2), judged_table_failures(ns["rows"], v2)):
+                assert sorted(b.split(": ")[0] for b in bad) == places, (key, add, bad)
+
+
+_J20_NAMES = {"main._name_ids:97555": (), "main._name_gone:97586": (), "main._name_step:97387": (),
+              "main._name_step:97385": ("row_locks_before_the_gate", "_write_call")}
+_J20_SKIP = " FOR NO KEY UPDATE OF n SKIP LOCKED) RETURNING 1"
+
+
+def j20_name_failures(ns, vals):
+    """Text by text: a question locks and writes nothing; a change ends in the one row lock that waits for nobody
+    (_J20_SKIP) and holds no other. All texts of a place together name exactly its pinned tables."""
+    names, out = [n for n, _rx in ns["VERDICT_RX"]], []
+    for place, words in sorted(_J20_NAMES.items()):
+        (key,) = JUDGED[place]["values"]
+        texts, tables = (vals.get(key) or {}).get("value") or [], set()
+        for t in texts:
+            v = ns["verdicts"](t)
+            tables |= set(v[-1])
+            if v[:-1] != tuple(n in words for n in names):
+                out.append("%s: the verdicts of a text are %s" % (place, v[:-1]))
+            elif words and (not t.endswith(_J20_SKIP) or ns["verdicts"](t[:-len(_J20_SKIP)])[0]):
+                out.append("%s: a text has another row lock than the one that skips" % place)
+        if sorted(tables) != JUDGED[place]["tables"]:
+            out.append("%s: the texts name %s" % (place, sorted(tables)))
+    return out
+
+
+def test_j20_the_texts_about_a_deleted_name_wait_for_no_row(base):
+    ns, vals, _rows = base
+    assert j20_name_failures(ns, vals) == []
+    for place in _J20_NAMES:
+        (key,) = JUDGED[place]["values"]
+        first = vals[key]["value"][0]
+        for bad_text in (first.replace(" SKIP LOCKED", "") if "SKIP LOCKED" in first else first + " FOR UPDATE",
+                         first + " UNION ALL SELECT 1 FROM bets", None):
+            v2 = json.loads(json.dumps(vals))
+            v2[key]["value"] = [bad_text] + v2[key]["value"][1:] if bad_text else []
+            for bad in (j20_name_failures(ns, v2), judged_table_failures(ns["rows"], v2)):
+                assert {b.split(": ")[0] for b in bad} == {place}, (place, bad_text, bad)
 
 
 # ---- RULING-CENSUS-9 section 3 (d): the registry strings J6 and J7 write are read by J12's scan ----------
@@ -1743,8 +1957,8 @@ def test_j6_j7_the_registry_check_refuses_a_string_outside_and_a_column_unscanne
 
 
 # ---- RULING-CENSUS-9 section 2: R1 POSITIONAL RETURN, R2 STAR ARGUMENT ------------------------------------
-_MODLOG = "main._modlog_answer:29016"
-_PROBE = "main._session_report_probe:88207"
+_MODLOG = "main._modlog_answer:29018"
+_PROBE = "main._session_report_probe:88209"
 _R1_WHERE = '    return (" AND ".join(where) or "TRUE"), params\n'
 _R1_AFTER = '    if not f.get("after"):\n        return "TRUE", {}\n'
 _R1_BIND = '        params["msince"] = f["since"]\n'

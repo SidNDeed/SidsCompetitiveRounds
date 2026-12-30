@@ -180,7 +180,7 @@ OPEN: dict[str, str] = {
 WRITE_ON_GET: dict[str, str] = {
     "/api/v1/team/series/{series_id}/state": "cancels an overdue series, reconciles its bets "
                                              "and commits",
-    "/api/v1/series/active": "prunes stale series and refunds their bets",
+    "/api/v1/series/active": "prunes stale series, refunds their bets, ends a deleted account's",
     "/api/v1/queue/poll/{steam_id}": "queue state transitions, pair publication and the "
                                      "seat lease",
     "/api/v1/team/queue/poll/{steam_id}": "team queue transitions, series lock, bet "

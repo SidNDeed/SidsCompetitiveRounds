@@ -20,9 +20,9 @@ delete_player_data does (_tombstone), not yet
 committed; the route starts and waits on H; H commits. Then, in this order:
 the route answers 404 (admin_grant_achievement with its own "Target player not
 found"); the statement it waited at was the shared key; the read by id ran as
-the route's path says (toggle_ranked: once, on the [Deleted User] row
-get_or_create_player stored for the purged id, that row's GlickoRating
-pending; the three others: not at all here, their own read found no row;
+the route's path says (toggle_ranked: once, on the nameless row that
+get_or_create_player answers for every deleted account, nothing pending in
+the session; the three others: not at all here, their own read found no row;
 their read by id has scenes of its own, below); P's row
 equals, in every column, the row H left; and no row of the case schema that
 names P (player_achievements, gold_transactions, link_codes, the title item
@@ -49,7 +49,7 @@ pending at the read by id and stored after it.
 
 The read by id in unlock_achievement, admin_grant_achievement and
 generate_link_code runs in scenes of its own, with no holder: a purged id's
-[Deleted User] row (get_or_create_player stores it under the raw id with
+[Deleted User] row (an earlier build stored it under the raw id with
 deleted_at set; an earlier request committed it) stands under P's raw id
 before the request (_purged makes P's row that row). The route's own read
 finds it; then, in this order: the route answers 404 "Player not found"
@@ -265,7 +265,7 @@ def _route_case(monkeypatch, tmp_path, route, *, cut=False, record=None):
         assert (ans.status, ans.body) == s.gone, ("answer", route, ans)
         assert "pg_advisory_xact_lock_shared" in waited, ("the wait", route, waited)
         if s.creates:
-            assert len(seen) == 1 and seen[0][0] != str(s.p.id) and seen[0][1:] == (1, 0, 0), (
+            assert len(seen) == 1 and seen[0][0] != str(s.p.id) and seen[0][1:] == (0, 0, 0), (
                 "the read by id", route, seen)
         else:
             assert seen == [], ("the read by id", route, seen)
@@ -292,8 +292,8 @@ def _mutant(monkeypatch, tmp_path, route):
 # -- the four routes -------------------------------------------------------------------------------
 
 def test_toggle_ranked_refuses_a_player_deleted_while_it_waited_at_the_key(monkeypatch, tmp_path):
-    """Its read finds no row under P's raw id; get_or_create_player stores the
-    purged id's [Deleted User] row, which the read by id refuses, and nothing
+    """Its read finds no row under P's raw id; get_or_create_player answers
+    the nameless row, which the read by id refuses, and nothing
     is stored. Without the key the read finds P, and the flush writes the
     name and ranked_enabled onto P's tombstone."""
     _route_case(monkeypatch, tmp_path, "toggle_ranked")
@@ -338,8 +338,8 @@ def test_mutant_generate_link_code_without_the_key_stores_a_code(monkeypatch, tm
 # -- the read by id, on a purged id's [Deleted User] row -------------------------------------------
 
 async def _purged(env, s):
-    """P's row made the [Deleted User] row get_or_create_player stores for a
-    purged id, committed as an earlier request left it: under P's raw id
+    """P's row made the [Deleted User] row an earlier build stored for a
+    purged id, committed as its request left it: under P's raw id
     still, display_name '[Deleted User]', deleted_at set. The scene's other
     seeds (the admin, the title's shop row, P's link code) stand as its
     builder left them."""

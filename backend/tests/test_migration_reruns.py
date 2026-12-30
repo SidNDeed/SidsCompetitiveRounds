@@ -448,6 +448,15 @@ def _507_prereq():
             + "\nINSERT INTO runtime_settings (key, value) VALUES ('another_key', '1');")
 
 
+def _team_switch_prereq():
+    """runtime_settings with another key's row and the row that 440 writes, read
+    from 440: the switch of the team records, off."""
+    s440 = (SQL_DIR / "440_team_evidence.sql").read_text(encoding="utf-8")
+    rows = re.findall(r"INSERT INTO runtime_settings \(key, value\) VALUES \(('[^']+', '[^']+')\)", s440)
+    assert rows == ["'team_evidence_accept', '0'"], rows
+    return _507_prereq() + "\nINSERT INTO runtime_settings (key, value) VALUES (%s);" % rows[0]
+
+
 def _release_digests_prereq():
     """mod_release_digests as 368 creates it, the statement read out of the file,
     with no row in it."""
@@ -815,6 +824,9 @@ PREREQ = {
     # 521 sets one row to 1. No migration writes that row, so it stands on the
     # table without it: the first run makes the row and the second finds it.
     "521": _507_prereq(),
+    # 522 sets the row of 440 from 0 to 1: the first run writes it and the second
+    # finds it at 1.
+    "522": _team_switch_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -870,6 +882,7 @@ TABLES = {
     "533": ("mod_release_digests",),
     "534": ("mod_release_digests",),
     "521": ("runtime_settings",),
+    "522": ("runtime_settings",),
 }
 
 MIGRATION_FILES = {
@@ -921,13 +934,14 @@ MIGRATION_FILES = {
     "533": "533_release_digests_v1411.sql",
     "534": "534_release_digests_v1411_ts.sql",
     "521": "521_movement_evidence_on.sql",
+    "522": "522_team_evidence_on.sql",
 }
 
 # The files from 440 on, for the four second-run cases below. A new file is
 # entered here once; test_migration_headers.py holds the cases against the folder.
 _SINCE_440 = ("440", "441", "447", "448", "449", "472", "473", "475",
               fff.NUMBER, "477", fuf.NUMBER, "479", "485", "489", "491", "492", "501", "507", "520",
-              "521", rmi.NUMBER, "533", "534")
+              "521", "522", rmi.NUMBER, "533", "534")
 
 
 def migration_text(number: str) -> str:
@@ -1622,6 +1636,7 @@ def test_533_and_534_enter_one_row_each_and_each_rollback_takes_only_its_own_awa
 # module of the api with the constant that reads it.
 _SWITCH_FILES = {
     "521": ("movement_evidence_accept", "movement_evidence.py", "MVE_SWITCH"),
+    "522": ("team_evidence_accept", "team_evidence.py", "SWITCH"),
 }
 
 

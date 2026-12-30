@@ -465,7 +465,9 @@ def _sentence(word: str, details, ended=None) -> str:
                 if d.get("cause") == "account_deleted" else "Removed from the admin list.")
     if word == "own_test_build":
         verb = "Removed a build from" if d.get("op") == "remove" else "Added a build to"
-        n = _num(d.get("finding"))
+        n, commit = _num(d.get("finding")), d.get("commit")
+        if d.get("by") == "drop tool" and isinstance(commit, str):
+            return f"{verb} the list of beta versions (by the drop tool, commit {commit[:9]})."
         return f"{verb} the list of beta versions" + (f" (finding {n})." if n else ".")
     if word == "evidence_report":
         return "Read an evidence report."

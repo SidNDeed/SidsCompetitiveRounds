@@ -1876,7 +1876,7 @@ def test_t9_a_pre_441_row_that_matches_every_value_goes_red():
 
 # The ORM rows the settle cores build from a write helper, and the calls that may take such a row as it is: they
 # store it or read only columns no fit touches (checked below on their own bodies).
-ROW_PLAIN_CALLS = {"_flush_new_match", "db.add", "_check_anti_cheat", "_check_fps_lag_flags"}
+ROW_PLAIN_CALLS = {"_flush_new_match", "db.add", "_check_anti_cheat", "_check_fps_lag_flags", "_recorded_for_nobody"}
 FITTED_1V1 = {"p1_points_total", "p2_points_total", "match_duration", "duration_seconds", "local_bullets_fired",
               "local_blocks_raised", "local_keys_pressed", "local_active_seconds"} | {
     "%s_%s" % (pre, col) for pre in ("p1", "p2") for col in (

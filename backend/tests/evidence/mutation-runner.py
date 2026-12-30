@@ -358,11 +358,11 @@ CONTROLS = [
 
     ("binding-sweep-posonly", MAIN,
      'async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: str | None,\n'
-     '                              group_id, body: str) -> tuple[str | None, bool]:\n',
+     '                              group_id, body: str, as_sent=None) -> tuple[str | None, bool]:\n',
      'async def _quarantine_on_file(db: AsyncSession, mode: str, room: str | None,\n'
-     '                              group_id, body: str, /) -> tuple[str | None, bool]:\n',
+     '                              group_id, body: str, as_sent=None, /) -> tuple[str | None, bool]:\n',
      'async def _quarantine_on_file(db: AsyncSession, *, mode: str, room: "str | None",\n'
-     '                              group_id, body: str) -> tuple[str | None, bool]:\n',
+     '                              group_id, body: str, as_sent=None) -> tuple[str | None, bool]:\n',
      "test_every_call_in_main_binds_to_the_function_it_names"),
 
     # ── round 7 ──────────────────────────────────────────────────────────

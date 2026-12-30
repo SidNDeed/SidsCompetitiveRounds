@@ -1613,7 +1613,7 @@ async def _outside_statements(env):
 def test_r1h_point6_a_call_outside_a_deletion_issues_the_statements_it_issued_before(monkeypatch):
     """Point 6: the no-wait mode is off by default, so the janitor's and the
     reports' calls of the bet helpers send the SQL they sent at 8d920c07,
-    with only 3e56313f's named delta: no guard statement, nothing else moved."""
+    with only the two named deltas below: no guard statement, nothing else moved."""
     async def body(env):
         got, _raw = await _outside_statements(env)
         path = os.environ.get("MDPL_CAPTURE_WRITE")
@@ -1648,7 +1648,7 @@ def test_r1h_point6_control_the_guards_on_for_every_caller_add_their_statements(
     case(monkeypatch, body, prefix="mdpl")
 
 
-# THE ONE NAMED DELTA to _OUTSIDE_STATEMENTS_8D920C07 (above), which stays exactly as measured at 8d920c07.
+# THE FIRST NAMED DELTA to _OUTSIDE_STATEMENTS_8D920C07 (above), which stays exactly as measured at 8d920c07.
 # 3e56313f (19 Nov, Bans part 2a, BAN-R21) gave _refund_lobby_bets's open-wager SELECT its bettor filter,
 # "AND (CAST(:b AS uuid) IS NULL OR player_id = CAST(:b AS uuid))", so team_lobby_refund's statement 2 has a
 # new digest. Keyed (call, index): (the pin's item, the item now).
@@ -1656,13 +1656,19 @@ _OUTSIDE_DELTA_3E56313F = {
     ("team_lobby_refund", 1): (["SELECT id, player_id FROM lobby_bets WHERE mode = $1 AND lobby_i", "162c5b7135f9"],
                                ["SELECT id, player_id FROM lobby_bets WHERE mode = $1 AND lobby_i", "720a23864c80"]),
 }
+# THE SECOND NAMED DELTA. _settle_ffa_bets_for_game gives a deleted winner no share of a bet, so the statement that
+# locks the winner's row also reads deleted_at: ffa_settle's statement 2 is a new text on the same row with the same lock.
+_OUTSIDE_DELTA_DELETED_WINNER = {
+    ("ffa_settle", 1): (["SELECT 1 FROM players WHERE id = $1 FOR NO KEY UPDATE", "b255d297c589"],
+                        ["SELECT deleted_at FROM players WHERE id = $1 FOR NO KEY UPDATE", "c092f2180ce7"]),
+}
 
 
 def _outside_expected():
-    """The measured pin with the named delta applied. Each delta's old item must be the pin's item at its place,
+    """The measured pin with the two named deltas applied. Each delta's old item must be the pin's item at its place,
     so the delta names exactly what moved, and every other statement is still the one measured at 8d920c07."""
     want = [[call, [list(item) for item in items]] for call, items in _OUTSIDE_STATEMENTS_8D920C07]
-    for (call, i), (old, new) in sorted(_OUTSIDE_DELTA_3E56313F.items()):
+    for (call, i), (old, new) in sorted({**_OUTSIDE_DELTA_3E56313F, **_OUTSIDE_DELTA_DELETED_WINNER}.items()):
         rows = [r for r in want if r[0] == call]
         assert len(rows) == 1 and rows[0][1][i] == old, ("the delta's old item is not the pin's", call, i, old)
         rows[0][1][i] = list(new)

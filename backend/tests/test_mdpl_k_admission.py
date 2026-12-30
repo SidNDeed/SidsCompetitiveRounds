@@ -1,28 +1,33 @@
-"""MDPL class K: rule K's store census admits by hand the account deletion's two arming forms (the integrator's
-ruling of 17 Nov 2026 12:03:04Z, Q1).
+"""MDPL class K: rule K's store census admits by hand the account deletion's three arming forms (the integrator's
+ruling of 17 Nov 2026 12:03:04Z, Q1; the third with batch B, 24 Dec 2026).
 
-closed_walk.K_ADMITTED_STORES holds two rows: main.py's `setattr(db, name, fn)` in _deletion_arm_every_statement,
-and `delattr(db, name)` in that function's undo. The census reads the names each form stores from the code at walk
+closed_walk.K_ADMITTED_STORES holds three rows: main.py's `setattr(db, name, fn)` in _deletion_arm_every_statement,
+and in that function's undo `delattr(db, name)` and `setattr(db, name, former[name])`, which puts back what stood
+under the name when the arming began. The census reads the names each form stores from the code at walk
 time (the keys of the function's dict `installed`) and records them as stores of those names.
 
 1. THE ROWS. Each row names main.py, its function and place, its form, the dict and the reviewed count, and carries
    a reason. No row holds a stored name. Over main.py as it stands, the census refuses nothing and records the
-   names it reads at the two forms' lines. Those names are the four the review read (execute, flush, commit and
+   names it reads at the forms' lines. Those names are the four the review read (execute, flush, commit and
    begin_nested): this test pins them, the admission does not.
 2. A MUTANT PER SITE. Without one row, the census refuses that row's form at its line, as it does today, and the
-   other form stays admitted. With both rows it refuses nothing (the control).
+   other forms stay admitted. With all rows it refuses nothing (the control).
 3. THE CONTROLS ASKED, each plant with a twin (the same place, an edit that leaves the reading whole):
    - a third dynamic setattr in main.py stays refused, both in another function and as a second copy in the same
      loop;
    - the admission without its names refuses as today: rows whose dict the function never binds give exactly the
      refusals of the module read with no file;
    - a fifth key, a missing key, a key that is not a constant, and a use of the dict the reading does not account
-     for each make both forms refused;
+     for each make every form refused;
+   - THE THIRD ROW ADMITS THE UNDO AND NOTHING ELSE: beside it in undo's loop, a setattr under another name, on
+     another object or of another value stays refused, each at its own line, while the three forms stay admitted; a
+     second copy of its text refuses both copies; its text outside undo is refused. And the undo's one statement and
+     the one binding of `former` are pinned as they were read;
    - a rule K-m read of a method named flush is refused by the recorded store. The class is planted in a module
      file named main.py that holds the arming function as main.py has it. The same read of a method named
      flushed is not refused. With no admission row, the read is refused as today, by the census's refusal.
 4. MDPL CLASS K2 (the ruling of 17 Nov 2026 14:10:47Z, 1): the rows read `installed` and the loop's `name`
-   through the resolver, so a binding of either name in any form the resolver knows refuses both rows. One plant
+   through the resolver, so a binding of either name in any form the resolver knows refuses every row. One plant
    per form and place, each with a twin (the same edit under another identifier) that stays admitted; and a
    check that each plant adds exactly one binding and that the plants cover every kind the resolver's _collect
    gives a plain name.
@@ -44,6 +49,8 @@ MAIN = os.path.normpath(os.path.join(HERE, "..", "api", "main.py"))
 FN = "_deletion_arm_every_statement"
 SET_FORM = "setattr(db, name, fn)"
 DEL_FORM = "delattr(db, name)"
+BACK_FORM = "setattr(db, name, former[name])"
+UNDO_LINE = "                " + BACK_FORM + " if name in former else " + DEL_FORM
 REVIEWED = {"execute", "flush", "commit", "begin_nested"}
 TODAY = "a %s whose name no constant gives"
 
@@ -86,16 +93,20 @@ def _edit(src, anchor, new_lines=(), replace=False):
     return "\n".join(lines)
 
 
-def _both_refused(tree):
-    return [(_form_line(tree, SET_FORM), TODAY % "setattr"), (_form_line(tree, DEL_FORM), TODAY % "delattr")]
+def _rows_refused(tree):
+    """The refusals of the three forms, in the rows' order, which is the census's own: undo's two share a line."""
+    got = [(_form_line(tree, SET_FORM), TODAY % "setattr"), (_form_line(tree, DEL_FORM), TODAY % "delattr"),
+           (_form_line(tree, BACK_FORM), TODAY % "setattr")]
+    assert got == sorted(got)
+    return got
 
 
 # --- 1. the rows ----------------------------------------------------------------------------------------------
 
 def test_k_rows_name_main_py_a_place_a_form_a_dict_a_count_and_a_reason():
     rows = cw.K_ADMITTED_STORES
-    assert [r[3] for r in rows] == [SET_FORM, DEL_FORM]
-    assert [r[2] for r in rows] == [FN, "undo"]
+    assert [r[3] for r in rows] == [SET_FORM, DEL_FORM, BACK_FORM]
+    assert [r[2] for r in rows] == [FN, "undo", "undo"]
     for r in rows:
         assert len(r) == 7 and r[0] == "main.py" and r[1] == FN and r[4] == "installed" and r[5] == 4
         assert isinstance(r[6], str) and len(r[6]) > 40
@@ -110,27 +121,27 @@ def test_k_main_py_census_refuses_nothing_and_records_the_names_read():
     for name in sorted(REVIEWED):
         assert s in c["stores"][name] and d in c["stores"][name], name
     got = cw._k_admitted(tree, MAIN)
-    assert sorted(sorted(v) for v in got.values()) == [sorted(REVIEWED)] * 2
+    assert sorted(sorted(v) for v in got.values()) == [sorted(REVIEWED)] * 3
 
 
 def test_k_the_module_read_with_no_file_or_another_file_name_is_refused_as_today():
     tree = ast.parse(_source())
-    assert _census(tree, None)["refused"] == _both_refused(tree)
-    assert _census(tree, os.path.join(HERE, "main_copy.py"))["refused"] == _both_refused(tree)
+    assert _census(tree, None)["refused"] == _rows_refused(tree)
+    assert _census(tree, os.path.join(HERE, "main_copy.py"))["refused"] == _rows_refused(tree)
 
 
 # --- 2. a mutant per site -------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("site", [0, 1], ids=["setattr", "delattr"])
+@pytest.mark.parametrize("site", [0, 1, 2], ids=["setattr", "delattr", "put_back"])
 def test_k_each_site_is_admitted_by_its_own_row(site, monkeypatch):
     tree = ast.parse(_source())
-    refusals = _both_refused(tree)
+    refusals = _rows_refused(tree)
     rows = cw.K_ADMITTED_STORES
     monkeypatch.setattr(cw, "K_ADMITTED_STORES", tuple(r for i, r in enumerate(rows) if i != site))
     c = _census(tree)
     assert c["refused"] == [refusals[site]]
-    other = refusals[1 - site][0]
-    assert all(other in c["stores"][n] for n in REVIEWED)
+    others = [r[0] for i, r in enumerate(refusals) if i != site]
+    assert all(c["stores"][n].count(other) == others.count(other) for other in others for n in REVIEWED)
     monkeypatch.setattr(cw, "K_ADMITTED_STORES", rows)
     assert _census(tree)["refused"] == []
 
@@ -170,12 +181,74 @@ def test_k_a_second_copy_in_the_same_loop_refuses_both_copies(twin):
     assert all(d in c["stores"][n] for n in REVIEWED)
 
 
+# label: (the forms the census must refuse, in the order it lists them, the lines put in place of undo's one
+# statement, the twin's lines). `other` and `session` are names the row does not hold.
+_IN = "                "
+BACK_PLANTS = {
+    "another name": (["setattr(db, other, former[name])"], [UNDO_LINE, _IN + "setattr(db, other, former[name])"],
+                     [UNDO_LINE, _IN + 'setattr(db, "rollback", former[name])']),
+    "another object": (["setattr(session, name, former[name])"],
+                       [UNDO_LINE, _IN + "setattr(session, name, former[name])"],
+                       [UNDO_LINE, _IN + 'setattr(session, "rollback", former[name])']),
+    "another value": (["setattr(db, name, other[name])"], [UNDO_LINE, _IN + "setattr(db, name, other[name])"],
+                      [UNDO_LINE, _IN + 'setattr(db, "rollback", other[name])']),
+    "a second copy": ([BACK_FORM, BACK_FORM], [UNDO_LINE, _IN + BACK_FORM],
+                      [UNDO_LINE, _IN + 'setattr(db, "rollback", former[name])']),
+}
+
+
+@pytest.mark.parametrize("twin", [False, True], ids=["plant", "twin"])
+@pytest.mark.parametrize("plant", sorted(BACK_PLANTS))
+def test_k_the_third_row_admits_the_undo_and_no_other_setattr_beside_it(plant, twin):
+    forms, new, twin_new = BACK_PLANTS[plant]
+    tree = ast.parse(_edit(_source(), UNDO_LINE, twin_new if twin else new, True))
+    c = _census(tree)
+    d = _form_line(tree, DEL_FORM)
+    if twin:
+        assert c["refused"] == [] and c["stores"]["rollback"] == [d + 1], plant
+    else:
+        lines = sorted(k.lineno for k in ast.walk(_fn(tree)) if isinstance(k, ast.Call) and ast.unparse(k) in forms)
+        assert len(lines) == len(forms) and c["refused"] == [(n, TODAY % "setattr") for n in lines], plant
+        assert lines[-1] == d + 1 and "rollback" not in c["stores"]
+    kept = 1 if not twin and plant == "a second copy" else 2         # the undo's own admitted forms at its line
+    assert all(c["stores"][n].count(d) == kept and _form_line(tree, SET_FORM) in c["stores"][n] for n in REVIEWED)
+
+
+@pytest.mark.parametrize("twin", [False, True], ids=["plant", "twin"])
+def test_k_the_third_rows_text_outside_undo_is_refused(twin):
+    """The same text in the arming's own loop, where the row's place does not hold it. The twin names its method."""
+    src = _edit(_source(), UNDO_LINE, [_IN + DEL_FORM], True)
+    moved = "        " + ('setattr(db, "rollback", former[name])' if twin else BACK_FORM)
+    tree = ast.parse(_edit(src, "        " + SET_FORM, [moved]))
+    c = _census(tree)
+    s = _form_line(tree, SET_FORM)
+    assert c["refused"] == ([] if twin else [(s + 1, TODAY % "setattr")])
+    assert all(s in c["stores"][n] and _form_line(tree, DEL_FORM) in c["stores"][n] for n in REVIEWED)
+
+
+def test_k_the_undo_and_what_it_puts_back_stand_as_they_were_read():
+    """The row binds the names that are stored, not the value. So the value is pinned here: `former` is bound once, to
+    a copy of the session's own attributes, before the first method is put on, and undo's loop is one statement, only
+    for a name under which the arming's own function still stands."""
+    tree = ast.parse(_source())
+    fn = _fn(tree)
+    binds = [n for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "former" and not isinstance(n.ctx, ast.Load)]
+    made = [st for st in fn.body if isinstance(st, ast.Assign) and st.targets == binds]
+    assert len(binds) == len(made) == 1
+    assert ast.unparse(made[0]) == "former = dict(getattr(db, '__dict__', {}))"
+    assert made[0].lineno < _form_line(tree, SET_FORM)
+    (undo,) = [st for st in fn.body if isinstance(st, ast.FunctionDef) and st.name == "undo"]
+    (loop,) = [st for st in undo.body if isinstance(st, ast.For)]
+    assert ast.dump(loop) == ast.dump(ast.parse(
+        "for name, fn in installed.items():\n    if mine.get(name) is fn:\n        " + UNDO_LINE.strip()).body[0])
+
+
 def test_k_the_admission_without_its_names_refuses_as_today(monkeypatch):
     tree = ast.parse(_source())
     rows = tuple(r[:4] + ("absent",) + r[5:] for r in cw.K_ADMITTED_STORES)
     monkeypatch.setattr(cw, "K_ADMITTED_STORES", rows)
     got = _census(tree)["refused"]
-    assert got == _both_refused(tree) == _census(tree, None)["refused"]
+    assert got == _rows_refused(tree) == _census(tree, None)["refused"]
 
 
 KEY_PLANTS = {
@@ -202,14 +275,14 @@ def test_k_the_dict_keys_are_read_from_the_code(plant, twin):
         assert c["refused"] == [], plant
         assert all(_form_line(tree, SET_FORM) in c["stores"][n] for n in REVIEWED)
     else:
-        assert c["refused"] == _both_refused(tree), plant
+        assert c["refused"] == _rows_refused(tree), plant
 
 
-# --- 4. MDPL class K2: every binding form of either name refuses both rows -----------------------------------
+# --- 4. MDPL class K2: every binding form of either name refuses every row -----------------------------------
 #
 # The ruling of 17 Nov 2026 14:10:47Z, 1: a row reads `installed` and the loop's `name` through the resolver
 # (Bindings over the function, the place and the loop), so a binding of either name in any form the resolver knows
-# refuses both rows: assignment of each kind, for and with targets, except-as, import-as, def and class names,
+# refuses every row: assignment of each kind, for and with targets, except-as, import-as, def and class names,
 # parameters of the arming function and of every nested function, global and nonlocal, the walrus, comprehension
 # targets and match captures. Each plant is red under class K's reading where K saw no ast.Name; its twin makes the
 # same edit under another identifier (installed2, name2), which the reading must leave admitted. A plant's lines
@@ -290,7 +363,7 @@ def test_k2_a_binding_of_either_name_in_any_form_refuses_both_rows(plant, twin):
         assert all(_form_line(tree, SET_FORM) in c["stores"][n] and _form_line(tree, DEL_FORM) in c["stores"][n]
                    for n in REVIEWED), plant
     else:
-        assert c["refused"] == _both_refused(tree), plant
+        assert c["refused"] == _rows_refused(tree), plant
 
 
 def test_k2_the_plants_cover_every_binding_form_the_resolver_collects():

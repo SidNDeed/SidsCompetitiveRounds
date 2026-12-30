@@ -88,12 +88,14 @@ TRADE_STEP = "_pc_trade_janitor_step"
 QDIG_PASS = "_qdig_janitor_pass"
 PODIUM_WRITES = "_sync_podium_holders"
 PODIUM_STEP = "_podium_janitor_step"
+LEASE_SWEEP = "queue_cleanup_loop"
 # Every session statement of the live inventory, in harvest order, as
 # (func, first eighty characters): the full self-test executes and rolls
 # back each one, and names each in its report.
 SESSION_STATEMENTS = [
     (PODIUM_WRITES, "SET LOCAL lock_timeout = '2s'"),
     (PODIUM_STEP, "SET LOCAL statement_timeout = '10s'"),
+    (LEASE_SWEEP, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"),
     (TRADE_STEP, "SET LOCAL lock_timeout = '2s'"),
     (QDIG_PASS, "SET LOCAL statement_timeout = '3s'"),
     (QDIG_PASS, "SET LOCAL statement_timeout = '3s'"),
@@ -921,9 +923,10 @@ def test_pg_the_full_self_test_is_green_with_the_trading_schema(lane, monkeypatc
     # Every older key keeps its meaning; each executed statement is counted
     # apart, and each statement has its row, in harvest order. The session
     # statements are named one by one: the lock timeout of the podium titles'
-    # writes, the statement timeout of the podium step's reads, the trading
-    # step's lock timeout and the held-report pass's three statement timeouts.
-    assert counts["executed_rolled_back"] == by_class["session"] == 6, (counts, by_class)
+    # writes, the statement timeout of the podium step's reads, the lease
+    # sweep's isolation level, the trading step's lock timeout and the
+    # held-report pass's three statement timeouts.
+    assert counts["executed_rolled_back"] == by_class["session"] == 7, (counts, by_class)
     assert counts["unclassified"] == 0 and "unclassified" not in by_class, counts
     assert counts["explained_ok"] + counts["executed_rolled_back"] == counts["statements"]
     rows = report["outcomes"]

@@ -175,8 +175,11 @@ def test_ru_37_only_the_tabs_routes_state_their_refusal_headers_control():
     import main
     routes = [r for r in main.app.router.routes if getattr(r, "path", None)]
     tab = [r for r in routes if r.path.startswith("/api/v1/admin/cheat-tab/")]
-    assert len(tab) == 8 and all(r.stx_refusal_headers == {"Cache-Control": "no-store"} for r in tab)
-    assert all(getattr(r, "stx_refusal_headers", None) is None for r in routes if r not in tab)
+    # the drop tool's route is on the tab's router, so its refusals are no-store too
+    drop = [r for r in routes if r.path == "/api/v1/internal/beta-build"]
+    assert len(tab) == 8 and len(drop) == 1
+    assert all(r.stx_refusal_headers == {"Cache-Control": "no-store"} for r in tab + drop)
+    assert all(getattr(r, "stx_refusal_headers", None) is None for r in routes if r not in tab + drop)
 
 
 # -- U34 U35: one unreadable game is marked alone and the count goes on --------------------------------------------

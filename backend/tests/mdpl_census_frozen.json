@@ -77,6 +77,7 @@
   "_apply_series_rating_pass | RatingHistory(...) | 0": {
    "class": "CLEAR",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
    "fallback": "CLEAR",
@@ -87,6 +88,7 @@
   "_apply_series_rating_pass | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
    "class": "READ",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
    "fallback": "READ",
@@ -341,6 +343,32 @@
    ],
    "why": "phase A: P's own request (the session check's stamp of steam_auth_seen_at, reached after the entry's own lobby, invite and queue locks) holds P's lobby, queue, lease or series rows when it writes or locks P's players row, and the deletion of P later deletes or cancels the same rows, so a circle is possible when P's client acts during P's deletion; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends"
   },
+  "_complete_series_for_the_one_who_stays | GoldTransaction(...) | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "get_active_series"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_complete_series_for_the_one_who_stays | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 0": {
+   "class": "READ",
+   "entries": [
+    "get_active_series"
+   ],
+   "fallback": "READ",
+   "held": [
+    "players",
+    "queue_leases"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ],
+   "why": "no wait: GET /series/active's pass over the series of deleted accounts (_end_series_left_by_deletion) takes both fighters' players rows, in id order, and then the series row, each FOR NO KEY UPDATE SKIP LOCKED; this statement writes the winner's row, one of the two, in the same mode and the same transaction, so a deletion of the winner that is under way makes the pass leave the series (the row is skipped), and one that begins later waits for the pass. The leases the reader counts as held are released behind this statement or in another series' own transaction: _end_series_of_deleted, _prune_stale_series and _end_team_series_of_deleted commit or roll back after each series, and the reader ignores commits."
+  },
   "_complete_team_series_with_ratings | GlickoRating2v2(...) | 0": {
    "class": "CLEAR",
    "entries": [
@@ -474,6 +502,7 @@
     "admin_reverse_team_series",
     "ffa_queue_leave",
     "ffa_queue_poll",
+    "get_active_series",
     "internal_moderation_case_act",
     "queue_cleanup_loop",
     "submit_ffa_match",
@@ -512,6 +541,7 @@
     "admin_reverse_team_series",
     "ffa_queue_leave",
     "ffa_queue_poll",
+    "get_active_series",
     "internal_moderation_case_act",
     "queue_cleanup_loop",
     "submit_ffa_match",
@@ -569,6 +599,16 @@
    ],
    "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
   },
+  "_deletion_end_team_series | UPDATE team_series SET status = 'dc_incomplete', dc_player_id = :pid, dc | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "get_active_series"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
   "_ffa_lobby_create_core | INSERT INTO ffa_lobbies (id, status, player_count, member_ids, host_play | 0": {
    "class": "CLEAR",
    "entries": [
@@ -623,6 +663,7 @@
     "_ffa_readmit_janitor",
     "admin_accept_quarantine",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -640,6 +681,7 @@
     "_ffa_readmit_janitor",
     "admin_accept_quarantine",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -657,6 +699,7 @@
     "_ffa_readmit_janitor",
     "admin_accept_quarantine",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -701,6 +744,7 @@
     "admin_accept_quarantine",
     "admin_grant_achievement",
     "admin_resolve_team_series",
+    "get_active_series",
     "i18n_review",
     "submit_ffa_match",
     "submit_match",
@@ -2197,7 +2241,7 @@
    ],
    "why": "phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
   },
-  "_settle_ffa_bets_for_game | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
+  "_settle_ffa_bets_for_game | SELECT deleted_at FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
    "class": "READ",
    "entries": [
     "_ffa_readmit_janitor",
@@ -2390,6 +2434,7 @@
   "_settle_series_bets | GoldTransaction(...) | 0": {
    "class": "CLEAR",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
    "fallback": "CLEAR",
@@ -2398,18 +2443,21 @@
    "phases": []
   },
   "_settle_series_bets | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
+    "get_active_series",
     "submit_match"
    ],
-   "fallback": "UPGRADE",
+   "fallback": "READ",
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
     "A"
-   ]
+   ],
+   "why": "phase A: it pays a bettor, whose players row it does not hold before, while it holds both fighters' players rows, the series and its bets, from submit_match and from GET /series/active's pass over the series of deleted accounts; when the bettor is P it waits for P's deletion. The deletion waits for no row of ranked_series or of bets, and for another player's row only in FOR KEY SHARE, which these locks let through (step1), so what this transaction holds for certain closes no circle; what is left is the UPGRADE class: a ledger row (GoldTransaction) this transaction wrote for P before, a FOR KEY SHARE on P's row, against the tombstone's upgrade; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish. The leases the reader counts as held are released behind this statement or in another series' own transaction: _end_series_of_deleted, _prune_stale_series and _end_team_series_of_deleted commit or roll back after each series, and the reader ignores commits."
   },
   "_settle_team_report | GlickoRating2v2(...) | 0": {
    "class": "CLEAR",
@@ -5270,6 +5318,7 @@
    "chat_messages / NO KEY UPDATE",
    "chat_mutes / NO KEY UPDATE",
    "deleted_steam_ids / INS",
+   "deleted_steam_ids / NO KEY UPDATE",
    "ffa_assembly_seats / NO KEY UPDATE",
    "ffa_bets / NO KEY UPDATE",
    "ffa_lobbies / NO KEY UPDATE",
@@ -5357,6 +5406,8 @@
   "seat_evidence:_sitting_rows | text(sql)": "no lock: the statement is rs.sitting_statement(rule, \"days_back\"), built by review_measures, whose source holds no FOR clause, no advisory key and no write; the pass's own write (the DELETE of the findings a run did not produce) is a separate statement the census reads (test_mdpl_census reads the builder's source)"
  },
  "untyped": {
+  "_series_name_deleted_seats | ORM p.display_name =": "p is a seat of the report that the request sent (report.t1a to t2b, report.solo, duo_a, duo_b: Pydantic objects of the request's body); the store keeps the deleted member's anonymised name on that object for the rest of the request; no Player object and no column of a players row is written",
+  "_series_name_deleted_seats | ORM purged[0].steam_id =": "purged[0] is a seat of the report that the request sent (report.t1a to t2b, report.solo, duo_a, duo_b: Pydantic objects of the request's body); the store keeps the deleted member's anonymised name on that object for the rest of the request; no Player object and no column of a players row is written",
   "version_gate | ORM request.state.mod_version =": "version_gate is the HTTP middleware (@app.middleware(\"http\")): request.state is Starlette's per-request State object, and the store keeps the X-Mod-Version the request sent on the request itself; no Player object and no column of a players row is written"
  }
 }

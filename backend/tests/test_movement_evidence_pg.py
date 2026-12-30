@@ -622,7 +622,7 @@ def test_a_pass_that_is_held_up_ends_and_the_step_behind_it_runs(live, monkeypat
     for mod, names in ((main._sev, ("games_pass", "sitting_pass", "purge_pass")),
                        (main._ice, ("ice_games_pass", "ice_purge_pass")),
                        (main._cev, ("games_pass", "purge_pass")), (main._cbev, ("games_pass", "purge_pass")),
-                       (main._mode, ("worker_step",)), (main._tatt, ("worker_step",))):
+                       (main._mode, ("worker_step",)), (main._tatt, ("worker_step",)), (main._forget, ("sweep",))):
         for name in names:
             monkeypatch.setattr(mod, name, step(mod.__name__ + "." + name))
     refused = types.SimpleNamespace(word="refused", reason="work: try 1 of 9, tries again")
@@ -639,7 +639,7 @@ def test_a_pass_that_is_held_up_ends_and_the_step_behind_it_runs(live, monkeypat
             finally:
                 await holder.rollback()
     live.run(go())
-    assert ran[-2:] == ["mode_evidence.worker_step", "team_attach.worker_step"]
+    assert ran[-3:] == ["mode_evidence.worker_step", "team_attach.worker_step", "evidence_forget.sweep"]
     printed = capsys.readouterr().out
     assert "[MOVEMENT-EVIDENCE] {'error': " in printed
     assert "pass line: refused (work: try 1 of 9, tries again)" in printed    # the pass names a refusal's reason

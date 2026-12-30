@@ -597,6 +597,37 @@ def test_the_admin_read_shows_records_measures_rows_and_unregistered_days(live, 
     json.dumps(v)                                                     # serialisable as the route answers it
 
 
+def test_a_match_read_of_the_cards_holds_its_pair_however_many_the_key_has(live, revs, monkeypatch):
+    """Two pairs under one key, and a limit of two records: the read by match
+    holds the match's pair, though the other pair's records came first; the read
+    by key holds the first two records and says that there are more."""
+    a, b, c, d = "1000000000000981", "1000000000000982", "1000000000000983", "1000000000000984"
+    key = "ranked_cardmany_000001"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b, c, d)
+        ra, rb, census = _pair()
+        await _register(sm, k.census_dump(census.cards))
+        for x, y in ((c, d), (a, b)):
+            await _store(sm, ids, x, y, key, ra)
+            await _store(sm, ids, y, x, key, rb)
+        mid = await _match(sm, ids, a, b, key + "_r5")
+        await ce.games_pass(sm, revs.shadow)
+        out = []
+        for most in (2, 4):
+            monkeypatch.setitem(ce.CARD_LIMITS, "admin_rows", most)
+            async with sm() as db:
+                out.append((await ce.admin_view(db, match_id=str(mid), rs=revs.shadow.ruleset),
+                            await ce.admin_view(db, stable_game_key=key, rs=revs.shadow.ruleset)))
+        return out
+    seen = [[[(sorted(r["seat_steam_id"] for r in g["records"]), g.get("records_cut")) for g in v["games"]]
+             for v in both] for both in live.run(go())]
+    ours, others = ([a, b], None), ([c, d], None)
+    assert seen[0] == [[ours], [([c, d], True)]]
+    assert seen[1] == [[ours], [others, ours]]                       # control: room for all four
+
+
 # == fix pass 1 ======================================================================
 
 async def _game_findings(sm, key):
@@ -940,6 +971,7 @@ async def _from_scratch(sm, state, games, dealers):
                     whom = [str(m["dealer"]) == str(lo) if m["w"] == 0 and row["b4.hand.ds0"] == 0 else None
                             for row, m in hands]
                 put("game", ce.game_key(key, lo, hi), rule.id, its, whom)
+                want[("game", ce.game_key(key, lo, hi), rule.id)][ce.se.JUDGED_WITH] = [r["id"] for r in named]
     return {kk: json.loads(ce.se._dumps(ce.se.bounded_details(v))) for kk, v in want.items()}
 
 
@@ -2264,7 +2296,7 @@ class _Feed:
 
     async def flags(self):
         """(rule, finding key) -> the flag: its id, posting time and revision."""
-        rows = await _rows(self.sm, "SELECT f.rule_id, f.dedup_key, g.id, g.discord_posted_at AS at, "
+        rows = await _rows(self.sm, "SELECT f.rule_id, f.dedup_key, g.id, g.match_id, g.discord_posted_at AS at, "
                                     "       g.discord_evidence_revision AS rev FROM seat_evidence_findings f "
                                     "  JOIN flagged_matches g ON g.id = f.flag_id JOIN matches m ON m.id = f.match_id "
                                     " WHERE f.domain = 'card' AND m.player1_id = ANY(CAST(:p AS uuid[]))",
@@ -2297,13 +2329,16 @@ def test_a_window_flag_is_posted_once_across_a_change_of_the_rule_set(live, revs
         for game in old:
             await feed.visit(game, revs.first_armed)
         before = await feed.posted()
+        names = {n: r["match_id"] for n, r in (await feed.flags()).items() if n in before}
         new = [await feed.game(a, b), await feed.game(c, d)]
         after = collections.Counter()
         for game in new + old:                                  # a game never judged goes first, as in the pass
             await feed.visit(game, revs.next_armed)
             after.update(await feed.posted())
         flags = await feed.flags()
-        return (feed.windows(before, a, b), feed.windows(after, a, b), feed.windows(after, c, d), after,
+        first = feed.windows(before, a, b)
+        assert {n: flags[n]["match_id"] for n in first} == {n: names[n] for n in first}      # the game the post names
+        return (first, feed.windows(after, a, b), feed.windows(after, c, d), after,
                 {n: r["rev"] for n, r in flags.items()})
     before, spanning, behind, after, revisions = live.run(go())
     assert before and spanning and behind                       # control: each of the three raised flags
@@ -2523,3 +2558,94 @@ def test_a_game_judged_twice_under_one_rule_set_counts_from_its_first_judging(li
         return before, out
     before, out = live.run(go())
     assert before and out == [set(), set(), before]
+
+
+def test_a_record_read_behind_the_start_of_its_judging_is_not_new_to_the_games_flag(live, revs, trigger):  # noqa: F811
+    """The card lane's form of test_flag_repost_live.py's test of this: the judging's transaction has begun when the
+    second record comes, and it reads both. The next rule sets read the same two: the game's own flag keeps its time."""
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+
+        async def own():
+            (one,) = [r for (rule, _key), r in (await feed.flags()).items() if rule == k.ID_DUP]
+            return one["at"]
+        game = await feed.game(a, b, both=False)
+        async with live.sm() as db:
+            await db.execute(text("SELECT now()"))
+            assert await _store(live.sm, feed.ids, b, a, game[0], k.mirror(feed.dup)) == {"status": "recorded"}
+            st = await ce.evaluate_card_game(db, *game, revs.first_armed.ruleset)
+            await db.commit()
+        assert st[2] == 0 and st[3] is True, st
+        due = await own()
+        await feed.posted()
+        out = [await own()]
+        behind = await _scalar(live.sm, "SELECT max(e.received_at) > (SELECT f.computed_at FROM seat_evidence_findings f "
+                                        " WHERE f.domain = 'card' AND f.scope = 'game' AND f.rule_id = :r "
+                                        "   AND f.dedup_key = :d) FROM card_evidence e WHERE e.stable_game_key = :k",
+                               r=k.ID_DUP, d=ce.game_key(*game), k=game[0])
+        for state in (revs.next_armed, revs.wide[0]):
+            await feed.visit(game, state)
+            out.append(await own())
+        return due, behind, out
+    due, behind, out = live.run(go())
+    assert due is None and behind is True                       # control: raised, from a record behind the start
+    assert out[0] is not None and out == [out[0]] * 3
+
+
+@pytest.mark.parametrize("came", ["second-record", "no-new-record", "record-of-another-report"])
+@pytest.mark.parametrize("between", ["check-raises", "not-found", "derivation-raises"])
+def test_a_record_a_games_own_check_did_not_find_it_with_posts_the_flag_once(  # noqa: F811
+        live, revs, trigger, monkeypatch, between, came):
+    """The card lane's form of test_flag_repost_live.py's test of this: a game's
+    own flag, raised from one record and posted; a visit with the second record
+    (or without it) at which its check raises or finds nothing, or the view cannot
+    be made; the rule set after it finds the flag again. Due once with the record,
+    never without it, nor for one that names another report than the match's."""
+    news = came == "second-record"
+    between_set = revs.next_armed.ruleset
+    judge, view_of = between_set.evaluate_card, cm.card_view
+
+    def without_it(subjects, budget=None, tally=None):
+        findings, notes, fired, errors = judge(subjects, budget, tally)
+        return [f for f in findings if f[0].id != k.ID_DUP], notes, fired, errors + (between == "check-raises")
+
+    def no_view(*_a, **_k):
+        raise ValueError("made up")
+
+    async def go():
+        a, b = _steams()
+        feed = await _Feed(live.sm, a, b).begin()
+
+        async def own():
+            (one,) = [r for (rule, _key), r in (await feed.flags()).items() if rule == k.ID_DUP]
+            return one["rev"], one["at"]
+        game = await feed.game(a, b, both=False)
+        await feed.visit(game, revs.first_armed)
+        out = [await own()]
+        await feed.posted()
+        out.append(await own())
+        if came != "no-new-record":
+            got = await _store(live.sm, feed.ids, b, a, game[0], k.mirror(feed.dup), rounds=5 if news else 6)
+            assert got == {"status": "recorded"}
+        with monkeypatch.context() as m:
+            if between == "derivation-raises":
+                m.setattr(cm, "card_view", no_view)
+            else:
+                m.setattr(between_set, "evaluate_card", without_it)
+            async with live.sm() as db:
+                st = await ce.evaluate_card_game(db, *game, between_set)
+                await db.commit()
+        out.append(await own())
+        assert cm.card_view is view_of                      # control: the next visits make their view
+        for state in (revs.wide[0], revs.wide[1]):
+            await feed.visit(game, state)
+            out.append(await own())
+            await feed.posted()
+        return st, out
+    st, ((rev0, due), (rev1, at), between_it, (rev2, again), (rev3, last)) = live.run(go())
+    assert (st[2], st[3]) == (int(between == "check-raises"), between != "derivation-raises")
+    assert (rev0, due) == (1, None) and rev1 == 1 and at is not None            # control: raised, posted
+    assert between_it == (1, at)                                                # the visit between wrote nothing to it
+    assert rev2 == 2 and again == (None if news else at)
+    assert rev3 == 3 and last is not None and (news or last == at)

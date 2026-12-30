@@ -172,7 +172,7 @@ def test_words_every_column_a_day_check_can_show_has_its_plain_words():
 def _value(measure, value):
     rule = _Rule(scope="combat", when=_cmp(measure, "gt", 1), show=[("v", _m(measure))])
     n = _item(rule, {"items": [{"v": value}]}, scope="game")["numbers"][0][0]
-    assert list(n) == ["name", "label", "measure", "value", "unit", "unreadable"]
+    assert list(n) == ["name", "label", "measure", "column", "value", "unit", "unreadable"]
     return n["value"], n["unit"], n["unreadable"]
 
 

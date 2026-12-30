@@ -462,6 +462,47 @@ def test_a_release_is_no_beta_build_in_a_2v2_or_ffa_game(live, monkeypatch, firs
         w.do("DELETE FROM mod_release_digests WHERE version = '9.1'")
 
 
+@pytest.mark.parametrize("mode", ("2v2", "ffa"))
+def test_the_bots_feed_marks_a_2v2_or_ffa_flag_and_never_for_a_release(live, monkeypatch, mode):  # noqa: F811
+    """Two games, each with one flag about C. In the first A ran a build of the list, in the second B ran one that is
+    on the list and registered as a release. The feed's own route is asked."""
+    w, shas, names = Tab(live, monkeypatch), {"A": "1" * 64, "B": "2" * 64}, {}
+    column, table = {"2v2": ("team_match_id", "team_matches"), "ffa": ("ffa_match_id", "ffa_matches")}[mode]
+    keys = {"2v2": {"A": "tm_x_120000", "B": "tm_x_121000"}, "ffa": {"A": "ffa_x_000007", "B": "ffa_x_000008"}}[mode]
+    for n, key in keys.items():
+        g = w.game(mode, key + "_r1")
+        names[g] = n
+        rid = w.record(mode, key, n, ["E"], kind="seat", payload={"s": {"dll": [shas[n], "ok"]}})
+        w.do("UPDATE team_evidence SET match_table = :t, match_id = CAST(:g AS uuid) WHERE id = :i",
+             t=table, g=g, i=rid)
+        w.do("INSERT INTO flagged_matches (id, " + column + ", player_steam_ids, flag_reason, flag_details, "
+             "  created_at, auto_invalidated, restoration_required, discord_evidence_revision) "
+             "VALUES (gen_random_uuid(), CAST(:g AS uuid), :s, 'review', CAST(:d AS jsonb), now(), false, false, 1)",
+             g=g, s=[tap.STEAM["C"]], d=json.dumps({"line": "made-up line"}))
+    monkeypatch.setenv("API_SECRET_KEY", "made-up")
+
+    async def feed():
+        async with w.sm() as db:
+            return (await main.get_recent_flags(since_id=None, limit=50, modes=1, x_internal_key="made-up",
+                                                db=db))["flags"]
+
+    def lines():
+        return {names[f["game_id"]]: (main._sev._jsonv(f["flag_details"])["line"], f.get("beta_words"))
+                for f in w.run(feed())}
+    plain = ("made-up line", None)
+    w.do("DROP TABLE IF EXISTS own_test_builds")                       # 485 made it with the schema
+    assert lines() == {"A": plain, "B": plain}                         # before the table: as they came
+    w.do("CREATE TABLE own_test_builds (dll_sha256 VARCHAR(64) PRIMARY KEY)")
+    try:
+        w.do("INSERT INTO own_test_builds VALUES (:a), (:b)", a=shas["A"], b=shas["B"])
+        w.do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256, source) "
+             "VALUES ('9.2', 'STANDALONE', 'abc', :s, 'release')", s=shas["B"])
+        assert lines() == {"A": ("made-up line", "Beta version, run by Made-up A"), "B": plain}
+    finally:
+        w.do("DROP TABLE own_test_builds")
+        w.do("DELETE FROM mod_release_digests WHERE version = '9.2'")
+
+
 WORD = ("TM_COUNTS_SQL", "TM_WORD_SQL")
 COUNT = ("TM_COUNTS_SQL",)
 # (name, module, its statements, the text there, the text without the rule, the check)

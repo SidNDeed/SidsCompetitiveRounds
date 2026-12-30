@@ -5,6 +5,7 @@ sentence about findings of earlier rule sets. Rules, ids and keys are MADE UP.""
 import asyncio
 import json
 import os
+import re
 import sys
 import types
 from datetime import date, datetime, timezone
@@ -260,8 +261,8 @@ def test_the_admin_list_holds_the_finding_against_the_evidence_it_shows(monkeypa
     assert said(_ev(HI)) == ("found", found + "\nmade-up text")          # control: the same player
 
 
-def test_the_list_has_a_longer_limit_than_the_bots_feed():
-    """The bot gives up its whole poll after ten seconds and the feed sends two statements; the client waits twenty
+def test_the_list_has_a_longer_limit_than_the_bots_feed(monkeypatch):
+    """The bot gives up its whole poll after ten seconds and the feed sends four statements; the client waits twenty
     for the list, which sends one. A slow answer is then lost to the feed and not to the list."""
     async def limits(look):
         asked = []
@@ -276,16 +277,27 @@ def test_the_list_has_a_longer_limit_than_the_bots_feed():
     flag = {"id": FLAG, "match_id": "m1", "flag_reason": "review", "flag_details": {}}
     assert asyncio.run(limits(lambda db: fn.fn_beta_feed(db, [flag]))) == ["1500"]
     assert asyncio.run(limits(lambda db: fn.fn_admin_payloads(db, [], RS))) == ["5000"]
+    # with a flag in it, the look for its mark comes after, with the short limit
+    monkeypatch.setattr(fn, "_fn_flag_payload", dict)
+    assert asyncio.run(limits(lambda db: fn.fn_admin_payloads(db, [flag], RS))) == ["5000", "1500"]
 
 
 class _Feed(_Savepoint):
-    """A session that says the table is there and answers the look for beta versions with `ran`; None: it fails."""
+    """A session that answers the look for beta versions: `ran` for the 1v1 games, `teams` for the 2v2 and FFA games;
+    None: that look fails. `table`: whether the table is there. `asked` holds the games of each look."""
 
-    def __init__(self, ran):
-        self.ran = ran
+    def __init__(self, ran, teams=(), table=True):
+        self.ran, self.teams, self.table, self.asked = ran, teams, table, {}
 
-    async def execute(self, sql, _binds):
-        rows = [{"t": True}] if str(sql) == fn._fn_ob.OB_TABLE_SQL else self.ran
+    async def execute(self, sql, binds):
+        if str(sql) == fn._fn_ob.OB_TABLE_SQL:
+            rows = [{"t": self.table}]
+        elif "FROM team_evidence e" in str(sql):
+            self.asked["teams"], rows = binds["ids"], self.teams
+        elif str(sql) == fn._FN_LIMIT_SQL:
+            rows = []
+        else:
+            self.asked["ones"], rows = binds["ids"], self.ran
         if rows is None:
             raise RuntimeError("made up")
         return types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: rows))
@@ -319,8 +331,11 @@ LONGEST = "*" * 64                                  # players.display_name holds
     ("Beta version, run by *Two*", False, "Beta version, run by \\*Two\\*"),
     ("Beta version, run by %s and %s" % (LONGEST, LONGEST), False,
      "Beta version, run by %s and %s" % ("\\*" * 64, "\\*" * 64)),
+    # a name is never a link and opens no line
+    ("Beta version, run by https://e.example/a_b\n# x", False,
+     "Beta version, run by https:\u200b//e.example/a\\_b # x"),
     (None, False, None), ("Beta version, run by *Two*", True, None)],
-    ids=["both-new", "two-longest-names", "old-api", "old-bot"])
+    ids=["both-new", "two-longest-names", "address-and-break", "old-api", "old-bot"])
 def test_the_bot_prints_the_mark_apart_and_the_evidence_whole(words, old_bot, build):
     """Either of the two may be deployed first. The evidence is as long as its field takes."""
     line = "made-up line " + "x" * 660 + " the end"
@@ -329,7 +344,7 @@ def test_the_bot_prints_the_mark_apart_and_the_evidence_whole(words, old_bot, bu
             "auto_invalidated": False, "p1_name": "One", "p2_name": "Two", "discord_evidence_revision": 3}
     source = bot_feed.bt.TEXT
     if old_bot:
-        assert source.count(OLD_BOT[0]) == 1
+        assert source.count(OLD_BOT[0]) == 2             # a 1v1 flag's embed, and a 2v2 or FFA flag's
         source = source.replace(*OLD_BOT)
     sent, acked, _asked = bot_feed._poll(source, [flag if words is None else dict(flag, beta_words=words)])
     (e,) = sent
@@ -337,9 +352,92 @@ def test_the_bot_prints_the_mark_apart_and_the_evidence_whole(words, old_bot, bu
     assert [v for n, v in e.fields if n == "Build"] == ([] if build is None else [build])
 
 
+@pytest.mark.parametrize("mode", ("2v2", "ffa"))
+def test_a_2v2_or_ffa_flag_has_the_mark_beside_its_evidence_too(mode):
+    details = {"line": "made-up line"}
+    one = {"match_id": "m1", "flag_reason": "review", "flag_details": details, "p1_steam_id": "1",
+           "p1_name": "One", "p2_steam_id": "2", "p2_name": "Two"}
+    team = {"mode": mode, "match_id": None, "game_id": "g1", "flag_reason": "review", "flag_details": details,
+            "players": [{"steam_id": str(i), "name": n, "marked": i == 3}
+                        for i, n in enumerate(("One", "Two", "Three", "Four", "Five"), 1)]}
+
+    def words(ran, teams):
+        feed = _Feed(ran, teams)
+        out = asyncio.run(fn.fn_beta_feed(feed, [one, team]))
+        assert feed.asked.get("teams", ["g1"]) == ["g1"] and feed.asked["ones"] == ["m1"]
+        assert [{k: v for k, v in f.items() if k != "beta_words"} for f in out] == [one, team]      # all else as it came
+        return [f.get("beta_words") for f in out]
+
+    def by(*ids, game="g1"):
+        return [{"game": game, "steam_id": i} for i in ids]
+    assert words(by("2", game="m1"), by("4")) == ["Beta version, run by Two", "Beta version, run by Four"]
+    assert words([], by("1", "2", "3", "4")) == [None, "Beta version, run by One, Two, Three and Four"]
+    assert words([], by("1", "2", "3", "4", "5")) == [None, "Beta version, run by 5 of its players"]
+    # another game, and a look that failed: as they came
+    assert words([], by("4", game="g2")) == words(by("2", game="m1"), None) == [None, None]
+
+
+@pytest.mark.parametrize("mode", ("2v2", "ffa"))
+@pytest.mark.parametrize("sent_words,old_bot", [(True, False), (False, False), (True, True)],
+                         ids=["both-new", "old-api", "old-bot"])
+def test_the_bot_prints_the_mark_of_a_2v2_or_ffa_flag_apart_too(mode, sent_words, old_bot):
+    """Four players with the longest names, each of characters that are escaped: no name is cut."""
+    names = [c * 64 for c in "*_~`"]
+    line = "made-up line " + "x" * 660 + " the end"
+    flag = bot_feed.flag_evidence.mode_flag_payload(bot_feed._row(
+        mode, flag_details={"line": line}, players=[{"steam_id": str(i), "name": n} for i, n in enumerate(names)]))
+    if sent_words:
+        ran = [{"game": flag["game_id"], "steam_id": str(i)} for i in range(4)]
+        (flag,) = asyncio.run(fn.fn_beta_feed(_Feed([], ran), [flag]))
+        assert "beta_words" in flag
+    source = bot_feed.bt.TEXT.replace(*OLD_BOT) if old_bot else bot_feed.bt.TEXT
+    sent, _acked, _asked = bot_feed._poll(source, [flag])
+    (e,) = sent
+    assert e.field("Detector evidence").replace("\\", "") == line
+    build = [v.replace("\\", "") for n, v in e.fields if n == "Build"]
+    assert build == (["Beta version, run by " + ", ".join(names[:3]) + " and " + names[3]]
+                     if sent_words and not old_bot else [])
+
+
 def test_the_bots_feed_goes_through_the_mark():
     with open(os.path.join(HERE, "..", "api", "main.py"), encoding="utf-8") as f:
         api = f.read()
-    assert api.count("await _fnow.fn_beta_feed(db, [flag_payload(r) for r in rows])") == 1
-    assert api.count("await _fnow.fn_mode_flags(db, limit) if modes == 1 else []") == 1
+    assert api.count("await _fnow.fn_beta_feed(db, [flag_payload(r) for r in rows] + "
+                     "(await _fnow.fn_mode_flags(db, limit) if modes == 1 else []))") == 1
     assert "mode_flag_payloads" not in api                            # nor read past the limit
+
+
+def test_a_flag_of_the_admin_list_carries_the_mark_beside_an_unchanged_flag(monkeypatch):
+    """Whatever detector raised it. Without a look the key is absent, and None is the answer that nobody ran one."""
+    monkeypatch.setattr(fn, "_fn_flag_payload", dict)
+    first = {"id": FLAG, "match_id": "m1", "flag_reason": "made_up_reason", "flag_details": {}, "p1_steam_id": "1",
+             "p1_name": "One", "p2_steam_id": "2", "p2_name": "Two", "suspect_steam_ids": ["2"],
+             "evidence_summary": "made-up text"}
+    rows = [first, dict(first, id=FLAG2, match_id="m2")]
+
+    def listed(feed):
+        return asyncio.run(fn.fn_admin_payloads(feed, rows, None))
+    ran = [{"game": "m1", "steam_id": "1"}]
+    feed = _Feed(ran)
+    got = listed(feed)
+    assert [f.get("beta", "absent") for f in got] == [
+        {"who": "other", "words": "beta version, run by One", "steam_ids": ["1"]}, None]
+    assert feed.asked == {"ones": ["m1", "m2"]}
+    assert [list(f)[-1] for f in got] == ["beta", "beta"]
+    bare = [dict(r, now=None) for r in rows]
+    assert [{k: v for k, v in f.items() if k != "beta"} for f in got] == bare
+    assert listed(_Feed(None)) == listed(_Feed(ran, table=False)) == bare
+
+
+def test_todays_client_reads_no_key_of_the_mark_from_a_flag():
+    """It takes a key at the first place it stands in the flag's text, however deep that is. So no key inside `beta`
+    may be one that it reads of the flag itself."""
+    with open(os.path.join(HERE, "..", "..", "plugin", "ApiClient.cs"), encoding="utf-8-sig") as f:
+        src = f.read()
+    body = src[src.index("List<FlaggedMatchEntry> ParseFlaggedMatches(string json)"):
+               src.index("List<BannedUserEntry> ParseBannedUsers(string json)")]
+    read = set(re.findall(r'ExtractJson\w+\(\s*chunk,\s*"(\w+)"', body)
+               + re.findall(r'chunk\.Contains\("\\"(\w+)\\"', body))
+    assert {"id", "evidence_summary", "duration_seconds", "is_ranked"} <= read, read                  # control
+    mark = fn._fn_ob.ob_beta_block([{"steam_id": "1", "name": "One", "marked": True}], {"1"})
+    assert mark and not read & set(mark), read & set(mark)

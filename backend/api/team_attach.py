@@ -99,8 +99,21 @@ with open(tp.__file__, "rb") as _f:
 
 # -- open ----------------------------------------------------------------------
 
-_SEEN = ("jsonb_object_agg(CAST(p.id AS text), jsonb_build_object('mod_version', p.mod_version, "
-         "'mod_seen_at', p.mod_seen_at, 'last_seen', p.last_seen))")
+# A game with a deleted player is closed (seat_evidence.open_pair): it is opened
+# and its records are attached, but it is not judged. The keys of `seen` are the
+# game's players; of a deleted one nothing else is noted.
+_CLOSED = "jsonb_exists_any(g.seen, ARRAY(SELECT CAST(p.id AS text) FROM players p WHERE p.deleted_at IS NOT NULL))"
+CLOSED_GAME = text("SELECT " + _CLOSED + " FROM team_evidence_games g "
+                   " WHERE g.mode = CAST(:mode AS varchar) AND g.game_id = CAST(:g AS uuid)")
+
+
+async def _closed(db, mode: str, game_id) -> bool:
+    """Asked last in a judging, before its commit (seat_evidence.visit)."""
+    return bool((await db.execute(CLOSED_GAME, {"mode": mode, "g": str(game_id)})).scalar())
+
+
+_SEEN = ("jsonb_object_agg(CAST(p.id AS text), CASE WHEN p.deleted_at IS NOT NULL THEN '{}'::jsonb ELSE "
+         "jsonb_build_object('mod_version', p.mod_version, 'mod_seen_at', p.mod_seen_at, 'last_seen', p.last_seen) END)")
 OPEN_2V2 = text(
     "INSERT INTO team_evidence_games (mode, game_id, record_key, ended_at, seen) "
     "SELECT '2v2', m.id, "
@@ -301,8 +314,15 @@ def signature(given: list, twice: list, late_over: bool) -> str:
 
 # -- attach ------------------------------------------------------------------------------
 
+# Both candidate queries ask for the game first whose last turn is longest ago: the
+# time on its row, or the one that the process keeps of a turn that left none there
+# (:fk and :ft, seat_evidence.failed_games).
+_TURNS = ("  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+          "    ON u.k = CAST(g.mode AS text) || '|' || CAST(g.game_id AS text) ")
+
 ATTACH_CANDIDATES = text(
     "SELECT g.mode, g.game_id FROM team_evidence_games g "
+    + _TURNS +
     " WHERE g.finalized_at IS NULL "
     "   AND (g.processed_at IS NULL "
     "     OR (NOT g.late_over AND g.ended_at < now() - make_interval(days => CAST(:late AS int))) "
@@ -312,7 +332,7 @@ ATTACH_CANDIDATES = text(
     "                 AND e.received_at >= g.processed_at - make_interval(secs => CAST(:margin AS int))) "
     "     OR EXISTS (SELECT 1 FROM team_evidence e WHERE e.match_id = g.game_id "
     "                 AND e.conflict_at >= g.processed_at - make_interval(secs => CAST(:margin AS int)))) "
-    " ORDER BY g.processed_at NULLS FIRST, g.ended_at, g.game_id LIMIT CAST(:lim AS int)")
+    " ORDER BY GREATEST(g.processed_at, u.t) NULLS FIRST, g.ended_at, g.game_id LIMIT CAST(:lim AS int)")
 LOCK_GAME = text(
     "SELECT record_key, ended_at, seen, signature, "
     "       ended_at < now() - make_interval(days => CAST(:late AS int)) late_now, "
@@ -406,7 +426,8 @@ async def attach_game(db, mode: str, game_id) -> dict:
 
 JUDGE_CANDIDATES = text(
     "SELECT g.mode, g.game_id FROM team_evidence_games g "
-    " WHERE g.signature IS NOT NULL "
+    + _TURNS +
+    " WHERE g.signature IS NOT NULL AND NOT " + _CLOSED + " "
     "   AND (g.signature IS DISTINCT FROM g.judged_signature "
     "     OR g.evaluated_rev IS DISTINCT FROM CAST(:ev AS varchar) "
     "     OR EXISTS (SELECT 1 FROM card_pool_registry p WHERE p.digest = ANY(g.pools_missing))) "
@@ -416,7 +437,7 @@ JUDGE_CANDIDATES = text(
     "                AND e.kind = ANY(CAST(:kinds AS varchar[]))) "
     "   AND NOT EXISTS (SELECT 1 FROM team_evidence e WHERE e.match_id = g.game_id "
     "                    AND e.lists_purged_at IS NOT NULL) "
-    " ORDER BY g.judged_at NULLS FIRST, g.ended_at, g.game_id LIMIT CAST(:lim AS int)")
+    " ORDER BY GREATEST(g.judged_at, u.t) NULLS FIRST, g.ended_at, g.game_id LIMIT CAST(:lim AS int)")
 GAME_ROW = text(
     "SELECT signature, states, late_over FROM team_evidence_games "
     " WHERE mode = CAST(:mode AS varchar) AND game_id = CAST(:g AS uuid)")
@@ -586,8 +607,9 @@ def judged_line(answers: dict) -> dict:
 
 async def store_answers(db, load: dict, answers: dict, rs, ev: str) -> str:
     """The findings of one game, in the caller's transaction: "judged", or
-    "moved" when the records are not the ones that were judged, and then nothing
-    is written. Findings are written in order of key and rule. The game's
+    "moved" when the records are not the ones that were judged, or "closed" when
+    a player was deleted meanwhile; the caller commits "judged" alone. Findings
+    are written in order of key and rule. The game's
     unflagged findings that this judging did not produce are removed, except
     those of a kind in which an error left a pair without an answer (NO_ANSWER)."""
     mode, gid = load["mode"], load["id"]
@@ -610,25 +632,20 @@ async def store_answers(db, load: dict, answers: dict, rs, ev: str) -> str:
                  for p in load["game"]["players"]],
         "produced": [k + " " + rid for k, rid, _d in rows]})
     await db.execute(JUDGED, dict(key, ev=ev, judged=json.dumps(judged_line(answers)), pools=load["pools_missing"]))
-    return "judged"
+    return "judged" if await se.no_deletion_runs(db) and not await _closed(db, mode, gid) else "closed"
 
 
 # -- the passes ----------------------------------------------------------------------------------
 
-# The games whose last turn left nothing on their row: a visit that failed, or a
-# judging that ended without an answer and without a date to ask again. The next
-# round takes them after the others, so one game cannot begin every round and
-# use up its time. Kept in this process: after a restart the row's own order
-# holds until the game fails once more.
-_LATER = {"attach": set(), "judge": set()}
-
-
-def _in_turn(step: str, games) -> list:
-    """The candidates in the order they came, those of _LATER last. A game that is
-    no candidate any more is forgotten."""
-    games = [tuple(g) for g in games]
-    _LATER[step].intersection_update(games)
-    return sorted(games, key=lambda g: g in _LATER[step])
+# A turn can leave nothing on its game's row: a visit that failed, or a judging
+# that ended without an answer and without a date to ask again. Its time is then
+# kept in the process, as the lanes of the ranked games between two players keep
+# theirs (seat_evidence.failed_games), for the visiting and the judging apart. It
+# is noted before the turn begins and taken out when the row has the time, so a
+# round that ends in the middle of a turn leaves it noted. Every turn thus sends
+# its game to the end of one queue, and what is GUARANTEED there holds here with
+# the games that a round has time for, GAMES_PER_PASS at most, as one pass.
+VISITS, JUDGINGS = "pair visit", "pair judging"
 
 
 async def attach_pass(session_factory, end) -> dict:
@@ -644,13 +661,13 @@ async def attach_pass(session_factory, end) -> dict:
                 "lag": se.READY_LAG_S, "days": GAME_DAYS, "digits": KEY_DIGITS})).rowcount
         await db.commit()
         games = (await timed.execute(ATTACH_CANDIDATES, {
-            "late": LATE_WAIT_DAYS, "days": GAME_DAYS, "margin": MARGIN_S,
+            **se.failed_games(VISITS), "late": LATE_WAIT_DAYS, "days": GAME_DAYS, "margin": MARGIN_S,
             "lim": GAMES_PER_PASS})).all()
-    for i, game in enumerate(_in_turn("attach", games)):
+    for i, game in enumerate(games):
         if me._clock() >= end:
             stats["left"] = len(games) - i
             break
-        _LATER["attach"].add(game)
+        se.visit_failed(VISITS, *game)
         async with session_factory() as db:
             try:
                 got = await attach_game(me._Timed(db, min(end, me._clock() + VISIT_S)), *game)
@@ -659,7 +676,7 @@ async def attach_pass(session_factory, end) -> dict:
                 await db.rollback()
                 stats["errors"] += 1
                 continue
-        _LATER["attach"].discard(game)
+        se.visit_ended(VISITS, *game)
         stats["visited"] += 1
         stats["attached"] += got["attached"]
     return stats
@@ -668,8 +685,8 @@ async def attach_pass(session_factory, end) -> dict:
 async def _put_off(session_factory, game: tuple, word: str, end) -> bool:
     """A game that cannot be judged now is asked again in a day, so that it does
     not take the time of the others in every round. False when that could not be
-    written in PUT_OFF_S, whatever the reason: nothing is raised, the game stays
-    in _LATER, and each later round tries it again after the others."""
+    written in PUT_OFF_S, whatever the reason: nothing is raised, the time of this
+    turn stays noted, and the game is tried again when its turn comes."""
     try:
         async with session_factory() as db:
             await me._Timed(db, min(end, me._clock() + PUT_OFF_S)).execute(
@@ -677,7 +694,7 @@ async def _put_off(session_factory, game: tuple, word: str, end) -> bool:
             await db.commit()
     except Exception:                         # noqa: BLE001 -- counted by the caller, next game
         return False
-    _LATER["judge"].discard(game)
+    se.visit_ended(JUDGINGS, *game)
     return True
 
 
@@ -686,7 +703,7 @@ async def judge_pass(session_factory, state, end) -> dict:
     game has GAME_S for its reads, its judging and the storing together, then
     PUT_OFF_S for the date to ask again; `not_put_off` counts the games that did
     not get that date."""
-    stats = {"judged": 0, "fired": 0, "moved": 0, "invalid": 0, "cut": 0, "errors": 0, "left": 0,
+    stats = {"judged": 0, "fired": 0, "moved": 0, "closed": 0, "invalid": 0, "cut": 0, "errors": 0, "left": 0,
              "not_put_off": 0}
     rs = state.ruleset if state is not None else None
     if rs is None:
@@ -698,14 +715,14 @@ async def judge_pass(session_factory, state, end) -> dict:
         entries = await rule_pair.read_list(timed, rs.rev)
         ev = judged_as(rs.rev, entries)
         games = (await timed.execute(JUDGE_CANDIDATES, {
-            "ev": ev, "listed": sorted({e["mode"] for e in entries}), "kinds": list(tp.KINDS),
-            "lim": GAMES_PER_PASS})).all()
-    for i, game in enumerate(_in_turn("judge", games)):
+            **se.failed_games(JUDGINGS), "ev": ev, "listed": sorted({e["mode"] for e in entries}),
+            "kinds": list(tp.KINDS), "lim": GAMES_PER_PASS})).all()
+    for i, game in enumerate(games):
         if me._clock() >= end:
             stats["left"] = len(games) - i
             break
         until = min(end, me._clock() + GAME_S)
-        _LATER["judge"].add(game)
+        se.visit_failed(JUDGINGS, *game)
         try:
             async with session_factory() as db:
                 load = await load_game(me._Timed(db, until), *game)
@@ -727,7 +744,7 @@ async def judge_pass(session_factory, state, end) -> dict:
             continue
         stats[word] += 1
         if word == "judged":
-            _LATER["judge"].discard(game)
+            se.visit_ended(JUDGINGS, *game)
             stats["fired"] += sum(len(a["findings"]) for a in answers.values())
     return stats
 

@@ -35,11 +35,13 @@ Loader outcome (the health word `conn_ranges`): the rev12 when loaded,
 `absent` when nothing is staged (`current` missing or naming `ranges-none`),
 `refused` when the staged revision fails any check. The refusal class is
 printed once per change as `[RANGES] refused (<class>)`; it never reaches the
-health word. While absent or refused every address classifies `unknown`.
+health word. While no list is in use every address classifies `unknown`.
 A load that ran out of time, or whose file could not be read, is tried again as
 a rule set's is (review_rules._Again: so many tries, each pause longer than the
-one before); the printed class then names the try. Any other refusal stands
-until the pointer or its target changes.
+one before); the printed class then names the try. The list that was in use
+before it stays in use, and each class is stored with that list's own rev12;
+the log and the health word say `refused` all the same. Any other refusal
+stands until the pointer or its target changes, and takes the list out of use.
 
 Bounds (CR_BOUNDS) are checked BEFORE parsing where they can be (inventory,
 bytes) and during parsing for the rest (lines, entries, intervals after the
@@ -403,7 +405,7 @@ def refresh_ranges() -> RangesState:
     Called only from the background refresh loop (off the request path); a
     load in progress elsewhere answers the state already published. A target
     refused for now is loaded again, by the same checks, when its next try is
-    due."""
+    due; the list in use stays in use meanwhile."""
     global _CR_STATE, _CR_KEY, _CR_AGAIN
     if not _CR_LOCK.acquire(blocking=False):
         return _CR_STATE
@@ -433,7 +435,7 @@ def refresh_ranges() -> RangesState:
                 table = load_ranges_dir(os.path.join(base, target))
                 new = RangesState(table.rev, table)
             except RangesForNow as e:
-                new = RangesState("refused", reason=_CR_AGAIN.refused(e.cls))
+                new = RangesState("refused", _CR_STATE.table, _CR_AGAIN.refused(e.cls))
             except RangesRefused as e:
                 new = RangesState("refused", reason=e.cls)
             except Exception as e:            # noqa: BLE001 -- any other failure refuses
@@ -454,9 +456,10 @@ def classify_address(host) -> tuple:
     """(class, ranges word) for one client address string, against the state
     already published (never a load). Any fault, an unparsable address, the
     limiter's own `unknown`, or no loaded list yields `unknown`. Prints and
-    raises nothing; the address never leaves this call."""
+    raises nothing; the address never leaves this call. The word is the rev12
+    of the list asked, or `absent` or `refused` where none is in use."""
     state = _CR_STATE
-    word = state.word if state.word in ("absent", "refused") else state.table.rev
+    word = state.word if state.table is None else state.table.rev
     try:
         if state.table is None or not isinstance(host, str):
             return "unknown", word

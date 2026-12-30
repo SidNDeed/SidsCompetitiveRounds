@@ -332,6 +332,25 @@ def test_the_causes_of_a_game_come_from_the_right_seat():
         "used": None, "shots": None, "refused": None, "aim": None, "gun": None, "self": None, "other": "lost"}
 
 
+def test_a_record_that_waits_for_its_lanes_pass_is_not_called_lost():
+    """One game right after its end: no record is attached yet, so none is read. The player sent the report, whose
+    build sends all three records; the mod never signed in for the opponent."""
+    def said(never=False, ver="1.41.0", **stored):
+        builds = [dict({"match_id": 1, "own": True, "never": never, "filed": True, "ver": ver}, **stored),
+                  {"match_id": 1, "own": False, "never": True, "filed": False, "ver": ver}]
+        return {k: v[1] for k, v in pl.pl_causes([{"id": 1}], builds, [], [], []).items()}
+    lost = {"used": None, "shots": "lost", "refused": "lost", "aim": "lost", "gun": "lost", "self": "lost",
+            "other": "nomod"}
+    assert said() == said(seat_stored=False, combat_stored=False, card_stored=False) == lost      # none came
+    assert said(combat_stored=True) == dict(lost, refused=None, aim=None, gun=None)
+    assert said(seat_stored=True) == dict(lost, shots=None)
+    assert said(card_stored=True) == {**lost, "self": None}
+    assert said(seat_stored=True, combat_stored=True, card_stored=True) == dict(dict.fromkeys(lost), other="nomod")
+    # an account the mod never signed in for, and no build on the game: a stored record says that it had the mod
+    assert said(never=True, ver=None) == dict.fromkeys(lost, "nomod")
+    assert said(never=True, ver=None, seat_stored=True) == dict(lost, shots=None)
+
+
 def test_a_part_says_a_cause_only_when_every_game_gives_it():
     assert pl.pl_one_word(["old", "old"]) == "old"
     assert pl.pl_one_word(["old", "lost"]) is pl.pl_one_word(["old", None]) is pl.pl_one_word([]) is None

@@ -558,6 +558,9 @@ class _Rows:
     def mappings(self):
         return self
 
+    def scalars(self):
+        return self
+
     def first(self):
         return self._mapping
 

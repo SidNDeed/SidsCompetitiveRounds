@@ -177,6 +177,26 @@ def _payload_identity_keys(mode, payload):
     return {str(value) for value in out if value is not None}
 
 
+async def _window_names(db, *, room, game_id, mode, ids, keys):
+    """The ids of the players a window's reports are of, `ids` among them, and every
+    identity name that stands for them now: `keys`, the names in the kept reports, and
+    the players' own. Reads only."""
+    ids, names = {str(i) for i in ids if i is not None}, set(keys)
+    rows = (await db.execute(text(
+        "SELECT reporter_id, reporter_steam, payload FROM match_report_journal"
+        " WHERE room_name = CAST(:room AS varchar) AND game_id = CAST(:g AS uuid)"),
+        {"room": room, "g": str(game_id)})).mappings().all()
+    for row in rows:
+        if row["reporter_id"] is not None:
+            ids.add(str(row["reporter_id"]))
+        names.add(row["reporter_steam"])
+        names.update(_payload_identity_keys(mode, row["payload"]))
+    names.update((await db.execute(text(
+        "SELECT steam_id FROM players WHERE id = ANY(CAST(:ids AS uuid[]))"),
+        {"ids": sorted(ids)})).scalars().all())
+    return ids, {str(n) for n in names if n is not None}
+
+
 async def _guard_window_identities(db, *, room, game_id, mode=None, payload=None,
                                    reporter_id=None, reporter_steam=None, member_ids=()):
     """Take the complete identity set before window, series, hold or lease locks.
@@ -184,6 +204,16 @@ async def _guard_window_identities(db, *, room, game_id, mode=None, payload=None
     Discovery is unlocked and supplies guard keys only. Every identity-bearing
     sink revalidates the identities it will store after acquisition. Existing
     scrubbed payloads may remain for disposition without restoring their keys.
+
+    THE NAMES ARE READ A SECOND TIME BEHIND THE KEYS. A deletion that commits while a key
+    is waited for, or between the first read and the keys, gives its account a new name, in
+    the kept reports too, and the settle takes the key of every name its report holds. That
+    key would be asked for late, outside the one ordered pass, where a receipt that holds it
+    already waits for a key held here. So a name that is not among the keys taken ends the
+    step here: 503, nothing is written, no further key is asked for, and the caller's
+    rollback gives the keys back. The janitor's next tick, or the same report sent again,
+    begins anew and has the new name in its ordered pass. A name can change no more once
+    its key is held, so a call inside a transaction that holds the set finds nothing new.
     """
     from match_hold import _guard_player_ids, _members, _series_read
     game = (await db.execute(text(
@@ -193,21 +223,15 @@ async def _guard_window_identities(db, *, room, game_id, mode=None, payload=None
     mode = mode or (game["mode"] if game is not None else None)
     series = await _series_read(db, mode, game["series_id"]) if game is not None else None
     roster = set(_members(mode, series)) if series is not None else None
-    rows = (await db.execute(text(
-        "SELECT reporter_id, reporter_steam, payload FROM match_report_journal"
-        " WHERE room_name = CAST(:room AS varchar) AND game_id = CAST(:g AS uuid)"),
-        {"room": room, "g": str(game_id)})).mappings().all()
-    ids = set(member_ids) | (roster or set())
     keys = _payload_identity_keys(mode, payload)
-    if reporter_id is not None:
-        ids.add(reporter_id)
     if reporter_steam is not None:
         keys.add(reporter_steam)
-    for row in rows:
-        ids.add(row["reporter_id"])
-        keys.add(row["reporter_steam"])
-        keys.update(_payload_identity_keys(mode, row["payload"]))
-    owners, live = await _guard_player_ids(db, ids, keys)
+    about = {"room": room, "game_id": game_id, "mode": mode,
+             "ids": set(member_ids) | (roster or set()) | {reporter_id}}
+    ids, taken = await _window_names(db, keys=keys, **about)
+    owners, live = await _guard_player_ids(db, ids, taken)
+    if not (await _window_names(db, keys=keys, **about))[1] <= taken:
+        raise _WindowHTTPException(503, "report_window_retry")
     return owners, live, roster
 
 
@@ -249,15 +273,15 @@ async def _causal_hold(db, *, mode, room, game_id, hold_id=None):
         {"g": str(game_id), "mode": mode, "room": room})).scalar()
     if sid is None:
         return None
-    await _series_lock(db, mode, sid)
-    return (await db.execute(text(
+    series = await _series_lock(db, mode, sid)
+    return await _hold_that_decides(db, mode, series, hold_id, (await db.execute(text(
         f"SELECT {_HOLD_COLS} FROM match_seat_holds"
         " WHERE room_name = CAST(:room AS varchar) AND game_id = CAST(:g AS uuid)"
         "   AND (CAST(:hid AS uuid) IS NULL OR id = CAST(:hid AS uuid))"
         " ORDER BY (closed_reason IS NOT NULL AND closed_reason <> 'entered') DESC,"
         "          held_at DESC, id DESC LIMIT 1 FOR NO KEY UPDATE"),
         {"room": room, "g": str(game_id),
-         "hid": str(hold_id) if hold_id is not None else None})).mappings().first()
+         "hid": str(hold_id) if hold_id is not None else None})).mappings().first())
 
 
 def _hold_closure(hold, now):
@@ -322,8 +346,8 @@ async def finish_hold(db, *, mode, room, game_id, hold_id, now, settle):
                                    entered_at=max(closure[0], latest_closure[0])
                                    if latest_closure is not None else closure[0])
         else:
-            n = await supersede_held(db, mode=mode, room=room, game_id=game_id, now=now)
-        return n, entered
+            n = await (supersede_held(db, mode=mode, room=room, game_id=game_id, now=now) if latest is not None else _finish_ended(db, mode=mode, room=room, game_id=game_id, now=now, settle=settle))
+        return n, entered or latest is None
 
 
 def _window_unarmed(window) -> bool:
@@ -345,7 +369,7 @@ async def journal(db, *, mode, room, game_id, reporter_id, reporter_steam, cls, 
     owners, live, roster = await _guard_window_identities(
         db, mode=mode, room=room, game_id=game_id, payload=payload,
         reporter_id=reporter_id, reporter_steam=reporter_steam)
-    keys = _payload_identity_keys(mode, payload) | {reporter_steam}
+    keys = await _without_deleted_members(db, _payload_identity_keys(mode, payload) | {reporter_steam}, live, roster)
     if (str(live.get(reporter_steam)) != str(reporter_id)
             or any(key not in live for key in keys)
             or (roster is not None and any(live[key] not in roster for key in keys))):
@@ -809,3 +833,62 @@ async def _supersede_held(db, *, mode, room, game_id, now) -> int:
         " WHERE room_name = CAST(:room AS varchar) AND game_id = CAST(:g AS uuid)"
         "   AND state IN ('held', 'journaled')"), {"now": now, "room": room, "g": str(game_id)})
     return res.rowcount or 0
+
+
+async def _without_deleted_members(db, keys, live, roster):
+    """The names in a report that have to be live accounts (journal): all but the new
+    name of a member of THIS series whose account is deleted. The route gives the
+    report that name (_series_name_deleted_seats in main.py); any other id without a
+    live account stays in the set, and the report is refused as before. A reporter has
+    to be live whatever this answers: journal asks that by itself."""
+    missing = [key for key in keys if key not in live]
+    if not missing or not roster:
+        return keys
+    gone = (await db.execute(text(
+        "SELECT steam_id FROM players WHERE id = ANY(CAST(:ids AS uuid[]))"
+        "   AND steam_id = ANY(CAST(:names AS varchar[])) AND deleted_at IS NOT NULL"),
+        {"ids": [str(i) for i in roster], "names": missing})).scalars().all()
+    return keys - set(gone)
+
+
+# -- a series that a deletion ended ---------------------------------------------------
+
+async def ended_deletion(db, mode, series):
+    """When the series is over and a member's account is deleted: the time of the last
+    deletion, else None. Nobody comes back to a series that is over, so a hold that was
+    still open then (open_at) decides nothing any more, for a report that came before the
+    deletion as for one that comes after it. A hold that had closed by then decides as
+    ever: without the return, the game does not count."""
+    from match_hold import _members
+    if series is None or series["status"] == "active":
+        return None
+    return (await db.execute(text(
+        "SELECT max(deleted_at) FROM players WHERE id = ANY(CAST(:ids AS uuid[]))"),
+        {"ids": [str(i) for i in _members(mode, series)]})).scalar()
+
+
+def open_at(hold, moment) -> bool:
+    """The hold had begun by `moment` and was not over. One that began after the deletion,
+    in a series that went on for a while, decides as ever, also when the series is over."""
+    closure = _hold_closure(hold, moment)
+    return hold["held_at"] <= moment and (closure is None or closure[0] > moment)
+
+
+async def _hold_that_decides(db, mode, series, hold_id, hold):
+    """_causal_hold's answer: the hold it read, and None for one that a deletion which
+    ended the series left without a meaning. A hold asked for by its id is given as read."""
+    if hold is None or hold_id is not None:
+        return hold
+    over = await ended_deletion(db, mode, series)
+    return None if over is not None and open_at(hold, over) else hold
+
+
+async def _finish_ended(db, *, mode, room, game_id, now, settle) -> int:
+    """finish_hold, when the hold ran out in a series that a deletion had ended: the
+    reports that waited for it are released, not superseded. 1v2 records the game, 2v2
+    hands the report to staff. With no report left to settle the window closes, or the
+    janitor would come back to this hold at every tick."""
+    n = await release_held(db, mode=mode, room=room, game_id=game_id, now=now, settle=settle)
+    if not await _journaled(db, room, game_id):
+        await close_refused(db, room, game_id, now)
+    return n

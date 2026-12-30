@@ -734,7 +734,7 @@ def test_the_qualifier_is_read_only_by_renderers():
     the enumeration stops being true and the cost stops being reputational.
 
     So the sites are counted across every source that can name the column:
-    six, four in the api and two in the bot. A seventh anywhere, an `if`
+    seven, five in the api and two in the bot. An eighth anywhere, an `if`
     statement anywhere, an api-side branch of any shape, or a bot branch
     whose arms are not both display text, reddens this test and forces that
     judgement to be made deliberately rather than inherited.
@@ -789,11 +789,11 @@ def test_the_qualifier_is_read_only_by_renderers():
     per_file: dict[str, int] = {}
     for path, _lineno, _text in found["lines"]:
         per_file[path] = per_file.get(path, 0) + 1
-    assert per_file == {"api/main.py": 4, "discord_bot.py": 2}, (
+    assert per_file == {"api/main.py": 5, "discord_bot.py": 2}, (
         "the recorded sites are: in the api, one SELECT projection and one "
         "render dict for the match-by-code route, the INSERT column list that "
-        "writes it, and one render dict for the history route; in the bot, the "
-        "two display ternaries. Found:\n  "
+        "writes it, and one SELECT projection and one render dict for the "
+        "history route; in the bot, the two display ternaries. Found:\n  "
         + "\n  ".join(f"{p}:{n}: {t}" for p, n, t in found["lines"]))
 
 

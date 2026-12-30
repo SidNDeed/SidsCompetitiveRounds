@@ -415,15 +415,60 @@ def test_f2_l8_no_revision_reselects_when_the_record_set_changes(live, signing, 
     sts, snaps, n, f = live.run(_no_rev_game(live.sm, a, b, key, late_rounds))
     assert not any(_errors(s) for s in sts)
     one, idle, late = snaps
-    assert (one["coverage"], one["records_n"]) == ("one", 1) and one["readiness_sig"]
+    assert (one["coverage"], one["records_n"]) == ("one", 1)
     assert idle["processed_at"] == one["processed_at"]                   # control: not reselected
     assert late["processed_at"] > one["processed_at"]                    # the late record reselects
     assert (late["coverage"], late["records_n"]) == (cov, 2)
-    assert late["readiness_sig"] != one["readiness_sig"]
+    assert [g["readiness_sig"] for g in snaps] == [None] * 3             # no revision has judged it
     for g in snaps:                                                      # and nothing is derived
         assert g["evaluated_rev"] is None and g["finalized_at"] is None
         assert ce._jsonv(g["record_faults"]) == {}
     assert n == {"combat_contrib": 0, "combat_player_daily": 0} and f == []
+
+
+def test_a_record_that_came_with_no_revision_loaded_is_judged_when_the_same_one_is_back(live, signing, revs):
+    """A game judged from one record. The other seat's record comes while no revision is loaded, and a pass counts
+    it. The revision that judged the game is then loaded again: the game is judged from both records, once."""
+    a, b = seat(67), seat(68)
+    key, rs = "ranked_cevw_000067", revs.armed.ruleset
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        ta, tb = await _session(sm, a), await _session(sm, b)
+        mid = await _match(sm, ids, a, b, key + "_r8")
+        oa, mb = _pair_bodies(a, b, key)
+        lo, hi = se._norm_pair(ids[a], ids[b])
+
+        async def visit(loaded):
+            """As games_pass does it: the visit's state and whether it judged, None when the game is not taken; and
+            the coverage of the game's contributions."""
+            out = None
+            async with sm() as db:
+                taken = {r[0] for r in (await db.execute(ce._CANDIDATES, dict(
+                    se.failed_games("combat"), lim=10000, rev=loaded.rev if loaded else None))).all()}
+                if key in taken:
+                    st, _fired, errors, judged = await ce.evaluate_game(db, key, lo, hi, loaded)
+                    assert errors == 0
+                    out = (st, judged)
+                await db.commit()
+            cov = await _rows(sm, "SELECT DISTINCT coverage FROM combat_contrib WHERE stable_game_key = :k", k=key)
+            return out, [r["coverage"] for r in cov]
+        await _post(sm, oa, ta)
+        seen = [await visit(rs), await visit(rs), await visit(None)]
+        await _post(sm, mb, tb)
+        seen += [await visit(None), await visit(None), await visit(rs), await visit(rs)]
+        found = await _rows(sm, FIND_SQL, k=ce.DEDUP_PREFIX + key + "|%")
+        flags = await _rows(sm, "SELECT flag_details FROM flagged_matches WHERE match_id = :m", m=mid)
+        return seen, found, flags
+    seen, found, flags = live.run(go())
+    assert seen == [(("evaluated", True), ["one"]), (("unchanged", False), ["one"]), (None, ["one"]),
+                    (("attached", False), ["one"]), (None, ["one"]),          # counted once, and nothing derived
+                    (("final", True), ["paired"]), (None, ["paired"])], seen
+    # one finding and one flag, and they hold both records' items
+    assert [(f["rule_id"], f["flag_id"] is not None) for f in found] == [(ID_COMBAT, True)]
+    (flag,) = flags
+    assert len(ce._jsonv(flag["flag_details"])["line"].split("\n")) == 2
 
 
 def test_bar12_shadow_then_armed_and_bar11_counted_once_then_paired(live, signing, revs):
@@ -711,7 +756,7 @@ def test_seat_route_a1_a_cut_game_record_with_end_is_recorded_not_refused(live, 
                                    "WHERE stable_game_key = 'room_cev_a1_000001'")
         return code, payload, stored
     code, payload, stored = live.run(go())
-    assert (code, payload) == (200, {"status": "recorded"})
+    assert (code, payload) == (200, {"status": "recorded", "takes": ["dll_id"]})
     assert stored == "other_left"
 
 
@@ -745,6 +790,45 @@ def test_m1_a_match_read_keeps_its_pair_under_a_shared_stable_key(live, signing,
     assert seats == {a, b} and g["other_attachment"] == []
     assert {x["owner"] for x in g["display"]} == {a, b}
     assert len(by_key["games"]) == 2                                  # control: the key read has both
+
+
+def test_a_match_read_leaves_out_a_game_that_left_the_match_meanwhile(live, signing, revs):
+    """The game is the match's when the read picks it, and no longer when its
+    attachment is read: the read shows no game as that match's."""
+    a, b = seat(71), seat(72)
+    key = "ranked_cevw_000071"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        ta, tb = await _session(sm, a), await _session(sm, b)
+        mid = await _match(sm, ids, a, b, key + "_r8")
+        oa, mb = _pair_bodies(a, b, key)
+        await _post(sm, oa, ta)
+        await _post(sm, mb, tb)
+        await ce.games_pass(sm, revs.shadow)
+
+        class Meanwhile:
+            """The read's session: after its first statement the game leaves the match."""
+
+            def __init__(self, db):
+                self.db, self.asked = db, 0
+
+            async def execute(self, stmt, params=None):
+                got = await self.db.execute(stmt, params)
+                self.asked += 1
+                if self.asked == 1:
+                    await _exec(sm, "UPDATE combat_games SET match_id = NULL WHERE stable_game_key = :k", k=key)
+                return got
+        async with sm() as db:
+            before = await ce.admin_view(db, match_id=str(mid), rs=revs.shadow.ruleset)
+        async with sm() as db:
+            read = Meanwhile(db)
+            after = await ce.admin_view(read, match_id=str(mid), rs=revs.shadow.ruleset)
+        return before, after, read.asked
+    before, after, asked = live.run(go())
+    assert len(before["games"]) == 1 and asked > 1                    # control
+    assert after["games"] == []
 
 
 def test_m1_a_match_read_compares_only_its_attachment_and_names_the_other_room(live, signing, revs):

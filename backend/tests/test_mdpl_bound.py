@@ -1334,6 +1334,12 @@ def _deletion_reach_of(source):
     functions delete_player_data and _pc_lease_drain call by name, transitively."""
     reach = dict(_reach(source, "delete_player_data"))
     reach.update(_reach(source, "_pc_lease_drain"))
+    # The arming itself is in the reach since a step that must not cost the deletion arms its own, shorter time
+    # (_deletion_aside_until). It is what holds the connection, no caller of it: its one call of the session's own
+    # begin_nested stands in _HeldNested, entered there. That it is this one call and no other is asked here.
+    for fn in reach.pop("_deletion_arm_every_statement", []):
+        inner = [ast.unparse(n) for n in ast.walk(fn) if isinstance(n, ast.Call) and ast.unparse(n.func) == "real_nested"]
+        assert inner == ["real_nested(*self._args, **self._kwargs)"], inner
     return reach
 
 
@@ -1502,7 +1508,30 @@ def test_every_catch_in_the_deletion_s_reach_hands_its_signals_back():
                     via = (isinstance(first, ast.If) and "_retryable_for_caller(" in ast.unparse(first.test)
                            and isinstance(first.body[0], ast.Raise) and first.body[0].exc is None)
                     (kept if handed or via else broad).append((name, h.lineno - fn.lineno))
-    assert broad == [], broad
+    # _deletion_end_open_series (23 Dec 2026) is the one exception: two catches, and a held row is NOT handed
+    # back. It leaves that one series as it was, because nothing there may stop the deletion or repeat its
+    # attempt. The deadline goes on from both: the clause before each re-raises it.
+    ends = [n for n, _ln in broad if n == "_deletion_end_open_series"]
+    # Two more, and no other: the steps that are set aside. Each is one savepoint, armed with _deletion_aside_until(),
+    # a moment before the attempt's own deadline, and the arming is taken back in a finally. So neither signal of such
+    # a step says anything about the attempt: its row is left for later, and past the attempt's own deadline the next
+    # statement raises it.
+    asides = sorted(n for n, _ln in broad if n != "_deletion_end_open_series")
+    assert asides == ["_deletion_forget_names", "_ffa_deletion_closes"], broad
+    for name in asides:
+        [fn] = _reach(source, "delete_player_data")[name]
+        text_of = ast.unparse(fn)
+        assert "_deletion_aside_until()" in text_of and "_deletion_arm_every_statement(db, until)" in text_of, name
+        [tr] = [t for t in ast.walk(fn) if isinstance(t, ast.Try) and t.handlers]
+        assert len(tr.body) == 1 and isinstance(tr.body[0], ast.AsyncWith) and [
+            ast.unparse(i.context_expr) for i in tr.body[0].items] == ["db.begin_nested()"], (name, ast.unparse(tr))
+        lasts = [ast.unparse(s) for t in ast.walk(fn) if isinstance(t, ast.Try) for s in t.finalbody]
+        assert any(s.endswith("undo()") for s in lasts), (name, lasts)
+    assert len(ends) == 2 and len(broad) == 4, broad
+    [fn] = _reach(source, "delete_player_data")["_deletion_end_open_series"]
+    firsts = [tr.handlers[0] for tr in ast.walk(fn) if isinstance(tr, ast.Try)]
+    assert len(firsts) == 2 and all(ast.unparse(h.type) == "_DeletionPastDeadline" and isinstance(h.body[0], ast.Raise)
+                                    and h.body[0].exc is None for h in firsts), [ast.unparse(h) for h in firsts]
     # 8 since CHEAT-ALT-1's merge of main f1460a11 (24 Nov 2026): _alt_delete_one's clause that re-raises the
     # bound's two signals before its own catch of the table's absence; 7 before it.
     assert len(kept) == 8, kept

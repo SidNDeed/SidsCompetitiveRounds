@@ -25,13 +25,21 @@ The other question is about a whole game: which of its players ran a beta versio
 (ob_beta)? It is asked for the mark on every finding of that game, and there a
 build registered with the source `beta` counts as well as one on the list.
 
+And of one player: how many different files do the player's own records state that
+are none of these, neither registered, as a release or as a beta, nor on the list
+(ob_player_files)?
+
 Nothing here judges anything or changes a finding. The table is written only by
-ob_add() and ob_remove(), for the signed action of the Cheats tab. The tab's answers
+ob_add() and ob_remove(): for the signed action of the Cheats tab, and for the one
+internal route the drop tool's call ends in, which only adds. The tab's answers
 never carry a whole build id: a caller gets the state, its words, whether the action
 can apply, and the first digits of the builds that are ours (ob_block). The whole
-ids that a change moved go to the moderator log, which an admin can read. A build comes onto the list only from a record
-of an account on the admin roster, and never one that is registered as a release
-(ob_markable); once it is there, the account is not asked about again.
+ids that a change moved go to the moderator log, which an admin can read. Through the tab a build comes onto the list only
+from a record of an account on the admin roster (ob_markable); through the internal
+route it comes by its id alone, before a game was played on it. Neither puts a build
+on it that is registered as a release. Once it is there, no account is asked about.
+Of the list itself an answer tells the newest builds, each by the first digits of
+its commit, its day and who put it there (ob_builds).
 
 A record may also state the module id and the length of its file
 (seat_evidence.DLL_ID). Beside a release that is registered with its own
@@ -47,9 +55,13 @@ deadline).
 
 from __future__ import annotations
 
+import re as _ob_re
+
 OB_OWN, OB_LISTED, OB_UNLISTED, OB_UNKNOWN = "own", "listed", "unlisted", "unknown"
 OB_STATE_WORDS = {OB_OWN: "beta version", OB_LISTED: "a beta version, beside a build that is not known"}
 OB_NOTE_MAX = 120
+# what the drop tool's route writes: in the place of the admin, and before the whole commit in the note
+OB_DROP_TOOL, OB_COMMIT_NOTE = "drop-tool", "commit "
 OB_SHA_SHOWN, OB_COMMIT_SHOWN = 8, 9          # the digits an answer shows of a build id and of its commit
 
 OB_TABLE_SQL = "SELECT to_regclass('own_test_builds') IS NOT NULL t"
@@ -57,40 +69,60 @@ OB_TABLE_SQL = "SELECT to_regclass('own_test_builds') IS NOT NULL t"
 # record is unique by its stable key and seat, and the pair is given). The
 # tests of a build and of an account are the ones judging and the admin check
 # use: the registered tuple (review_measures seat.build_registered) and
-# admin_users. `released` goes by the build id alone.
+# admin_users. `released` goes by the build id alone, and so does `in_register`: the
+# file is registered, as a release or as a beta, under whatever words.
+# `release_stated`: the stated version and commit are those of a release. A file
+# that is not in the register is then another one than that release's.
 # Then the name of the record's player; what the record states of its file's
-# module id and length; `released_file`: its file is registered, under whatever
-# version and source; the release that has the stated module id (both looks take the same
-# row); `release_known`: every release of the stated version and variant has a
-# module id, null when there is none. A tester build (source beta) is no
+# module id and length; the release that has the stated module id (both looks
+# take the same row); `release_known`: every release of the stated version and
+# variant has a module id, null when there is none. A beta (source beta) is no
 # release here. The two columns are read out of the whole row, so a table
 # without them (before migration 523, or after its rollback) reads as null.
+# `rel` is the releases, read once. `rec` is the records, and the only place
+# that opens a payload (it is some KB, stored packed): once for a record, and
+# not at all while no release has a module id or when the record's file is in
+# the register, since nothing is said then (ob_file_words). So `module_id` is
+# null for a registered file too. Whether a record states a dll_id cannot be
+# seen without opening it. Both must stay MATERIALIZED: written into the
+# statement again, `rec` would open the payload at each use of `di`.
 OB_RECORDS_SQL = """
-SELECT w.fid, e.dll_sha256 sha, e.build_version, e.build_commit,
+WITH rel AS MATERIALIZED (
+  SELECT d.version, d.variant, d.commit_sha, d.dll_sha256,
+         to_jsonb(d)->>'module_id' AS mid, to_jsonb(d)->>'file_length' AS len
+    FROM mod_release_digests d WHERE d.source = 'release'),
+rec AS MATERIALIZED (
+  SELECT w.fid, e.seat_player_id, e.other_player_id, e.dll_sha256, e.build_version, e.build_variant, e.build_commit,
+         CASE WHEN EXISTS (SELECT 1 FROM rel WHERE rel.mid IS NOT NULL)
+               AND e.dll_sha256 NOT IN (SELECT k.dll_sha256 FROM mod_release_digests k)
+              THEN e.payload->'dll_id' END AS di
+    FROM unnest(CAST(:fids AS bigint[]), CAST(:keys AS varchar[]), CAST(:rooms AS varchar[]),
+                CAST(:los AS uuid[]), CAST(:his AS uuid[])) AS w(fid, k, room, lo, hi)
+    JOIN seat_evidence e ON e.stable_game_key = w.k AND e.attach_key = w.room
+     AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi)
+       OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo)))
+SELECT e.fid, e.seat_player_id seat, e.dll_sha256 sha, e.build_version, e.build_commit,
        (SELECT p.display_name FROM players p WHERE p.id = e.seat_player_id) AS player,
-       e.payload->'dll_id'->>0 AS module_id, e.payload->'dll_id'->>1 AS file_length,
-       EXISTS (SELECT 1 FROM mod_release_digests d WHERE d.dll_sha256 = e.dll_sha256) AS released_file,
-       (SELECT d.version FROM mod_release_digests d
-         WHERE d.source = 'release' AND to_jsonb(d)->>'module_id' = e.payload->'dll_id'->>0
+       e.di->>0 AS module_id, e.di->>1 AS file_length,
+       (SELECT d.version FROM rel d WHERE d.mid = e.di->>0
          ORDER BY d.version, d.variant, d.commit_sha, d.dll_sha256 LIMIT 1) AS same_version,
-       (SELECT to_jsonb(d)->>'file_length' FROM mod_release_digests d
-         WHERE d.source = 'release' AND to_jsonb(d)->>'module_id' = e.payload->'dll_id'->>0
+       (SELECT d.len FROM rel d WHERE d.mid = e.di->>0
          ORDER BY d.version, d.variant, d.commit_sha, d.dll_sha256 LIMIT 1) AS same_length,
-       (SELECT bool_and(to_jsonb(d)->>'module_id' IS NOT NULL) FROM mod_release_digests d
-         WHERE d.source = 'release' AND d.version = e.build_version
+       (SELECT bool_and(d.mid IS NOT NULL) FROM rel d
+         WHERE d.version = e.build_version
            AND d.variant = COALESCE(e.build_variant, '')) AS release_known,
        EXISTS (SELECT 1 FROM mod_release_digests d
                 WHERE d.version = e.build_version AND d.variant = COALESCE(e.build_variant, '')
                   AND d.commit_sha = COALESCE(e.build_commit, '')
                   AND d.dll_sha256 = COALESCE(e.dll_sha256, '')) registered,
        e.dll_sha256 IN (SELECT r.dll_sha256 FROM mod_release_digests r WHERE r.source = 'release') released,
+       EXISTS (SELECT 1 FROM mod_release_digests n WHERE n.dll_sha256 = e.dll_sha256) in_register,
+       EXISTS (SELECT 1 FROM mod_release_digests o
+                WHERE o.version = e.build_version AND o.commit_sha = e.build_commit AND o.commit_sha <> ''
+                  AND o.source = 'release') release_stated,
        EXISTS (SELECT 1 FROM players p JOIN admin_users a ON a.steam_id = p.steam_id
                 WHERE p.id = e.seat_player_id) on_roster
-  FROM unnest(CAST(:fids AS bigint[]), CAST(:keys AS varchar[]), CAST(:rooms AS varchar[]),
-              CAST(:los AS uuid[]), CAST(:his AS uuid[])) AS w(fid, k, room, lo, hi)
-  JOIN seat_evidence e ON e.stable_game_key = w.k AND e.attach_key = w.room
-   AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi)
-     OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo))"""
+  FROM rec e"""
 OB_LISTED_SQL = ("SELECT dll_sha256 sha FROM own_test_builds "
               "WHERE dll_sha256 = ANY(CAST(:shas AS varchar[])) "
               "AND dll_sha256 NOT IN (SELECT dll_sha256 FROM mod_release_digests WHERE source = 'release')")
@@ -125,6 +157,21 @@ SELECT DISTINCT CAST(e.match_id AS text) game, p.steam_id
   JOIN players p ON p.id = e.seat_player_id
  WHERE e.match_id = ANY(CAST(:ids AS uuid[])) AND e.kind = 'seat'
    AND """ + _ob_is_beta("(e.payload #>> '{s,dll,0}')")
+OB_RELEASED_SQL = ("SELECT EXISTS (SELECT 1 FROM mod_release_digests "
+                   "WHERE dll_sha256 = CAST(:sha AS varchar) AND source = 'release') r")
+OB_BUILDS_MAX = 20                            # the builds of the list that an answer tells
+_OB_COMMIT = _ob_re.compile(_ob_re.escape(OB_COMMIT_NOTE) + "([0-9a-f]{%d})[0-9a-f]{%d}"
+                            % (OB_COMMIT_SHOWN, 40 - OB_COMMIT_SHOWN))
+# The newest builds of the list, none that is registered as a release. The build id is not read, and the account that
+# put a build there is read as its player's name alone: null when it has no player, or no name but its own id.
+OB_BUILDS_SQL = """
+SELECT t.note, to_char(t.added_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+       t.added_by_steam_id = CAST(:tool AS varchar) AS by_tool,
+       (SELECT NULLIF(p.display_name, p.steam_id) FROM players p WHERE p.steam_id = t.added_by_steam_id) AS by_name
+  FROM own_test_builds t
+ WHERE t.dll_sha256 NOT IN (SELECT dll_sha256 FROM mod_release_digests WHERE source = 'release')
+ ORDER BY t.added_at DESC, t.dll_sha256
+ LIMIT CAST(:lim AS int)"""
 OB_ADD_SQL = """
 INSERT INTO own_test_builds (dll_sha256, note, added_by_steam_id)
 SELECT x.sha, CAST(:note AS varchar), CAST(:by AS varchar) FROM unnest(CAST(:shas AS varchar[])) AS x(sha)
@@ -162,6 +209,12 @@ async def ob_ready(run) -> bool:
     """True when the table is there (migration 485 applied)."""
     rows = await run(OB_TABLE_SQL, {})
     return bool(rows and rows[0].get("t"))
+
+
+async def ob_released(run, sha) -> bool:
+    """True when a release is registered under this build id."""
+    rows = await run(OB_RELEASED_SQL, {"sha": sha})
+    return bool(rows and rows[0].get("r"))
 
 
 async def ob_read(run, wants, have_table) -> tuple:
@@ -207,6 +260,23 @@ def ob_id_words(recs, listed):
                         for sha, commit in sorted(ours)) or None
 
 
+def ob_player_files(recs, listed, seat) -> list:
+    """The different files that the records of the one player `seat` state and that are neither registered nor on the
+    list, one {"ids": finding ids, "versions": stated versions, "release"} each, without the file's id. A file is
+    registered by its id alone, whatever version, variant or commit a record states beside it. "release": every one of
+    these records states a version and a commit of a release, which is another file."""
+    out = {}
+    for r in recs:
+        own = str(r.get("seat")) == str(seat)
+        if not own or not r.get("sha") or r.get("in_register") is True or r["sha"] in listed:
+            continue
+        f = out.setdefault(r["sha"], {"ids": set(), "versions": set(), "release": True})
+        f["ids"].add(int(r["fid"]))
+        f["versions"].update([r["build_version"]] if r.get("build_version") else [])
+        f["release"] = f["release"] and r.get("release_stated") is True
+    return list(out.values())
+
+
 OB_NAME_MAX = 64                              # the page's own cut of a name (admin_cheat_page.CP_NAME_MAX)
 OB_FILE_CHANGED = ("The game of %s states the module id of release %s and another file, %s: "
                    "changed after the build.")
@@ -229,15 +299,16 @@ def _ob_length_words(stated, release) -> str:
 
 
 def ob_file_words(recs, listed):
-    """How the files of a finding's game that are neither registered nor on our list came to be, as far as their
+    """How the files of a finding's game that are neither registered nor on the list came to be, as far as their
     records state it, each with the name of the record's player, or None: no such file, a record without a module id,
-    or a stated version of which a release stands without one. Nothing is said of a file on an account of the admin
-    roster (ob_id_words names it as ours), nor of a release's own file that a record states with another version."""
+    or a stated version of which a release stands without one. A registered file, a release's or a beta's, is that
+    file whatever version or commit its record states. Nothing is said of a file on an account of the admin roster
+    either (ob_id_words names it)."""
     said = set()
     for r in recs:
-        if not r.get("sha") or r.get("registered") is True or r["sha"] in listed or not r.get("module_id"):
+        if not r.get("sha") or r["sha"] in listed or not r.get("module_id"):
             continue
-        if r.get("on_roster") is True or r.get("released_file") is True:
+        if r.get("on_roster") is True or r.get("in_register") is True:
             continue
         if r.get("same_version"):
             said.add(OB_FILE_CHANGED % (_ob_who(r), r["same_version"],
@@ -295,6 +366,21 @@ def ob_beta_block(players, ran):
     return {"who": "both" if len(sides) == 2 or len(who) == len(players) > 1
             else "player" if True in sides else "other",
             "words": "beta version, run by " + said, "steam_ids": [p["steam_id"] for p in who]}
+
+
+async def ob_builds(run, have_table=None):
+    """The newest builds on the list, at most OB_BUILDS_MAX, the newest first, each {"commit", "day", "by"}: the first
+    digits of its commit, null unless its note is the one the drop tool writes; the UTC day it came onto the list; who
+    put it there, the drop tool or a player's name, null when there is none. Empty when no build is on the list, None
+    before the table. No build id, no whole commit, no note and no Steam id is in it."""
+    if not (await ob_ready(run) if have_table is None else have_table):
+        return None
+    out = []
+    for r in await run(OB_BUILDS_SQL, {"tool": OB_DROP_TOOL, "lim": OB_BUILDS_MAX}):
+        commit = _OB_COMMIT.fullmatch(r["note"] or "")
+        by = "the drop tool" if r["by_tool"] else (r["by_name"] or "")[:OB_NAME_MAX] or None
+        out.append({"commit": commit.group(1) if commit else None, "day": r["day"], "by": by})
+    return out
 
 
 async def ob_add(run, shas, note, by) -> list:

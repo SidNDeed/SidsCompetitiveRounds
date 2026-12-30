@@ -122,6 +122,9 @@ BOUNDS = {
     "SITTING_GAMES": 5000,           # the newest games read per sitting check (sitting_base)
     "LITTLE_DATA_GAMES": 30,
     "GAME_FINDINGS": 200,
+    # A page of player-days ends before the group that would pass this; its first group, and groups whose last
+    # games ended at the same moment, are whole whatever their size.
+    "DAY_FINDINGS": 200,
     "MODE_FINDINGS": 100,
     "GAME_FLAGS": 50,
     "IN_SET_SHOWN": 8,
@@ -129,6 +132,21 @@ BOUNDS = {
 }
 
 LANES = ("seat", "card", "combat", "identity_clock")
+# The four workers in a sentence a person reads: the names of the tab's own lights (CheatCardRules.PartNames).
+LANE_NAMES = {"seat": "Game totals", "card": "Cards", "combat": "Aim and shots", "identity_clock": "Client and clock"}
+# review_rules' reason class -> why a rule set was not loaded, in a sentence. The class itself is judging.rules.reason.
+REFUSED_WORDS = {
+    "unreadable": "a file could not be read",
+    "inventory": "its files are not as expected",
+    "digest": "its files do not match its checksum",
+    "malformed": "its content is not in the expected form",
+    "selftest": "its own test failed",
+    "stale": "it does not fit the code this server runs",
+    "work": "checking it took too long",
+    "platform": "this server's system cannot read it safely",
+    "pointer": "the server's pointer to it cannot be used",
+    "error": "an unexpected error",
+}
 PROGRESS_TABLE = {"seat": "seat_evidence_games", "card": "card_games",
                   "combat": "combat_games", "identity_clock": "identity_clock_games"}
 EVIDENCE_TABLE = {"seat": "seat_evidence", "card": "card_evidence",
@@ -1573,6 +1591,12 @@ def rule_show_measures(rule):
     return out
 
 
+def rule_show_columns(rule):
+    """label -> the output column of its operator that a day check shows under it (a measure has none): the key by
+    which a reader finds a number whatever the check calls it."""
+    return {label: target for label, target in getattr(rule, "show", None) or () if isinstance(target, str)}
+
+
 def rule_grade(rule):
     """"posts" (a flag the rule set posts to the admin channel), "recorded"
     (a flag stored and posted nowhere) or "context" (a note: never stored on
@@ -2198,6 +2222,7 @@ CP_ARGS = {
                  ("before", lambda r: _int_arg(r, "before", None, 1, 2 ** 63 - 1)),
                  ("flags_only", lambda r: _int_arg(r, "flags_only", 0, 0, 1)),
                  ("own_builds", lambda r: _int_arg(r, "own_builds", 0, 0, 1)),
+                 ("by_day", lambda r: _int_arg(r, "by_day", 0, 0, 1)),
                  ("cheat", _cheat_arg),
                  ("rule", _rule_arg),
                  ("player", lambda r: _steam_arg(r, "player"))),
@@ -2231,10 +2256,6 @@ def cp_read_args(request, read):
 
 def _cp_now():
     return _dt.datetime.now(_dt.timezone.utc)
-
-
-def _cp_jsonv(v):
-    return _cp_json.loads(v) if isinstance(v, (str, bytes)) else v
 
 
 async def _cp_rows(db, sql, params=None):
@@ -2517,11 +2538,12 @@ async def flags_now(db, rs, now, flags, items=()):
         f["now"] = said.get(f["id"])
 
 
-async def build_blocks(db, rows, rules_by_id, have_table=None):
+async def build_blocks(db, rows, rules_by_id, have_table=None, keep=None):
     """{finding id: own_builds.ob_block} for every finding of `rows` whose check
     is on unreleased builds; one with no record to read is `unknown`.
     `have_table`: own_builds.ob_ready's answer, read here when None. No
-    statement is sent when `rows` hold no such finding."""
+    statement is sent when `rows` hold no such finding. `keep`: a list that
+    gets own_builds.ob_read's answer, when it was read."""
     ids = [int(r["id"]) for r in rows if is_build_rule(rules_by_id.get(r.get("rule_id")))]
     if not ids:
         return {}
@@ -2531,6 +2553,8 @@ async def build_blocks(db, rows, rules_by_id, have_table=None):
         run = _own_run(db)
         have = await _ob.ob_ready(run) if have_table is None else have_table
         recs, listed = await _ob.ob_read(run, wants, have)
+        if keep is not None:
+            keep.append((recs, listed))
         out.update(await _cp_off_loop(_ob.ob_blocks, recs, listed, have))
     return out
 
@@ -2539,10 +2563,13 @@ async def own_look(db, rs, rules_by_id, since, now, pid=None):
     """The window's findings about our own test builds, of one player's games
     with `pid`: {"ready", "checks", "partial" (as the answer's `own_builds`
     says them), "rows" (own_builds.ob_scan_sql's rows of state `own`), "ids",
-    "beta" (the rows of state `own` or `listed`: a beta version was played), "pid"}.
+    "beta" (the rows of state `own` or `listed`: a beta version was played), "pid",
+    "seen" (with `pid`: every row read, their records and the listed builds,
+    for build_files; None when no record was read)}.
     With no check on unreleased builds loaded, no statement is sent."""
     checks = sorted(rid for rid, r in rules_by_id.items() if is_build_rule(r))
-    look = {"ready": None, "checks": len(checks), "partial": False, "rows": [], "ids": [], "beta": [], "pid": pid}
+    look = {"ready": None, "checks": len(checks), "partial": False, "rows": [], "ids": [], "beta": [], "pid": pid,
+            "seen": None}
     if not checks:
         return look
     run = _own_run(db)
@@ -2553,7 +2580,10 @@ async def own_look(db, rs, rules_by_id, since, now, pid=None):
     rows = await run(_ob.ob_scan_sql(WINDOW_GAME), {"rev": rs.rev, "rules": checks, "since": since, "now": now,
                                                  "pid": pid, "lim": lim + 1})
     look["partial"], rows = len(rows) > lim, rows[:lim]
-    blocks = await build_blocks(db, rows, rules_by_id, True)
+    read = []
+    blocks = await build_blocks(db, rows, rules_by_id, True, read)
+    if pid is not None and read:
+        look["seen"] = (rows,) + read[0]
     look["beta"] = [r for r in rows if blocks[int(r["id"])]["state"] in (_ob.OB_OWN, _ob.OB_LISTED)]
     look["rows"] = [r for r in look["beta"] if blocks[int(r["id"])]["state"] == _ob.OB_OWN]
     look["ids"] = [int(r["id"]) for r in look["rows"]]
@@ -2570,16 +2600,16 @@ OWN_WORDS = {
                  "%d findings say only that a beta version was played; they are not counted here."),
     "hidden": ("1 finding says only that a beta version was played; it is not in this list.",
                "%d findings say only that a beta version was played; they are not in this list."),
-    # always said as a lower bound (own_block)
-    "games": ("1 ranked 1v1 game in this window was played on a beta version from our list.",
-              "%d ranked 1v1 games in this window were played on beta versions from our list."),
+    # always said as a lower bound (own_block), and as what is counted: a game without a finding is not
+    "games": ("1 ranked 1v1 game with a finding in this window was played on a beta version from our list.",
+              "%d ranked 1v1 games with a finding in this window were played on beta versions from our list."),
 }
 # In place of the last one above where the look was for one player's games.
 OWN_PLAYER_WORDS = {
-    "games": ("1 ranked 1v1 game of this player in this window was played on a beta version from our list, by either "
-              "player.",
-              "%d ranked 1v1 games of this player in this window were played on beta versions from our list, by "
-              "either player."),
+    "games": ("1 ranked 1v1 game of this player with a finding in this window was played on a beta version from our "
+              "list, by either player.",
+              "%d ranked 1v1 games of this player with a finding in this window were played on beta versions from our "
+              "list, by either player."),
 }
 
 
@@ -2603,7 +2633,97 @@ def own_block(look, words, n=None, **more):
                  "beta_games_words": said("games", games, True)}, **more)
 
 
+def plug_games(steam, every, rules_by_id):
+    """The games of the player read's findings (`every`: finding_facts) with a finding of a plugin check
+    (is_plugin_rule: known by what its test reads): "found" all of them, "own" those where this player's own record
+    listed the names, "other" those where only the other player's did. None when no such check is loaded."""
+    checks = {rid for rid, r in rules_by_id.items() if is_plugin_rule(r)}
+    if not checks:
+        return None
+    out = {"found": set(), "own": set(), "other": set()}
+    for f in every:
+        if f["check"]["rule_id"] not in checks:
+            continue
+        listed = {b["steam_id"] for b in (f["plugin"] or {}).get("by_player") or () if b["names"] and b["steam_id"]}
+        for kind, there in (("found", True), ("own", steam in listed), ("other", bool(listed - {steam}))):
+            if there:
+                out[kind].add(str(f["game"]["match_id"]))
+    out["other"] -= out["own"]
+    return out
+
+
+def build_files(look, pid, now, plug=None, cut=False):
+    """The player read's `build_files`: how many different files the player's OWN seat records state that are neither
+    registered, as a release or as a beta, nor on the list of beta versions, over the games of the findings own_look
+    read for `pid`, with their one sentence. None when there is no such file, or no record was read. `partial`: not
+    every finding was read, so the numbers are "at least" and no day is said. Nothing of a file's id is in it.
+    `plug`: plug_games' answer; `plugin_games` counts these games that are in it, `cut` says that its findings were
+    not all read."""
+    if look["seen"] is None:
+        return None
+    rows, recs, listed = look["seen"]
+    files = _ob.ob_player_files(recs, listed, pid)
+    if not files:
+        return None
+    ids = set().union(*(f["ids"] for f in files))
+    mine = [r for r in rows if int(r["id"]) in ids]
+    days = sorted(cp_day(r["ended_at"], now) for r in mine)
+    first, last = (None, None) if look["partial"] else (days[0], days[-1])
+    mids = {str(r["match_id"]) for r in mine}
+    n, games, release = len(files), len(mids), sum(f["release"] for f in files)
+    versions = sorted({v for f in files for v in f["versions"]})
+    found, own, other = (None if plug is None else len(mids & plug[k]) for k in ("found", "own", "other"))
+    said = "" if plug is None else plug_words(found, own, other, games, cut or look["partial"])
+    return {"files": n, "games": games, "release_files": release, "partial": look["partial"],
+            "plugin_games": found, "plugin_games_own": own, "plugin_games_other": other,
+            "first_day": first and first.isoformat(), "last_day": last and last.isoformat(),
+            "words": build_files_words(n, games, release, versions, first, last, look["partial"], said)}
+
+
+def plug_words(found, own, other, games, partial):
+    """In how many of `games` games there is a plugin check's finding too, and in how many of them the names are from
+    the player's own record (`own`) or only from the other player's (`other`). That there is none is said only when
+    every finding was read."""
+    if not found:
+        return "" if partial else " %s a finding about loaded plug-ins." % (
+            "This game does not have" if games == 1 else "None of these games also has")
+    out = " This game also has" if games == 1 else " %s%d of these games also %s" % (
+        "At least " if partial else "", found, "has" if found == 1 else "have")
+    whose = [(k, w) for k, w in ((own, "this player's own record"), (other, "the other player's record")) if k]
+    if not whose:
+        said = "not shown to be from this player's own record"
+    elif whose[0][0] == found:
+        said = "%sfrom %s" % ("" if found == 1 else "each ", whose[0][1])
+    else:
+        said = " and ".join("%d %sfrom %s" % (k, "" if i else "of them ", w) for i, (k, w) in enumerate(whose))
+    return "%s a finding about loaded plug-ins, %s." % (out, said)
+
+
+def build_files_words(n, games, release, versions, first, last, partial, plug=""):
+    """What the records state, in one to four sentences (`plug`: plug_words'); never what a player did."""
+    least = "at least " if partial else ""
+    out = "In %s%d %s with a finding about the build, this player's own records state %s%s" % (
+        least, games, "game" if games == 1 else "games", least,
+        "1 file that is not a registered build" if n == 1 else "%d different files, none of them a registered build" % n)
+    if first is not None:
+        said = ["%d %s" % (d.day, d.strftime("%b")) for d in (first, last)]
+        out += ", " + (said[0] if first == last else " to ".join(said))
+    out += "." + plug
+    if versions:
+        more = len(versions) - 3
+        out += " Stated version%s: %s%s." % ("" if len(versions) == 1 else "s", ", ".join(versions[:3]),
+                                             " and %d more" % more if more > 0 else "")
+    if release:
+        out += " %s stated version and commit are those of a release, registered with another file." % (
+            "The" if n == 1 else "For %s of them the" % ("each" if release == n else release))
+    return out
+
+
 # -- /overview -------------------------------------------------------------------
+
+# `coverage`: each window's key, days to today; the word its columns end on; what a game of `m` must be to count.
+COVERAGE_WINDOWS = (("1", "today", " AND m.today"), ("7", "recent", " AND m.recent"), ("30", "all", ""))
+
 
 def _coverage_sql():
     ctes, cols = [], []
@@ -2621,19 +2741,19 @@ def _coverage_sql():
                     "   OR (e.seat_player_id = m.p2 AND e.other_player_id = m.p1)) "
                     "GROUP BY m.id)"
                     % (lane, PROGRESS_TABLE[lane], EVIDENCE_TABLE[lane]))
-        for win in ("all", "recent"):
-            w = "" if win == "all" else " AND m.recent"
+        for _days, win, w in COVERAGE_WINDOWS:
             cols.append("count(*) FILTER (WHERE r_%s.n >= 1%s) %s_one_%s" % (lane, w, lane, win))
             cols.append("count(*) FILTER (WHERE r_%s.n >= 2%s) %s_both_%s" % (lane, w, lane, win))
             cols.append("count(*) FILTER (WHERE j_%s.id IS NOT NULL%s) %s_judged_%s" % (lane, w, lane, win))
-    for win in ("all", "recent"):
-        w = "" if win == "all" else " AND m.recent"
+    for _days, win, w in COVERAGE_WINDOWS:
         cols.append("count(*) FILTER (WHERE %s%s) judged_any_%s" % (JUDGED_ANY, w, win))
     joins = " ".join("LEFT JOIN r_%s ON r_%s.id = m.id" % (l, l) for l in LANES)
     return ("WITH " + window_cte("m.id, m.photon_room_id room, m.player1_id p1, m.player2_id p2, "
-                                 "m.ended_at >= CAST(:since_recent AS timestamptz) recent") + ", "
+                                 "m.ended_at >= CAST(:since_recent AS timestamptz) recent, "
+                                 "m.ended_at >= CAST(:since_today AS timestamptz) today") + ", "
             + ", ".join(ctes) + ", " + judged_ctes() + " "
             "SELECT count(*) games_all, count(*) FILTER (WHERE m.recent) games_recent, "
+            "count(*) FILTER (WHERE m.today) games_today, "
             + ", ".join(cols) + " FROM m " + joins + " " + JUDGED_JOINS)
 
 
@@ -2811,6 +2931,20 @@ def history_words(n, flagged, loaded):
         _n_of(n, "stored finding"), "is" if one else "are", tail)
 
 
+def judging_on_words(rev, running):
+    """What judging.summary says while judging is on. `running`: the LANES whose worker is switched on. The released
+    client cuts the summary at 300 characters, and mode_sign's sentences come after this one."""
+    return "Judging is ON with rule set %s; %d of %d workers run: %s." % (
+        rev, len(running), len(LANES), ", ".join(LANE_NAMES[lane] for lane in running))
+
+
+def refused_words(reason):
+    """A refusal's reason as review_rules states it ("malformed", "error:KeyError", "work: try 1 of 4, tries again")
+    in plain words, with the count of tries when it has one."""
+    cls, _, tries = (reason or "").partition(",")[0].partition(": ")
+    return REFUSED_WORDS.get(cls.partition(":")[0], "the reason is not known") + ("; " + tries if tries else "")
+
+
 async def build_overview(db, now=None):
     now = now or _cp_now()
     word, all_rules, reason = loaded_rules()
@@ -2838,8 +2972,7 @@ async def build_overview(db, now=None):
         rules["first_finding_at"] = _ae._iso(next(iter(first[0].values()), None) if first else None)
     running = [l for l in LANES if workers[l]["worker"]]
     if on:
-        summary = ("Judging is ON: rule set %s is loaded; %d of 4 evidence workers run (%s)."
-                   % (rev, len(running), ", ".join(running)))
+        summary = judging_on_words(rev, running)
     elif loaded:
         summary = "Judging is OFF: rule set %s is loaded but every evidence worker is switched off." % rev
     elif rules["state"] == "absent":
@@ -2854,12 +2987,13 @@ async def build_overview(db, now=None):
         else:
             rest = "They stay off at least until the api starts again or a changed rule set is put in place."
         summary = ("The checks are NOT running: this server could not load the rule set (%s). %s"
-                   % (said.partition(",")[0], rest))
+                   % (refused_words(reason), rest))
     days = BOUNDS["OVERVIEW_DAYS"]
     rules_by_id = {r.id: r for r in rs.rules} if loaded else {}
     cut = set()
     sit = await sitting_base(db, rules_by_id, _since(days, now), now, cut=cut)
     look = await own_look(db, rs, rules_by_id, _since(days, now), now)
+    builds = await _ob.ob_builds(_own_run(db), look["ready"])       # told with no check on builds loaded, too
     own_by_day = {}
     for r in look["rows"]:
         d = cp_day(r["ended_at"], now)
@@ -2884,10 +3018,10 @@ async def build_overview(db, now=None):
                          "own_build_findings": own_by_day.get(d, 0),
                          "flags_posted": int(r.get("flags") or 0)})
     cov = (await _cp_rows(db, COVERAGE_SQL, {"since": _since(30, now), "since_recent": _since(7, now),
-                                             "now": now, "rev": rev}))
+                                             "since_today": _since(1, now), "now": now, "rev": rev}))
     c = cov[0] if cov else {}
     coverage = {}
-    for label, win in (("7", "recent"), ("30", "all")):
+    for label, win, _w in COVERAGE_WINDOWS:
         coverage[label] = {"games": int(c.get("games_" + win) or 0),
                            "judged_any": int(c.get("judged_any_" + win) or 0),
                            "lanes": {l: {k: int(c.get("%s_%s_%s" % (l, k, win)) or 0)
@@ -2907,7 +3041,8 @@ async def build_overview(db, now=None):
     summary += await mode_sign(db, all_rules, days, now, listed, judged)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "utc_offset_min": cp_offset(now),
-            "head": head_windows(day_rows, cp_offset(now) == 0), "own_builds": own_block(look, "beside"),
+            "head": head_windows(day_rows, cp_offset(now) == 0),
+            "own_builds": own_block(look, "beside", builds=builds),
             "sitting_checks_cut": len(cut),
             "findings_all_time": findings_all_time,
             "findings_in_window": sum(d["findings"] for d in day_rows),
@@ -4312,8 +4447,22 @@ def item_numbers(item, units, shown, cols, low, scope=None):
             value, unit = said, None
         elif k in low and not bad and _plain_number(value):
             value = AT_LEAST % _bound_text(value)
-        nums.append({"name": k, "label": words, "measure": name, "value": value, "unit": unit, "unreadable": bad})
+        nums.append({"name": k, "label": words, "measure": name, "column": cols.get(k), "value": value, "unit": unit,
+                     "unreadable": bad})
     return nums
+
+
+def item_about(row, details, marked, players, pid, n):
+    """Per item of a 1v1 day finding, whose games it counted and against whom, as Steam ids. Only a player the finding
+    names (role marked or witness) is said, as in its sentence; None for any other, and for both sides of all `n`
+    items when it names nobody."""
+    if marked is None:
+        return [{"counted": None, "against": None} for _ in range(n)]
+    named = {pl["steam_id"] for pl in players if pl["role"] in ("marked", "witness")}
+
+    def said(p):
+        return pid.get(p) if pid.get(p) in named else None
+    return [{"counted": said(s), "against": said(o)} for s, o in sitting_subjects(row["dedup_key"], details)]
 
 
 def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=None):
@@ -4324,7 +4473,8 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     cheat, else unlabelled); `builds` is build_blocks(...)'s answer, for
     findings of a check on unreleased builds. A finding whose stored details
     cannot be read is still listed: `unreadable` true, no numbers, nobody
-    named."""
+    named. A 1v1 day finding alone has two keys more: `day`, null when its key
+    gives none, and `item_about`, one entry per entry of `numbers`."""
     rule = rules_by_id.get(row["rule_id"])
     raw = read_details(row_details(row))
     details = _cp_finite(raw)        # every decoded number finite, arrays included
@@ -4335,7 +4485,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     raw_items = [] if unreadable else raw["items"]
     units = rule_show_units(rule) if rule is not None else {}
     shown = rule_show_measures(rule) if rule is not None else {}
-    cols = {lab: c for lab, c in (getattr(rule, "show", None) or ()) if isinstance(c, str)} if rule else {}
+    cols = rule_show_columns(rule)
     fid = int(row["id"])
     bounds = beside_items(raw, "at_least")       # the labels of each item whose number is only a lower bound
     numbers, unreadable_items = [], []
@@ -4396,7 +4546,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     if unreadable:
         sentence = UNREADABLE_SENTENCE
     cheat = filed_cheat(declared, row["rule_id"])
-    return {"id": fid, "found_at": _ae._iso(row["first_found_at"]),
+    item = {"id": fid, "found_at": _ae._iso(row["first_found_at"]),
             "changed_at": _ae._iso(row["changed_at"]), "scope": row["scope"],
             "lane": finding_lane(row), "rules_rev": row["rules_rev"],
             "about_state": state, "recorded_by": recorded_by,
@@ -4407,6 +4557,11 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
             "unreadable": unreadable, "game": _finding_game(row), "players": players,
             "plugin": plugin, "flag": finding_flag(row), "build": (builds or {}).get(fid),
             "beta": None}                    # beta_marks fills it
+    if row["scope"] == "sitting" and finding_lane(row) == "seat":     # a card window is no day
+        key = sitting_key(row["dedup_key"])
+        item["day"] = key[2] if key is not None else None
+        item["item_about"] = item_about(row, details, marked, players, pid, len(numbers))
+    return item
 
 
 # -- mode_findings: ranked 2v2 and ranked FFA -------------------------------------------------
@@ -4549,7 +4704,7 @@ def mode_item(row, seats, names, rule, declared):
     players.sort(key=lambda p: (p["marked"] is not True, p["seat"]))
     units = rule_show_units(rule) if rule is not None else {}
     shown = rule_show_measures(rule) if one_game and rule is not None else {}
-    cols = dict(getattr(rule, "show", None) or ())
+    cols = rule_show_columns(rule)
     bounds = beside_items(details, "at_least")   # as in finding_item: the labels of each item's lower bounds
     numbers = []
     for i, it in enumerate(details["items"] if got else ()):
@@ -4565,7 +4720,8 @@ def mode_item(row, seats, names, rule, declared):
             value, bad = sitting_value(cols.get(k), val)
             if k in least and not bad and _plain_number(value):
                 value = AT_LEAST % _bound_text(value)
-            nums.append({"name": k, "label": words, "measure": None, "value": value, "unit": unit, "unreadable": bad})
+            nums.append({"name": k, "label": words, "measure": None, "column": cols.get(k), "value": value,
+                         "unit": unit, "unreadable": bad})
         numbers.append(nums)
     sentence = UNREADABLE_SENTENCE if not got else "A check of an older rule set."
     if got and rule is not None:
@@ -4742,6 +4898,133 @@ async def _cp_player_id(db, steam):
     return rows[0]
 
 
+# -- /findings by player and day (`by_day=1`) --
+#
+# A page is then a number of player-days, never a part of one: only this side has read the findings after a page's end.
+# Of the window's findings the newest SITTING_SCAN are read, as for the players' list; more than that is said
+# (`groups_partial`), and a group can then lack the findings that were not read. `before` and `next_before` are here
+# the end of a game in microseconds since 1970, not a finding's id: the client sends back what it was given. A group's
+# end moves when a finding of a later game is stored, so between two reads a group can go over a page's edge:
+# `groups_newer`, the groups that are not before `before`, is then not the number the earlier pages showed.
+
+_CP_EPOCH = _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
+
+
+def _named_steams(fact):
+    """The Steam ids of the players one finding names; empty when it names nobody."""
+    return {p["steam_id"] for p in fact["players"] if p["marked"] is True} if fact["about_state"] == "named" else set()
+
+
+def _names_of_another(fact, steams):
+    """Whether not every plugin name a finding stored is shown to be from the records of the players in `steams` alone:
+    some are from another player's record too, or from a record that is not known."""
+    plug, mine, theirs = fact["plugin"] or {}, set(), set()
+    for b in plug.get("by_player") or ():
+        (mine if b["steam_id"] in steams else theirs).update(b["names"])
+    return bool(theirs) or not mine.issuperset(plug.get("names") or ())
+
+
+def list_groups(facts, rows, now):
+    """The findings as player-days, the group whose last game ended latest first (so the newest day first): each
+    {"day", "who" (Steam ids), "named", "at" (its last game's end), "rows", "unnamed"}, its rows by their game's end,
+    the newest first. `facts` are finding_facts of `rows`, one for one. A finding stands in one group: that of whom it
+    names; when it names nobody, that of the one player the other findings of its game name (its id is in `unnamed`),
+    but not when it stored plugin names that are not from this player's record alone; else that of the game's players
+    together (`named` false). The other findings are those of `rows` that are about the game itself: one about a
+    player's whole day does not count, and one that the request's filters left out is not known here."""
+    in_game = {}
+    for f, r in zip(facts, rows):
+        in_game.setdefault(f["game"]["match_id"], set()).update(_named_steams(f) if r["scope"] != "sitting" else ())
+    groups = {}
+    for f, r in zip(facts, rows):
+        who = _named_steams(f)
+        others = in_game[f["game"]["match_id"]]
+        named = bool(who) or (len(others) == 1 and not _names_of_another(f, others))
+        key = (cp_day(r["ended_at"], now), named,
+               tuple(sorted(str(s) for s in who or (others if named else {p["steam_id"] for p in f["players"]}))))
+        g = groups.setdefault(key, {"day": key[0], "who": key[2], "named": named, "rows": [], "unnamed": set()})
+        g["rows"].append(r)
+        if named and not who:
+            g["unnamed"].add(r["id"])
+    for g in groups.values():
+        g["rows"].sort(key=lambda r: (r["ended_at"], str(r["match_id"]), r["id"]), reverse=True)
+        g["at"] = (g["rows"][0]["ended_at"] - _CP_EPOCH) // _dt.timedelta(microseconds=1)
+    return sorted(groups.values(), key=lambda g: (-g["at"], g["who"], g["named"]))
+
+
+def groups_page(groups, before, limit, cap):
+    """(the groups of one page, whether older ones follow, how many are not before `before`): those whose last game
+    ended before `before`, at most `limit`, and none that would bring the page over `cap` findings, except the first.
+    Groups whose last games ended at the same moment (the two players of one game) stay on one page, because `before`
+    cannot tell them apart."""
+    rest = [g for g in groups if before is None or g["at"] < before]
+    end = found = 0
+    while end < len(rest):
+        tied = end > 0 and rest[end]["at"] == rest[end - 1]["at"]
+        if end and not tied and (end >= limit or found + len(rest[end]["rows"]) > cap):
+            break
+        found += len(rest[end]["rows"])
+        end += 1
+    return rest[:end], end < len(rest), len(groups) - len(rest)
+
+
+def _found_late(row, now):
+    """Whether a finding was first found yesterday or today for a game of a day before yesterday, and a whole day or
+    more after that game ended: a game from just before midnight is found on the next day without being late."""
+    day = _dt.timedelta(days=1)
+    since, found = now.date() - day, row.get("first_found_at")
+    return found is not None and cp_day(found, now) >= since > cp_day(row["ended_at"], now) \
+        and found - row["ended_at"] >= day
+
+
+def late_block(groups, now, partial=False):
+    """`found_late`: how many findings of the whole list were found late (_found_late), the days they went to, newest
+    first, and their sentence, null for none. `partial`: not every finding was read, so the number is "at least"."""
+    days = {}
+    for g in groups:
+        for r in g["rows"]:
+            if _found_late(r, now):
+                days[g["day"]] = days.get(g["day"], 0) + 1
+    n, order = sum(days.values()), sorted(days, reverse=True)
+    words = None
+    if n:
+        words = "%s%d finding%s since yesterday for games of earlier days: %s%s." % (
+            "At least " if partial else "", n, " was found" if n == 1 else "s were found",
+            ", ".join("%d %s" % (d.day, d.strftime("%b")) for d in order[:4]),
+            " and %d more" % (len(order) - 4) if len(order) > 4 else "")
+    return {"findings": n, "days": [d.isoformat() for d in order], "words": words}
+
+
+def group_item(g, rules_by_id, declared, now):
+    """One player-day as the answer shows it. Its findings stand in the answer's `items`; here are only their ids."""
+    seen, games, checks = {}, {}, {}
+    for r in g["rows"]:
+        for s, n in ((r["s1"], r["n1"]), (r["s2"], r["n2"])):
+            seen[str(s)] = {"steam_id": s, "name": _cp_name(n)}
+        games.setdefault(str(r["match_id"]), []).append(r)
+        checks.setdefault(r["rule_id"], []).append(r)
+    said = []
+    for rid in sorted(checks, key=lambda x: (-len(checks[x]), x)):
+        doc = finding_check(rules_by_id.get(rid), rid, filed_cheat(declared, rid))
+        said.append(dict({k: doc[k] for k in ("label", "title", "cheat", "cheat_name")}, findings=len(checks[rid]),
+                         unnamed=sum(1 for r in checks[rid] if r["id"] in g["unnamed"])))
+    return {"day": g["day"].isoformat(), "named": g["named"], "players": [seen[s] for s in g["who"] if s in seen],
+            "games": len(games), "findings": len(g["rows"]), "unnamed": len(g["unnamed"]),
+            "late": sum(1 for r in g["rows"] if _found_late(r, now)), "checks": said,
+            "list": [{"match_id": m, "finding_ids": [int(r["id"]) for r in rs]} for m, rs in games.items()]}
+
+
+def days_page(rows, rules_by_id, orders, declared, before, limit, now, partial):
+    """(the rows of the page's findings, group by group, next_before, the answer's keys of its own) of the findings
+    read by player and day. `partial`: the window holds more findings than `rows`."""
+    groups = list_groups(_facts_of(rows, rules_by_id, orders, declared), rows, now)
+    page, more, newer = groups_page(groups, before, limit, BOUNDS["DAY_FINDINGS"])
+    return ([r for g in page for r in g["rows"]], page[-1]["at"] if more else None,
+            {"groups": [group_item(g, rules_by_id, declared, now) for g in page], "groups_total": len(groups),
+             "groups_newer": newer, "groups_partial": partial, "findings_read": len(rows),
+             "found_late": late_block(groups, now, partial)})
+
+
 async def build_findings(db, request, now=None, args=None):
     """`args`: the handler's own cp_args values (parsed here when None)."""
     now = now or _cp_now()
@@ -4760,13 +5043,18 @@ async def build_findings(db, request, now=None, args=None):
     pid = str((await _cp_player_id(db, steam))["id"]) if steam else None
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     look = await own_look(db, rs, rules_by_id, _since(days, now), now, pid)
-    shown = bool(a["own_builds"])
+    shown, by_day = bool(a["own_builds"]), bool(a["by_day"])
+    read = BOUNDS["SITTING_SCAN"] if by_day else limit
     rows = await _cp_rows(db, FINDINGS_SQL, {
-        "before": before, "since": _since(days, now), "now": now, "rules": rules, "not_rules": not_rules,
-        "pid": pid, "flags_only": bool(flags_only), "lim": limit + 1, "own": [] if shown else look["ids"],
-        "rev": rs.rev if rs is not None else None})
-    more, rows = len(rows) > limit, rows[:limit]
+        "before": None if by_day else before, "since": _since(days, now), "now": now, "rules": rules,
+        "not_rules": not_rules, "pid": pid, "flags_only": bool(flags_only), "lim": read + 1,
+        "own": [] if shown else look["ids"], "rev": rs.rev if rs is not None else None})
+    more, rows = len(rows) > read, rows[:read]
     orders = await seat_orders(db, rows, rules_by_id)
+    own_keys = {}
+    if by_day:
+        rows, following, own_keys = await _cp_off_loop(days_page, rows, rules_by_id, orders, declared, before, limit,
+                                                       now, more)
     builds = await build_blocks(db, rows, rules_by_id, look["ready"])
     items = await _cp_off_loop(_items_of, rows, rules_by_id, rs, orders, declared, builds)
     await flags_now(db, all_rules, now, (), items)
@@ -4776,7 +5064,8 @@ async def build_findings(db, request, now=None, args=None):
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
             "utc_offset_min": cp_offset(now),
             "own_builds": own_block(look, "shown" if shown else "hidden", n_own, shown=shown), "beta_ready": False,
-            "next_before": items[-1]["id"] if more else None, "items": items, **GENERAL_NOTES}
+            "next_before": following if by_day else items[-1]["id"] if more else None, "items": items, **own_keys,
+            **GENERAL_NOTES}
     if before is None:       # the last statements and the last keys; a later page of the 1v1 list does not say them again
         import admin_cheat_team as _tm
         teams = await _tm.tm_look(db, all_rules)
@@ -5698,15 +5987,15 @@ def player_plugins(steam, items, now=None):
 
 
 def _player_counts(player_id, steam, rows, rules_by_id, orders, declared, now=None):
-    """(by cheat, split, plugins, the rows of the findings shown) of the
-    player read, over every finding read."""
+    """(by cheat, split, plugins, the rows of the findings shown, plug_games)
+    of the player read, over every finding read."""
     every = _facts_of(rows, rules_by_id, orders, declared)
     by = _counts_for(player_id, steam, every, {r["id"] for r in rows if r.get("in_base") is True},
                      fired_ids(rows, rules_by_id))
     # a plugin finding whose names this player's own record listed stands first, then newest first
     first = sorted(zip(every, rows), key=lambda x: 0 if _marks_with_plugin(x[0], steam) else 1)
     return by, games_split(steam, every), player_plugins(steam, every, now), \
-        [r for _it, r in first[:BOUNDS["PLAYER_FINDINGS"]]]
+        [r for _it, r in first[:BOUNDS["PLAYER_FINDINGS"]]], plug_games(steam, every, rules_by_id)
 
 
 async def build_player(db, request, actor, now=None, args=None):
@@ -5737,9 +6026,10 @@ async def build_player(db, request, actor, now=None, args=None):
     findings_total = int(total[0]["n"]) if total else 0
     orders = await seat_orders(db, rows, rules_by_id)
     declared = await declared_cheats(db, rev)
-    by, split, plugins, shown = await _cp_off_loop(_player_counts, p["id"], steam, rows, rules_by_id, orders,
-                                                   declared, now)
+    by, split, plugins, shown, plug = await _cp_off_loop(_player_counts, p["id"], steam, rows, rules_by_id, orders,
+                                                         declared, now)
     builds = await build_blocks(db, shown, rules_by_id, look["ready"])
+    files = await _cp_off_loop(build_files, look, str(p["id"]), now, plug, totals_partial)
     items = await _cp_off_loop(_items_of, shown, rules_by_id, rs, orders, declared, builds)
     frows = await _cp_rows(db, PLAYER_FLAGS_SQL, {"steams": [steam], "since": since, "now": now,
                                                  "lim": BOUNDS["PLAYER_FINDINGS"]})
@@ -5755,6 +6045,7 @@ async def build_player(db, request, actor, now=None, args=None):
             "player": {"steam_id": steam, "name": _cp_name(p["display_name"])},
             "utc_offset_min": cp_offset(now),
             "own_builds": own_block(look, "left_out"), "beta_ready": False, "sitting_checks_cut": len(cut),
+            "build_files": files,
             "games_played": counts.get("games", 0),
             "games_judged": {l: counts.get(l, 0) for l in LANES},
             "games_judged_any": counts.get("any", 0),

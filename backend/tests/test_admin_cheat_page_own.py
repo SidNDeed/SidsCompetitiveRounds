@@ -50,9 +50,13 @@ COMMIT = "0123456789ab"                                    # made up, as long as
 A_WORDS, B_WORDS = "build aaaaaaaa, commit 012345678", "build bbbbbbbb, commit 012345678"
 
 
-def _rec(game, seat, sha, registered=False, on_roster=False, commit=COMMIT, released=False):
+def _rec(game, seat, sha, registered=False, on_roster=False, commit=COMMIT, released=False, as_beta=False,
+         version="1.41.0", stated=False):
+    """`registered`: under the words the record states; `released` and `as_beta`: as a release or a beta, under
+    whatever words. `stated`: the version and commit are a release's."""
     return {"k": "k%d" % game, "room": "room%d" % game, "seat": seat, "sha": sha, "registered": registered,
-            "on_roster": on_roster, "build_commit": commit, "released": released}
+            "on_roster": on_roster, "build_commit": commit, "released": released, "build_version": version,
+            "in_register": registered or released or as_beta, "release_stated": stated}
 
 
 class _World(fa._World):
@@ -60,6 +64,7 @@ class _World(fa._World):
     leaves those ids out, as its text says."""
     seen_by = {fa.PA: A1, fa.PB: A2}
     released = frozenset()                                 # builds registered as a release: no read says "listed" of them
+    told = ()                                              # the rows of the list itself, as its statement gives them
 
     def __init__(self, findings=(), seats=(), listed=(), table=True, **kw):
         super().__init__(findings=findings, **kw)
@@ -85,6 +90,10 @@ class _World(fa._World):
                     for r in self.seats if r["k"] == "k%d" % n and r["sha"] in self.listed]
         if sql == ob.OB_BETA_TEAM_SQL:
             return [{"game": g, "steam_id": A1} for g in p["ids"]]
+        if sql == ob.OB_RELEASED_SQL:
+            return [{"r": p["sha"] in self.released}]
+        if sql == ob.OB_BUILDS_SQL:
+            return list(self.told)
         if sql == ob.OB_ADD_SQL:
             new = [s for s in p["shas"] if s not in self.listed]
             self.listed |= set(new)
@@ -229,12 +238,12 @@ def _changed(length_words, who='"PlayerA"'):
             % (who, length_words))
 
 
-def _stated(sha=OTHER, length=1000, same="1.41.0", known=True, player="PlayerA", on_roster=False, released_file=False):
+def _stated(sha=OTHER, length=1000, same="1.41.0", known=True, player="PlayerA", on_roster=False, **register):
     """A record of `player` that states a module id: `same` is the release that has it, `known` whether every release of
-    the stated version has one."""
-    return dict(_rec(1, fa.PA, sha, on_roster=on_roster), build_version="1.41.0", module_id="made-up",
+    the stated version has one. `register`: what the register says of its file (_rec)."""
+    return dict(_rec(1, fa.PA, sha, on_roster=on_roster, **register), module_id="made-up",
                 file_length=str(length), same_version=same, same_length="1000" if same else None, release_known=known,
-                player=player, released_file=released_file)
+                player=player)
 
 
 @pytest.mark.parametrize("recs,said", [
@@ -246,14 +255,15 @@ def _stated(sha=OTHER, length=1000, same="1.41.0", known=True, player="PlayerA",
     ([_stated(same=None, player=None), _stated("d" * 64, same=None, player=None)], [_elsewhere(EITHER)]),   # said once
     ([_stated(same=None), _stated("d" * 64)], [_changed("of the same length"), _elsewhere()]),
     ([_stated(player="x" * 65)], [_changed("of the same length", '"%s"' % ("x" * 64))]),
-    ([_stated(released_file=True)], None),                      # a release's own file, stated with another version
+    ([_stated(released=True)], None),                           # a release's own file, stated with another version
+    ([_stated(as_beta=True)], None),                            # and a registered beta's
     ([_stated(on_roster=True)], None),                          # an admin's account: id_words names it as ours
     ([_stated(same=None, known=False)], None),                                          # no release to compare with
     ([_stated(same=None, known=None)], None),
     ([dict(_stated(), module_id=None)], None),                                          # an older client's record
     ([_rec(1, fa.PA, OTHER)], None),
-    ([dict(_stated(), registered=True)], None),
-    ([_stated(OURS)], None),                                                            # on our own list
+    ([_stated(registered=True)], None),
+    ([_stated(OURS)], None),                                                            # marked as a beta version
     ([dict(_stated(), sha=None)], None),
 ])
 def test_how_an_unregistered_file_came_to_be_is_said_as_stated_and_never_as_proof(recs, said):
@@ -263,6 +273,17 @@ def test_how_an_unregistered_file_came_to_be_is_said_as_stated_and_never_as_proo
     assert block["file_words"] == ob.ob_file_words(recs, {OURS})
     assert dict(block, file_words=None) == plain                 # nothing else of the block rests on what is stated
     assert ob.OB_NAME_MAX == cp.CP_NAME_MAX
+
+
+def test_the_record_query_opens_a_payload_at_most_once():
+    """And not at all for a file in the register, or while no release has a module id."""
+    sql = ob.OB_RECORDS_SQL
+    before, opened, after = sql.partition("THEN e.payload->'dll_id' END AS di")
+    when = before.rpartition("CASE WHEN ")[2]
+    assert opened and sql.count("payload") == 1 and "\nSELECT e.fid," in after
+    assert "rel AS MATERIALIZED (" in before and "rec AS MATERIALIZED (" in before
+    assert "EXISTS (SELECT 1 FROM rel WHERE rel.mid IS NOT NULL)" in when
+    assert "AND e.dll_sha256 NOT IN (SELECT k.dll_sha256 FROM mod_release_digests k)" in when
 
 
 def test_the_list_carries_the_words_of_a_changed_file(loaded):
@@ -288,8 +309,8 @@ def test_the_list_leaves_our_own_builds_out_and_says_how_many(loaded):
                                            "it is not in this list.",
                                   "beta_games_least": True,
                                   "beta_games": 2,          # game 1, and game 2 against a build nobody listed
-                                  "beta_games_words": "At least 2 ranked 1v1 games in this window were played on beta "
-                                                      "versions from our list."}
+                                  "beta_games_words": "At least 2 ranked 1v1 games with a finding in this window were "
+                                                      "played on beta versions from our list."}
     build = {it["id"]: it["build"] for it in body["items"]}
     assert build[2] is None                                                   # another finding of the same game
     assert build[3] == {"state": "listed", "words": "a beta version, beside a build that is not known",
@@ -326,14 +347,27 @@ def _one_game_twice(listed):
 
 @pytest.mark.parametrize("q", [{}, {"own_builds": "1"}, {"rule": PLAIN}, {"flags_only": "1"}])
 @pytest.mark.parametrize("world,n,words", [
-    (_three_games, 2, "At least 2 ranked 1v1 games in this window were played on beta versions from our list."),
+    (_three_games, 2,
+     "At least 2 ranked 1v1 games with a finding in this window were played on beta versions from our list."),
     (lambda: _one_game_twice([OURS]), 1,
-     "At least 1 ranked 1v1 game in this window was played on a beta version from our list."),
+     "At least 1 ranked 1v1 game with a finding in this window was played on a beta version from our list."),
     (lambda: _one_game_twice([]), 0, None)], ids=["two", "one game with two findings", "none"])
 def test_the_games_played_on_beta_versions_are_counted_whatever_is_listed(loaded, world, n, words, q):
     loaded(_build_rule(), _build_rule(SECOND), _plain_rule())
     own = _findings(world(), **q)["own_builds"]
     assert (own["beta_games"], own["beta_games_words"]) == (n, words)
+
+
+def test_a_beta_game_without_a_finding_is_not_in_the_number(loaded):
+    """The sentence says so. A third game on our build, which no check found, moves neither."""
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    before = _findings(world)["own_builds"]
+    world.seats += [_rec(7, fa.PA, OURS), _rec(7, fa.PB, RELEASED, registered=True)]
+    after = _findings(world)["own_builds"]
+    assert after == before and before["beta_games"] == 2 and " with a finding " in before["beta_games_words"]
+    world.findings.append(_finding(7, BUILD, 7))                               # control: once it has one, it is counted
+    assert _findings(world)["own_builds"]["beta_games"] == 3
 
 
 def _look(games, partial=False, pid=None):
@@ -348,9 +382,9 @@ def _look(games, partial=False, pid=None):
 def test_the_sentence_about_the_games_always_says_a_lower_bound(pid, whose, by, partial):
     one, two, none = ([cp.own_block(_look(games, partial, pid), "beside")["beta_games_words"]] for games in (
         ["m1"], ["m1", "m2"], []))
-    assert one == ["At least 1 ranked 1v1 game%s in this window was played on a beta version from our list%s."
+    assert one == ["At least 1 ranked 1v1 game%s with a finding in this window was played on a beta version from our list%s."
                    % (whose, by)]
-    assert two == ["At least 2 ranked 1v1 games%s in this window were played on beta versions from our list%s."
+    assert two == ["At least 2 ranked 1v1 games%s with a finding in this window were played on beta versions from our list%s."
                    % (whose, by)]
     assert none == [None]
 
@@ -429,7 +463,7 @@ def test_a_look_cut_at_its_bound_says_so(loaded, monkeypatch):
     own = _findings(_three_games())["own_builds"]
     assert own["partial"] is True and own["beta_games"] == 1
     assert own["beta_games_words"] == \
-        "At least 1 ranked 1v1 game in this window was played on a beta version from our list."
+        "At least 1 ranked 1v1 game with a finding in this window was played on a beta version from our list."
     monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 3)
     assert _findings(_three_games())["own_builds"]["partial"] is False
 
@@ -546,8 +580,8 @@ def test_a_marked_build_leaves_the_days_that_are_older_than_the_window_too(loade
     assert body["own_builds"] == {"ready": True, "checks": 1, "findings": 0, "partial": False, "words": None,
                                   "beta_games_least": True,
                                   "beta_games": 1,          # game 2; game 1 is older than the window
-                                  "beta_games_words": "At least 1 ranked 1v1 game in this window was played on a beta "
-                                                      "version from our list."}
+                                  "beta_games_words": "At least 1 ranked 1v1 game with a finding in this window was "
+                                                      "played on a beta version from our list."}
     assert body["daily_own_partial"] is False and len(world.ran(ob.ob_scan_sql(cp.WINDOW_GAME))) == 1
     assert world.ran(cp.RULE_STATS_SQL)[0]["own"] == []           # the window's counts take the window's findings
 
@@ -711,10 +745,343 @@ def test_the_players_list_and_the_player_view_leave_them_out(loaded):
     assert {i["id"] for i in one["findings"]} == {2, 3, 4} and one["findings_total"] == 3
     assert one["own_builds"]["findings"] == 1 and world.ran(cp.PLAYER_FINDINGS_TOTAL_SQL)[0]["own"] == [1]
     assert one["own_builds"]["beta_games_words"] == (
-        "At least 2 ranked 1v1 games of this player in this window were played on beta versions from our list, "
-        "by either player.")
+        "At least 2 ranked 1v1 games of this player with a finding in this window were played on beta versions from our "
+        "list, by either player.")
     assert _marks(one["findings"]) == {2: BY_A, 3: BY_A, 4: None} and one["beta_ready"] is True
     assert world.ran(ob.ob_scan_sql(cp.WINDOW_GAME))[-1]["pid"] == fa.PA
+
+
+# -- the files of one player's own records -------------------------------------------------------------------------
+
+THIRD, FOURTH = "d" * 64, "e" * 64
+
+
+def _file_world(**kw):
+    """Player A: one file in games 1 and 2, another in game 3, a beta version of the list in game 4, a released one in
+    game 5. Their opponent states a file of their own in game 5. The findings of games 1 and 2 are the newest."""
+    world = _World(
+        findings=[_finding(6 - g, BUILD, g) for g in (1, 2, 3, 4, 5)],
+        seats=[_rec(1, fa.PA, OTHER, stated=True), _rec(1, fa.PB, RELEASED, registered=True),
+               _rec(2, fa.PA, OTHER, stated=True), _rec(3, fa.PA, THIRD, version="1.42.0"), _rec(4, fa.PA, OURS),
+               _rec(5, fa.PA, RELEASED, registered=True), _rec(5, fa.PB, FOURTH)],
+        listed=[OURS], **kw)
+    world.findings[0]["ended_at"] = fa.ENDED - dt.timedelta(days=5)
+    return world
+
+
+def _player(world, now=NOW):
+    return fa._run(cp.build_player(fa._DB(world), fa._Req(id=A1), A1, now=now))
+
+
+def test_two_files_of_a_players_own_records_are_two(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _file_world()
+    body = _player(world)
+    assert body["build_files"] == {
+        "files": 2, "games": 3, "release_files": 1, "partial": False, "plugin_games": None, "plugin_games_own": None,
+        "plugin_games_other": None, "first_day": "2026-12-13", "last_day": "2026-12-18",
+        "words": "In 3 games with a finding about the build, this player's own records state 2 different files, none of "
+                 "them a registered build, 13 Dec to 18 Dec. Stated versions: 1.41.0, 1.42.0. For 1 of them the stated "
+                 "version and commit are those of a release, registered with another file."}
+    assert not [s for s in (OTHER, THIRD, FOURTH) if s[:8] in json.dumps(body, default=str)]
+    assert len(world.ran(ob.OB_RECORDS_SQL)) == 2                  # the look's and the listed findings', as before
+
+
+def test_one_file_all_month_is_one(loaded):
+    loaded(_build_rule())
+    world = _file_world()
+    world.seats[3] = _rec(3, fa.PA, OTHER, stated=True)
+    got = _player(world)["build_files"]
+    assert (got["files"], got["games"], got["release_files"]) == (1, 3, 1)
+    assert got["words"] == ("In 3 games with a finding about the build, this player's own records state 1 file that is "
+                            "not a registered build, 13 Dec to 18 Dec. Stated version: 1.41.0. The stated version and "
+                            "commit are those of a release, registered with another file.")
+
+
+def test_the_days_of_the_files_go_by_the_readers_clock(loaded):
+    loaded(_build_rule())
+    world = _file_world()
+    for f in world.findings:
+        f["ended_at"] = fa.ENDED - dt.timedelta(hours=9)                      # 01:00 UTC on 18 December
+    west = NOW.astimezone(dt.timezone(-dt.timedelta(hours=8)))
+    utc, behind = _player(world)["build_files"], _player(world, west)["build_files"]
+    assert (utc["first_day"], utc["last_day"]) == ("2026-12-18", "2026-12-18") and ", 18 Dec. Stated" in utc["words"]
+    assert (behind["first_day"], behind["last_day"]) == ("2026-12-17", "2026-12-17")
+    assert ", 17 Dec. Stated" in behind["words"]
+
+
+def test_the_games_that_also_have_a_plugin_finding_stand_beside_the_files(loaded, monkeypatch):
+    plug = fa._plug_rule()
+    loaded(_build_rule(), plug)
+    world = _file_world(records=[
+        {"id": g, "k": "k%d" % g, "seat": seat, "other": other, "room": "room%d" % g, "payload": None}
+        for g, seat, other in ((1, fa.PA, fa.PB), (2, fa.PB, fa.PA))],
+        games=[dict(fa.GAME_AB, k="k%d" % g, n=1, mid=_mid(g)) for g in (1, 2)])
+
+    def numbers():
+        got = _player(world)["build_files"]
+        return [got[k] for k in ("games", "plugin_games", "plugin_games_own", "plugin_games_other")], got["words"]
+    said, words = numbers()
+    assert said == [3, 0, 0, 0] and " None of these games also has a finding about loaded plug-ins. Stated" in words
+    # in games 1 to 3, and in game 5, which has no such file; the one record of game 1 is the player's own, that of
+    # game 2 the other player's, and of game 3 there is none
+    world.findings += [_finding(10 + g, plug.id, g, {"items": [{"seat": 0, "plugins": [fa.X]}]}) for g in (1, 2, 3, 5)]
+    said, words = numbers()
+    assert said == [3, 3, 1, 1]
+    assert (" 3 of these games also have a finding about loaded plug-ins, 1 of them from this player's own record and "
+            "1 from the other player's record. Stated versions") in words
+    # seven of the player's eight findings are read, and all five about builds: only the plug-in part is "at least"
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 7)
+    said, words = numbers()
+    assert said == [3, 3, 1, 1] and words.startswith("In 3 games ")
+    assert " At least 3 of these games also have a finding about loaded plug-ins, 1 of them from " in words
+
+
+def test_names_of_both_records_are_the_players_own_and_an_unknown_record_is_nobodys():
+    def of(*who):
+        fact = {"check": {"rule_id": "r1"}, "game": {"match_id": "m"},
+                "plugin": {"by_player": [{"steam_id": s, "names": [fa.X]} for s in who]}}
+        got = cp.plug_games(A1, [fact], {"r1": fa._plug_rule("r1")})
+        return [len(got[k]) for k in ("found", "own", "other")]
+    assert (of(A1, A2), of(A2), of(None), of()) == ([1, 1, 0], [1, 0, 1], [1, 0, 0], [1, 0, 0])
+
+
+@pytest.mark.parametrize("args,words", [
+    ((0, 0, 0, 1, False), " This game does not have a finding about loaded plug-ins."),
+    ((0, 0, 0, 9, True), ""),
+    ((1, 1, 0, 1, False), " This game also has a finding about loaded plug-ins, from this player's own record."),
+    ((1, 0, 0, 9, False), " 1 of these games also has a finding about loaded plug-ins, not shown to be from this "
+                          "player's own record."),
+    ((7, 7, 0, 9, True), " At least 7 of these games also have a finding about loaded plug-ins, each from this player's "
+                         "own record."),
+    ((7, 0, 7, 9, False), " 7 of these games also have a finding about loaded plug-ins, each from the other player's "
+                          "record."),
+    ((7, 0, 2, 9, False), " 7 of these games also have a finding about loaded plug-ins, 2 of them from the other "
+                          "player's record.")])
+def test_the_sentence_about_the_plugin_findings(args, words):
+    assert cp.plug_words(*args) == words
+
+
+def test_files_of_a_look_that_was_cut_are_at_least(loaded, monkeypatch):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 2)
+    got = _player(_file_world())["build_files"]
+    assert (got["partial"], got["files"], got["games"], got["first_day"], got["last_day"]) == (True, 1, 2, None, None)
+    assert got["words"].startswith("In at least 2 games with a finding about the build, this player's own records state "
+                                   "at least 1 file that is not a registered build. Stated version: 1.41.0.")
+
+
+# a build of each kind, and what its record and the register say of it
+KINDS = {"neither": {}, "marked as a beta": {}, "registered as stated": {"registered": True},
+         "a release under another name": {"released": True}, "a beta under another name": {"as_beta": True},
+         "a release that is marked too": {"released": True}}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_a_file_that_is_no_release_and_no_beta_is_spoken_of(loaded, kind):
+    """The sentence says "not a registered build": that is untrue of a file that is registered under another version,
+    variant or commit than its record states, and a build marked as a beta version has words of its own."""
+    loaded(_build_rule())
+    world = _World(findings=[_finding(1, BUILD, 1)], seats=[_rec(1, fa.PA, OTHER, **KINDS[kind])],
+                   listed=[OTHER] if "marked" in kind else [])
+    world.released = {OTHER} if "a release" in kind else frozenset()
+    got = _player(world)["build_files"]
+    assert (got and got["words"]) == (None if kind != "neither" else (
+        "In 1 game with a finding about the build, this player's own records state 1 file that is not a registered "
+        "build, 18 Dec. Stated version: 1.41.0."))
+
+
+@pytest.mark.parametrize("change", ["no table", "no check on builds", "only ours, released ones and the opponent's"])
+def test_no_file_to_speak_of_says_nothing(loaded, change):
+    loaded(_plain_rule() if change == "no check on builds" else _build_rule())
+    world = _file_world(table=change != "no table")
+    if change.startswith("only"):
+        world.seats = world.seats[4:]
+    body = _player(world)
+    assert "build_files" in body and body["build_files"] is None
+
+
+def test_a_file_is_a_releases_only_when_each_of_its_records_says_so():
+    def release(*stated):
+        recs = [dict(_rec(g, "A", OTHER, stated=e), fid=g) for g, e in enumerate(stated)]
+        return [f["release"] for f in ob.ob_player_files(recs, set(), "A")]
+    assert (release(True, True), release(False, True), release(True, False)) == ([True], [False], [False])
+
+
+@pytest.mark.parametrize("args,words", [
+    ((1, 1, 0, [], NOW.date(), NOW.date(), False),
+     "In 1 game with a finding about the build, this player's own records state 1 file that is not a registered build, "
+     "18 Dec."),
+    ((2, 9, 2, ["1", "2", "3", "4", "5"], None, None, True),
+     "In at least 9 games with a finding about the build, this player's own records state at least 2 different files, "
+     "none of them a registered build. Stated versions: 1, 2, 3 and 2 more. For each of them the stated version and "
+     "commit are those of a release, registered with another file.")])
+def test_the_sentence_about_the_files(args, words):
+    assert cp.build_files_words(*args) == words
+
+
+# -- /findings by player and day -----------------------------------------------------------------------------------
+
+DAY = dt.timedelta(days=1)
+
+
+def _fact(fid, game, *names, back=0, hours=0, found=None, rule=PLAIN):
+    """(what the counts know of finding `fid`, its row): game number `game`, which ended `back` days and `hours` hours
+    before ENDED; `names`: whom it names."""
+    row = _finding(fid, rule, game, ended_at=fa.ENDED - back * DAY - dt.timedelta(hours=hours),
+                   first_found_at=found or fa.ENDED - back * DAY)
+    return {"about_state": "named" if names else "unknown", "game": {"match_id": row["match_id"]}, "plugin": None,
+            "players": [{"steam_id": s, "marked": (s in names) if names else None} for s in (A1, A2)]}, row
+
+
+def _grouped(pairs, now=NOW):
+    return cp.list_groups([f for f, _r in pairs], [r for _f, r in pairs], now)
+
+
+def _short(groups):
+    return [(g["day"].day, g["who"], g["named"], [r["id"] for r in g["rows"]], len(g["unnamed"])) for g in groups]
+
+
+def test_two_checks_that_alternate_are_one_player_day():
+    """Ten games a day over two days, each with a finding of one of two checks or of both: two rows, however found."""
+    pairs = [_fact(100 - g, g, A1, back=g // 10, hours=g % 10, rule=(BUILD, PLAIN)[g % 2]) for g in range(20)]
+    pairs += [_fact(200, 3, A1, hours=3, rule=BUILD)]
+    pairs.sort(key=lambda p: p[1]["id"] % 7)
+    got = _short(_grouped(pairs))
+    assert [(day, who, len(ids)) for day, who, _named, ids, _n in got] == [(18, (A1,), 11), (17, (A1,), 10)]
+    assert got[0][3][:5] == [100, 99, 98, 200, 97]                      # by the end of the game, a game's together
+
+
+def test_a_finding_stands_with_whom_it_names_or_with_its_games_one_named_player():
+    got = _short(_grouped([
+        _fact(1, 1, A1), _fact(2, 1),                                         # nobody named, but the game names A1
+        _fact(3, 2, A1, hours=1), _fact(4, 2, A2, hours=1), _fact(5, 2, hours=1),            # the game names both
+        _fact(6, 3, hours=2), _fact(7, 4, A1, A2, hours=3)]))
+    assert got == [(18, (A1,), True, [2, 1, 3], 1), (18, (A1, A2), False, [5, 6], 0), (18, (A2,), True, [4], 0),
+                   (18, (A1, A2), True, [7], 0)]
+
+
+def test_names_from_the_other_players_record_are_not_put_under_the_named_player():
+    def listed(fid, *steams):
+        fact, row = _fact(fid, 1, rule=BUILD)
+        by = [{"steam_id": s, "names": [fa.X]} for s in steams]
+        return dict(fact, plugin={"names": [fa.X], "by_player": by}), row
+    # 2: the other player's record; 3: the named player's; 4: a record that is not known; 5: both records
+    groups = _grouped([_fact(1, 1, A1), listed(2, A2), listed(3, A1), listed(4), listed(5, A1, A2)])
+    assert _short(groups) == [(18, (A1,), True, [3, 1], 1), (18, (A1, A2), False, [5, 4, 2], 0)]
+    checks = [[(c["findings"], c["unnamed"]) for c in cp.group_item(g, {}, {}, NOW)["checks"]] for g in groups]
+    assert checks == [[(1, 1), (1, 0)], [(3, 0)]]                   # BUILD's name nobody, PLAIN's names A
+
+
+def test_a_finding_about_a_whole_day_does_not_say_whom_its_game_names():
+    day = _fact(1, 1, A1)
+    day[1]["scope"] = "sitting"
+    assert _short(_grouped([day, _fact(2, 1)])) == [(18, (A1,), True, [1], 0), (18, (A1, A2), False, [2], 0)]
+
+
+def test_the_list_by_day_knows_only_the_findings_the_filters_let_through(loaded):
+    """With a filter the finding that names a player may not be among those read: the other one of its game then stands
+    with the pair, and not with that player."""
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    _findings(world, by_day="1", rule=BUILD, flags_only="1")
+    asked = world.ran(cp.FINDINGS_SQL)[0]
+    assert (asked["rules"], asked["flags_only"]) == ([BUILD], True)
+    pairs = [_fact(1, 1, A1), _fact(2, 1, rule=BUILD)]
+    assert _short(_grouped(pairs)) == [(18, (A1,), True, [2, 1], 1)]
+    assert _short(_grouped(pairs[1:])) == [(18, (A1, A2), False, [2], 0)]
+
+
+def test_a_group_that_went_over_the_pages_edge_shows_in_the_count_of_the_newer_ones():
+    first = [_fact(1, 1, A1), _fact(2, 2, A2, hours=1)]
+    page, more, newer = cp.groups_page(_grouped(first), None, 1, 200)
+    assert ([g["who"] for g in page], more, newer) == ([(A1,)], True, 0)
+    before = page[-1]["at"]
+    page, more, newer = cp.groups_page(_grouped(first), before, 1, 200)
+    assert ([g["who"] for g in page], more, newer) == ([(A2,)], False, 1)
+    # a later game of the second player is judged between the two reads: one group was shown, two are not before it
+    assert cp.groups_page(_grouped(first + [_fact(3, 3, A2, hours=-0.5)]), before, 1, 200) == ([], False, 2)
+
+
+def test_a_group_never_ends_with_its_page():
+    pairs = [_fact(100 * d + g, 100 * d + g, A1, back=d, hours=g) for d in range(4) for g in range(5)]
+    pairs += [_fact(999, 100, A2, back=1)]                                    # the other player of day 1's last game
+    groups = _grouped(pairs)
+    pages, before = [], None
+    while True:
+        page, more, newer = cp.groups_page(groups, before, 2, 200)
+        assert newer == sum(len(p) for p in pages)
+        pages.append([(g["day"].day, g["who"], len(g["rows"])) for g in page])
+        if not more:
+            break
+        before = page[-1]["at"]
+    assert pages == [[(18, (A1,), 5), (17, (A1,), 5), (17, (A2,), 1)], [(16, (A1,), 5), (15, (A1,), 5)]]
+    # 5 findings, 5 and 1 of one moment, 5, 5: a page may hold exactly its cap
+    assert [len(cp.groups_page(groups, None, 25, cap)[0]) for cap in (3, 11, 12, 16, 200)] == [1, 3, 3, 4, 5]
+    assert cp.groups_page([], None, 25, 200) == ([], False, 0)
+
+
+def test_a_finding_found_late_goes_to_its_old_day_and_is_counted():
+    pairs = [_fact(1, 1, A1), _fact(2, 2, A1, back=1, found=fa.ENDED), _fact(3, 3, A1, back=2, found=fa.ENDED - DAY),
+             _fact(4, 4, A1, back=6, found=fa.ENDED), _fact(5, 5, A1, back=6, found=fa.ENDED - 2 * DAY),
+             # ended at 23:30 on 16 December, found an hour later: another day, but not late
+             _fact(6, 6, A1, back=2, hours=-13.5, found=fa.ENDED - DAY - dt.timedelta(hours=9.5))]
+    groups = _grouped(pairs)
+    assert cp.late_block(groups, NOW) == {
+        "findings": 2, "days": ["2026-12-16", "2026-12-12"],
+        "words": "2 findings were found since yesterday for games of earlier days: 16 Dec, 12 Dec."}
+    assert [cp.group_item(g, {}, {}, NOW)["late"] for g in groups] == [0, 0, 1, 1]
+    assert cp.late_block(groups, NOW, True)["words"].startswith("At least 2 findings were found since yesterday ")
+    assert cp.late_block(groups[:1], NOW, True) == {"findings": 0, "days": [], "words": None}
+
+
+def test_a_group_is_of_the_day_of_the_readers_clock():
+    pairs = [_fact(1, 1, A1), _fact(2, 2, A1, hours=9)]                       # 10:00 and 01:00 UTC on 18 December
+    west = NOW.astimezone(dt.timezone(-dt.timedelta(hours=8)))
+    assert [g[0] for g in _short(_grouped(pairs))] == [18]
+    assert [g[0] for g in _short(_grouped(pairs, west))] == [18, 17]
+
+
+def test_the_list_by_player_and_day(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games(records=[{"id": g, "k": "k%d" % g, "seat": fa.PA, "other": fa.PB, "room": "room%d" % g,
+                                   "payload": None} for g in (1, 2, 3)],
+                         games=[dict(fa.GAME_AB, k="k%d" % g, n=1, mid=_mid(g)) for g in (1, 2, 3)])
+    _older(world, 4)
+    body = _findings(world, by_day="1", limit="1")
+    assert world.ran(cp.FINDINGS_SQL)[0]["lim"] == cp.BOUNDS["SITTING_SCAN"] + 1
+    (g,) = body["groups"]
+    checks = g.pop("checks")
+    assert [(c["cheat"], c["findings"], c["unnamed"]) for c in checks] == [("unlabelled", 1, 0)] * 2
+    assert all(set(c) == {"label", "title", "cheat", "cheat_name", "findings", "unnamed"} for c in checks)
+    assert g == {"day": "2026-12-18", "named": True, "players": [{"steam_id": A1, "name": "PlayerA"}], "games": 2,
+                 "findings": 2, "unnamed": 0, "late": 0,
+                 "list": [{"match_id": _mid(2), "finding_ids": [3]}, {"match_id": _mid(1), "finding_ids": [2]}]}
+    assert [i["id"] for i in body["items"]] == [3, 2] and body["items"][0]["build"]["can_unmark"] is True
+    assert (body["groups_total"], body["groups_partial"], body["own_builds"]["findings"]) == (2, False, 1)
+    assert (body["groups_newer"], body["findings_read"]) == (0, 3)
+    older = _findings(world, by_day="1", limit="1", before=str(body["next_before"]))
+    assert [i["id"] for i in older["items"]] == [4] and older["next_before"] is None
+    assert (older["groups_newer"], older["findings_read"]) == (1, 3)
+    assert [p["before"] for p in world.ran(cp.FINDINGS_SQL)] == [None, None]           # the cursor is no finding's id
+    assert older["found_late"] == body["found_late"] and "mode_findings" in body and "mode_findings" not in older
+
+
+def test_without_the_argument_the_list_is_as_it_was(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    body = _findings(world, limit="2")
+    assert not {"groups", "groups_total", "groups_partial", "groups_newer", "findings_read",
+                "found_late"} & set(body)
+    assert [i["id"] for i in body["items"]] == [2, 3] and body["next_before"] == 3
+    assert world.ran(cp.FINDINGS_SQL)[0]["lim"] == 3
+
+
+def test_a_list_by_day_that_was_not_read_to_its_end_says_so(loaded, monkeypatch):
+    loaded(_plain_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 1)
+    body = _findings(_three_games(), by_day="1")
+    assert body["groups_partial"] is True and len(body["items"]) == 1
 
 
 def test_a_game_shows_everything_with_its_words(loaded):
@@ -741,6 +1108,49 @@ def test_the_head_splits_the_findings(loaded):
     assert body["history"] == {"findings": 412, "rule_sets": 3, "flagged": 7,
                                "words": "412 stored findings are from earlier rule sets and are in no list "
                                         "here; 7 of them raised a flag."}
+
+
+def _told(note=None, day="2026-01-05", tool=False, name=None):
+    return {"note": note, "day": day, "by_tool": tool, "by_name": name}
+
+
+def _overview_own(world):
+    return fa._run(cp.build_overview(fa._DB(world), now=NOW))["own_builds"]
+
+
+def test_the_overview_tells_the_builds_of_the_list_and_who_put_them_there(loaded):
+    """Under the old keys, which are what they were. The rows' own order is the statement's."""
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    world.told = [_told("commit " + "0123456789" * 4, tool=True), _told("made-up note", "2026-01-04", name="Made-up admin"),
+                  _told(day="2026-01-03"), _told(day="2026-01-02", name="n" * 65)]
+    own = _overview_own(world)
+    assert own["builds"] == [{"commit": "012345678", "day": "2026-01-05", "by": "the drop tool"},
+                             {"commit": None, "day": "2026-01-04", "by": "Made-up admin"},
+                             {"commit": None, "day": "2026-01-03", "by": None},
+                             {"commit": None, "day": "2026-01-02", "by": "n" * 64}]
+    assert world.ran(ob.OB_BUILDS_SQL) == [{"tool": "drop-tool", "lim": 20}]
+    assert "0123456789" not in json.dumps(own) and "made-up note" not in json.dumps(own)
+    listed = _findings(world)["own_builds"]                                    # control: the block of another read
+    assert set(own) - {"builds"} == set(listed) - {"shown"} and "builds" not in listed
+
+
+@pytest.mark.parametrize("note,commit", [
+    ("commit " + "a" * 40, "a" * 9), ("commit " + "a" * 41, None), ("commit " + "a" * 9, None), ("commit " + "A" * 40, None),
+    ("a" * 40, None), ("my commit " + "a" * 40, None), ("commit " + "a" * 40 + "\n", None), ("", None), (None, None)])
+def test_only_the_drop_tools_own_note_is_read_as_a_commit(note, commit):
+    async def run(sql, _binds):
+        return [{"t": True}] if sql == ob.OB_TABLE_SQL else [_told(note)]
+    assert fa._run(ob.ob_builds(run)) == [{"commit": commit, "day": "2026-01-05", "by": None}]
+
+
+def test_an_empty_list_is_no_list_that_is_not_there(loaded):
+    """[] says that no build is on it; null, that there is no list yet. With no check on builds loaded it is told, too."""
+    for rule in (_build_rule(), _plain_rule()):
+        loaded(rule)
+        assert _overview_own(_three_games())["builds"] == []
+        world = _three_games(table=False)
+        assert _overview_own(world)["builds"] is None and not world.ran(ob.OB_BUILDS_SQL)
 
 
 def test_each_window_of_the_head_sums_its_own_days():
@@ -1178,6 +1588,113 @@ def test_before_the_table_the_action_is_503(door):
     r = _press("4", "1")
     assert (r.status_code, r.json()["detail"]) == (503, "own_builds_unavailable")
     assert not world.ran(ob.OB_ADD_SQL) and db.logged == []
+
+
+# -- the drop tool's route: a build is marked before anybody can take it -------------------------------------------
+
+BETA_PATH, KEY, DEV_COMMIT = "/api/v1/internal/beta-build", "made-up-internal-key", "0123456789" * 4
+
+
+def _drop(build, key=KEY):
+    import httpx
+    import main
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+            return await c.post(BETA_PATH, params={"build": build},
+                                headers={} if key is None else {"X-Internal-Key": key})
+    return fa._run(go())
+
+
+@pytest.fixture
+def drop_door(door, monkeypatch):
+    monkeypatch.setenv("API_SECRET_KEY", KEY)
+    return door
+
+
+def test_a_dropped_build_is_listed_once_with_one_log_row(drop_door):
+    import modlog
+    world = _three_games()
+    db = drop_door(world)
+    r = _drop(OTHER + ":" + DEV_COMMIT)
+    assert (r.status_code, r.text) == (200, '{"status":"marked"}')              # the very bytes the wrapper compares
+    assert world.ran(ob.OB_ADD_SQL) == [{"shas": [OTHER], "note": "commit " + DEV_COMMIT, "by": "drop-tool"}]
+    (row,) = db.logged
+    assert (row["a"], row["act"], row["aff"]) == (modlog.ACTOR_INTERNAL_KEY, "own_test_build", [])
+    assert json.loads(row["d"]) == {"op": "add", "by": "drop tool", "commit": DEV_COMMIT, "builds": 1,
+                                    "digests": [OTHER]}
+    assert db.log == ["LOG ROW", "COMMIT"]
+    r = _drop(OTHER + ":" + DEV_COMMIT)
+    assert (r.status_code, r.text) == (200, '{"status":"already_marked"}')
+    assert db.log == ["LOG ROW", "COMMIT", "ROLLBACK"] and len(db.logged) == 1
+
+
+@pytest.mark.parametrize("build", [
+    "b" * 63 + ":" + DEV_COMMIT, "b" * 65 + ":" + DEV_COMMIT, "B" * 64 + ":" + DEV_COMMIT, OTHER + ":" + DEV_COMMIT[:9],
+    OTHER + ":" + "A" * 40, OTHER + ":" + DEV_COMMIT + ":", OTHER + ":" + DEV_COMMIT + "\n", OTHER])
+def test_a_build_of_another_form_is_refused_before_any_statement(drop_door, build):
+    world = _three_games()
+    db = drop_door(world)
+    r = _drop(build)
+    assert (r.status_code, r.json()["detail"]) == (422, "beta_build_form"), r.text
+    assert world.sent == [] and db.logged == []
+
+
+@pytest.mark.parametrize("env,key", [(KEY, None), (KEY, ""), (KEY, "another"), ("", ""), ("", None), (None, "")])
+def test_the_handler_itself_requires_the_internal_key(monkeypatch, env, key):
+    """Called without the app: over HTTP main's rate_limit_gate answers first, so there this test would pass with the
+    handler's own check taken out."""
+    monkeypatch.delenv("API_SECRET_KEY", raising=False)
+    if env is not None:
+        monkeypatch.setenv("API_SECRET_KEY", env)
+    world = _three_games()
+    db = _ActionDb(world)
+    with pytest.raises(tab._CtHTTPException) as e:
+        fa._run(tab.cheat_tab_beta_build(build=OTHER + ":" + DEV_COMMIT, x_internal_key=key, db=db))
+    assert e.value.status_code == 403 and world.sent == [] and db.logged == []
+
+
+def test_the_drop_tools_route_takes_no_admin_argument():
+    """No signature can stand in for the key: the handler has nowhere to take one from."""
+    import inspect
+    assert set(inspect.signature(tab.cheat_tab_beta_build).parameters) == {"build", "x_internal_key", "db"}
+
+
+def test_a_registered_release_is_never_put_on_the_list(drop_door):
+    world = _three_games()
+    world.released = {OTHER}
+    db = drop_door(world)
+    r = _drop(OTHER + ":" + DEV_COMMIT)
+    assert (r.status_code, r.text) == (200, '{"status":"release"}')
+    assert not world.ran(ob.OB_ADD_SQL) and db.logged == [] and "COMMIT" not in db.log
+
+
+def test_before_the_table_the_drop_is_503(drop_door):
+    world = _three_games(table=False)
+    db = drop_door(world)
+    r = _drop(OTHER + ":" + DEV_COMMIT)
+    assert (r.status_code, r.json()["detail"]) == (503, "own_builds_unavailable")
+    assert not world.ran(ob.OB_ADD_SQL) and db.logged == []
+
+
+def test_a_log_row_that_cannot_be_written_leaves_nothing_committed(drop_door, monkeypatch):
+    import main
+    db = drop_door(_three_games())
+
+    async def broken(*a, **k):
+        raise RuntimeError("made up")
+    monkeypatch.setattr(main, "_modlog_write", broken)
+    with pytest.raises(RuntimeError):
+        fa._run(tab.cheat_tab_beta_build(build=OTHER + ":" + DEV_COMMIT, x_internal_key=KEY, db=db))
+    assert "COMMIT" not in db.log
+
+
+def test_the_log_says_that_the_drop_tool_marked_it():
+    import modlog
+    said = {"op": "add", "by": "drop tool", "commit": DEV_COMMIT, "builds": 1, "digests": [OTHER]}
+    assert modlog._sentence("own_test_build", said) == \
+        "Added a build to the list of beta versions (by the drop tool, commit 012345678)."
+    assert modlog._sentence("own_test_build", dict(said, commit=7)) == "Added a build to the list of beta versions."
 
 
 def test_a_read_of_the_cheats_page_is_a_read_in_the_moderator_log():

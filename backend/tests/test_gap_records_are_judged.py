@@ -220,7 +220,8 @@ class Gap:
             self.mp.setattr(main, "MATCH_HMAC_SECRET", sfx.KEY)
             for body, route in ((seat[i], main.submit_seat_evidence), (card[i], main.submit_card_evidence),
                                 (identity[i], main.submit_identity_clock_evidence)):
-                assert self.run(sev._post(self.sm, body, self.tokens[i], route)) == (200, {"status": "recorded"}), route
+                want = {"status": "recorded"} | ({"takes": ["dll_id"]} if route is main.submit_seat_evidence else {})
+                assert self.run(sev._post(self.sm, body, self.tokens[i], route)) == (200, want), route
             self.mp.setattr(main, "MATCH_HMAC_SECRET", cfx.KEY)
             assert self.run(cbl._post(self.sm, combat[i], self.tokens[i]))[0] == 200
 
@@ -438,7 +439,8 @@ def test_a_record_past_the_purges_limit_goes_unless_it_is_tied(live, sets, monke
 
 def test_the_planted_cursor_is_seen(live, sets, monkeypatch, capsys):
     out = _through(live, sets, monkeypatch, capsys, "cursor")
-    lost = {"%s %s: not judged" % (lane, name) for lane in LANES for name in OF_THE_GAP}
+    # The identity lane looks again at a judged game with a seat record that its judging did not read.
+    lost = {"%s %s: not judged" % (lane, name) for lane in LANES for name in OF_THE_GAP} - {"identity ends: not judged"}
     assert _missing(out, "planted cursor") == lost | {"team new: not judged", "team young: not judged"}
 
 

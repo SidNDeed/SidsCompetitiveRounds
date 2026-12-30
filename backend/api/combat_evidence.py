@@ -228,7 +228,7 @@ async def _upsert_combat_finding(db, scope, dedup_key, rule_id, rules_rev, match
         "ON CONFLICT (domain, scope, dedup_key, rule_id) DO UPDATE SET "
         "  details = EXCLUDED.details, rules_rev = EXCLUDED.rules_rev, "
         "  match_id = COALESCE(EXCLUDED.match_id, seat_evidence_findings.match_id), "
-        "  changed_at = CASE WHEN seat_evidence_findings.details = EXCLUDED.details "
+        "  changed_at = CASE WHEN seat_evidence_findings.details - 'judged_with' = EXCLUDED.details - 'judged_with' "
         "                    THEN seat_evidence_findings.changed_at ELSE now() END, "
         "  computed_at = now() "
         "RETURNING id"), {"s": scope, "k": dedup_key, "rid": rule_id, "rev": rules_rev,
@@ -263,6 +263,7 @@ _CANDIDATES = text(
     "    ON u.k = CAST(e.stable_game_key AS text) "
     "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
     "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
+    " WHERE " + _sev.open_or_untied("e.seat_player_id", "e.other_player_id") +
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id), g.finalized_at, g.match_id, "
     "          g.evaluated_rev, g.records_n, g.processed_at "
@@ -307,7 +308,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
         {"k": key, "lo": lo, "hi": hi})).mappings().first()
     rev = rs.rev if rs is not None else None
     rows = (await db.execute(text(
-        "SELECT id, seat_player_id, other_player_id, attach_key, payload, conflict_at "
+        "SELECT id, seat_player_id, other_player_id, attach_key, payload, conflict_at, received_at "
         "  FROM combat_evidence WHERE stable_game_key = :k "
         "   AND LEAST(seat_player_id, other_player_id) = :lo "
         "   AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id"),
@@ -333,23 +334,21 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     if rs is None:
         # No revision: the attachment and its exact coverage (the records
         # whose attach key IS the match's room, paired when each names the
-        # other) are kept with the record count and readiness this pass saw,
-        # so a record that arrives later selects the game again; nothing is
-        # derived (no measure, fault, contribution, daily row or finding).
-        # The readiness of a game that a revision has judged stays that
-        # judging's: it says which records were judged, and a record that came
-        # while no revision was loaded is new to the next one.
+        # other) are kept with the record count this pass saw, so a record
+        # that arrives later selects the game again; nothing is derived (no
+        # measure, fault, contribution, daily row or finding). The readiness
+        # signature stays as it is: it says which records the last judging
+        # under a revision read. A record that came while none was loaded is
+        # then new to the next judging, by the same revision or another one.
         exact = [r for r in rows if match is not None and r["attach_key"] == attach]
         seats = {r["seat_player_id"] for r in exact}
         exact_paired = len(exact) == cm.SEATS and all(r["other_player_id"] in seats for r in exact)
         await db.execute(text(
             "UPDATE combat_games SET match_id = :m, attach_key = :a, coverage = :cov, "
-            "  records_n = CAST(:n AS int), processed_at = now(), "
-            "  readiness_sig = CASE WHEN evaluated_rev IS NULL THEN CAST(:sig AS text) ELSE readiness_sig END "
+            "  records_n = CAST(:n AS int), processed_at = now() "
             "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
             {"m": match["id"] if match else None, "a": attach,
              "cov": "paired" if exact_paired else "one", "n": len(rows),
-             "sig": await _readiness(db, key, lo, hi, rows, match),
              "k": key, "lo": lo, "hi": hi})
         return ("attached" if match else "waiting"), 0, 0, False
     sig = await _readiness(db, key, lo, hi, rows, match)
@@ -400,12 +399,13 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
             stored = await _sev.stored_findings(db, dedup)
             same = _sev.same_records(g["evaluated_rev"], rev, g["readiness_sig"], sig)
             rows_of = _sev.row_reader(rs, lambda: cm.combat_subjects(cm.pair_view(records)))
+            read = [r for r in rows if r["attach_key"] == attach]      # the rows of `records`
             produced = set()
             for rule, det in findings:
-                det = _sev.with_unanswered_rows(stored, rule, det, rows_of, rev)
+                det = _sev.with_unanswered_rows(stored, rule, _sev.judged_with(det, read), rows_of, rev)
                 fid = await _upsert_combat_finding(db, "game", dedup, rule.id, rev, match["id"], det)
                 produced.add(rule.id)
-                await _sev.post_finding(db, fid, rs, same)
+                await _sev.post_finding(db, fid, rs, _sev.same_for_finding(stored, rule.id, read, same))
             fired = len(findings)
             # A rule that raised gave no answer: then no finding of the game
             # is removed (seat_evidence.evaluate_one).
@@ -523,15 +523,15 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
-                st, fired, errors, done = await evaluate_game(db, key, lo, hi, rs)
-                await db.commit()
+                st, fired, errors, done = await _sev.visit(
+                    db, (lo, hi), rs, lambda rules: evaluate_game(db, key, lo, hi, rules))
                 _sev.visit_ended("combat", key, lo, hi)
             except Exception as exc:          # noqa: BLE001 -- counted, next game
                 _sev.visit_failed("combat", key, lo, hi)
                 await db.rollback()
                 st, fired, errors, done = "error:" + type(exc).__name__, 0, 0, False
         stats[st] = stats.get(st, 0) + 1
-        stats["evaluated"] += 1 if done else 0
+        stats["evaluated"] += 1 if done and st != "evaluated" else 0
         stats["fired"] += fired
         stats["rule_errors"] += errors
     return stats
@@ -711,8 +711,11 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
         for (lo, hi), prow in sorted(by_pair.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
             g = (await db.execute(text(
                 "SELECT match_id, attach_key, coverage, finalized_at, evaluated_rev, record_faults "
-                "FROM combat_games WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
-                {"k": key, "lo": lo, "hi": hi})).mappings().first()
+                "FROM combat_games WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi "
+                "  AND (CAST(:m AS uuid) IS NULL OR match_id = CAST(:m AS uuid))"),
+                {"k": key, "lo": lo, "hi": hi, "m": match_id})).mappings().first()
+            if selected is not None and g is None:
+                continue            # it is not that match's game any more
             steam = {}
             for r in prow:
                 steam[r["seat_player_id"]] = r["seat_steam"]

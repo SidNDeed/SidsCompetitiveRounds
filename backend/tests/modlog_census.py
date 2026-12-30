@@ -203,6 +203,8 @@ CENSUS = {
     ('POST', '/api/v1/i18n/proposals'): (NOT, 'own', ()),  # main.i18n_propose
     ('POST', '/api/v1/i18n/revert'): (NOT, 'config', ()),  # main.i18n_revert
     ('POST', '/api/v1/i18n/review'): (NOT, 'config', ()),  # main.i18n_review
+    # the drop tool's call: one build of ours onto the list of own_test_builds, one row per change
+    ('POST', '/api/v1/internal/beta-build'): (NOT, 'config', (('admin_cheat_tab', 'cheat_tab_beta_build'), )),
     ('POST', '/api/v1/internal/booster-grant'): (NOT, 'automatic', ()),  # main.booster_grant
     ('POST', '/api/v1/internal/bug-reports/by-number/{bug_number}/user-comment'): (NOT, 'service', ()),  # main.user_comment_on_bug_report
     ('POST', '/api/v1/internal/bug-reports/events/ack'): (NOT, 'service', ()),  # main.ack_bug_report_events

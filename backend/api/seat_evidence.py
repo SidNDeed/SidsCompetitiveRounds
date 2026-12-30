@@ -68,6 +68,7 @@ SITTING_PASS_EVERY_S = 0       # the sitting rules run at most this often in a p
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
 JUDGING_LOCK_MS = 5000         # a judging waits this long for a row or a table that another session holds
 JUDGING_STATEMENT_MS = 60000   # and one of its statements runs this long
+FIRST_READING_MS = 300000      # but the first reading of a day rule's window this long: it holds no row
 COMPAT_ROWS_SHOWN = 10
 
 _STEAM = re.compile(r"\d{15,20}")
@@ -470,6 +471,11 @@ BESIDE = ("subject_is_lo", "at_least", "relayed", "kept")
 # It is for _sitting_same alone: no flag carries it (review_flag_payload names the
 # keys it takes), and no page shows it.
 NAMED_SO_FAR = "named_so_far"
+# And one of a game's finding: the ids of the records it was found on, those the
+# judging that last produced it read (judged_with). It is for same_for_finding
+# alone: a later judging of the same words leaves changed_at alone (the three
+# upserts pass over it, written out there), and no flag and no page shows it.
+JUDGED_WITH = "judged_with"
 
 
 def bounded_details(details: dict) -> dict:
@@ -477,9 +483,9 @@ def bounded_details(details: dict) -> dict:
     keeps, beside the items it keeps, their entries of the lists of BESIDE, so
     a cut list never shifts one to another item. Of a day's finding, whose items
     say themselves whose games they counted, NAMED_SO_FAR then holds every side
-    that stood in the whole list, beside those it held. The items go from the
-    end. The notes stay whole, or go where the first item would not fit beside
-    them."""
+    that stood in the whole list, beside those it held. JUDGED_WITH stays. The
+    items go from the end. The notes stay whole, or go where the first item would
+    not fit beside them."""
     body = _dumps(details)
     if len(body) <= DETAILS_MAX_BYTES:
         return details
@@ -488,6 +494,8 @@ def bounded_details(details: dict) -> dict:
     named = {it.get("subject_is_lo") for it in items} | set(details.get(NAMED_SO_FAR) or ())
     so_far = {NAMED_SO_FAR: sorted(side for side in named if isinstance(side, bool))}
     so_far = so_far if so_far[NAMED_SO_FAR] else {}
+    judged = details.get(JUDGED_WITH)
+    so_far.update({} if judged is None else {JUDGED_WITH: judged})
 
     def cut(n, notes):
         out = dict({"items": items[:n], "truncated": True}, **so_far, **{k: v[:n] for k, v in beside.items() if v[:n]})
@@ -524,7 +532,7 @@ async def upsert_finding(db, scope: str, dedup_key: str, rule_id: str, rules_rev
         "ON CONFLICT (scope, dedup_key, rule_id) DO UPDATE SET "
         "  details = EXCLUDED.details, rules_rev = EXCLUDED.rules_rev, "
         "  match_id = COALESCE(EXCLUDED.match_id, seat_evidence_findings.match_id), "
-        "  changed_at = CASE WHEN seat_evidence_findings.details = EXCLUDED.details "
+        "  changed_at = CASE WHEN seat_evidence_findings.details - 'judged_with' = EXCLUDED.details - 'judged_with' "
         "                    THEN seat_evidence_findings.changed_at ELSE now() END, "
         "  computed_at = now() "
         "RETURNING id"), {"s": scope, "k": dedup_key, "rid": rule_id, "rev": rules_rev,
@@ -698,7 +706,7 @@ _JUDGING_LIMITS = text("SELECT set_config('lock_timeout', CAST(:lt AS text), tru
                        " set_config('statement_timeout', CAST(:st AS text), true)")
 
 
-async def judging_limits(db) -> None:
+async def judging_limits(db, statement_ms=None) -> None:
     """From here to the end of the transaction no statement waits without an
     end. Every game, and every rule of a day, is judged in a transaction of its
     own (games_pass, sitting_pass and those of the other lanes): one that runs
@@ -706,8 +714,11 @@ async def judging_limits(db) -> None:
     and a later pass asks for this one again. It is the first statement of a
     game's visit in every lane and of the record of a failed card visit
     (card_evidence._fault). A day's rule runs it after its first reading of the
-    window, which locks no row (sitting_pass)."""
-    await db.execute(_JUDGING_LIMITS, {"lt": str(JUDGING_LOCK_MS), "st": str(JUDGING_STATEMENT_MS)})
+    window, which locks no row and has a longer limit of its own
+    (sitting_pass), and an upload before it writes
+    (upload_limits)."""
+    ms = JUDGING_STATEMENT_MS if statement_ms is None else statement_ms
+    await db.execute(_JUDGING_LIMITS, {"lt": str(JUDGING_LOCK_MS), "st": str(ms)})
 
 
 async def purge_limits(db) -> None:
@@ -715,6 +726,23 @@ async def purge_limits(db) -> None:
     no longer than a judging does. How long it runs is not limited: its
     statements go over whole tables, and one that is cut removes nothing."""
     await db.execute(_JUDGING_LIMITS, {"lt": str(JUDGING_LOCK_MS), "st": "0"})
+
+
+@asynccontextmanager
+async def upload_limits(db):
+    """Around the writes of an upload, the game's row first: its transaction
+    waits no longer for a held row than a judging does. One that runs into that
+    limit stores nothing and is answered as one that came too often: the client
+    keeps the record and sends it again after the time that answer names."""
+    await judging_limits(db)
+    try:
+        yield
+    except Exception as exc:                  # noqa: BLE001 -- all but a lock that was not given goes on
+        cause = getattr(getattr(exc, "orig", None), "__cause__", None)
+        if type(cause).__name__ != "LockNotAvailableError":
+            raise
+        await db.rollback()
+        raise EvidenceRefused(429, "game_in_work") from None
 
 
 @asynccontextmanager
@@ -741,6 +769,17 @@ def purges_failed() -> bool:
     return failed
 
 
+async def lane_pass(run):
+    """What one lane's pass answers. An error of the pass itself (its first
+    statements, or its closing read) is not raised: the answer then holds the
+    error's name as the count of a failed visit does, the worker prints it in
+    the lane's line, and the next lane runs."""
+    try:
+        return await run
+    except Exception as exc:                  # noqa: BLE001 -- named in the worker's line
+        return {"error:" + type(exc).__name__: 1}
+
+
 # Whom the rule set that wrote a finding has judged since it last found it, and
 # did not find (_own_missed, with its exception; missed_sides reads it): what the finding holds of
 # them is then nothing that rule set says, whatever judging came behind. Null
@@ -755,13 +794,16 @@ _MISSED = _own_missed("CAST(to_jsonb(f) ->> 'unfound_at' AS timestamptz)", "(to_
 async def stored_findings(db, dedup) -> dict:
     """The stored findings of one game's key: {rule id: (details, the id of the
     flag it raised or None, the rule set it was written under, the players that
-    one has judged since and not found)}. No rule set where those are both
-    (_MISSED): nothing of the finding is kept then, and otherwise nothing of the
-    one player (with_unanswered_rows)."""
+    one has judged since and not found, when a judging last found it)}. No rule
+    set where those players are both (_MISSED): nothing of the finding is kept
+    then, and otherwise nothing of the one player (with_unanswered_rows). The time
+    stays whatever was missed, and a record that came since is new to the finding
+    (same_for_finding). Read before a judging writes its findings, for that moves
+    all of it."""
     rows = (await db.execute(text(
-        "SELECT f.rule_id, f.details, f.flag_id, f.rules_rev, " + _MISSED + " FROM seat_evidence_findings f "
-        "WHERE f.scope = 'game' AND f.dedup_key = :k"), {"k": dedup})).all()
-    return {r[0]: (r[1], r[2], None if r[4] == UNFOUND_OWN else r[3], missed_sides(r[4])) for r in rows}
+        "SELECT f.rule_id, f.details, f.flag_id, f.rules_rev, " + _MISSED + ", f.computed_at "
+        "FROM seat_evidence_findings f WHERE f.scope = 'game' AND f.dedup_key = :k"), {"k": dedup})).all()
+    return {r[0]: (r[1], r[2], None if r[4] == UNFOUND_OWN else r[3], missed_sides(r[4]), r[5]) for r in rows}
 
 
 def row_reader(rs, build):
@@ -880,7 +922,7 @@ def with_unanswered_rows(stored, rule, det, rows_of, rev) -> dict:
     """with_unanswered for a finding of one game: `stored`, the game's findings
     (stored_findings); `rows_of`, row_reader's function; `rev`, the rule set of
     this judging."""
-    details, _flag_id, was_rev, missed = stored.get(rule.id, (None, None, None, ()))
+    details, _flag_id, was_rev, missed = stored.get(rule.id, (None, None, None, ()))[:4]
     return with_unanswered(details, det, lambda side: side in missed or answered_about(rows_of(rule), {side}),
                            was_rev == rev)
 
@@ -1036,6 +1078,33 @@ def same_records(was_rev, rev, was_signature, signature):
     return None if was_rev == rev or not had else True
 
 
+def judged_with(det, rows) -> dict:
+    """The details of a game's finding with the ids of `rows`, the records this
+    judging read (JUDGED_WITH)."""
+    return dict(det, **{JUDGED_WITH: sorted(r["id"] for r in rows)})
+
+
+def same_for_finding(stored, rule_id, rows, same):
+    """What same_records says of the game (`same`), for the finding of one rule:
+    False where a record among `rows`, those this judging reads, was not read by
+    the judging that last found it (`stored`, stored_findings). The game's word is
+    about its last judging, and there this check may have failed, or have found
+    nothing, on a record that came after its flag was raised: that record is new
+    to the flag all the same. The finding says which records those were
+    (JUDGED_WITH). One of an earlier api does not, and there the times are
+    compared, until it is found again: a record of a transaction that began before
+    that judging and ended behind its read counts as read there, and one that came
+    between the judging's begin and its read as new. A finding that is not stored
+    yet is posted whatever this says."""
+    if rule_id not in stored:
+        return same
+    det, found = stored[rule_id][0], stored[rule_id][4]
+    had = dict(_jsonv(det) or {}).get(JUDGED_WITH)
+    if isinstance(had, list):
+        return False if any(r["id"] not in had for r in rows) else same
+    return False if found is not None and any(r["received_at"] > found for r in rows) else same
+
+
 async def posted_at(db, finding_id: int):
     """When the finding's flag was last posted; None while there is no flag, or
     while the flag is due. The flag is locked, so an acknowledgement is either in
@@ -1055,6 +1124,15 @@ def keeps_its_post(same, was, rev):
     return was["rules_rev"] != rev if same is None else same
 
 
+# Whether a match is a game of the pair and the UTC day in a day's key, there and
+# not made invalid. No other finding's key has that form: for those it is false.
+_STILL_OF_THE_DAY = text(
+    "SELECT EXISTS (SELECT 1 FROM matches m WHERE m.id = CAST(:m AS uuid) AND m.invalidated_at IS NULL "
+    "  AND CAST(:key AS text) IN ("
+    "    concat_ws('|', m.player1_id, m.player2_id, to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')), "
+    "    concat_ws('|', m.player2_id, m.player1_id, to_char(m.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'))))")
+
+
 async def post_finding(db, finding_id: int, rs, same=None) -> str:
     """The posting step: a finding reaches flagged_matches (and so the admin
     Discord feed) only while the loaded revision arms its rule (`post`), and
@@ -1062,9 +1140,12 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
     finding's row lock, so two passes cannot both insert. Returns what it did.
 
     `same`: whether the judging read records that were judged before
-    (same_records), or counted games that were counted before (_sitting_same),
+    (same_for_finding), or counted games that were counted before (_sitting_same),
     from a caller that knows. A flag that was posted is not posted again for
-    them, and is for one that is new, whichever rule set wrote its details last.
+    them, and is for one that is new, whichever rule set wrote its details last;
+    and always when a game's finding names another game now, or a day's does and
+    the game its flag named is no game of that day any more (the game it names
+    now: which one its last post named is not kept).
     A run over days also says no where it names a player whom no run under the
     same rule set has named for that day before.
     A caller that does not know leaves it out: then the flag decides
@@ -1083,6 +1164,8 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
         "WHERE m.id = :m"), {"m": f["match_id"]})).mappings().first()
     if m is None:
         return "no_match"
+    if await any_gone(db, (m["p1_id"], m["p2_id"])):
+        return "closed"
     if rule.post_since is not None and m["ended_at"] < rule.post_since:
         return "shadow"
     pair = (m["s1"], m["s2"]) if str(m["p1_id"]) < str(m["p2_id"]) else (m["s2"], m["s1"])
@@ -1102,15 +1185,36 @@ async def post_finding(db, finding_id: int, rs, same=None) -> str:
         # had none, and is posted. The row is locked before that time is read,
         # so an acknowledgement is either in it or refused for its revision.
         was = (await db.execute(text(
-            "SELECT flag_details ->> 'rules_rev' rules_rev, discord_posted_at FROM flagged_matches "
+            "SELECT flag_details ->> 'rules_rev' rules_rev, discord_posted_at, match_id FROM flagged_matches "
             "WHERE id = :fid FOR NO KEY UPDATE"), {"fid": f["flag_id"]})).mappings().first()
+        # The finding may name another game than before: the flag follows it
+        # there and is posted again, for the post names its game, also where
+        # its details stayed the same and the trigger does nothing. A day's flag
+        # follows without that while the game it named is still one of the day:
+        # what is new to a day is the caller's word (_sitting_same). A card
+        # window's finding names the game visited last, and every visit to a
+        # game of the window writes it: that alone is nothing new. Its flag
+        # goes to that game only when it is posted for its details, and else
+        # stays on the game that the post names.
+        window = window_player(f["dedup_key"]) is not None
+        stays = was["discord_posted_at"] is not None and keeps_its_post(same, was, rs.rev)
+        if stays and not window and was["match_id"] != f["match_id"]:
+            stays = (await db.execute(_STILL_OF_THE_DAY, {"m": was["match_id"], "key": f["dedup_key"]})).scalar()
         written = (await db.execute(text(
-            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
+            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb), "
+            "  match_id = CASE WHEN CAST(:hold AS boolean) THEN match_id ELSE CAST(:m AS uuid) END, "
+            "  series_id = CASE WHEN CAST(:hold AS boolean) THEN series_id ELSE CAST(:s AS uuid) END, "
+            "  player_steam_ids = CASE WHEN CAST(:hold AS boolean) THEN player_steam_ids "
+            "                          ELSE CAST(:ids AS varchar[]) END, "
+            "  discord_posted_at = CASE WHEN match_id = CAST(:m AS uuid) THEN discord_posted_at END, "
+            "  discord_evidence_revision = discord_evidence_revision "
+            "    + CASE WHEN flag_details IS NOT DISTINCT FROM CAST(:d AS jsonb) THEN 1 ELSE 0 END "
             "WHERE id = :fid AND reviewed_at IS NULL "
-            "  AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
-            {"d": det, "fid": f["flag_id"]})).rowcount
-        if (written and was["discord_posted_at"] is not None
-                and keeps_its_post(same, was, rs.rev)):
+            "  AND (flag_details IS DISTINCT FROM CAST(:d AS jsonb) "
+            "       OR (match_id IS DISTINCT FROM CAST(:m AS uuid) AND NOT CAST(:window AS boolean)))"),
+            {"d": det, "fid": f["flag_id"], "m": f["match_id"], "s": m["series_id"],
+             "ids": [m["s1"], m["s2"]], "window": window, "hold": window and stays})).rowcount
+        if written and stays:
             await db.execute(text(
                 "UPDATE flagged_matches SET discord_posted_at = CAST(:at AS timestamptz) WHERE id = :fid"),
                 {"at": was["discord_posted_at"], "fid": f["flag_id"]})
@@ -1131,6 +1235,82 @@ async def _registry(db) -> set:
     rows = (await db.execute(text(
         "SELECT version, variant, commit_sha, dll_sha256 FROM mod_release_digests"))).all()
     return {(r[0], r[1], r[2], r[3]) for r in rows}
+
+
+# A game is CLOSED FOR JUDGING when one of its players has deleted the account
+# (players.deleted_at): no lane judges it again, nor for the first time, and what
+# is stored about its other players stays as it is, also under a later rule set.
+# Without the deleted account's record a second judging would answer from half a
+# game and take findings and sums from the player who is still there. It is tied
+# to its match all the same, or the retention would remove the records of the
+# player who is still there as records of no match. The question is asked where a
+# judge takes its candidates (open_or_untied), before a visit, which then runs as
+# without a rule set, and as the last statement before a judging's commit (visit).
+# All that the judging read was read before that, so a deletion which ends in
+# between is seen there, and the judging is rolled back. A deletion that has not
+# ended is not seen by it: no_deletion_runs asks for those first. What is
+# compared there is the list of all deleted accounts and not the game's two: a
+# judging can also read a player's other games (a card window, a day), and which
+# of those are closed hangs on accounts that are not in the game it judges.
+
+def open_pair(a: str, b: str) -> str:
+    """The SQL condition that neither player (two columns) is deleted."""
+    return ("NOT EXISTS (SELECT 1 FROM players gone WHERE gone.deleted_at IS NOT NULL "
+            "AND gone.id IN (%s, %s))" % (a, b))
+
+
+def open_or_untied(a: str, b: str) -> str:
+    """The same in a lane's candidate query, whose game row is `g`: a closed
+    game comes until it is tied to its match."""
+    return "(" + open_pair(a, b) + " OR (g.match_id IS NULL AND g.finalized_at IS NULL))"
+
+
+class GameClosed(Exception):
+    """A deletion closed a game while a day rule read it: the run is rolled back."""
+
+
+async def any_gone(db, ids) -> bool:
+    """Whether one of these players (ids) has deleted the account."""
+    return bool((await db.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM players WHERE deleted_at IS NOT NULL AND id = ANY(CAST(:ids AS uuid[])))"),
+        {"ids": [str(i) for i in ids]})).scalar())
+
+
+# Every account deletion holds this key from before its first row lock to its commit (main.delete_player_data);
+# the card pool's snapshot holds it for some moments once a day.
+_NO_DELETION = text("SELECT pg_try_advisory_xact_lock_shared(hashtext('pc_snapshot'))")
+
+
+async def no_deletion_runs(db) -> bool:
+    """The first half of a judging's last question, asked before who is deleted.
+    True: no deletion is under way, and one that begins now waits for this
+    transaction's commit and then sees what it wrote. False: one is under way. It may
+    have looked already and would miss this judging, which is therefore rolled
+    back; the next pass judges again or finds the game closed. It never waits, so
+    the rows held here stand in no circle; nothing but that question and the commit
+    comes behind it."""
+    return bool((await db.execute(_NO_DELETION)).scalar())
+
+
+async def visit(db, ids, rs, judge) -> tuple:
+    """One visit of a game of the players `ids`, to its end: `judge(rs)`, for a
+    closed game `judge(None)`, which ties the records to the match and judges
+    nothing. Rolled back when any account was deleted while it was judged, or when
+    a deletion is under way at its end; the next pass judges it again."""
+    gone = await gone_ids(db)
+    rs = rs if gone.isdisjoint(str(i) for i in ids) else None
+    answer = await judge(rs)
+    if rs is not None and (not await no_deletion_runs(db) or await gone_ids(db) != gone):
+        await db.rollback()
+        return "closed", 0, 0, False
+    await db.commit()
+    return answer
+
+
+async def gone_ids(db) -> frozenset:
+    """The ids of all deleted accounts, as text."""
+    return frozenset((await db.execute(text(
+        "SELECT CAST(id AS text) FROM players WHERE deleted_at IS NOT NULL"))).scalars().all())
 
 
 # The games of a lane whose last visit failed, each with the time of that visit:
@@ -1247,9 +1427,10 @@ _CANDIDATES = text(
     "    ON u.k = CAST(e.stable_game_key AS text) "
     "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
     "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
-    " WHERE (CAST(:rev AS varchar) IS NULL AND g.finalized_at IS NULL AND g.match_id IS NULL) "
+    " WHERE ((CAST(:rev AS varchar) IS NULL AND g.finalized_at IS NULL AND g.match_id IS NULL) "
     "    OR (CAST(:rev AS varchar) IS NOT NULL AND (g.finalized_at IS NULL "
-    "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) AND e.lists_purged_at IS NULL))) "
+    "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) AND e.lists_purged_at IS NULL)))) "
+    "   AND " + open_or_untied("e.seat_player_id", "e.other_player_id") + " "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id) "
     " ORDER BY seen NULLS FIRST, rx LIMIT CAST(:lim AS int)")
@@ -1346,10 +1527,10 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
         rows_of = row_reader(rs, lambda: _game_rows(rs, records, dict(match), registry))
         produced = set()
         for rule, det in findings:
-            det = with_unanswered_rows(stored, rule, det, rows_of, rev)
+            det = with_unanswered_rows(stored, rule, judged_with(det, named), rows_of, rev)
             fid = await upsert_finding(db, "game", dedup, rule.id, rev, match["id"], det)
             produced.add(rule.id)
-            await post_finding(db, fid, rs, same)
+            await post_finding(db, fid, rs, same_for_finding(stored, rule.id, named, same))
         fired = len(findings)
         # The evaluator says how many rules raised, not which. A rule that
         # raised gave no answer, so then no finding of the game is removed:
@@ -1402,15 +1583,15 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
-                st, fired, errors, done = await evaluate_one(db, key, lo, hi, registry, rs)
-                await db.commit()
+                st, fired, errors, done = await visit(
+                    db, (lo, hi), rs, lambda rules: evaluate_one(db, key, lo, hi, registry, rules))
                 visit_ended("seat", key, lo, hi)
             except Exception as exc:          # noqa: BLE001 -- counted, next game
                 visit_failed("seat", key, lo, hi)
                 await db.rollback()
                 st, fired, errors, done = "error:" + type(exc).__name__, 0, 0, False
         stats[st] = stats.get(st, 0) + 1
-        stats["evaluated"] += 1 if done else 0
+        stats["evaluated"] += 1 if done and st != "evaluated" else 0
         stats["fired"] += fired
         stats["rule_errors"] += errors
     return stats
@@ -1471,6 +1652,10 @@ LEVELS_OPEN = {
     "mode.rate_vs_own_days": {"margin": -math.inf, "z": -math.inf},
     "mode.opponents_shortfall": {"short_z": math.inf, "z": math.inf},
 }
+# What a rule has stored about days of a pair of which one is deleted: a closed
+# day's finding is neither removed nor marked, so it goes into `produced` there.
+_SITTING_KEYS = text("SELECT dedup_key FROM seat_evidence_findings "
+                     " WHERE scope = 'sitting' AND rule_id = :rid AND dedup_key NOT LIKE '% %'")
 _SITTINGS_RAN = {"at": None}   # this process's last run of the sitting rules (time.monotonic)
 
 
@@ -1661,10 +1846,16 @@ async def sitting_pass(session_factory, state=None) -> dict:
         async with session_factory() as db:
             try:
                 days_back = rule.sitting[1]["window_days"] - 1
+                # Nobody waits for this reading but the worker, whose other
+                # lanes come after it: one that is too slow costs this rule.
+                await judging_limits(db, FIRST_READING_MS)
+                gone = await gone_ids(db)
                 rows = await _sitting_rows(db, rs, rule, days_back, {})
-                found = rs.sitting_items(rule, rows)
+                found = [f for f in rs.sitting_items(rule, rows) if gone.isdisjoint(f[0].split("|"))]
                 produced = [key for key, _mid, _items in found]
-                days = {"rid": rule.id, "days_back": days_back, "produced": produced}
+                closed = [k for k in (await db.execute(_SITTING_KEYS, {"rid": rule.id})).scalars().all()
+                          if not gone.isdisjoint(k.split("|"))]
+                days = {"rid": rule.id, "days_back": days_back, "produced": produced + closed}
                 # All that may read the whole window again stands before the first
                 # write: post_finding locks a posted finding's flag until the
                 # commit, and a verdict on that flag waits for it.
@@ -1683,6 +1874,8 @@ async def sitting_pass(session_factory, state=None) -> dict:
                                                     "pr": [rule.id for _k in produced]})
                     await db.execute(_SITTING_UNFOUND, dict(days, rev=rs.rev, judged=whole, failed=bool(failed),
                                                             **missed_binds(sides)))
+                if not await no_deletion_runs(db) or await gone_ids(db) != gone:
+                    raise GameClosed()        # judged again by the next run
                 await db.commit()
             except Exception:                 # noqa: BLE001 -- counted, next rule
                 await db.rollback()
@@ -1754,25 +1947,47 @@ RECORD_TAKES = ("dll_id",)
 async def store_record(db, env: dict, rec: dict, seat_id, other_id, header_version) -> dict:
     """Insert the first record for (stable key, seat), or answer the repeat.
     Serialized per seat by a transaction advisory lock, so the hourly cap and
-    the first-record rule hold under concurrent deliveries. Returns the answer
-    body; raises EvidenceRefused(409/429)."""
+    the first-record rule hold under concurrent deliveries. A record stored and
+    the first conflict mark of a record take the game back to not final
+    (`reopen`). Returns the answer body; raises EvidenceRefused(409/429)."""
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
                      {"k": "seat_evidence:" + str(seat_id)})
     digest = hashlib.sha256(env["record_bytes"]).hexdigest()
     prior = (await db.execute(text(
         "SELECT id, attach_key, other_player_id, payload_sha256, conflict_at FROM seat_evidence "
-        "WHERE stable_game_key = :k AND seat_player_id = :s FOR UPDATE"),
+        "WHERE stable_game_key = :k AND seat_player_id = :s"),
         {"k": env["stable"], "s": seat_id})).mappings().first()
+    # A final game is not visited again, so what its judging did not read would
+    # never be judged: the second record of a game that was final by its age, or
+    # the first conflict mark of a record. Either takes the game's row back to not
+    # final in this transaction; the signature then differs, and the next visit
+    # judges the game and says anew whether it is final. It is the transaction's
+    # first write: a visit in progress holds that row, and an upload that waits
+    # for it holds no record and no player's row. A repeated conflict changes
+    # nothing that is read and takes nothing back, and a game that has lost lists
+    # to the purge stays final: it cannot be judged again.
+    reopen = text(
+        "UPDATE seat_evidence_games SET finalized_at = NULL "
+        "WHERE stable_game_key = :k AND pair_lo = LEAST(CAST(:s AS uuid), CAST(:o AS uuid)) "
+        "  AND pair_hi = GREATEST(CAST(:s AS uuid), CAST(:o AS uuid)) "
+        "  AND NOT EXISTS (SELECT 1 FROM seat_evidence e "
+        "    WHERE e.stable_game_key = seat_evidence_games.stable_game_key "
+        "      AND LEAST(e.seat_player_id, e.other_player_id) = seat_evidence_games.pair_lo "
+        "      AND GREATEST(e.seat_player_id, e.other_player_id) = seat_evidence_games.pair_hi "
+        "      AND e.lists_purged_at IS NOT NULL)")
     if prior is not None:
         if (prior["attach_key"] == env["attach"] and prior["other_player_id"] == other_id
                 and prior["payload_sha256"] == digest):
             return {"status": "already_recorded", "takes": list(RECORD_TAKES)}
         kind = ("attach_key" if prior["attach_key"] != env["attach"]
                 else "other_seat" if prior["other_player_id"] != other_id else "payload")
-        await db.execute(text(
-            "UPDATE seat_evidence SET conflict_at = COALESCE(conflict_at, now()), "
-            "  conflict_kind = COALESCE(conflict_kind, :ck) WHERE id = :i"),
-            {"ck": kind, "i": prior["id"]})
+        async with upload_limits(db):
+            if prior["conflict_at"] is None:
+                await db.execute(reopen, {"k": env["stable"], "s": seat_id, "o": prior["other_player_id"]})
+            await db.execute(text(
+                "UPDATE seat_evidence SET conflict_at = COALESCE(conflict_at, now()), "
+                "  conflict_kind = COALESCE(conflict_kind, :ck) WHERE id = :i"),
+                {"ck": kind, "i": prior["id"]})
         await db.commit()
         raise EvidenceRefused(409, "conflict")
     recent = (await db.execute(text(
@@ -1781,15 +1996,17 @@ async def store_record(db, env: dict, rec: dict, seat_id, other_id, header_versi
     if recent >= SEAT_HOURLY_CAP:
         raise EvidenceRefused(429, "seat_hourly_cap")
     build, dll = rec["build"], rec["dll"]
-    await db.execute(text(
-        "INSERT INTO seat_evidence (stable_game_key, attach_key, seat_player_id, other_player_id, "
-        "  header_mod_version, build_version, build_variant, build_commit, dll_sha256, "
-        "  dll_hash_state, compat_outcome, payload, payload_sha256, payload_bytes) "
-        "VALUES (:k, :a, :s, :o, :hv, :bv, :bvar, :bc, :sha, :st, :co, CAST(:p AS jsonb), :dg, :n)"),
-        {"k": env["stable"], "a": env["attach"], "s": seat_id, "o": other_id,
-         "hv": header_version, "bv": build[0], "bvar": build[1], "bc": build[2],
-         "sha": dll[0] or None, "st": dll[1], "co": rec["compat"],
-         "p": env["record_text"], "dg": digest, "n": len(env["record_bytes"])})
+    async with upload_limits(db):
+        await db.execute(reopen, {"k": env["stable"], "s": seat_id, "o": other_id})
+        await db.execute(text(
+            "INSERT INTO seat_evidence (stable_game_key, attach_key, seat_player_id, other_player_id, "
+            "  header_mod_version, build_version, build_variant, build_commit, dll_sha256, "
+            "  dll_hash_state, compat_outcome, payload, payload_sha256, payload_bytes) "
+            "VALUES (:k, :a, :s, :o, :hv, :bv, :bvar, :bc, :sha, :st, :co, CAST(:p AS jsonb), :dg, :n)"),
+            {"k": env["stable"], "a": env["attach"], "s": seat_id, "o": other_id,
+             "hv": header_version, "bv": build[0], "bvar": build[1], "bc": build[2],
+             "sha": dll[0] or None, "st": dll[1], "co": rec["compat"],
+             "p": env["record_text"], "dg": digest, "n": len(env["record_bytes"])})
     await db.commit()
     return {"status": "recorded", "takes": list(RECORD_TAKES)}
 
@@ -1938,9 +2155,12 @@ def shown_json(row, name):
 
 
 def _shown_details(f) -> dict:
-    """A finding's details as an admin view lists them: decoded once; one that cannot be is null and
-    marked `details_unreadable`."""
+    """A finding's details as an admin view lists them, without JUDGED_WITH: decoded once; one that cannot be
+    is null and marked `details_unreadable`."""
     value, bad = shown_json(f, "details")
+    if isinstance(value, dict):
+        value = dict(value)
+        value.pop(JUDGED_WITH, None)
     return {"details": value, **({"details_unreadable": True} if bad else {})}
 
 
@@ -1963,7 +2183,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
     """Both records of a game, its findings (rule id, revision, details, the
     posted flag), the comparison computed now (descriptions only; the
     parameterised parts need a loaded revision), every record under the same
-    stable key whether attached or not, and both accounts' latest compat rows.
+    stable key whether attached or not, and each account's latest compat rows.
     Steam ids only; no display name is read."""
     if match_id is not None:
         games = (await db.execute(text(
@@ -2019,9 +2239,12 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE scope = 'game' AND dedup_key = :k ORDER BY rule_id"), {"k": dedup})).mappings().all()
             compat = (await db.execute(text(
-                "SELECT p.steam_id, c.outcome, c.other_plugin_count, c.other_plugins, c.mod_version, "
-                "       c.received_at FROM client_compat_events c JOIN players p ON p.id = c.player_id "
-                "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC, c.id DESC LIMIT CAST(:lim AS int)"),
+                "SELECT * FROM (SELECT c.id, p.steam_id, c.outcome, c.other_plugin_count, c.other_plugins, "
+                "    c.mod_version, c.received_at, "
+                "    row_number() OVER (PARTITION BY c.player_id ORDER BY c.received_at DESC, c.id DESC) nth "
+                "  FROM client_compat_events c JOIN players p ON p.id = c.player_id "
+                "  WHERE c.player_id IN (:a, :b)) t "
+                "WHERE t.nth <= CAST(:lim AS int) ORDER BY t.received_at DESC, t.id DESC"),
                 {"a": lo, "b": hi, "lim": COMPAT_ROWS_SHOWN})).mappings().all()
             at = {r["id"]: i for i, r in enumerate(rs_rows)}
             own = [at[r["id"]] for r in compared]

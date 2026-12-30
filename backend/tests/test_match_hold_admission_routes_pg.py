@@ -475,6 +475,9 @@ def test_h3_routes_cover_every_census_site():
 
 def _run(monkeypatch, body):
     cf_pg.require_live_pg()
+    # Read before any player joins: the first read in a process takes seconds,
+    # and a forming poll takes only rows polled in the last 10 (1v1: 15) seconds.
+    gate_test.admission_sites()
     monkeypatch.setattr(main, "_check_steam_session", hold_test._fake_session)
 
     async def _strict(request, steam_id, db):

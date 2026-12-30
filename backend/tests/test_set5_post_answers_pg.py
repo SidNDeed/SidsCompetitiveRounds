@@ -20,6 +20,8 @@ api (set5_ground) serves A, this tree's api serves B, at the same time and on
 one frozen clock. Status, headers and body must be equal.
 
 MAY DIFFER, and is masked on both sides: ids, times, content-length.
+MUST DIFFER, by name: the two good answers to a seat record also carry "takes",
+the optional record keys this api accepts. All else in them is equal.
 MUST DIFFER, by name: what is stored as the lifetime bullets and blocks of the
 player who did NOT report (since 479 both seats of a game count). The rest of
 the two players' rows, the games, the series and the evidence rows are equal.
@@ -339,7 +341,10 @@ def test_whole_posts_of_1411_are_answered_as_before_set_5(sides, tmp_path):
     assert not odd, odd
     assert json.loads(a["report 2"][2])["series_status"] == "completed", a["report 2"][2]
     apart = pre._apart(a, b)
-    assert apart == [], pre._where(a, b, apart)
+    assert apart == ["seat", "seat again"], pre._where(a, b, apart)
+    for n in apart:
+        (sa, ha, ta), (sb, hb, tb) = pre._still(a[n]), pre._still(b[n])
+        assert (sa, ha, {**json.loads(ta), "takes": ["dll_id"]}) == (sb, hb, json.loads(tb)), pre._where(a, b, [n])
 
     was, (old_db, new_db) = before[0], [_stored(s) for s in sides]
     assert [len(old_db[t]) for t in TABLES] == [1, 1, 2, 1], {t: len(old_db[t]) for t in TABLES}

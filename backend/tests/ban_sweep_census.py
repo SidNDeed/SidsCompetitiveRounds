@@ -1318,9 +1318,11 @@ OPEN_ROUTES = {
         " online count and writes no row"),
     ("GET", "/api/v1/series/active"): (
         "WRITES: _prune_stale_series marks a ranked series older than 30 minutes with no reported game"
-        " 'abandoned' and refunds its bets, and commits. No caller identity: the 1.41.0 client's bet UI"
+        " 'abandoned' and refunds its bets, and commits; _end_series_of_deleted ends an active 1v1 series"
+        " that has a deleted player, as a win of the one who stays and leads (rating, gold, bets) or as"
+        " 'abandoned', and _end_team_series_of_deleted a begun 2v2 one by the leave rule; both commit. No caller identity: the 1.41.0 client's bet UI"
         " (ApiClient /series/active) and the bot poll it with none, so there is no account to refuse."
-        " Any request, a banned caller's too, can only run that clock-earned prune earlier"),
+        " Any request, a banned caller's too, can only run that clock-earned prune, or an end a deletion has already decided, earlier"),
     ("GET", "/api/v1/team/series/{series_id}/state"): (
         "WRITES: an 'active' series past its assembly deadline with fewer than four spawn-confirms"
         " becomes 'canceled' (assembly_timeout) with its bets reconciled, and a 'dc_paused' series past"
@@ -1345,6 +1347,7 @@ INTERNAL_ONLY = {
     ("POST", "/api/v1/internal/rank-role-colors"): "Discord rank role colours",
     ("POST", "/api/v1/admin/set-discord-username"): "the bot's sync of a linked Discord name into the player row",
     ("POST", "/api/v1/internal/chat/bridge"): "stream-platform chat relay; its authors are platform identities",
+    ("POST", "/api/v1/internal/beta-build"): "the drop tool's mark of one build of ours; no player account acts",
     ("POST", "/api/v1/internal/chat/mirrors"): "the bot's mirror bookkeeping of chat messages",
     ("POST", "/api/v1/internal/chat/bridge-moderation"): "stream-platform moderators' actions; no player account acts",
     ("POST", "/api/v1/internal/chat/discord-deleted"): "the bot reports a Discord-side deletion",

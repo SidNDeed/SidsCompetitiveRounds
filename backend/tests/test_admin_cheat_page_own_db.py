@@ -3,9 +3,10 @@ the cap of a sitting check's games, and migration 485's two files. The set-up is
 imported whole). Rules, build ids and players are MADE UP. Live cases FAIL rather than skip unless
 SEAT_EVIDENCE_TEST_PG_OPTOUT=1."""
 import json
+import re
 import os
 import sys
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -393,15 +394,250 @@ def test_a_release_is_known_by_its_build_id_and_a_beta_is_no_release(live, table
     assert [ob.ob_markable(rs) for rs in recs] == [[], [OTHER]]
 
 
+# -- the drop tool's route -------------------------------------------------------------------------------------------
+
+def test_two_drops_of_one_build_at_one_moment_add_one_row(live, table):
+    """The second waits for the first; then it adds nothing. When the first rolls back, the second adds the row."""
+    import asyncio
+
+    def run_of(db):
+        async def run(sql, params):
+            return [dict(r) for r in (await db.execute(fc.text(sql), params)).mappings().all()]
+        return run
+
+    async def go(first_commits):
+        async with live.sm() as one, live.sm() as two:
+            first = await ob.ob_add(run_of(one), [OURS], None, "drop-tool")
+            waiting = asyncio.ensure_future(ob.ob_add(run_of(two), [OURS], None, "drop-tool"))
+            done, _ = await asyncio.wait({waiting}, timeout=0.5)
+            await (one.commit() if first_commits else one.rollback())
+            second = await waiting
+            await two.commit()
+            return first, not done, second
+    assert live.run(go(True)) == ([OURS], True, [])
+    assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == [OURS]
+    assert live.run(go(False)) == ([OURS], True, [OURS])
+
+
+STORED = ("seat_evidence_findings", "flagged_matches", "seat_evidence", "seat_evidence_games", "matches", "players")
+
+
+def test_a_mark_judges_nothing_and_excuses_nothing(held, table, monkeypatch):  # noqa: F811
+    """Through the route. One game of the build: the finding "not a registered release", and a finding of play that
+    has a flag. No stored row moves, and nothing the pages say of the play finding moves but its new mark. (The pages'
+    own totals do move, by the one finding about the build: the test of the builds that are left out holds that.)"""
+    import httpx
+    import main
+    s, admin, lo, key = table, held.ids["admin"], held.ids["lo"], "made-up-internal-key"
+    monkeypatch.setenv("API_SECRET_KEY", key)
+    mid = _tied(s, "mk1", admin, OURS, lo, RELEASED)
+    play = s.finding(fc.R_COMBAT, mid, [{"ms": 0}], flag=s.flag(mid, [S_ADMIN]),
+                     dedup="combat mk1|%s|%s" % tuple(sorted((str(admin), str(lo)))))
+    s.progress("combat_games", mid, REV)
+
+    def stored():
+        return {t: s._do("SELECT CAST(jsonb_agg(to_jsonb(x) ORDER BY x.id) AS text) FROM %s x" % t
+                         if t != "seat_evidence_games" else
+                         "SELECT CAST(jsonb_agg(to_jsonb(x) ORDER BY x.stable_game_key) AS text) FROM %s x" % t, {})
+                for t in STORED}
+
+    def read():
+        """(what is said of the play finding, its marks, the states of the finding about the build)."""
+        lists = [_get(held, "findings", own_builds="1")["items"], _get(held, "findings")["items"],
+                 _get(held, "player", id=S_ADMIN)["findings"], _get(held, "game", match_id=mid)["both"]]
+        mine = [[i for i in items if i["id"] == play] for items in lists]
+        assert [len(m) for m in mine] == [1] * 4
+        said = [{k: v for k, v in m[0].items() if k != "beta"} for m in mine]
+        me = _get(held, "player", id=S_ADMIN)
+        day = [c for c in _by_day(held, S_ADMIN, admin)["checks"] if c["rule_id"] == fc.R_COMBAT]
+        about = (said, _docs(_get(held, "cheats"))[fc.R_COMBAT], day, me["flags"], me["flags_total"])
+        return (about, [m[0]["beta"] and m[0]["beta"]["steam_ids"] for m in mine],
+                [i["build"]["state"] for items in lists for i in items if i["build"]])
+
+    async def drop():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+            return await c.post("/api/v1/internal/beta-build", params={"build": OURS + ":" + "0123456789" * 4},
+                                headers={"X-Internal-Key": key})
+    with _rules(held, BUILD):
+        about, marks, states = read()
+        assert about[1]["open_findings"] == 1 and about[4] == 1 and len(about[2]) == 1
+        assert (marks, states) == ([None] * 4, ["unlisted"] * 4)
+        rows = stored()
+        r = held.run(drop())
+        assert (r.status_code, r.text) == (200, '{"status":"marked"}')
+        assert stored() == rows
+        now_about, marks, states = read()
+    assert now_about == about
+    assert (marks, states) == ([[S_ADMIN]] * 4, ["own", "own"])         # open list and player page leave that one out
+    log = s._do("SELECT CAST(details AS text) FROM admin_actions WHERE action = 'own_test_build' "
+                "ORDER BY created_at DESC LIMIT 1", {})
+    assert json.loads(log)["digests"] == [OURS]
+
+
+# -- the builds of the list, as the overview tells them ----------------------------------------------------------------
+
+def _put(s, sha, at, note=None, by=S_ADMIN):
+    s._do("INSERT INTO own_test_builds (dll_sha256, note, added_by_steam_id, added_at) "
+          "VALUES (:s, :n, :b, CAST(:t AS timestamptz))", {"s": sha, "n": note, "b": by, "t": at})
+
+
+def test_the_builds_of_the_list_by_day_commit_and_name_and_never_a_release(live, table):
+    """One second before and after a midnight in UTC, asked by a session that has another time zone."""
+    s, midnight = table, datetime(2026, 1, 5, tzinfo=timezone.utc)
+    _put(s, OTHER, midnight - timedelta(seconds=1), "made-up note")
+    _put(s, OURS, midnight, "commit " + "0123456789" * 4, ob.OB_DROP_TOOL)
+    _put(s, "d" * 64, midnight - timedelta(days=2), by="1000000000009999")              # an account with no player
+    _put(s, "e" * 64, midnight + timedelta(days=1))
+    _register(s, "e" * 64)
+    _put(s, "f" * 64, midnight - timedelta(days=3))
+    _register(s, "f" * 64, "beta")                                                      # a beta stays on it
+
+    async def go():
+        async with live.sm() as db:
+            async def run(sql, params):
+                return [dict(r) for r in (await db.execute(fc.text(sql), params)).mappings().all()]
+            await run("SELECT set_config('TimeZone', 'America/Los_Angeles', true) v", {})
+            told = await ob.ob_builds(run)
+            await run("UPDATE players SET display_name = steam_id WHERE steam_id = :s RETURNING steam_id", {"s": S_ADMIN})
+            nameless = await ob.ob_builds(run)
+            await db.rollback()
+            return told, nameless
+    told, nameless = live.run(go())
+    assert told == [{"commit": "012345678", "day": "2026-01-05", "by": "the drop tool"},
+                    {"commit": None, "day": "2026-01-04", "by": "Made-up admin"},
+                    {"commit": None, "day": "2026-01-03", "by": None},
+                    {"commit": None, "day": "2026-01-02", "by": "Made-up admin"}]
+    assert [b["by"] for b in nameless] == ["the drop tool", None, None, None]
+    with _rules(live, BUILD):
+        own = _get(live, "overview")["own_builds"]
+        assert own["builds"] == told and S_ADMIN not in json.dumps(own) and OTHER[:8] not in json.dumps(own)
+        assert all("builds" not in _get(live, read)["own_builds"] for read in ("cheats", "findings", "players"))
+
+
+def test_the_twenty_newest_builds_are_told(live, table):
+    first = datetime(2026, 1, 5, tzinfo=timezone.utc)
+    for n in range(21):
+        _put(table, "%064x" % (100 - n), first + timedelta(minutes=n), "commit %09x" % n + "0" * 31, ob.OB_DROP_TOOL)
+    told = _run_on(live, ob.ob_builds)
+    assert [b["commit"] for b in told] == ["%09x" % n for n in range(20, 0, -1)]
+
+
+def test_the_admin_flag_list_marks_a_beta_game_and_never_a_release(live, table, monkeypatch):
+    """The list's own route, with flags of another detector: a game on a build of the list, one on a build that is on
+    the list and registered as a release, one on released builds alone."""
+    import main
+    s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
+    games = {"listed": _tied(s, "fl1", admin, OURS, lo, RELEASED), "release": _tied(s, "fl2", lo, OTHER, hi, RELEASED),
+             "neither": _tied(s, "fl3", lo, RELEASED, hi, RELEASED)}
+    for mid in games.values():
+        s.flag(mid, [live.ids["slo"], live.ids["shi"]])
+    assert _run_on(live, lambda run: ob.ob_add(run, [OURS, OTHER], None, S_ADMIN)) == [OURS, OTHER]
+    _register(s, OTHER)
+
+    async def no_check(*_a, **_k):
+        return None
+    monkeypatch.setattr(main, "_require_admin", no_check)
+
+    async def listed():
+        async with live.sm() as db:
+            return (await main.admin_list_flagged(admin_steam_id=S_ADMIN, hmac_signature=None, include_reviewed=False,
+                                                  limit=50, offset=0, db=db))["flags"]
+
+    def marks():
+        got = {f["match_id"]: f.get("beta", "not read") for f in live.run(listed())}
+        return {kind: got[mid]["steam_ids"] if isinstance(got[mid], dict) else got[mid] for kind, mid in games.items()}
+    assert marks() == {"listed": [S_ADMIN], "release": None, "neither": None}
+    _file(live, "rollback_485_own_test_builds.sql")
+    assert marks() == dict.fromkeys(games, "not read")
+
+
+def test_the_files_of_a_players_own_records(live, table):
+    s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
+    _game(s, "bf1", lo, OTHER, hi, "d" * 64)
+    _game(s, "bf2", lo, OTHER, admin, RELEASED)
+    _game(s, "bf3", lo, OURS, hi, RELEASED)
+    _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN))
+
+    def of(steam, listed=False):
+        """`listed`: OTHER is on the list. Then a finding's own block names it by its first digits (ob_id_words), and
+        nothing else of the page does; a file that is not ours is named nowhere."""
+        body = _get(live, "player", id=live.ids[steam])
+        said = json.dumps(body)
+        beside = re.sub(r'"id_words": "[^"]*"', "", said) if listed else said
+        assert "bbbbbbbb" not in beside and "dddddddd" not in said
+        assert OTHER not in said and OURS not in said           # a whole id nowhere, listed or not
+        got = body["build_files"]
+        return got and [got[k] for k in ("files", "games", "release_files", "partial")]
+
+    def unregister():
+        s._do("DELETE FROM mod_release_digests WHERE dll_sha256 = :s", {"s": OTHER})
+    with _rules(live, BUILD):
+        assert (of("slo"), of("shi")) == ([1, 2, 1, False], [1, 1, 1, False])
+        # registered under another version and commit than the records state: as a release, and as a beta
+        for source in ("release", "beta"):
+            _register(s, OTHER, source)
+            assert (of("slo"), of("shi")) == (None, [1, 1, 1, False])
+            unregister()
+        s._do("INSERT INTO mod_release_digests (version, variant, commit_sha, dll_sha256) VALUES ('1.0', 'OTHER', "
+              "'abc', :s)", {"s": OTHER})                           # and under another variant alone
+        assert of("slo") is None
+        unregister()
+        assert _run_on(live, lambda run: ob.ob_add(run, [OTHER], None, S_ADMIN)) == [OTHER]
+        assert of("slo", listed=True) is None                                    # marked as a beta version
+        _register(s, OTHER)
+        assert of("slo", listed=True) is None                                    # and then released: off the list, in the register
+        _run_on(live, lambda run: ob.ob_remove(run, [OTHER]))
+        unregister()
+        assert of("slo") == [1, 2, 1, False]
+        s._do("UPDATE mod_release_digests SET source = 'beta'", {})  # the stated version and commit are a beta's
+        assert of("slo") == [1, 2, 0, False]
+        s._do("DELETE FROM mod_release_digests", {})                # and nobody's
+        assert of("slo") == [1, 2, 0, False]
+
+
+def test_the_list_by_player_and_day_pages_by_whole_groups(live, table):
+    """Three games of each of two pairs of players on each of three days, two findings a game: every page holds whole
+    player-days, the pages together every finding once, the newest day first."""
+    s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
+    noon = (s.now - timedelta(days=1)).replace(hour=12, minute=0, second=0)
+    want = set()
+    for back in range(3):
+        for g in range(3):
+            for name, one, other in (("a", admin, lo), ("b", hi, admin)):
+                ended = noon - timedelta(days=back, hours=g, minutes=5 if name == "b" else 0)
+                mid, fid = _game(s, "bd%s%d%d" % (name, back, g), one, OTHER, other, RELEASED, ended=ended)
+                want |= {fid, s.finding(fc.R_COMBAT, mid, [{"ms": 0}])}
+    with _rules(live, BUILD):
+        plain = _get(live, "findings", limit="100")
+        assert "groups" not in plain and {i["id"] for i in plain["items"]} == want
+        seen, days, q = [], [], {}
+        for _page in range(10):
+            body = _get(live, "findings", by_day="1", limit="2", **q)
+            ids = [i for g in body["groups"] for x in g["list"] for i in x["finding_ids"]]
+            assert ids == [i["id"] for i in body["items"]] and body["groups_total"] == 6
+            assert all((g["games"], g["findings"]) == (3, 6) for g in body["groups"])
+            seen += ids
+            days += [(g["day"], {p["steam_id"] for p in g["players"]}) for g in body["groups"]]
+            if body["next_before"] is None:
+                break
+            q = {"before": str(body["next_before"])}
+        assert sorted(seen) == sorted(want) and len(seen) == 36
+        # no identity or combat record is stored, so nobody is named: each group is of its games' two players
+        assert days == [((noon.date() - timedelta(days=b)).isoformat(), {S_ADMIN, live.ids[other]})
+                        for b in range(3) for other in ("slo", "shi")]
+        late = body["found_late"]                                   # all found just now; yesterday's are not late
+        assert (late["findings"], late["days"]) == (24, [(noon.date() - timedelta(days=b)).isoformat() for b in (1, 2)])
+
+
 def test_what_a_record_states_of_its_file_is_said_beside_the_release_it_is_compared_with(live, table):
     s, lo, hi = table, live.ids["lo"], live.ids["hi"]
     ours, another = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "1a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
     _mid, fid = _game(s, "own12", lo, OTHER, hi, RELEASED)
 
-    def words(*stated):
+    def words(*stated, **asked):
         s._do("UPDATE seat_evidence SET payload = CAST(:p AS jsonb) WHERE stable_game_key = 'own12' "
               "AND dll_sha256 = :h", {"p": json.dumps({"dll_id": list(stated)} if stated else {}), "h": OTHER})
-        (it,) = [i for i in _get(live, "findings")["items"] if i["id"] == fid]
+        (it,) = [i for i in _get(live, "findings", **asked)["items"] if i["id"] == fid]
         return it["build"]["file_words"]
     (named,) = _run_on(live, lambda run: run("SELECT display_name n FROM players WHERE steam_id = :s",
                                              {"s": live.ids["slo"]}))
@@ -426,6 +662,13 @@ def test_what_a_record_states_of_its_file_is_said_beside_the_release_it_is_compa
               "'abc', :h)", {"h": OTHER})                          # the record's own file, under another variant
         assert words(ours, 1512) is None
         s._do("DELETE FROM mod_release_digests WHERE dll_sha256 <> :h", {"h": RELEASED})
+        assert words(ours, 1512).startswith(changed)
+        _register(s, OTHER, "beta")                                # as a beta, under another version and commit
+        assert words(ours, 1512) is None
+        s._do("DELETE FROM mod_release_digests WHERE dll_sha256 <> :h", {"h": RELEASED})
+        assert _run_on(live, lambda run: ob.ob_add(run, [OTHER], None, S_ADMIN)) == [OTHER]
+        assert words(ours, 1512, own_builds="1") is None            # marked as a beta version
+        assert _run_on(live, lambda run: ob.ob_remove(run, [OTHER])) == [OTHER]
         assert words(ours, 1512).startswith(changed)
 
         async def again():

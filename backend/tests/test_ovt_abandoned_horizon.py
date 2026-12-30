@@ -1776,14 +1776,14 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # _quarantine_on_file +2.
     assert [r["func"] for r in census["declines"]].count("_quarantine_on_file") == 2, census["declines"]
     assert not any(r["func"] == "_quarantine_on_file" for r in census["waits"]), census["waits"]
-    assert len(census["declines"]) == 57, census["declines"]   # the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 56. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
+    assert len(census["declines"]) == 58, census["declines"]   # the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 57: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 56. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
     # The refund of a series' bets locks them in one order before its claim
     # (_refund_series_bets, FOR NO KEY UPDATE; reached from tournament_tick
     # through a forfeit): one waiter at one site. The claim after it waited on
     # the same rows before, and a plain UPDATE is not in this census. 32 + 1, 29 + 1.
     assert [r["func"] for r in census["waits"]].count("_refund_series_bets") == 1, census["waits"]
     assert len(census["waits"]) == 33, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 54, census["decline_sites"]   # the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 53. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
+    assert len(census["decline_sites"]) == 55, census["decline_sites"]   # the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 54: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 53. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
     assert len(census["wait_sites"]) == 30, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 
@@ -2300,7 +2300,8 @@ CREATE TABLE players (
     id UUID PRIMARY KEY,
     steam_id VARCHAR(20) UNIQUE NOT NULL,
     total_xp INTEGER NOT NULL DEFAULT 0,
-    gold_earned INTEGER NOT NULL DEFAULT 0
+    gold_earned INTEGER NOT NULL DEFAULT 0,
+    deleted_at TIMESTAMPTZ
 )"""
 
 # What the sink reads or writes beside the two tables under test. NO foreign

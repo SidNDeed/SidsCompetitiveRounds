@@ -150,6 +150,11 @@ def _stub_builders(monkeypatch, behave=None):
             return build
         monkeypatch.setattr(cp, b, make(name))
 
+    async def with_play(db, body):
+        # how a game was played is no part of these tests (test_admin_cheat_game.py)
+        return cp.cp_whole(db, body)
+    monkeypatch.setattr(cheat_page_direct.gm, "cgp_with_play", with_play)
+
 
 def _handle(name, req, db, actor=STEAM):
     """The read `name` of `req` as the tab's door runs it for the verified
@@ -181,8 +186,8 @@ def test_r1_3_findings_filtered_to_one_player_writes_its_row_before_the_read(mon
     details = json.loads(row["details"])
     # lane DX, D1: the row holds every argument the read used, as parsed, defaults included
     assert details["shape"] == "findings" and details["asked"] == {
-        "days": 30, "limit": 50, "before": None, "flags_only": 0, "own_builds": 0, "cheat": None, "rule": None,
-        "player": STEAM2}
+        "days": 30, "limit": 50, "before": None, "flags_only": 0, "own_builds": 0, "by_day": 0, "cheat": None,
+        "rule": None, "player": STEAM2}
     ins, com = _audit_then_read(db, "findings")
     read = db.index(lambda e: e == ("read", "findings"))
     assert ins is not None and com is not None and read is not None and ins < com < read

@@ -1826,3 +1826,217 @@ def test_the_two_marker_writers_give_their_literal_texts_and_one_text_per_number
     assert [main._qscrub_ref_marker(n) for n in (1, 2)] == ["[deleted reference 1]", "[deleted reference 2]"]
     for writer in (main._qscrub_slot_marker, main._qscrub_ref_marker):
         assert len({writer(k) for k in range(1, 11)}) == 10, writer.__name__
+
+
+# -- a report that comes behind a deletion: _quarantine_kept_text and _quarantine_same_report ------------------------
+
+LATE_SEAT, LATE_NEW_ID, ROW_KEY = 2, "deleted_0a1b2c3d", "photon_room_id"
+
+
+def _late(mode, sent, seat=LATE_SEAT):
+    """(the report as the renaming leaves it, what _report_as_sent notes of it) for a body that names IDS[seat]."""
+    now = json.loads(json.dumps(sent))
+    entry = now["players"][seat] if mode == "ffa" else now[SEATS[seat]]
+    assert entry["steam_id"] == IDS[seat], "premise"
+    entry["steam_id"], entry["display_name"] = LATE_NEW_ID, main.QSCRUB_DELETED_NAME
+    for f in main._QSCRUB_REF_FIELDS[mode]:
+        now[f] = LATE_NEW_ID if now.get(f) == IDS[seat] else now.get(f)
+    return now, (json.dumps(sent), frozenset({IDS[seat]}))
+
+
+def _named_body(mode, name, card):
+    """A report in which the seat LATE_SEAT is called `name` and seat 0, another player, picked `card`."""
+    seats = [{"steam_id": IDS[k], "display_name": name if k == LATE_SEAT else TOKENS[k],
+              "cards": [{"card_name": card, "pick_order": 1, "round_number": 1}] if k == 0 else []} for k in range(4)]
+    body = {ROW_KEY: ROOM, "reported_by_steam_id": IDS[0], "hmac_signature": "0123456789abcdef" * 4}
+    if mode == "ffa":
+        return dict(body, winner_steam_id=IDS[0], players=[dict(p, slot=k) for k, p in enumerate(seats)])
+    return dict(body, **dict(zip(SEATS, seats)))
+
+
+def _walked(mode, body):
+    return main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {IDS[LATE_SEAT]})["body"]
+
+
+@pytest.mark.parametrize("mode,seat", [("ffa", 0), ("ffa", 2), ("team", 2), ("team", 3)])
+def test_a_late_report_is_kept_without_any_text_that_quotes_the_deleted_account(mode, seat):
+    """Every text leaf of the model that the deleted player's texts were planted in, and a name of another player that
+    holds the old id: the kept text has neither the old id nor the old name. The room, every id, the signature and the
+    renamed seat are as the report has them, and the walk finds nothing to rewrite in what was kept."""
+    sent = json.loads(plant(mode, seat)[0])
+    other = sent["players"][1] if mode == "ffa" else sent[SEATS[1]]
+    other["display_name"] = "x%s" % IDS[seat]
+    now, as_sent = _late(mode, sent, seat)
+    kept = main._quarantine_kept_text(mode, json.dumps(now), as_sent)
+    assert not [t for t in (IDS[seat], TOKENS[seat]) if t.casefold() in kept.casefold()], "a quote is kept"
+    kept = json.loads(kept)
+    assert keys_of(kept) == keys_of(now)
+    was = dict(leaf_items(now))
+    for path, v in leaf_items(kept):
+        if main._qscrub_path_class(mode, path) in ("a", "room", "sig"):
+            assert v == was[path], path
+        elif path[-1] == "display_name":
+            assert v == (main.QSCRUB_TEXT_GONE if IDS[seat] in was[path] else was[path]), path
+        elif v != was[path]:
+            assert IDS[seat] in str(was[path]) or TOKENS[seat] in str(was[path]), ("a text without a quote changed", path)
+    again = main._qscrub_form(mode, json.dumps(kept), None, [ROOM], None, set())
+    assert again["changed"] is False and again["new"] is False
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_a_report_without_a_quote_or_without_a_deletion_is_kept_letter_for_letter(mode):
+    """No renamed seat, whatever the texts say; and a renamed seat whose old name and id no other text holds."""
+    quoting = json.dumps(_named_body(mode, "Poison", "Poison"))
+    assert main._quarantine_kept_text(mode, quoting, None) is quoting
+    now, as_sent = _late(mode, _named_body(mode, "Poison", "Buckshot"))
+    text = json.dumps(now)
+    assert main._quarantine_kept_text(mode, text, as_sent) is text
+
+
+QUOTE_ROWS = [("Poison", "Poison", "Poison+"), ("ann", "Cannon", "Cannoneer"),
+              ("Poison", IDS[LATE_SEAT], IDS[LATE_SEAT] + "+")]
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+@pytest.mark.parametrize("name,card,other", QUOTE_ROWS, ids=["the whole name", "a part of a word", "the id"])
+def test_two_reports_that_differ_in_a_card_quoting_the_deleted_player_are_not_one(mode, name, card, other):
+    """The one on file was rewritten by the walk, or was kept late without the quote: the second one's text would become
+    the same, and it is not taken for the same report. On a row that holds the first as it was sent, each is itself."""
+    first, second = _named_body(mode, name, card), _named_body(mode, name, other)
+    assert json.loads(_walked(mode, first)) == json.loads(_walked(mode, second)), "premise: one rewritten form"
+    (now1, sent1), (now2, sent2) = _late(mode, first), _late(mode, second)
+    kept1, kept2 = [main._quarantine_kept_text(mode, json.dumps(n), s) for n, s in ((now1, sent1), (now2, sent2))]
+    assert main._quarantine_same_report(mode, _walked(mode, first), kept2, sent2) is False
+    assert main._quarantine_same_report(mode, kept1, kept2, sent2) is False
+    assert main._quarantine_same_report(mode, json.dumps(first), kept2, sent2) is False
+    assert main._quarantine_same_report(mode, json.dumps(first), kept1, sent1) is True
+
+
+@pytest.mark.parametrize("mode", ["ffa", "team"])
+def test_a_repeat_behind_a_deletion_without_a_quote_is_the_report_on_file(mode):
+    """In each of the three forms a row can have: as it was sent, as the walk rewrote it, as a late one is kept. A report
+    with another card is another report in all three."""
+    first, second = _named_body(mode, "Poison", "Buckshot"), _named_body(mode, "Poison", "Toxic Cloud")
+    (now1, sent1), (now2, sent2) = _late(mode, first), _late(mode, second)
+    for stored in (json.dumps(first), _walked(mode, first), json.dumps(now1)):
+        assert main._quarantine_same_report(mode, stored, json.dumps(now1), sent1) is True
+        assert main._quarantine_same_report(mode, stored, json.dumps(now2), sent2) is False
+
+
+# -- a report that comes behind a deletion, before anything is written: main._report_unquoted --------------------------
+
+LATE_OLD = "22123456789012"   # an id of the id domain that fits the sixteen letters of a rarity
+LATE_MODELS = dict(MODELS, ovt=schemas.OvtMatchReport)
+LATE_MODES = sorted(LATE_MODELS)
+LATE_TEXTS = {"game_version": "1.41.0", "region": "us", "hmac_signature": "0123456789abcdef" * 4,
+              "game_id": "0b9f4c1e-0000-4000-8000-00000000abcd", "game_id_sig": "ab" * 32, "display_name": "Living",
+              "end_stats": None, "card_name": "Buckshot", "card_rarity": "Common", "death_times": "12,47"}
+# The texts that main._report_unquoted leaves alone: ids, the room, and the streams of figures.
+LATE_LEFT_ALONE = {"steam_id", "winner_steam_id", "reported_by_steam_id", "photon_room_id", "series_id", "lobby_id",
+                   "timeline"} | set(schemas.SAMPLE_STREAM_FIELDS)
+END_STATS = "1" + "|1" * 21
+
+
+def _late_report(mode, name, **texts):
+    """A report whose third seat has the id LATE_OLD and the name `name`. A text of `texts` stands in every field of that
+    name, in the report and in every seat; the other seats' display names are the text "display_name"."""
+    t = dict(LATE_TEXTS, **texts)
+    seats = [{"steam_id": LATE_OLD if k == 2 else IDS[k], "display_name": name if k == 2 else t["display_name"],
+              "end_stats": t["end_stats"], "card_offers": [{"card_name": t["card_name"], "round_number": 1}],
+              "cards": [{"card_name": t["card_name"], "card_rarity": t["card_rarity"], "pick_order": 1, "round_number": 1}]}
+             for k in range(4)]
+    told = {"death_times": t["death_times"], "kills": 3}
+    body = {"photon_room_id": ROOM, "reported_by_steam_id": IDS[0],
+            **{k: t[k] for k in ("game_version", "region", "hmac_signature")}}
+    if mode == "ffa":
+        body.update(lobby_id=LATE_TEXTS["game_id"], winner_steam_id=IDS[0],
+                    players=[dict(p, slot=k, telemetry=told) for k, p in enumerate(seats)])
+    else:
+        names = SEATS if mode == "team" else ("solo", "duo_a", "duo_b")
+        body.update(series_id=LATE_TEXTS["game_id"], game_id=t["game_id"], game_id_sig=t["game_id_sig"],
+                    **dict(zip(names, seats)), **{n + "_telemetry": told for n in names})
+        body.update({"t1_rounds_won": 3, "t2_rounds_won": 1, "winner_team": 1} if mode == "team" else
+                    {"solo_rounds_won": 2, "duo_rounds_won": 1, "winner_side": 1})
+    return LATE_MODELS[mode].model_validate(body)
+
+
+def _texts_named(node, field):
+    """Every text that stands in a field of this name, at any depth."""
+    if isinstance(node, dict):
+        return {v for k, v in node.items() if k == field and isinstance(v, str)}.union(
+            *(_texts_named(v, field) for v in node.values()))
+    return set().union(*(_texts_named(v, field) for v in node)) if isinstance(node, list) else set()
+
+
+def _text_fields(model):
+    """The names of a model's fields that can hold a text, its nested models' included."""
+    out = set()
+    for name, field in model.model_fields.items():
+        todo = [field.annotation]
+        while todo:
+            ann = todo.pop()
+            args = typing.get_args(ann)
+            if args:
+                todo.extend(args)
+            elif ann is str:
+                out.add(name)
+            elif isinstance(ann, type) and issubclass(ann, BaseModel):
+                out |= _text_fields(ann)
+    return out
+
+
+@pytest.mark.parametrize("mode", LATE_MODES)
+def test_a_late_report_loses_the_old_id_in_every_text_field_but_the_ones_named_here(mode):
+    """The fields that can hold a text are read from the model, so a new one turns this red until it is judged. The old id
+    is planted in each in turn, inside a longer text: the marker stands there afterwards, and nothing else has changed.
+    The region is not planted: an id does not fit its eight letters. What is left passes the model and reads the same."""
+    fields = _text_fields(LATE_MODELS[mode]) - LATE_LEFT_ALONE
+    assert fields == set(LATE_TEXTS) - ({"game_id", "game_id_sig"} if mode == "ffa" else set())
+    for field in sorted(fields - {"region"}):
+        report = _late_report(mode, "Qzxvlate", **{field: "x" + LATE_OLD})
+        main._report_unquoted(report, {LATE_OLD: "Qzxvlate"})
+        got = report.model_dump(mode="json")
+        marker = main.QSCRUB_TEXT_SHORT if field == "card_rarity" else main.QSCRUB_TEXT_GONE
+        assert _texts_named(got, field) - {"Qzxvlate"} == {marker}, ("the old id stays", field)
+        assert got == _late_report(mode, "Qzxvlate", **{field: marker}).model_dump(mode="json"), field
+
+
+GONE_TEXT, SHORT_TEXT = main.QSCRUB_TEXT_GONE, main.QSCRUB_TEXT_SHORT
+LATE_NAME_ROWS = [
+    ("game_version", "a", "v1.1.2.a75ee335a", None), ("game_version", "1", "1.41.0", None),
+    ("game_version", "a", "v1.1.2.a75ee335a by a", GONE_TEXT), ("game_version", "poison", "1.41.0-Poison", GONE_TEXT),
+    ("region", "us", "us", None), ("region", "Ann", "by ann", SHORT_TEXT),
+    ("card_rarity", "common", "Common", None), ("card_rarity", "ann", "by Ann", SHORT_TEXT),
+    ("death_times", "12", "12,47.5", None), ("death_times", "ann", "12 Ann", GONE_TEXT),
+    ("end_stats", "1", END_STATS, None), ("end_stats", "ann", "by Ann", GONE_TEXT),
+    ("card_name", "Poison", "Poison", None), ("card_name", "ann", "Cannon", None),
+    ("display_name", "ann", "Joanna", None), ("hmac_signature", "ab", "ab" * 32, None)]
+
+
+@pytest.mark.parametrize("mode", LATE_MODES)
+@pytest.mark.parametrize("field,name,text,left", LATE_NAME_ROWS,
+                         ids=["%s-%s-%d" % (r[0], r[1], k) for k, r in enumerate(LATE_NAME_ROWS)])
+def test_a_late_report_loses_the_old_name_only_where_it_tells_nothing_of_the_game(mode, field, name, text, left):
+    """`left` None: the text stays as it was sent. A card called like the player, a version with its build, a row of
+    figures and another player's name that has the old one as a piece stay; a text around the name goes."""
+    report = _late_report(mode, name, **{field: text})
+    main._report_unquoted(report, {LATE_OLD: name})
+    want = _late_report(mode, name, **{field: text if left is None else left})
+    assert report.model_dump(mode="json") == want.model_dump(mode="json")
+    main._report_unquoted(report, {LATE_OLD: name})
+    assert report.model_dump(mode="json") == want.model_dump(mode="json"), "a second time changes nothing"
+
+
+@pytest.mark.parametrize("mode", LATE_MODES)
+def test_a_journal_row_from_before_the_deletion_still_holds_the_same_report_sent_again(mode):
+    """The row has the quote, the report sent again has the marker in its place: one report. A row that is itself without
+    the quote holds it too. A report with another card is another one in both."""
+    sent = _late_report(mode, "Qzxvlate", game_version="by Qzxvlate", region="Qzxvlate"[:8])
+    again, other = sent.model_copy(deep=True), _late_report(
+        mode, "Qzxvlate", game_version="by Qzxvlate", region="Qzxvlate"[:8], card_name="Poison")
+    for report in (again, other):
+        main._report_unquoted(report, {LATE_OLD: "Qzxvlate"})
+    assert again.game_version == main.QSCRUB_TEXT_GONE and again.region == main.QSCRUB_TEXT_SHORT, "premise"
+    for stored in (sent.model_dump(mode="json"), again.model_dump_json()):
+        assert main._journal_holds_report(stored, again) is True
+        assert main._journal_holds_report(stored, other) is False

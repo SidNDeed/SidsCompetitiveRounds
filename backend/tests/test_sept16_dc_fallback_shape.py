@@ -1789,6 +1789,9 @@ ENDS_A_DEFERRAL = {
     # 'cancelled' with invalidated_at; a deferred row ends by the first way,
     # the row leaving the open statuses, as account deletion's does.
     "_ban_void_apply": {"cancelled"},
+    # The deletion of one account ends its running 2v2 as /team/series/report-dc
+    # does: 'dc_incomplete', left to staff.
+    "_deletion_end_team_series": {"dc_incomplete"},
     "_team_lock_family_pick": {"cancelled"},
     "_team_relock_existing_series": {CLEARS_THE_MARKER},
     "team_lobby_start": {CLEARS_THE_MARKER},
@@ -2890,6 +2893,9 @@ LIVENESS_VETO_READERS = {
     # poll and leave: no publisher locks an ffa row, so it cannot be
     # serialized against one.
     "_ffa_assembly_verdict": "OPEN",
+    # Account deletion asks what the ffa leave asks, under the ffa lobby row's
+    # lock, which no publisher takes.
+    "_ffa_deletion_closes": "OPEN",
     "_ffa_game_in_progress_tristate": "HELPER",
     "_ffa_poll_locked_payload": "REPORTED",
 }

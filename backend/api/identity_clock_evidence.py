@@ -422,24 +422,42 @@ async def ice_store_record(db, env: dict, rec: dict, seat_id, other_id, header_v
     The clock sample and the class are those of the FIRST stored post; a
     retry of identical bytes answers already_recorded and stores nothing.
     Serialized per seat by a transaction advisory lock (hourly cap, first
-    record rule). Returns the answer body; raises EvidenceRefused(409/429)."""
+    record rule). A record stored and the first conflict mark of a record take
+    the game back to not final (`reopen`). Returns the answer body; raises
+    EvidenceRefused(409/429)."""
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
                      {"k": "identity_clock:" + str(seat_id)})
     digest = hashlib.sha256(env["record_bytes"]).hexdigest()
     prior = (await db.execute(text(
-        "SELECT id, attach_key, other_player_id, payload_sha256 FROM identity_clock_evidence "
-        "WHERE stable_game_key = :k AND seat_player_id = :s FOR UPDATE"),
+        "SELECT id, attach_key, other_player_id, payload_sha256, conflict_at "
+        "  FROM identity_clock_evidence "
+        "WHERE stable_game_key = :k AND seat_player_id = :s"),
         {"k": env["stable"], "s": seat_id})).mappings().first()
+    # A final game is taken back to not final when a record is stored for it or a
+    # record gets its first conflict mark, for the reasons, in the order and with
+    # the exceptions of seat_evidence.store_record.
+    reopen = text(
+        "UPDATE identity_clock_games SET finalized_at = NULL "
+        "WHERE stable_game_key = :k AND pair_lo = LEAST(CAST(:s AS uuid), CAST(:o AS uuid)) "
+        "  AND pair_hi = GREATEST(CAST(:s AS uuid), CAST(:o AS uuid)) "
+        "  AND NOT EXISTS (SELECT 1 FROM identity_clock_evidence e "
+        "    WHERE e.stable_game_key = identity_clock_games.stable_game_key "
+        "      AND LEAST(e.seat_player_id, e.other_player_id) = identity_clock_games.pair_lo "
+        "      AND GREATEST(e.seat_player_id, e.other_player_id) = identity_clock_games.pair_hi "
+        "      AND e.lists_purged_at IS NOT NULL)")
     if prior is not None:
         if (prior["attach_key"] == env["attach"] and prior["other_player_id"] == other_id
                 and prior["payload_sha256"] == digest):
             return {"status": "already_recorded"}
         kind = ("attach_key" if prior["attach_key"] != env["attach"]
                 else "other_seat" if prior["other_player_id"] != other_id else "payload")
-        await db.execute(text(
-            "UPDATE identity_clock_evidence SET conflict_at = COALESCE(conflict_at, now()), "
-            "  conflict_kind = COALESCE(conflict_kind, :ck) WHERE id = :i"),
-            {"ck": kind, "i": prior["id"]})
+        async with se.upload_limits(db):
+            if prior["conflict_at"] is None:
+                await db.execute(reopen, {"k": env["stable"], "s": seat_id, "o": prior["other_player_id"]})
+            await db.execute(text(
+                "UPDATE identity_clock_evidence SET conflict_at = COALESCE(conflict_at, now()), "
+                "  conflict_kind = COALESCE(conflict_kind, :ck) WHERE id = :i"),
+                {"ck": kind, "i": prior["id"]})
         await db.commit()
         raise se.EvidenceRefused(409, "conflict")
     recent = (await db.execute(text(
@@ -448,19 +466,21 @@ async def ice_store_record(db, env: dict, rec: dict, seat_id, other_id, header_v
     if recent >= W["hourly_cap"]:
         raise se.EvidenceRefused(429, "seat_hourly_cap")
     ok = clock["state"] == "ok"
-    await db.execute(text(
-        "INSERT INTO identity_clock_evidence (stable_game_key, attach_key, seat_player_id, "
-        "  other_player_id, header_mod_version, consts_version, payload, payload_sha256, "
-        "  payload_bytes, post_clock, post_proc, post_sw_ms, post_unity_ms, post_photon_ts, "
-        "  conn_class, conn_ranges) "
-        "VALUES (:k, :a, :s, :o, :hv, :cv, CAST(:p AS jsonb), :dg, :n, :pc, :pp, "
-        "  CAST(:sw AS bigint), CAST(:un AS bigint), CAST(:ph AS integer), :cc, :cr)"),
-        {"k": env["stable"], "a": env["attach"], "s": seat_id, "o": other_id,
-         "hv": header_version, "cv": rec["consts"], "p": env["record_text"], "dg": digest,
-         "n": len(env["record_bytes"]), "pc": clock["state"],
-         "pp": clock["proc"] if ok else None, "sw": clock["sw"] if ok else None,
-         "un": clock["unity"] if ok else None, "ph": clock["photon"] if ok else None,
-         "cc": conn_class, "cr": conn_ranges})
+    async with se.upload_limits(db):
+        await db.execute(reopen, {"k": env["stable"], "s": seat_id, "o": other_id})
+        await db.execute(text(
+            "INSERT INTO identity_clock_evidence (stable_game_key, attach_key, seat_player_id, "
+            "  other_player_id, header_mod_version, consts_version, payload, payload_sha256, "
+            "  payload_bytes, post_clock, post_proc, post_sw_ms, post_unity_ms, post_photon_ts, "
+            "  conn_class, conn_ranges) "
+            "VALUES (:k, :a, :s, :o, :hv, :cv, CAST(:p AS jsonb), :dg, :n, :pc, :pp, "
+            "  CAST(:sw AS bigint), CAST(:un AS bigint), CAST(:ph AS integer), :cc, :cr)"),
+            {"k": env["stable"], "a": env["attach"], "s": seat_id, "o": other_id,
+             "hv": header_version, "cv": rec["consts"], "p": env["record_text"], "dg": digest,
+             "n": len(env["record_bytes"]), "pc": clock["state"],
+             "pp": clock["proc"] if ok else None, "sw": clock["sw"] if ok else None,
+             "un": clock["unity"] if ok else None, "ph": clock["photon"] if ok else None,
+             "cc": conn_class, "cr": conn_ranges})
     await db.commit()
     return {"status": "recorded"}
 
@@ -498,6 +518,20 @@ async def ice_registries(db) -> dict:
             "game_files": {(int(r[0]), r[1]) for r in rows}}
 
 
+# Whether the game (g) has a seat record that its last judging did not read: one
+# whose id is not among the seat records of the game's signature, the only part
+# between two bars that holds no colon (ice_evaluate_one).
+_UNSEEN_SEAT_RECORD = (
+    "EXISTS (SELECT FROM seat_evidence s WHERE s.stable_game_key = g.stable_game_key "
+    "          AND LEAST(s.seat_player_id, s.other_player_id) = g.pair_lo "
+    "          AND GREATEST(s.seat_player_id, s.other_player_id) = g.pair_hi "
+    "          AND g.signature !~ ('[|]([^|:]*,)?' || CAST(s.id AS text) || '(,[^|:]*)?[|]'))")
+
+
+# As in the seat lane (seat_evidence._CANDIDATES): with a revision loaded every
+# game not yet final, and every final one with lists that another revision
+# judged or that has a seat record its judging did not read; with none only the
+# games not yet attached to their match.
 _ICE_CANDIDATES = text(
     "SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
     "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
@@ -510,10 +544,12 @@ _ICE_CANDIDATES = text(
     "    ON u.k = CAST(e.stable_game_key AS text) "
     "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
     "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
-    " WHERE g.finalized_at IS NULL "
+    " WHERE " + se.open_or_untied("e.seat_player_id", "e.other_player_id") +
+    "   AND ((g.finalized_at IS NULL "
+    "        AND (CAST(:rev AS varchar) IS NOT NULL OR g.match_id IS NULL)) "
     "    OR (CAST(:rev AS varchar) IS NOT NULL "
-    "        AND g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
-    "        AND e.lists_purged_at IS NULL) "
+    "        AND (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) OR " + _UNSEEN_SEAT_RECORD + ") "
+    "        AND e.lists_purged_at IS NULL)) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id) "
     " ORDER BY seen NULLS FIRST, rx LIMIT CAST(:lim AS int)")
@@ -537,18 +573,18 @@ async def ice_fit_for(db, seat_id, proc) -> tuple:
 
 async def ice_views(db, key, rows) -> list:
     """The evaluation input of each identity record: the record, the server's
-    observations of its first post, the seat record's stated build tuple for
-    the same seat and attach key, the build the OTHER seat relayed for it,
-    and the process clock fit."""
+    observations of its first post, the build tuple stated by the seat record of
+    the same two seats and attach key, the build the OTHER seat relayed for it
+    in its record of the same two seats, and the process clock fit."""
     seat_rows = (await db.execute(text(
-        "SELECT seat_player_id, attach_key, build_version, build_variant, build_commit, "
-        "       dll_sha256, payload FROM seat_evidence WHERE stable_game_key = :k"),
+        "SELECT seat_player_id, other_player_id, attach_key, build_version, build_variant, "
+        "       build_commit, dll_sha256, payload FROM seat_evidence WHERE stable_game_key = :k"),
         {"k": key})).mappings().all()
-    by = {(r["seat_player_id"], r["attach_key"]): r for r in seat_rows}
+    by = {(r["seat_player_id"], r["other_player_id"], r["attach_key"]): r for r in seat_rows}
     views = []
     for r in rows:
-        own = by.get((r["seat_player_id"], r["attach_key"]))
-        oth = by.get((r["other_player_id"], r["attach_key"]))
+        own = by.get((r["seat_player_id"], r["other_player_id"], r["attach_key"]))
+        oth = by.get((r["other_player_id"], r["seat_player_id"], r["attach_key"]))
         build = None
         if own is not None and own["build_version"] is not None:
             build = (own["build_version"], own["build_variant"] or "", own["build_commit"] or "",
@@ -577,15 +613,16 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         "INSERT INTO identity_clock_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
     g = (await db.execute(text(
-        "SELECT signature, first_seen_at, finalized_at, evaluated_rev FROM identity_clock_games "
-        "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi FOR UPDATE"),
+        "SELECT g.signature, g.first_seen_at, g.finalized_at, g.evaluated_rev, " + _UNSEEN_SEAT_RECORD
+        + " AS unseen FROM identity_clock_games g "
+        "WHERE g.stable_game_key = :k AND g.pair_lo = :lo AND g.pair_hi = :hi FOR UPDATE OF g"),
         {"k": key, "lo": lo, "hi": hi})).mappings().first()
     rev = rs.rev if rs is not None else None
-    if g["finalized_at"] is not None and (rev is None or g["evaluated_rev"] == rev):
+    if g["finalized_at"] is not None and (rev is None or (g["evaluated_rev"] == rev and not g["unseen"])):
         return "final", 0, 0, False
     rows = (await db.execute(text(
         "SELECT id, seat_player_id, other_player_id, attach_key, payload, header_mod_version, "
-        "       conflict_at, conn_class, conn_ranges, post_clock, post_proc, lists_purged_at "
+        "       conflict_at, conn_class, conn_ranges, post_clock, post_proc, lists_purged_at, received_at "
         "  FROM identity_clock_evidence "
         " WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
         "   AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id"),
@@ -602,14 +639,18 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         {"keys": keys, "lo": lo, "hi": hi, "lag": ICE_READY_LAG_S, "one": 1})).mappings().first()
     named, other_key = se.attached_records(rows, match)
     shown = named if match is not None else list(rows)
-    views = await ice_views(db, key, shown)
-    paired = icm.icm_pair_view(views, regs)["paired"]
-    named_ids = {r["id"] for r in named}
+    # The signature's seat records are read before ice_views reads them. One that
+    # is stored between the two statements is then judged now, and once more at
+    # the next visit of a game that is not final. Read after, it would stand in
+    # the signature of a judging that never saw it: the next visit finds no change.
     seat_ids = (await db.execute(text(
         "SELECT string_agg(CAST(id AS varchar), ',' ORDER BY id) FROM seat_evidence "
         "WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
         "  AND GREATEST(seat_player_id, other_player_id) = :hi"),
         {"k": key, "lo": lo, "hi": hi})).scalar()
+    views = await ice_views(db, key, shown)
+    paired = icm.icm_pair_view(views, regs)["paired"]
+    named_ids = {r["id"] for r in named}
     fits = ",".join("%s" % v["fit_rows"] for v in views)
     sig = "%s|%s|%s|%s" % (match["id"] if match else "-",
                            ",".join("%d:%d:%d" % (r["id"], 1 if r["conflict_at"] else 0,
@@ -644,14 +685,14 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         errors = raised
         dedup = ice_dedup_key(key, lo, hi)
         stored = await se.stored_findings(db, dedup)
-        same = se.same_records(g["evaluated_rev"], rev, g["signature"], sig)
+        same = ice_same_records(g["evaluated_rev"], rev, g["signature"], sig)
         rows_of = se.row_reader(rs, lambda: icm.icm_subjects(views, regs))
         produced = set()
         for rule, det in findings:
-            det = se.with_unanswered_rows(stored, rule, det, rows_of, rev)
+            det = se.with_unanswered_rows(stored, rule, se.judged_with(det, named), rows_of, rev)
             fid = await se.upsert_finding(db, "game", dedup, rule.id, rev, match["id"], det)
             produced.add(rule.id)
-            await se.post_finding(db, fid, rs, same)
+            await se.post_finding(db, fid, rs, se.same_for_finding(stored, rule.id, named, same))
         fired = len(findings)
         # A rule that raised gave no answer: then no finding of the game is
         # removed (seat_evidence.evaluate_one).
@@ -694,18 +735,29 @@ async def ice_games_pass(session_factory, state=None, limit: int = ICE_GAMES_PER
     for key, lo, hi, *_ in cands:
         async with session_factory() as db:
             try:
-                st, fired, errors, done = await ice_evaluate_one(db, key, lo, hi, regs, rs)
-                await db.commit()
+                st, fired, errors, done = await se.visit(
+                    db, (lo, hi), rs, lambda rules: ice_evaluate_one(db, key, lo, hi, regs, rules))
                 se.visit_ended("identity", key, lo, hi)
             except Exception as exc:          # noqa: BLE001 -- counted, next game
                 se.visit_failed("identity", key, lo, hi)
                 await db.rollback()
                 st, fired, errors, done = "error:" + type(exc).__name__, 0, 0, False
         stats[st] = stats.get(st, 0) + 1
-        stats["evaluated"] += 1 if done else 0
+        stats["evaluated"] += 1 if done and st != "evaluated" else 0
         stats["fired"] += fired
         stats["rule_errors"] += errors
     return stats
+
+
+def ice_same_records(was_rev, rev, was_signature, signature):
+    """se.same_records, and False as well where the game has a seat record that
+    its last judging did not have: ice_views reads the builds from those, and
+    the signature names them in its third part (ice_evaluate_one). One that the
+    retention took is not new, and a signature of another form says nothing."""
+    had, has = (was_signature or "").split("|"), signature.split("|")
+    if len(had) == len(has) and not set(has[2].split(",")) <= {"-", *had[2].split(",")}:
+        return False
+    return se.same_records(was_rev, rev, was_signature, signature)
 
 
 async def ice_purge_pass(session_factory) -> dict:

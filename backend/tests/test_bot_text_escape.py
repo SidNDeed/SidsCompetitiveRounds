@@ -2067,9 +2067,9 @@ KEY_CLASSES = {
         player player1_name player2_name players reporter_name sender_name sender_name_raw subject_name
         t1a_name t1b_name t2a_name t2b_name tag_name waiting_on winner_name
         card_name cards pending_match pending_match_label reason_text region_breakdown sentence
-        top_card top_card_names held mod_version muted recorded""",
+        top_card top_card_names held mod_version muted recorded beta_words""",
     "free": """
-        beta_words body comment description description_snippet detail error message subject subject_raw
+        body comment description description_snippet detail error message subject subject_raw
         cards_summary connection_summary evidence_summary line match_context point_progress
         telemetry_summary""",
     "admin": """
@@ -2327,10 +2327,22 @@ CENSUS_MUTANTS = [
     ("review line, two", '    return line if isinstance(line, str) and line else "review: no line"',
      '    return _escape_text(line) if isinstance(line, str) and line else "review: no line"',
      "'line' reaches a md slot through text + text"),
-    ("flag build, none", 'value=_flag_embed_text(f.get("beta_words"), 300)', 'value=f.get("beta_words")',
-     "'beta_words' reaches a md slot raw"),
-    ("flag build, two", 'value=_flag_embed_text(f.get("beta_words"), 300)',
-     'value=_flag_embed_text(_escape_text(f.get("beta_words")), 300)', "'beta_words' reaches a md slot through text + text"),
+    ("flag build, none", 'value=_escape_md(f.get("beta_words"), 300)', 'value=f.get("beta_words")',
+     "'beta_words' reaches a md slot raw at poll_anticheat_flags"),
+    ("flag build, two", 'value=_escape_md(f.get("beta_words"), 300)',
+     'value=_escape_md(_escape_md(f.get("beta_words")), 300)',
+     "'beta_words' reaches a md slot through name + name at poll_anticheat_flags"),
+    ("flag build, the other helper", 'value=_escape_md(f.get("beta_words"), 300)',
+     'value=_flag_embed_text(f.get("beta_words"), 300)',
+     "'beta_words' reaches a md slot through text at poll_anticheat_flags"),
+    ("2v2 or FFA flag build, none", 'value=_escape_md(f.get("beta_words"), 600)', 'value=f.get("beta_words")',
+     "'beta_words' reaches a md slot raw at _mode_flag_embed"),
+    ("2v2 or FFA flag build, two", 'value=_escape_md(f.get("beta_words"), 600)',
+     'value=_escape_md(_escape_md(f.get("beta_words")), 600)',
+     "'beta_words' reaches a md slot through name + name at _mode_flag_embed"),
+    ("2v2 or FFA flag build, the other helper", 'value=_escape_md(f.get("beta_words"), 600)',
+     'value=_flag_embed_text(f.get("beta_words"), 600)',
+     "'beta_words' reaches a md slot through text at _mode_flag_embed"),
     ("flag cards, none", 'value=_flag_embed_text(f.get("cards_summary"), 650)', 'value=f.get("cards_summary")',
      "'cards_summary' reaches a md slot raw"),
     ("flag cards, two", 'value=_flag_embed_text(f.get("cards_summary"), 650)',

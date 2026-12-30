@@ -568,7 +568,7 @@ def _fn_src(src, name):
     return ast.get_source_segment(src, fn)
 
 
-_WRITE = re.compile(r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-z_]+)", re.I)
+_WRITE = re.compile(r"\b(?:INSERT\s+INTO|(?<!FOR )UPDATE|DELETE\s+FROM)\s+([a-z_]+)", re.I)   # FOR UPDATE OF g: a lock
 
 
 def _written(src):
@@ -579,7 +579,7 @@ def test_s5_the_route_writes_only_the_identity_table():
     route = _fn_src(SRC["main.py"], "submit_identity_clock_evidence")
     assert not _written(route) and "db.add" not in route
     assert _written(_fn_src(SRC["identity_clock_evidence.py"], "ice_store_record")) == {
-        "identity_clock_evidence"}
+        "identity_clock_evidence", "identity_clock_games"}      # the game's row: back to not final
     assert _written(_fn_src(SRC["identity_clock_evidence.py"], "ice_register_game_file")) == {
         "game_file_digests"}
 
@@ -625,3 +625,19 @@ def test_q5_advisory_only_nothing_here_refuses_rates_or_voids():
     for word in ("auto_invalidated = true", "auto_invalidated=True", "UPDATE matches",
                  "UPDATE players", "DELETE FROM matches", "UPDATE ranked_series"):
         assert word not in ev, word
+
+
+@pytest.mark.parametrize("was_rev, was, now, want", [
+    ("r-old", "m|7:0:1|4|2", "m|7:0:1|4,5|2", False),        # RED BEFORE: a seat record came
+    ("r-new", "m|7:0:1|4|2", "m|7:0:1|4,5|2", False),        # under the same rule set too
+    ("r-old", "m|7:0:1|-|2", "m|7:0:1|4|2", False),          # the first one
+    ("r-old", "m|7:0:1|14|2", "m|7:0:1|4|2", False),         # an id is compared whole
+    ("r-old", "m|7:0:1|4,5|2", "m|7:0:1|4,5|3", True),       # the same records, one more fit row
+    ("r-old", "m|7:0:1|4,5|2", "m|7:0:1|4|2", True),         # one that the retention took
+    ("r-old", "m|7:0:1|4|2", "m|7:0:1|-|2", True),           # and the last one
+    ("r-old", "m|7:0:1|4|2", "m|7:0:1,8:0:1|4|2", False),    # an identity record, as before
+    ("r-new", "m|7:0:1|4|2", "m|7:0:1|4|2", None),
+    ("r-old", "", "m|7:0:1|4|2", None),                      # a signature that names nothing says nothing
+    (None, None, "m|7:0:1|-|2", False)])
+def test_a_seat_record_the_last_judging_did_not_have_is_new_to_the_identity_lane(was_rev, was, now, want):
+    assert ice.ice_same_records(was_rev, "r-new", was, now) is want

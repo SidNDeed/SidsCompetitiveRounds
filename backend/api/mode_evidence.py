@@ -91,6 +91,8 @@ async def post_mode_finding(db, finding_id: int, rs) -> str:
     marked = [p for p in players if str(p["id"]) == details["player"]]
     if not marked:
         return "no_game"
+    if await se.any_gone(db, [p["id"] for p in players]):
+        return "closed"
     if rule.post_since is not None and marked[0]["ended_at"] < rule.post_since:
         return "shadow"
     flag = se.review_flag_payload(rs, rule, f["id"], details)
@@ -99,12 +101,18 @@ async def post_mode_finding(db, finding_id: int, rs) -> str:
     det = json.dumps(flag)
     if f["flag_id"] is not None:
         # A reviewed flag keeps the details its verdict was given on, as in
-        # seat_evidence.post_finding.
+        # seat_evidence.post_finding, and its game. An open one follows the
+        # finding to a newer last game of the day and is posted again for it.
+        column = FLAG_COLUMN[f["mode"]]
         await db.execute(text(
-            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
+            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb), " + column + " = CAST(:g AS uuid), "
+            "  discord_posted_at = CASE WHEN " + column + " = CAST(:g AS uuid) THEN discord_posted_at END, "
+            "  discord_evidence_revision = discord_evidence_revision "
+            "    + CASE WHEN flag_details IS NOT DISTINCT FROM CAST(:d AS jsonb) THEN 1 ELSE 0 END "
             "WHERE id = :fid AND reviewed_at IS NULL "
-            "  AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
-            {"d": det, "fid": f["flag_id"]})
+            "  AND (flag_details IS DISTINCT FROM CAST(:d AS jsonb) "
+            "       OR " + column + " IS DISTINCT FROM CAST(:g AS uuid))"),
+            {"d": det, "fid": f["flag_id"], "g": str(f["game_id"])})
         return "updated"
     fid = (await db.execute(text(
         "INSERT INTO flagged_matches (id, " + FLAG_COLUMN[f["mode"]] + ", player_steam_ids, flag_reason, "
@@ -148,6 +156,25 @@ UNFOUND = text(
     "        CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END) "
     "   AND NOT (CAST(:failed AS boolean) AND unfound_rev IS NOT DISTINCT FROM CAST(:rev AS varchar) "
     "            AND unfound_at >= computed_at)")
+
+
+# A player's day that holds a game with a deleted player is closed
+# (seat_evidence.open_pair): the findings' keys of every such day.
+_DAY = "'|' || to_char((m.ended_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') "
+_SINCE = "m.ended_at >= CAST((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int) - 1 AS timestamp) AT TIME ZONE 'UTC' "
+CLOSED_DAYS = text(
+    "SELECT 'mode 2v2|' || CAST(q.id AS text) || " + _DAY +
+    "  FROM team_matches m JOIN players q ON q.id IN (m.t1a_id, m.t1b_id, m.t2a_id, m.t2b_id) "
+    " WHERE " + _SINCE + " AND EXISTS (SELECT 1 FROM players gone WHERE gone.deleted_at IS NOT NULL "
+    "        AND gone.id IN (m.t1a_id, m.t1b_id, m.t2a_id, m.t2b_id)) "
+    "UNION SELECT 'mode ffa|' || CAST(q.player_id AS text) || " + _DAY +
+    "  FROM ffa_matches m JOIN ffa_match_players q ON q.match_id = m.id "
+    " WHERE " + _SINCE + " AND EXISTS (SELECT 1 FROM ffa_match_players t JOIN players gone ON gone.id = t.player_id "
+    "        WHERE t.match_id = m.id AND NOT t.absent AND gone.deleted_at IS NOT NULL)")
+
+
+async def _closed_days(timed, days_back) -> set:
+    return set((await timed.execute(CLOSED_DAYS, {"days_back": days_back})).scalars().all())
 
 
 async def _day_rows(timed, rs, rule, days_back, opened):
@@ -265,12 +292,15 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
             timed = _Timed(db, end)
             try:
                 days_back = rule.sitting[1]["window_days"] - 1
-                items = rs.mode_items(rule, await _day_rows(timed, rs, rule, days_back, {}))
+                closed = await _closed_days(timed, days_back)
+                items = [i for i in rs.mode_items(rule, await _day_rows(timed, rs, rule, days_back, {}))
+                         if i[1] not in closed]
                 if rule.effect != "flag":
                     stats["evaluated"] += 1
                     stats["notes"] += len(items)
                     continue
-                days = {"rid": rule.id, "days_back": days_back, "produced": [i[1] for i in items]}
+                named = [i[1] for i in items]
+                days = {"rid": rule.id, "days_back": days_back, "produced": named + sorted(closed)}
                 # All that may read the days again stands before the first write:
                 # post_mode_finding locks a posted finding's flag until the
                 # commit, and a verdict on that flag waits for it.
@@ -283,9 +313,11 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
                         refused += 1
                 removed = (await timed.execute(NOT_PRODUCED, days)).rowcount
                 if marks:
-                    await timed.execute(se._FOUND_AGAIN, {"s": "sitting", "pk": days["produced"],
-                                                          "pr": [rule.id for _k in days["produced"]]})
+                    await timed.execute(se._FOUND_AGAIN, {"s": "sitting", "pk": named,
+                                                          "pr": [rule.id for _k in named]})
                     await timed.execute(UNFOUND, dict(days, rev=rs.rev, answered=answered, failed=bool(failed)))
+                if not await se.no_deletion_runs(timed) or await _closed_days(timed, days_back) != closed:
+                    raise se.GameClosed()     # judged again by the next run
                 await db.commit()
             except Exception as exc:          # noqa: BLE001 -- counted, next rule
                 await db.rollback()
