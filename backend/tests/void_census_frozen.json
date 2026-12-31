@@ -1,0 +1,1808 @@
+{
+ "backend/api/admin_cheat_game.py | const:CGP_MATCH_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_game.py | const:CGP_SEAT_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:FINDINGS_SELECT | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:GAME_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:MODE_PLAYERS_SQL | team_matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:PLAYERS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:PLAYER_FINDINGS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:PLAYER_FINDINGS_TOTAL_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:PLAYER_FLAGS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:PLAYER_GAMES_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:RULE_DAILY_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:_MODE_VALID | team_matches,team_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | const:_PLAYER_WINDOW | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | sitting_games_sql | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_page.py | window_cte | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_play.py | const:PL_BUILDS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_play.py | const:PL_BUILD_SQL | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/admin_cheat_play.py | const:PL_COMBAT_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_play.py | const:PL_GAMES_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_play.py | const:PL_HANDS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_play.py | const:PL_ONE_GAMES_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_play.py | const:PL_SHOTS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_play.py | const:PL_USUAL_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_team.py | const:TM_SEATED_SQL | team_matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_team.py | const:_TM_ARM | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/admin_cheat_team.py | const:_TM_FIND | team_matches,team_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_cheat_team.py | const:_TM_WINDOW | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 4
+ },
+ "backend/api/admin_evidence.py | _window_cte | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/admin_evidence.py | const:GAME_ROWS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:PAIR_BASELINE_SQL | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/admin_evidence.py | const:R1_CODE_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:R1_ID_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:R2_GAME_SERIES_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:R2_SERIES_ROW_SQL | ranked_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:R2_SERIES_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:R3_PAIR_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:R4_PLAYER_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_evidence.py | const:SEAT_BASELINE_SQL | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/admin_evidence.py | match_row_select | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/admin_overview.py | const:SQL_FILE_NUMBERS | matches,ranked_series": {
+  "classes": "ADMIN 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/admin_overview.py | const:SQL_USUAL | matches,ranked_series": {
+  "classes": "ADMIN 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 4
+ },
+ "backend/api/card_evidence.py | admin_view | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/card_evidence.py | const:_MATCH | matches,ranked_series": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/combat_evidence.py | evaluate_game | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/combat_player_events.py | const:COMBAT_RECORDS_FOR_MATCHES_SQL | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/flag_evidence.py | const:MODE_FLAGS_SQL | team_matches,team_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/flag_evidence.py | fetch_flag_context_rows | matches,ranked_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/flag_now.py | const:FN_FINDINGS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/game_identity.py | const:_CANDIDATES | matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/game_identity.py | const:_CANDIDATES | team_matches,team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/identity_clock_evidence.py | ice_admin_view | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/identity_clock_evidence.py | ice_evaluate_one | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _ban_void_apply | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _ban_void_lock | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _ban_void_lock | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _broadcast_tournament_display | ranked_series": {
+  "classes": "LIVE-STATE 1, ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 2,
+  "tests": 1
+ },
+ "backend/api/main.py | _card_leaders_rows | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _card_pickers_rows | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _card_rarity | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _card_stats_rows | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | _check_anti_cheat | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _check_anti_cheat | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _check_fps_lag_flags | matches": {
+  "classes": "INTERNAL 3",
+  "completed": 0,
+  "filtered": 0,
+  "n": 3,
+  "tests": 0
+ },
+ "backend/api/main.py | _complete_team_series_with_ratings | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _deletion_end_team_series | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _duplicate_match_response | matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _duplicate_match_response | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _end_series_left_by_deletion | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _find_current_active_series | ranked_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 2
+ },
+ "backend/api/main.py | _h2h_modes_block | matches,team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 4
+ },
+ "backend/api/main.py | _h2h_modes_block | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _lf_away_ping | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _lock_room_bracket_match | ranked_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 1,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | _open_bracket_match_id | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _pair_sitting_ended_by_ban | matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _pair_sitting_ended_by_ban | ranked_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | _prune_stale_series | matches,ranked_series": {
+  "classes": "LIVE-STATE 3, ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 4,
+  "tests": 2
+ },
+ "backend/api/main.py | _prune_stale_series | ranked_series": {
+  "classes": "LIVE-STATE 4",
+  "completed": 0,
+  "filtered": 0,
+  "n": 4,
+  "tests": 0
+ },
+ "backend/api/main.py | _quarantine_later_rated | team_matches": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _read_completed_series | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _reconcile_team_series_bets | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _records_rows | matches": {
+  "classes": "ALREADY-FILTERED 5",
+  "completed": 0,
+  "filtered": 5,
+  "n": 5,
+  "tests": 10
+ },
+ "backend/api/main.py | _refuse_named_series | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _report_disconnect_once | ranked_series": {
+  "classes": "LIVE-STATE 6",
+  "completed": 0,
+  "filtered": 0,
+  "n": 6,
+  "tests": 0
+ },
+ "backend/api/main.py | _report_window_receive | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _reverse_team_series_game_pay | team_matches": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _room_issued_to_pair | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _run_service_policy_audit | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _run_service_policy_audit | ranked_series": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _run_service_policy_audit | team_matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _run_service_policy_audit | team_series": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _series_name_deleted_seats | team_series": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _settle_team_report | team_series": {
+  "classes": "MONEY-OR-RATING 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | _similar_figures | matches": {
+  "classes": "ALREADY-FILTERED 2",
+  "completed": 0,
+  "filtered": 2,
+  "n": 2,
+  "tests": 3
+ },
+ "backend/api/main.py | _similar_pool | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | _spectate_authoritative_roster | team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _stored_game_answer | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _stream_series_score | ranked_series": {
+  "classes": "LIVE-STATE 1, ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 2,
+  "tests": 1
+ },
+ "backend/api/main.py | _take_early_series_lock | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | _team_dc_fallback_sweep_once | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | _team_lock_family_pick | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | _viewer_h2h_counts | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _viewer_h2h_counts | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | _void_recount | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | admin_rebuild_team_glicko | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | admin_recent_series | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_recent_series | ranked_series": {
+  "classes": "ADMIN 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_recent_series | team_matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_recent_series | team_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_record_exclude | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_resolve_team_series | team_series": {
+  "classes": "MONEY-OR-RATING 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_reverse_series | matches": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_reverse_series | ranked_series": {
+  "classes": "MONEY-OR-RATING 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | admin_reverse_team_series | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_ANY_RANKED_GAME_WITHOUT_SERIES_SQL | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_DC_EVIDENCE_TERM | matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_DC_LEGACY_TERM | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_DC_OPEN_AT_LEAVE_SQL | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_DELETED_LEFT_SERIES_FRESH_SQL | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_DELETED_LEFT_SERIES_SQL | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_DELETED_LEFT_TEAM_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_DELETION_OPEN_TEAM_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_GONE_OPPONENTS_SQL | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_HELD_SEAT_LEASE_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_LEFT_ROOM_PROOF_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_MAIL_FANOUT_SQL | matches,team_matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_OTHER_MODE_SITTING_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_PC_BOARD_CTE_SQL | matches,ranked_series": {
+  "classes": "SAP-IN 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 3
+ },
+ "backend/api/main.py | const:_PC_RECONCILE_LOCK_SQL | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_PC_RECONCILE_LOCK_SQL | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_PC_RECONCILE_SQL | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_PC_RECONCILE_SQL | team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_PC_SERIES_STANDING_SQL | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_PC_SERIES_STANDING_SQL | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_PC_SNAPSHOT_SELECT_SQL | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | const:_PC_TRADE_HISTORY_SQL | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_PODIUM_QUERY | matches,ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 3
+ },
+ "backend/api/main.py | const:_QCLOSE_HELD_RANKED_RS | matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_QCLOSE_HELD_TEAM | team_matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_QCLOSE_HELD_TEAM_TS | team_matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_QCLOSE_STAMP_TEAM_SQL | team_matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_QUEUE_LOCK_LIVENESS_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_RECORDS_SHOW | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_REPORT_1V1_SQL | matches,ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_REPORT_1V1_WHERE | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | const:_REPORT_KIND_SQL | matches,team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 4
+ },
+ "backend/api/main.py | const:_REPORT_RS_SQL | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_REPORT_TEAM_SQL | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_REPORT_TS_SQL | team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_REPORT_WATCHED_SQL | matches,team_matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_SITTING_CTES | matches,team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 4
+ },
+ "backend/api/main.py | const:_TEAM_DC_FALLBACK_PROBE | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_TEAM_GAME_CROSSED_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_TEAM_LIVE_FAMILY_IDS_SQL | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_TEAM_SERIES_BEGAN_SQL | team_matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | const:_TEAM_SERIES_LIVE_ARMS_SQL | team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | const:_TRIAGE_SQL_V2_SERIES | team_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | delete_player_data | team_series": {
+  "classes": "INTERNAL 3",
+  "completed": 0,
+  "filtered": 0,
+  "n": 3,
+  "tests": 0
+ },
+ "backend/api/main.py | get_active_series | matches,ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_active_team_series | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_active_team_series | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_card_top_pickers | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_compare_nemesis | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | get_compare_player_nemesis | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | get_gold_sources | matches": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_h2h_top_cards | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_leaderboard | matches,ranked_series": {
+  "classes": "SAP-IN 2",
+  "completed": 2,
+  "filtered": 2,
+  "n": 2,
+  "tests": 6
+ },
+ "backend/api/main.py | get_match_by_code | matches,ranked_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_match_by_code | team_matches,team_series": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_player_bets | ranked_series,team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_player_build_type | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_player_matches | matches,ranked_series": {
+  "classes": "SAP-OUT-HISTORY-MARKS 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_player_matches_summary | matches": {
+  "classes": "SAP-OUT-PAGER 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_player_stats | matches": {
+  "classes": "SAP-IN 8, ALREADY-FILTERED 6",
+  "completed": 0,
+  "filtered": 14,
+  "n": 14,
+  "tests": 16
+ },
+ "backend/api/main.py | get_player_stats | matches,ranked_series": {
+  "classes": "SAP-IN 2",
+  "completed": 3,
+  "filtered": 3,
+  "n": 3,
+  "tests": 6
+ },
+ "backend/api/main.py | get_player_stats | ranked_series": {
+  "classes": "ALREADY-FILTERED 2, SAP-IN 1",
+  "completed": 2,
+  "filtered": 2,
+  "n": 2,
+  "tests": 2
+ },
+ "backend/api/main.py | get_player_team_bets | team_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_player_team_matches | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_player_team_stats | team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_player_team_stats | team_series": {
+  "classes": "SAP-OUT-2V2-STATUS 1, ALREADY-FILTERED 1",
+  "completed": 2,
+  "filtered": 1,
+  "n": 2,
+  "tests": 1
+ },
+ "backend/api/main.py | get_ranked_friends | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_ranked_streak | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_recent_multimode_series | team_series": {
+  "classes": "SAP-OUT-2V2-STATUS 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | get_recent_series | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | get_recent_series | matches,ranked_series": {
+  "classes": "SAP-IN 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | h2h_summary | matches,ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/main.py | internal_tournament_notices | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | place_bet | matches,ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | place_bet | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | place_team_bet | team_series": {
+  "classes": "MONEY-OR-RATING 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | player_team_history | team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | presence_ping | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | queue_cleanup_loop | ranked_series": {
+  "classes": "ALREADY-FILTERED 2",
+  "completed": 2,
+  "filtered": 1,
+  "n": 2,
+  "tests": 2
+ },
+ "backend/api/main.py | queue_cleanup_loop | ranked_series,team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | queue_cleanup_loop | team_matches,team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | queue_cleanup_loop | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | ranked_queue_room_exit | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | submit_macro_evidence | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | submit_match | matches,ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | submit_match | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | team_all_series_paged | team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | team_all_series_paged | team_series": {
+  "classes": "SAP-OUT-2V2-STATUS 3",
+  "completed": 2,
+  "filtered": 0,
+  "n": 3,
+  "tests": 0
+ },
+ "backend/api/main.py | team_leaderboard | team_series": {
+  "classes": "SAP-OUT-2V2-STATUS 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | team_queue_cleanup_loop | team_matches,team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | team_queue_cleanup_loop | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | team_queue_leave | team_matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | team_queue_poll | team_matches,team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | team_queue_poll | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | team_queue_room_exit | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | team_series_continuation | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | team_series_continuation | team_series": {
+  "classes": "LIVE-STATE 5",
+  "completed": 1,
+  "filtered": 0,
+  "n": 5,
+  "tests": 0
+ },
+ "backend/api/main.py | team_series_recent | team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/main.py | team_series_recent | team_series": {
+  "classes": "SAP-OUT-2V2-STATUS 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | team_series_report_dc | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | team_series_spawn_confirm | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | team_series_state | team_series": {
+  "classes": "LIVE-STATE 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 0
+ },
+ "backend/api/main.py | team_series_status_readonly | team_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | update_live_points | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/main.py | update_team_live_points | team_series": {
+  "classes": "LIVE-STATE 1, ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 2,
+  "tests": 1
+ },
+ "backend/api/mode_evidence.py | const:CLOSED_DAYS | team_matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/mode_evidence.py | const:GAME_PLAYERS | team_matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/movement_evidence.py | const:_MVE_ATTACH_SQL | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/own_builds.py | const:OB_BETA_SQL | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/own_builds.py | const:_OB_FINDING_COLUMNS | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/player_reports.py | const:GAMES_SQL | matches,team_matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 4
+ },
+ "backend/api/report_play.py | const:RPLAY_SEATS_SQL | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_calibrate.py | const:_CALIB_CAND | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_calibrate.py | const:_CALIB_PAGE_SQL | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_calibrate.py | const:_COHORT_SQL | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_calibrate.py | const:_COMBAT_MATCH | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_calibrate.py | const:_ICE_MATCH | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_calibrate.py | const:_SEAT_MATCH | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_measures.py | <module> | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/review_measures.py | sit_binomial_vs_own | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_measures.py | sit_rate_vs_own | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/review_measures.py | sit_step_ratio | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/seat_evidence.py | admin_view | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/seat_evidence.py | const:_SITTING_LATER | matches,ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/seat_evidence.py | const:_STILL_OF_THE_DAY | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/seat_evidence.py | evaluate_one | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/seat_evidence.py | post_finding | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/team_attach.py | const:GAME_2V2 | team_matches,team_series": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/team_attach.py | const:OPEN_2V2 | team_matches,team_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/team_attach.py | const:ROOM_2V2 | team_matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/title_ladders.py | void_recount_ladders | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/title_ladders.py | void_recount_ladders | matches,ranked_series,team_matches,team_series": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _advance_terminal_phase | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _apply_terminal_transitions | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _bracket_veto | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _build_current_response | ranked_series": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _decided_series_takes_precedence | ranked_series": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 1,
+  "filtered": 0,
+  "n": 1,
+  "tests": 1
+ },
+ "backend/api/tournaments.py | _maybe_complete_tournament | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _region_candidate_volumes | matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _region_profiles | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 2
+ },
+ "backend/api/tournaments.py | _resolve_overdue_match | matches": {
+  "classes": "LIVE-STATE 3",
+  "completed": 0,
+  "filtered": 0,
+  "n": 3,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | _resolve_overdue_match | ranked_series": {
+  "classes": "ALREADY-FILTERED 2",
+  "completed": 0,
+  "filtered": 0,
+  "n": 2,
+  "tests": 2
+ },
+ "backend/api/tournaments.py | advance_tournament_match | ranked_series": {
+  "classes": "MONEY-OR-RATING 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/tournaments.py | bracket_detail | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 1
+ }
+}

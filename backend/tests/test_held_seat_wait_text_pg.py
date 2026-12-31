@@ -1289,6 +1289,7 @@ STATUS_409 = {
     'main.py:_qscrub_action_gate': 1,
     'main.py:_refuse_lower_odds': 1,
     'main.py:_refuse_record_ended_by_ban': 1,
+    'main.py:_reversal_refused': 1,   # a stake that the balance does not cover ends a reversal: holds no seat
     'main.py:_roster_row_kept_or_409': 1,
     'main.py:_rules_admit': 1,
     'main.py:_sev_refusal': 1,
@@ -1862,7 +1863,8 @@ TRIPWIRE_409 = {
     # 280 = 279 and the odds a player saw and that fell before the bet (_refuse_lower_odds): no held seat.
     # 282 = 280 and two of set 5, neither a held seat: _team_evidence_intake (a seat that names no
     # player) and submit_movement_evidence (another record is stored for this seat and game).
-    'main.py': 282,
+    # 283 = 282 and a reversal that an uncovered stake ends (_reversal_refused): no held seat.
+    'main.py': 283,
     'movement_evidence.py': 1,
     'player_report_rules.py': 2,
     'player_reports.py': 1,

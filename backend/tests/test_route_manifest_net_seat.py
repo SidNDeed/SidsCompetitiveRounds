@@ -2331,7 +2331,8 @@ def test_the_helper_closure_stays_affordable():
     #   seat_evidence.py: DLL_ID, the form of one key in RECORD_SPEC.
     # The bound moves to 1082, the measured value, for that reason and no other.
     # The report batch behind the pack (26 Dec 2026), measured at the join: 1094 at GET /api/v1/admin/cheat-tab/game.
-    assert code_worst <= 1094, f"worst code closure {code_worst} of {total}"
+    # The reversals (measured on 27 Dec 2026): 1094 and 1, by name modlog._reversal_tail.
+    assert code_worst <= 1095, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is

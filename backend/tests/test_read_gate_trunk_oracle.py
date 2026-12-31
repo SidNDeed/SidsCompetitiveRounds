@@ -145,26 +145,19 @@ INTENDED = [
      "(403 with qapply_texts.tsv's admin sentence). The released client (v1.40.3 and v1.41.0, "
      "ApiClient.FetchAdminQuarantine) puts a refused answer's body into AdminQuarantineError and "
      "shows it; no client code at either tag matches the old text."),
+    ("GET", "/api/v1/mod-version", "/reverses_void_pay", NO_KEY, 1,
+     "REVERSALS tells the client that Reverse takes the pay of a voided 2v2 series back, so the "
+     "question at a void may say so; the released client does not read the key. The lane's test: "
+     "test_void_counters_build_health_word.py::"
+     "test_the_version_answer_says_that_reverse_takes_a_voids_pay_back."),
 ]
 
 # The rows of the clients from v1.41.0 on, beside INTENDED's: an answer that
-# depends on the version which asks. A row of one URL that is SETTLED goes out
-# when a new row of that URL comes in: _intended accepts an answer only when the
-# paths that differ are all the paths declared for it.
+# depends on the version which asks. A row that is SETTLED goes out of both
+# tables before a landing declares a new row for the same URL: compare() asks
+# that the paths which differ are exactly the declared ones. So went
+# /mod-version's four rows of the landing of 30 December.
 INTENDED_1410 = [
-    ("GET", "/api/v1/mod-version", "/combat_caps_hi", NO_KEY, 255,
-     "The answer states the highest caps of a combat record that the ingest takes. The clients v1.41.0 and "
-     "v1.41.1 look a key up by its quoted name and pass over any other. The lane's tests: "
-     "test_read_gate_outcomes.py. (The movement key and the team caps key need no row: this replay's database has no accept switch on.)"),
-    ("GET", "/api/v1/mod-version", "/card_schema_hi", NO_KEY, 2,
-     "The answer states the highest schema of a card record that the ingest takes; the clients of the first row "
-     "pass over this key too. The lane's tests: test_read_gate_outcomes.py and test_sealed5_card_schema.py."),
-    ("GET", "/api/v1/mod-version", "/seat_obs_null", NO_KEY, True,
-     "The answer says that a seat record may carry null for `obs`; the clients of the first row pass over this "
-     "key too. The lane's tests: test_read_gate_outcomes.py and test_seat_evidence_unit.py."),
-    ("GET", "/api/v1/mod-version", "/blocks_strict", NO_KEY, 1,
-     "The answer says that this build stores the stricter count of blocks; the clients of the first row pass "
-     "over this key too. The lane's tests: test_read_gate_outcomes.py and test_strict_blocks.py."),
 ]
 
 # Headers a landing sets ON PURPOSE on an answer that is trunk's in every other

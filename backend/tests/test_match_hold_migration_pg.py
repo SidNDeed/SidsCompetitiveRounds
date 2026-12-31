@@ -2,7 +2,7 @@
 readmission precursor, executed on a scratch case schema.
 
 The build is cf_pg.build step for step (replay, ORM, widen, replay, 331,
-365, 355) with ONE difference: 383 is held out of both replays, so the case
+365, 442, 355) with ONE difference: 383 is held out of both replays, so the case
 runs the file this lane ships as its FIRST apply, then runs it again (the
 re-run proves idempotence), on a schema that already holds a team series, a
 1v2 series and their queue rows from before the file. The write half is dry
@@ -125,6 +125,9 @@ async def _build_without_383(c):
     assert not unexpected, unexpected[:5]
     await conn.execute(io.open(cf_pg.M331, encoding="utf-8").read())
     await conn.execute(io.open(cf_pg.M365, encoding="utf-8").read())
+    # 442 is held out of the replays by cf_pg.HELD_OUT, so it runs whole
+    # right after 365, as cf_pg.build runs it.
+    await conn.execute(io.open(cf_pg.M442, encoding="utf-8").read())
     await cf_pg.apply_355(conn)
 
 

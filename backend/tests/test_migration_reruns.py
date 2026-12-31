@@ -829,6 +829,31 @@ PREREQ = {
     "522": _team_switch_prereq(),
 }
 
+# 442 adds one nullable column to 331's title_ladder_credits: the table as 331
+# makes it, with one claim, so the first run adds the column over a row.
+PREREQ["442"] = """
+    CREATE TABLE title_ladder_credits (
+        player_id UUID NOT NULL, reference_id VARCHAR(64) NOT NULL,
+        line VARCHAR(32) NOT NULL, mode VARCHAR(16) NOT NULL,
+        credited_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (player_id, reference_id));
+    INSERT INTO title_ladder_credits (player_id, reference_id, line, mode)
+         VALUES (gen_random_uuid(), 'a series', 'rat', '1v1');
+"""
+# 493 adds reversed_at to rating_history: the table as 001 and 299 leave it,
+# with one point, so the first run adds the column over a row.
+PREREQ["493"] = """
+    CREATE TABLE rating_history (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(), player_id UUID NOT NULL,
+        rating DOUBLE PRECISION NOT NULL, rating_deviation DOUBLE PRECISION NOT NULL,
+        volatility DOUBLE PRECISION NOT NULL, period_end TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(), series_id UUID);
+    INSERT INTO rating_history (player_id, rating, rating_deviation, volatility, period_end)
+         VALUES (gen_random_uuid(), 1520.0, 90.0, 0.06, now());
+"""
+# 494 adds marked_prints to 434's pc_trades and replaces 353's print
+# trigger function, over 434's row.
+PREREQ["494"] = PREREQ["434"]
+
 # The tables whose CONTENT this file is responsible for. Fingerprinted
 # value-and-version after each run.
 TABLES = {
@@ -861,6 +886,7 @@ TABLES = {
     "435": ("admin_users", "players"),
     "440": ("team_evidence", "team_evidence_others", "runtime_settings"),
     "441": ("matches", "team_matches", "ovt_matches"),
+    "442": ("title_ladder_credits",),
     "447": ("rule_cheat",),
     "448": ("admin_users", "admin_actions", "players"),
     "449": ("matches",),
@@ -878,6 +904,8 @@ TABLES = {
     "492": ("runtime_settings",),
     rmi.NUMBER: (rmi.TABLE,),
     "501": ("ffa_lobbies",),
+    "493": ("rating_history",),
+    "494": ("pc_trades", "pc_prints"),
     "507": ("runtime_settings",),
     "533": ("mod_release_digests",),
     "534": ("mod_release_digests",),
@@ -913,6 +941,7 @@ MIGRATION_FILES = {
     "435": "435_admin_roster_grant.sql",
     "440": "440_team_evidence.sql",
     "441": "441_game_points.sql",
+    "442": "442_void_counters_credit_delta.sql",
     "447": "447_rule_cheat.sql",
     "448": "448_admin_roster_test_account.sql",
     "449": "449_matches_seen_play.sql",
@@ -930,6 +959,8 @@ MIGRATION_FILES = {
     "492": "492_player_reports_open.sql",
     rmi.NUMBER: rmi.NAME,
     "501": "501_region_detail_without_pings.sql",
+    "493": "493_rating_history_reversed.sql",
+    "494": "494_pc_trade_marks.sql",
     "507": "507_min_version_hold.sql",
     "533": "533_release_digests_v1411.sql",
     "534": "534_release_digests_v1411_ts.sql",
@@ -941,7 +972,8 @@ MIGRATION_FILES = {
 # entered here once; test_migration_headers.py holds the cases against the folder.
 _SINCE_440 = ("440", "441", "447", "448", "449", "472", "473", "475",
               fff.NUMBER, "477", fuf.NUMBER, "479", "485", "489", "491", "492", "501", "507", "520",
-              "521", "522", rmi.NUMBER, "533", "534")
+              "521", "522", rmi.NUMBER, "533", "534",
+              "442", "493", "494")
 
 
 def migration_text(number: str) -> str:

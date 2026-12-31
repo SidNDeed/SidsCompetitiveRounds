@@ -6,7 +6,9 @@ does not cover the stake of 10 that its bet records, so that refund is refused
 (StakeRefundRefused). Through the admin route and through the ban of a
 moderation case alike: the ban is written, the series is void, the two other
 stakes are back once with their ledger rows, the third bet stays open and its
-account is unchanged, and one line without an account asks for an operator.
+account is unchanged, and one line without an account says that the sweep of
+void series tries it again. That sweep gives it back once, in the first pass
+after the balance covers it; nobody pays by hand.
 The ban's record in the moderator log and its answer say that one stake stayed
 open.
 
@@ -186,15 +188,45 @@ def test_the_ban_stands_and_only_the_stake_that_cannot_go_back_stays_open(case, 
     assert first.bets == [(True, "refunded", 20), OPEN, (True, "refunded", 30)], first.bets
     assert first.gold == [(1000, 100), (1000, 5), (1000, 100)], first.gold
     assert first.ledger == [[(20, back, str(w.series))], [], [(30, back, str(w.series))]], first.ledger
-    lines = [ln for ln in printed.splitlines() if "needs an operator" in ln]
+    lines = [ln for ln in printed.splitlines() if "could not go back" in ln]
     assert lines == [f"[SERIES] void series {w.series}: bet {bet} over 10 gold could not go back "
-                     f"and stays open; needs an operator"], lines
+                     f"and stays open; the sweep of void series tries it again"], lines
     assert not any(str(p) in printed for p in w.pids), printed
     assert re.search(r"\d{17}", lines[0]) is None, lines
     assert list(again) == ["status", "reason", "expires_at", "seconds_left"], again
     assert again["status"] == "already_banned", again
     assert vars(second) == vars(first), (vars(first), vars(second))
     assert [r[:2] for r in records] == [("ban", "1"), ("ban_repeat", None)], records
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_the_sweep_gives_back_what_the_ban_left_open(case, soft, route):  # noqa: F811
+    """A ban leaves one stake open. The first pass of the sweep finds the balance as it was, and nothing moves.
+    Then the account has 17 booked as spent, which covers the stake of 10: the next pass gives it back once, with
+    its ledger row, and the bet is settled. The pass behind that one finds nothing. (Other cases of this file leave
+    void series in the same tables, so what is read is this series and its three bettors.)"""
+    async def body(sm):
+        w = await _world(sm, UNCOVERED)
+        assert (await _ban(sm, w, route))["stakes_left_open"] == 1, "setup: one stake stays open"
+        seen = [await _seen(sm, w)]
+        for booked in (None, 17, None):
+            async with sm() as db:
+                if booked is not None:
+                    await db.execute(text("UPDATE players SET gold_spent = :g WHERE id = :p"),
+                                     {"g": booked, "p": w.pids[1]})
+                    await db.commit()
+                await main._prune_stale_series(db)
+            seen.append(await _seen(sm, w))
+        return w, seen
+    w, (left, refused, paid, after) = L._with_sm(case, body)
+    back = "refund_abandoned"
+    assert left.bets[1] == OPEN and left.gold[1] == (1000, 5), vars(left)
+    assert vars(refused) == vars(left), "a stake that the balance does not cover moves nothing"
+    assert paid.bets == [(True, "refunded", 20), (True, "refunded", 10), (True, "refunded", 30)], paid.bets
+    assert paid.gold == [(1000, 100), (1000, 7), (1000, 100)], paid.gold
+    assert paid.ledger == [[(n, back, str(w.series))] for n in (20, 10, 30)], paid.ledger
+    assert (paid.bans, paid.series) == (left.bans, left.series), "the ban and the series' end stay"
+    assert vars(after) == vars(paid), "a second pass pays nothing"
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -211,7 +243,7 @@ def test_control_three_covered_stakes_all_go_back_once(case, soft, capsys, route
     assert seen.bets == [(True, "refunded", 20), (True, "refunded", 10), (True, "refunded", 30)], seen.bets
     assert seen.gold == [(1000, 100), (1000, 0), (1000, 100)], seen.gold
     assert [len(rows) for rows in seen.ledger] == [1, 1, 1], seen.ledger
-    assert "needs an operator" not in capsys.readouterr().out
+    assert "could not go back" not in capsys.readouterr().out
 
 
 def test_control_a_service_hold_on_a_bettor_still_ends_the_ban_with_nothing_written(
@@ -454,7 +486,7 @@ def test_a_bettors_stake_on_the_tournaments_series_is_asked_before_the_one_on_an
                                  " ORDER BY 1", i=w.series, p=w.pids[0]),
             gold=await _rows(sm, "SELECT gold_spent FROM players WHERE id = :p", p=w.pids[0]))
     got = L._with_sm(case, body)
-    lines = [ln for ln in capsys.readouterr().out.splitlines() if "needs an operator" in ln]
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "could not go back" in ln]
     if spent == 10:
         # red for [before] when each series is paid as it is ended: the ordinary stake takes the cover
         assert got.answer and got.answer["stakes_left_open"] == 1, vars(got)

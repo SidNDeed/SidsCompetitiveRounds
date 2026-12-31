@@ -135,6 +135,9 @@ DSN = (os.environ.get(DSN_VAR) or "").replace("postgresql+asyncpg://", "postgres
 OPTOUT = os.environ.get(OPTOUT_VAR) == "1"
 
 SQL_DIR = os.path.join(HERE, "..", "sql")
+# 442 (VOID-COUNTERS-1) adds title_ladder_credits.delta, which the hook's
+# INSERT names, to 331's table: run whole right after 365, never replayed.
+MIGRATION_442 = os.path.join(SQL_DIR, "442_void_counters_credit_delta.sql")
 HOOK = "record_completed_games"
 MODES = ("1v1", "2v2", "ffa")
 # Games per completion _complete plays: a 1v1 or 2v2 series of two, one FFA game.
@@ -142,6 +145,7 @@ GAMES = {"1v1": 2, "2v2": 2, "ffa": 1}
 # Run whole after the replay, never replayed: the ladder catalogue files. 366
 # is not run at all -- it refunds a production census and refuses elsewhere.
 NOT_REPLAYED = {os.path.basename(MIGRATION), os.path.basename(MIGRATION_365),
+                os.path.basename(MIGRATION_442),
                 "366_title_refunds_voidshot_kingslayer.sql"}
 
 # Synthetic ids below 76561197960265728, the first individual-account id, so
@@ -309,7 +313,7 @@ async def _widen(conn, schema):
 
 async def _build(case, extra_ddl=None):
     """Into case.schema, on case.conn (bound to it): replay, ORM, widen,
-    replay, 331 then 365 run and confirmed, the case's own change, sealed."""
+    replay, 331, 365 then 442 run and confirmed, the case's own change, sealed."""
     conn, schema = case.conn, case.schema
     statements = _ddl_statements()
     await _replay(conn, statements)      # the ORM's tables are not there yet
@@ -328,6 +332,7 @@ async def _build(case, extra_ddl=None):
         % unexpected[:5])
     await conn.execute(io.open(MIGRATION, encoding="utf-8").read())
     await conn.execute(io.open(MIGRATION_365, encoding="utf-8").read())
+    await conn.execute(io.open(MIGRATION_442, encoding="utf-8").read())
     rungs = await conn.fetchval("SELECT count(*) FROM title_ladders")
     items = await conn.fetchval(
         "SELECT count(*) FROM shop_items WHERE sku = ANY($1::text[])", list(tl.ALL_SKUS))
@@ -335,6 +340,11 @@ async def _build(case, extra_ddl=None):
               for t in ("title_ladder_credits", "title_ladder_progress")]
     assert rungs == items == len(tl.ALL_SKUS) and None not in tables, (
         "331 and 365 did not land: %d rungs, %d shop rows, tables %r" % (rungs, items, tables))
+    delta = await conn.fetchval(
+        "SELECT count(*) FROM information_schema.columns WHERE table_schema = $1 "
+        " AND table_name = 'title_ladder_credits' AND column_name = 'delta'", schema)
+    assert delta == 1, (
+        "442 did not land: title_ladder_credits.delta stands %d times in %s" % (delta, schema))
     if extra_ddl is not None:
         await extra_ddl(conn, schema)
     await case.seal()
@@ -885,32 +895,159 @@ def test_pg_1v1_casual_after_the_downgrade_credits_nothing(opened, hook_calls):
     _run(_go())
 
 
+async def _credit_deltas(sm, ref):
+    """[(steam id, line, delta)] of every ladder credit keyed by `ref`."""
+    async with sm() as db:
+        rows = (await db.execute(text(
+            "SELECT p.steam_id, c.line, c.delta FROM title_ladder_credits c "
+            "  JOIN players p ON p.id = c.player_id WHERE c.reference_id = :ref"),
+            {"ref": ref})).all()
+    return sorted(tuple(r) for r in rows)
+
+
+async def _h8_world(schema, sm):
+    """H8's two reports on a seeded case, and what each left: game 1, valid
+    and credited (checked here); then game 2, the pair's second sub-minute
+    ranked game, which the anti-cheat marks invalid at its report."""
+    await _seed(sm)
+    seeded, _ = await _look(schema)
+    first = await _submit(sm, main.submit_match,
+                          _report_1v1("ranked_lhC_000001_r1", duration=20))
+    assert first[1] is None and first[0].series_status == "active", first
+    m1 = str(first[0].match_id)
+    after1, _ = await _look(schema)
+    ok, want = _plus_one(seeded, after1, [P1, P2])
+    assert ok, ("the valid first game did not credit", after1["progress"], want)
+    assert _credited(after1, m1, "1v1", [P1, P2]), after1["credits"]
+    assert await _credit_deltas(sm, m1) == sorted((s, WEAR[s][0], 1) for s in (P1, P2))
+    second = await _submit(sm, main.submit_match,
+                           _report_1v1("ranked_lhC_000002_r2", duration=20))
+    assert second[1] is None and second[0].series_status == "invalidated", second
+    after, econ = await _look(schema)
+    return {"seeded": seeded, "after1": after1, "after": after, "econ": econ, "m1": m1,
+            "deltas": await _credit_deltas(sm, m1)}
+
+
+def _h8_taken_back(w):
+    """[] when game 1's credit was taken back and nothing else moved: each
+    player's worn line has its games back at the seeded count and its tier as
+    game 1 left it; every other progress row, the credits, the worn titles
+    and the rungs are as after game 1; game 1's credits hold delta 0. Else one
+    (what, got, wanted) per difference."""
+    seeded, after1, after = w["seeded"], w["after1"], w["after"]
+    back = dict(after1["progress"])
+    for s in (P1, P2):
+        key = (s, WEAR[s][0])
+        back[key] = (seeded["progress"][key][0], after1["progress"][key][1])
+    out = []
+    if after["progress"] != back:
+        out.append(("progress", after["progress"], back))
+    for k in ("credits", "worn", "rungs"):
+        if after[k] != after1[k]:
+            out.append((k, after[k], after1[k]))
+    spent = sorted((s, WEAR[s][0], 0) for s in (P1, P2))
+    if w["deltas"] != spent:
+        out.append(("deltas", w["deltas"], spent))
+    return out
+
+
 def test_pg_1v1_anticheat_invalidated_match_credits_nothing(opened, hook_calls):
-    """1v1, H8: a second sub-minute ranked game of the pair is invalidated by
-    the anti-cheat and returns before the hook; the series never completes.
-    The FIRST game was a valid ranked game and credits +1; the invalidated
-    one credits nothing and never reaches the hook."""
+    """1v1, H8, under VOID-COUNTERS-1's rule (part
+    B1, as main._void_recount's docstring states it: a voided game counts in
+    no stored counter; the count ladders are taken back by the stored delta,
+    best run and tier never lowered; the walk never takes a held thing away).
+    Game 1 is a valid ranked game at its report and credits each player +1
+    through the hook. A second sub-minute ranked game of the pair marks BOTH
+    invalid: the second at its own report (the anti-cheat returns before the
+    hook, the series never completes) and the first by the retro pass
+    (short_duration_pattern_retro). The void's walk (main._void_recount,
+    title_ladders.void_recount_ladders) then takes game 1's credit back: each
+    player's games are back at the seeded count and game 1's credit rows
+    stay, with their delta at 0. The tier, the rung and the worn title game 1
+    reached stay as they were. No other row moves; the hook ran once, for
+    game 1."""
     _require_live_pg()
 
     async def _go():
         async with _case() as (schema, sm):
-            await _seed(sm)
-            seeded, _ = await _look(schema)
-            first = await _submit(sm, main.submit_match,
-                                  _report_1v1("ranked_lhC_000001_r1", duration=20))
-            assert first[1] is None and first[0].series_status == "active", first
-            m1 = str(first[0].match_id)
-            after1, _ = await _look(schema)
-            second = await _submit(sm, main.submit_match,
-                                   _report_1v1("ranked_lhC_000002_r2", duration=20))
-            assert second[1] is None and second[0].series_status == "invalidated", second
-            after, econ = await _look(schema)
-            ok, want = _plus_one(seeded, after1, [P1, P2])
-            assert ok, ("the valid first game did not credit", after1["progress"], want)
-            assert after == after1, "H8: an invalidated 1v1 match moved the ladder"
-            assert hook_calls == [("1v1", m1, 2)], hook_calls
-            assert not any(s[0] == "completed" for s in econ["ranked_series"]), econ
+            w = await _h8_world(schema, sm)
+            got = _h8_taken_back(w)
+            print("H8 differences:", [g[0] for g in got])
+            assert got == [], ("H8: the retro void did not take game 1's credit back", got)
+            assert sorted(m[5] for m in w["econ"]["matches"]) == [True, True], w["econ"]["matches"]
+            assert hook_calls == [("1v1", w["m1"], 2)], hook_calls
+            assert not any(s[0] == "completed" for s in w["econ"]["ranked_series"]), w["econ"]
     _run(_go())
+
+
+def test_pg_1v1_without_the_recount_the_retro_void_keeps_the_credit(opened, hook_calls,
+                                                                   monkeypatch):
+    """H8's control: the same two reports with main._void_recount made to do
+    nothing (submit_match's call after the retro pass then writes nothing).
+    The retro pass still marks game 1 invalid, but each player's row stays at
+    plus one and game 1's credits keep delta 1: _h8_taken_back names exactly
+    the progress rows and the deltas. So the H8 case above is green because
+    the recount ran, not by an accident of the build."""
+    _require_live_pg()
+
+    async def _no_recount(db, player_ids):
+        return {}
+    monkeypatch.setattr(main, "_void_recount", _no_recount)
+
+    async def _go():
+        async with _case() as (schema, sm):
+            w = await _h8_world(schema, sm)
+            got = _h8_taken_back(w)
+            assert [g[0] for g in got] == ["progress", "deltas"], got
+            assert w["after"]["progress"] == w["after1"]["progress"], w["after"]["progress"]
+            assert sorted(m[5] for m in w["econ"]["matches"]) == [True, True], w["econ"]["matches"]
+            assert hook_calls == [("1v1", w["m1"], 2)], hook_calls
+    _run(_go())
+
+
+def test_pg_1v1_a_threshold_crossed_again_after_the_take_back_grants_nothing(opened,
+                                                                           monkeypatch):
+    """After H8's take-back P1 sits one game under its tier-2 threshold with
+    tier 2 still stored (the recount never lowers a tier). A third, valid
+    ranked game of the pair crosses that threshold again. The hook decides a
+    grant on the STORED tier (title_ladders.record_completed_games: `earned
+    = tier_for_games(line, games)`, `if earned <= tier_before: continue`), so
+    the second crossing grants, equips and announces nothing: the hook's
+    events for game 1 are P1's one step to tier 2, its events for game 3 are
+    none, and every progress row, rung and worn title after game 3 reads as
+    after game 1. Game 3's credits are claimed as any valid game's."""
+    _require_live_pg()
+    real = getattr(tl, HOOK)
+    seen = []
+
+    async def _spy(db, player_ids, *, mode, reference_id, rows=None):
+        out = await real(db, list(player_ids), mode=mode, reference_id=reference_id, rows=rows)
+        seen.append((mode, str(reference_id), out))
+        return out
+    monkeypatch.setattr(tl, HOOK, _spy)
+
+    async def _go():
+        async with _case() as (schema, sm):
+            w = await _h8_world(schema, sm)
+            assert _h8_taken_back(w) == [], _h8_taken_back(w)
+            p1 = (P1, WEAR[P1][0])
+            assert w["after"]["progress"][p1] == (WEAR[P1][1], 2), w["after"]["progress"][p1]
+            third = await _submit(sm, main.submit_match, _report_1v1("ranked_lhT_000001_r1"))
+            assert third[1] is None and third[0].series_status == "active", third
+            m3 = str(third[0].match_id)
+            after3, _ = await _look(schema)
+            return w, m3, after3, await _credit_deltas(sm, m3)
+
+    w, m3, after3, deltas3 = _run(_go())
+    assert [(mode, ref) for mode, ref, _o in seen] == [("1v1", w["m1"]), ("1v1", m3)], seen
+    assert [(e["line"], e["from_tier"], e["to_tier"]) for e in seen[0][2]] == [
+        (WEAR[P1][0], 1, 2)], seen[0][2]
+    assert seen[1][2] == [], ("the threshold crossed again granted twice", seen[1][2])
+    after1 = w["after1"]
+    assert {k: after3[k] for k in ("progress", "worn", "rungs")} == {
+        k: after1[k] for k in ("progress", "worn", "rungs")}
+    assert _credited(after3, m3, "1v1", [P1, P2]), after3["credits"]
+    assert deltas3 == sorted((s, WEAR[s][0], 1) for s in (P1, P2)), deltas3
 
 
 def test_pg_1v1_closed_bracket_room_credits_nothing(opened, hook_calls):
@@ -1940,7 +2077,7 @@ async def _r3_run(how, tag, armed=None):
 @pytest.mark.parametrize("how", ["fail", "one_commit"])
 def test_pg_r3_the_1v1_credit_rides_the_reports_one_commit(opened, monkeypatch, how):
     """LOW-R3 (design V3 section 12.6): "Forcing the 1v1 T2 pass to fail or
-    take the skip at `backend/api/main.py:9307-9319` leaves the T1 credit
+    take the skip at `backend/api/main.py:9522-9534` leaves the T1 credit
     committed without a rating update; the credit must not cause a match,
     gold or unrelated-ladder mutation." (The line numbers are the base
     tree's.) Re-read for the tree this file runs on: the v1.41.0 candidate

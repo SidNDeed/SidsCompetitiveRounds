@@ -432,16 +432,18 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # prerequisite and neither with a resume file: a pair at 449's cost. So _connect
 # 1327 -> 1331, record 482 -> 483, run 433 -> 434, test_zz 72 -> 73; every other
 # count is unchanged. Computed from the cost rule at the join, not measured on a seat.
+# Then the eight files of the reversals (442, 443, 493, 494 and their rollback files), four pairs at 449's cost:
+# _connect 1331 -> 1347, record 483 -> 487, run 434 -> 438, test_zz 73 -> 77. By the cost rule, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1331, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1347, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 483,
-    "_build.<locals>.run": 434, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 487,
+    "_build.<locals>.run": 438, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 73}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 77}
 # What the two tables were counted over: the .sql files of backend/sql at the
 # run's revision (the harness's _files: the checkout's HEAD, or D2_SQL_REV), by
 # how many there are, by the newest numbered file with the files of its number,
@@ -450,9 +452,9 @@ START_COUNTS = {
 # 447's). A batch that adds a file writes this beside its counts; the refusal
 # prints the run's own.
 COUNTED_OVER = {
-    "files": 507,
+    "files": 515,
     "newest": ["534_release_digests_v1411_ts.sql", "rollback_534_release_digests_v1411_ts.sql"],
-    "names_sha256": "55ac1b000aea1367449b3c0f427c09fa72726ca839f8d79fcfd841825db299c8"}
+    "names_sha256": "70fb94e79057093ffe3b005c7ea7103371eb3bf8c9eec2fda554c423f54ad12d"}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

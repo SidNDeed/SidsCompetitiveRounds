@@ -3077,6 +3077,11 @@ def test_mod_version_advertises_no_series_status_capability():
     other time: the highest caps of a team game's combat record. It is the number
     of `combat_caps_hi`, since the team intake asks the same check_record, and it
     is taken from the same read of the switches.
+
+    REVERSALS adds one more, `reverses_void_pay`, the number 1, set only while
+    main._VOID_COUNTERS_BUILD is 2 or more: Reverse takes the pay of a voided
+    2v2 series back, and the client's question at a void may say so. Every
+    request sees it. Pinned below the same way.
     """
     node = node_named("get_mod_version")
     joined = "\n".join(code_lines_of(node))
@@ -3090,7 +3095,8 @@ def test_mod_version_advertises_no_series_status_capability():
     # writes, pinned below: the read gate's two advert keys, the combat caps key, the card schema key, "seat_obs_null",
     # "leave_seen_ago" and "blocks_strict" under the version condition and, since the connect-failure landing, "join_region_guard"
     # alone under `if JOIN_REGION_GUARD:` (the joiner's region guard; it ships
-    # False). A dict literal cannot carry a conditional key except through a
+    # False), and, since REVERSALS, "reverses_void_pay" alone under
+    # `if _VOID_COUNTERS_BUILD >= 2:`. A dict literal cannot carry a conditional key except through a
     # ** entry, whose key this pin could not name, so the pin is stated for
     # that shape rather than the route rewritten. Any other key -- the
     # series-status flag above all -- still turns this red.
@@ -3115,8 +3121,8 @@ def test_mod_version_advertises_no_series_status_capability():
                            "'leaderboard_active_days'"]), keys
     values = {ast.unparse(k): ast.unparse(v) for k, v in zip(answer.keys, answer.values)}
     # The advert: exactly seven subscript writes to body and the one update, all under the one
-    # version condition; the region guard key is the only other subscript
-    # write, alone under its own condition.
+    # version condition; the region guard key and the reversals' word are the
+    # only other subscript writes, each alone under its own condition.
     sent = [n for n in ast.walk(node) if isinstance(n, ast.Assign)
             and [ast.unparse(t) for t in n.targets] == ["sent_version"]]
     assert len(sent) == 1 and ast.unparse(sent[0].value) == (
@@ -3137,10 +3143,11 @@ def test_mod_version_advertises_no_series_status_capability():
         "body['card_schema_hi'] = _cev.cm.CARD_WIRE_2['schema']",
         "body['leave_seen_ago'] = True",
         "body['blocks_strict'] = _strict_blocks.BLKSTRICT_TAKEN",
+        "body['reverses_void_pay'] = 1",
         "body['join_region_guard'] = 1"]), [ast.unparse(w) for w in subscript_writes]
     writes = {ast.unparse(t): ast.unparse(n.value) for n in subscript_writes
               if isinstance(n, ast.Assign) for t in n.targets
-              if ast.unparse(t) != "body['join_region_guard']"}
+              if ast.unparse(t) not in ("body['join_region_guard']", "body['reverses_void_pay']")}
     assert writes == {"body['read_gate']": "await read_gate.current_mode()",
                       "body['read_gate_open']": "read_gate.ungated_templates(app.routes)",
                       "body['seat_obs_null']": "True",
@@ -3161,6 +3168,10 @@ def test_mod_version_advertises_no_series_status_capability():
               and ast.unparse(n.test) == "JOIN_REGION_GUARD"]
     assert len(guards) == 1 and [ast.unparse(s) for s in guards[0].body] == [
         "body['join_region_guard'] = 1"], [ast.unparse(g) for g in guards]
+    words = [n for n in ast.walk(node) if isinstance(n, ast.If)
+             and ast.unparse(n.test) == "_VOID_COUNTERS_BUILD >= 2"]
+    assert len(words) == 1 and not words[0].orelse and [ast.unparse(s) for s in words[0].body] == [
+        "body['reverses_void_pay'] = 1"], [ast.unparse(w) for w in words]
     # The two version numbers are the two constants, not a literal.
     assert values["'version'"] == "LATEST_MOD_VERSION", values
     assert values["'min_version'"] == "MIN_MOD_VERSION_EFFECTIVE", values

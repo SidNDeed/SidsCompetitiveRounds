@@ -4629,10 +4629,13 @@ def test_no_refund_in_the_file_still_clamps_its_delta():
                main._refund_ffa_lobby_bets, main._lobby_bet_pay_refund):
         assert "_return_stake_exactly(" in inspect.getsource(fn), fn.__name__
     # The claw-back sites (gold_earned coming back down on an admin reversal)
-    # are a DIFFERENT question and are deliberately untouched here: refusing a
-    # reversal leaves a paid award standing, which is the opposite polarity
-    # (#412). Named so the next round knows they were seen, not missed.
-    assert "GREATEST(0, COALESCE(gold_earned,0) - :amt)" in src
+    # are a DIFFERENT question: refusing a reversal leaves a paid award
+    # standing, which is the opposite polarity (#412). They do not refuse, and
+    # since REVERSALS 8 they do not clamp either: the balance moves by what
+    # the ledger row says, below zero if it must.
+    assert "GREATEST(0, COALESCE(gold_earned" not in statements
+    assert "GREATEST(0, COALESCE(team_gold_earned" not in statements
+    assert "gold_earned = COALESCE(gold_earned,0) - :amt" in statements
 
 
 def test_the_variant_scan_is_bounded_by_the_quota_it_claims():

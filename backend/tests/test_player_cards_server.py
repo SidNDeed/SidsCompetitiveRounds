@@ -760,16 +760,21 @@ def test_no_update_of_pc_prints_touches_a_frozen_column():
     allowed = {"discarded_at", "discard_shards", "owner_player_id"}
     for clause in updates:
         cols = {part.split("=")[0].strip() for part in clause.split(",")}
-        # acquired_by_trade (migration 353) is set by a trade's move and by
-        # nothing else, always to true beside an owner change -- the rule the
-        # re-created pc_prints_immutable enforces -- and that move is one
-        # literal, the one the accept and the reversal both run
+        # acquired_by_trade (migration 353) is set by a trade's move, to true
+        # beside an owner change, and since REVERSALS 10 cleared by the
+        # reversal of that trade for the prints the trade marked first -- the
+        # rule 494's pc_prints_immutable enforces. Two literals: the accept's
+        # and the reversal's.
         if "acquired_by_trade" in cols:
-            assert clause == "owner_player_id = CAST(:to AS uuid), acquired_by_trade = true", clause
+            assert clause in (
+                "owner_player_id = CAST(:to AS uuid), acquired_by_trade = true",
+                "owner_player_id = CAST(:to AS uuid), acquired_by_trade = acquired_by_trade"
+                " AND NOT id = ANY(CAST(:marked AS uuid[]))"), clause
             cols = cols - {"acquired_by_trade"}
         assert cols <= allowed, clause
-    assert sum("acquired_by_trade" in clause for clause in updates) == 1
+    assert sum("acquired_by_trade" in clause for clause in updates) == 2
     assert "acquired_by_trade = true" in " ".join(main._PC_TRADE_MOVE_SQL.split())
+    assert "acquired_by_trade AND NOT id = ANY" in " ".join(main._PC_TRADE_MOVE_BACK_SQL.split())
     assert "DELETE FROM pc_prints WHERE owner_player_id = :pid" in code   # delete-my-data, the only other writer
 
 
@@ -1024,11 +1029,12 @@ def test_the_void_predicates_have_their_index():
 def test_snapshot_board_rank_mirrors_the_live_leaderboard():
     sql = main._PC_SNAPSHOT_SELECT_SQL
     board_series = sql[sql.index("board_series AS ("):sql.index("board AS (")]
-    assert "rs.status = 'completed'" in board_series and "invalidated_at" not in board_series
+    # REVERSALS 5: a void series puts nobody on the board, so none on a card's either
+    assert board_series.count("rs.status = 'completed' AND rs.invalidated_at IS NULL") == 2
     board = sql[sql.index("board AS ("):sql.index("SELECT pool.player_id")]
     assert "ROW_NUMBER() OVER (ORDER BY gr.rating DESC, p.id) AS board_rank" in board
     assert "LEFT JOIN board_series se ON se.player_id = p.id" in board
-    # the card's own record still excludes invalidated series
+    # the card's own record leaves a voided series out as well
     series = sql[sql.index("series AS ("):sql.index("legacy AS (")]
     assert series.count("rs.invalidated_at IS NULL") == 2
     live = inspect.getsource(main.get_leaderboard)

@@ -7,6 +7,8 @@ migration makes, the mapped tables are widened, and the DDL is replayed again;
 then the held-out migrations run whole, in this order: 331, then
 365_title_ladders_five_tiers.sql (it rewrites 331's tables, so a replay
 cannot run it before 331 exists; the ladder suite runs it the same way),
+then 442_void_counters_credit_delta.sql (it adds a column to 331's
+title_ladder_credits, so it is held out for the same reason),
 then 355, then 378_ffa_readmission.sql (it alters 355's tables). Two
 differences, both on purpose:
 
@@ -64,8 +66,13 @@ M365 = lh.MIGRATION_365
 # 378 (FFA readmission) alters 355's tables, so it is held out with 355 and
 # run whole right after it: a replay cannot run it before 355 exists.
 M378 = os.path.join(SQL_DIR, "378_ffa_readmission.sql")
+# 442 (VOID-COUNTERS-1) adds title_ladder_credits.delta to 331's table, so it
+# is held out with 331 and run whole right after 365: a replay cannot run it
+# before 331 exists, and the hook's INSERT names the column.
+M442 = lh.MIGRATION_442
 HELD_OUT = frozenset({os.path.basename(M331), os.path.basename(M355),
-                      os.path.basename(M365), os.path.basename(M378)})
+                      os.path.basename(M365), os.path.basename(M378),
+                      os.path.basename(M442)})
 
 
 def require_live_pg():
@@ -132,7 +139,7 @@ async def _replay_refused(conn, statements):
 
 async def build(case, *, with_355=True, dsn=None, faithful=False):
     """Into case.schema, on case.conn: replay, ORM, widen, replay, 331, 365,
-    and 355 when asked. Not sealed: the caller seals after its own DDL.
+    442, and 355 when asked. Not sealed: the caller seals after its own DDL.
 
     faithful=True replays every statement ONCE where it can run: the second
     pass re-runs only the statements the first pass refused (the ones that
@@ -165,6 +172,12 @@ async def build(case, *, with_355=True, dsn=None, faithful=False):
             % unexpected[:5])
     await conn.execute(io.open(M331, encoding="utf-8").read())
     await conn.execute(io.open(M365, encoding="utf-8").read())
+    await conn.execute(io.open(M442, encoding="utf-8").read())
+    delta = await conn.fetchval(
+        "SELECT count(*) FROM information_schema.columns WHERE table_schema = $1 "
+        " AND table_name = 'title_ladder_credits' AND column_name = 'delta'", schema)
+    assert delta == 1, (
+        "442 did not land: title_ladder_credits.delta stands %d times in %s" % (delta, schema))
     if with_355:
         await apply_355(conn)
         await apply_378(conn)

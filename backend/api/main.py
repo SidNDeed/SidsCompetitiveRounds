@@ -33,6 +33,7 @@ from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value   # VOID-COUNTERS-1: _void_recount
 from pydantic import field_validator   # its own line: an import line is part of every fingerprint that reaches a name it binds
 from database import RELEASE_POOL_OVERFLOW, RELEASE_POOL_SIZE, get_db, get_release_db
 from database import get_asm_db
@@ -251,6 +252,25 @@ _RATING_HISTORY_LINK_SQL = """
     UPDATE rating_history
        SET series_id = CAST(:sid AS uuid)
      WHERE id = ANY(CAST(:ids AS uuid[]))
+"""
+# REVERSALS 6 (migration 493; raw SQL only, as series_id is). A reversed
+# series' two points are marked and leave the graph. The peak goes down only
+# when it IS the marked point: then to the highest point that still counts,
+# never below today's rating. A peak that is no point of this series (another
+# series' or one written by hand) stays.
+_RATING_HISTORY_REVERSE_SQL = """
+    UPDATE rating_history
+       SET reversed_at = now()
+     WHERE series_id = CAST(:sid AS uuid) AND reversed_at IS NULL
+ RETURNING player_id, rating
+"""
+_PEAK_AFTER_REVERSAL_SQL = """
+    UPDATE glicko_ratings
+       SET peak_rating = GREATEST(rating, (
+               SELECT MAX(h.rating) FROM rating_history h
+                WHERE h.player_id = glicko_ratings.player_id AND h.reversed_at IS NULL))
+     WHERE player_id = CAST(:pid AS uuid) AND peak_rating = CAST(:was AS double precision)
+ RETURNING player_id
 """
 GLICKO2_DEFAULT_RATING = float(os.getenv("GLICKO2_DEFAULT_RATING", "1500"))
 GLICKO2_DEFAULT_RD = float(os.getenv("GLICKO2_DEFAULT_RD", "350"))
@@ -533,20 +553,23 @@ _ANY_RANKED_GAME_WITHOUT_SERIES_SQL = "((SELECT id FROM matches WHERE is_ranked 
 # first presence ping refreshes last_seen; the next janitor pass re-grants).
 # The window is the typed bind CAST(:active_days AS integer) inside
 # make_interval — never interpolated (c3 E).
+# A series or game that was voided has not happened: nobody stands on the board,
+# on the podium, in the standings or in the cards' board because of one. All of
+# them hold the same two void tests (void_census.py counts them).
 _PODIUM_QUERY = f"""
     WITH series_stats AS (
         SELECT sub.player_id, COUNT(*) AS total
         FROM (
-            SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed'
+            SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
             UNION ALL
-            SELECT rs.player2_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed'
+            SELECT rs.player2_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
         ) sub GROUP BY sub.player_id
     ),
     legacy_stats AS (
         SELECT p.id AS player_id, COUNT(m.id) AS total
         FROM players p
         LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
-            AND m.is_ranked = true AND m.series_id IS NULL
+            AND m.is_ranked = true AND m.series_id IS NULL AND m.invalidated_at IS NULL
         WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
     ),
     combined AS (
@@ -5291,7 +5314,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:62336 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:63161 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5357,7 +5380,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:62153 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:62978 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5427,7 +5450,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:61150 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:61975 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -8691,7 +8714,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               aer_popgate_build=_AER_POPGATE_BUILD,
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
-                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD,
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD, void_counters_build=_VOID_COUNTERS_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
@@ -8777,7 +8800,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               aer_popgate_build=_AER_POPGATE_BUILD,
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
-                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD,
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD, void_counters_build=_VOID_COUNTERS_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
@@ -8871,6 +8894,8 @@ async def get_mod_version(request: Request = None):
         _INVOLUNTARY_CAUSE_CAPABILITY_FIELD: _involuntary,
         "leaderboard_active_days": LEADERBOARD_ACTIVE_DAYS,
     }
+    if _VOID_COUNTERS_BUILD >= 2:            # with REVERSALS: Reverse takes the pay of a voided 2v2 series back, and
+        body["reverses_void_pay"] = 1        # the client's question at a void may say so. The number 1, not true
     # Only for a request whose X-Mod-Version is READ_GATE_ADVERT_MIN or later; any other one (older, absent, unparseable) and a bare call get the body above byte for byte. The header selects the response SHAPE only: nothing
     # is admitted or refused on it. The stage this box acts on, polled to learn a flip or a rollback; the GET templates never refused for want of a read credential (the live routing table); the highest `caps` of a combat record and
     # the highest `schema` of a card record, each the ingest's own; that a seat record may say "not observed"; that this build stores the stricter block count and the presses it is counted against (strict_blocks.py); the movement records the accept switches let in: 1 of 1v1 games, 2 of team games, 3 both, no key for neither; and, while the team switch is on, the highest `caps` of a team game's combat record, which is the 1v1 number: team_evidence._check_combat asks the same check_record.
@@ -9023,8 +9048,28 @@ ANTICHEAT_MAX_CARDS_PER_PLAYER = 7
 ANTICHEAT_INACTIVE_MIN_DURATION_SEC = 120
 
 
+# The reason the automatic check writes on a series it voids after the fact
+# (REVERSALS 2). While it stands on the row, nobody has taken the series back
+# yet: admin_reverse_series goes on for this one reason and then writes its own.
+_VOID_BY_CHECK_REASON = "short_duration_pattern_retro"
+
+# The ledger's word for level-up gold that is taken back (REVERSALS 4b). It was
+# 'reversal', as for a game's XP gold, so nobody could read from the ledger how
+# much level gold a player still holds. _level_gold_held reads both words.
+_LEVEL_BACK_REASON = "level_reward_reversal"
+
+
 async def _reverse_match_gold_xp(db: AsyncSession, m: Match) -> None:
-    """Add offsetting gold/XP rows for an invalidated match. Called on retro-invalidation."""
+    """Add offsetting gold/XP rows for an invalidated match. Called on retro-invalidation.
+
+    Earned gold moves by exactly the ledger's amount, here and in the two
+    reversal routes, never less (REVERSALS 8): a floor at zero wrote a ledger
+    row for the whole amount beside a balance that moved by less, and the two
+    never agreed again (#326; _return_stake_exactly says the same of stakes).
+    A balance may fall below zero for it; the player earns it back.
+
+    The level rewards are left to the caller, who settles them once for all the
+    games it voids together (_reverse_series_level_gold)."""
     await _assert_no_service_subject(
         db, affected_player_ids=[m.player1_id, m.player2_id])
     txns = (await db.execute(
@@ -9042,59 +9087,201 @@ async def _reverse_match_gold_xp(db: AsyncSession, m: Match) -> None:
         if player is not None:
             # r4 find 1: atomic delta (see the credit twins).
             await db.execute(text(
-                "UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - :amt)"
+                "UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt"
                 " WHERE id = :pid"
             ), {"amt": tx.amount, "pid": player.id})
             db.expire(player, ["gold_earned"])
     # Roll back XP. p1_xp_gained / p2_xp_gained were stored at insert time.
-    # July 20: also reverse level-ding gold for the boundaries the rollback
-    # UN-CROSSES — _maybe_grant_level_rewards has no cross-match idempotency,
-    # so leaving the ding gold while rolling XP below the boundary fabricated
-    # +100g/+500g per invalidation cycle (the boundary re-pays on the next
-    # crossing). Delta-aware, NOT a blanket level_reward reversal: if the
-    # player remains above the boundary after rollback, the ding stays paid
-    # and never re-grants, so reversing it would under-pay.
+    # The rewards of the level borders this uncrosses have to go back as well
+    # (July 20): the next crossing pays a border again, so a reward left
+    # standing is paid twice. That is the caller's, after the last game.
     p1_obj = (await db.execute(select(Player).where(Player.id == m.player1_id))).scalar_one_or_none()
     p2_obj = (await db.execute(select(Player).where(Player.id == m.player2_id))).scalar_one_or_none()
     for player_obj, xp_gained in ((p1_obj, m.p1_xp_gained), (p2_obj, m.p2_xp_gained)):
         if player_obj is None or not xp_gained:
             continue
-        pre_level, _, _ = level_from_xp(player_obj.total_xp or 0)
         player_obj.total_xp = max(0, (player_obj.total_xp or 0) - xp_gained)
-        post_level, _, _ = level_from_xp(player_obj.total_xp)
-        if post_level >= pre_level:
-            continue
-        uncrossed = sum(level_reward_for(lvl) for lvl in range(post_level + 1, pre_level + 1))
-        if uncrossed <= 0:
-            continue
-        granted = (await db.execute(
-            select(func.coalesce(func.sum(GoldTransaction.amount), 0)).where(
-                GoldTransaction.player_id == player_obj.id,
-                GoldTransaction.reference_id == str(m.id),
-                GoldTransaction.reason == "level_reward",
-            )
-        )).scalar() or 0
-        claw = min(uncrossed, int(granted))
-        if claw <= 0:
-            continue
-        db.add(GoldTransaction(
-            player_id=player_obj.id, amount=-claw,
-            reason="reversal", reference_id=str(m.id),
-        ))
-        # r4 find 1: atomic delta (see the credit twins).
+
+
+def _level_gold_between(low_xp: int, high_xp: int) -> int:
+    """The rewards of every border that lies above `low_xp` and not above `high_xp`."""
+    return sum(level_reward_for(lv) for lv in range(
+        level_from_xp(low_xp)[0] + 1, level_from_xp(high_xp)[0] + 1))
+
+
+async def _level_gold_held(db: AsyncSession, pid, refs=()) -> tuple[int, int]:
+    """(the level-up gold this player still holds, how much of it was paid by
+    the games `refs`), both from the ledger: every `level_reward` row, whoever
+    paid it, less what was taken back.
+
+    A take-back has a word of its own (_LEVEL_BACK_REASON). An older one stands
+    as 'reversal' on the id of the game that paid the reward, beside the
+    reversal of that game's XP gold. There the game's own rows tell it: the
+    reward holds at most what they still add up to."""
+    row = (await db.execute(text("""
+        WITH g AS (
+            SELECT gt.reference_id AS ref,
+                   COALESCE(SUM(gt.amount) FILTER (WHERE gt.reason = 'level_reward'), 0) AS reward,
+                   COALESCE(SUM(gt.amount) FILTER (WHERE gt.reason <> 'level_reward_reversal'), 0) AS net,
+                   COALESCE(SUM(gt.amount) FILTER (WHERE gt.reason = 'level_reward_reversal'), 0) AS back
+              FROM gold_transactions gt
+             WHERE gt.player_id = CAST(:pid AS uuid)
+               AND gt.reason IN ('xp', 'series_win', 'level_reward', 'reversal', 'level_reward_reversal')
+             GROUP BY gt.reference_id
+        ), h AS (
+            SELECT g.ref, LEAST(g.reward, GREATEST(g.net, 0)) + g.back AS held FROM g
+        )
+        SELECT COALESCE(SUM(h.held), 0) AS held,
+               COALESCE(SUM(h.held) FILTER (WHERE h.ref = ANY(CAST(:refs AS text[]))), 0) AS of_games
+          FROM h
+    """), {"pid": str(pid), "refs": [str(r) for r in refs]})).one()
+    return int(row.held), int(row.of_games)
+
+
+async def _take_level_gold_back(db: AsyncSession, pid, sid, before: int, *,
+                                voided_xp: int = 0, games=()) -> int:
+    """The one rule for level-up gold that goes back (REVERSALS 4b): a reversed
+    series, 1v1 and 2v2, and the games that one pass of the automatic check
+    voids. The caller holds the player's row and has taken back ALL XP of these
+    games; `before` is the total XP the player had until then, `sid` the id the
+    ledger row names. Returns the gold taken.
+
+    Taken are the rewards of every border between the level now and the level
+    before, whichever game paid them, and never more than the player still holds
+    of level gold. A border is paid whenever it is crossed
+    (_maybe_grant_level_rewards looks at the two levels only), so the next win
+    pays it again. The rule before this one asked for the reward row of the
+    very game being undone: a border crossed in one game and fallen under with
+    another one, or crossed by a later game that stands, was paid twice.
+
+    Who stays above a border keeps its reward: it is not paid again.
+
+    `voided_xp` is what the automatic check took back earlier of this same
+    series' `games`. Its older passes went game by game and could leave a reward
+    standing on a border that the player already stood under before this
+    reversal. That goes back too, but at most what these games' own rewards
+    still hold, and never so much that the player holds less than the rewards
+    of the level they stand on now: the check takes a reward of these games
+    back under the id of the game that set it off, not under theirs."""
+    await db.flush()
+    after = (await db.execute(text(
+        "SELECT total_xp FROM players WHERE id = CAST(:pid AS uuid)"), {"pid": str(pid)})).scalar()
+    if after is None:
+        return 0
+    uncrossed = _level_gold_between(int(after), before)
+    earlier = _level_gold_between(before, before + voided_xp)
+    if uncrossed + earlier <= 0:
+        return 0
+    held, of_games = await _level_gold_held(db, pid, games)
+    claw = min(uncrossed, max(held, 0))
+    due = total_level_rewards_through(level_from_xp(int(after))[0])
+    claw += max(0, min(earlier, of_games - claw, held - claw - due))
+    if claw <= 0:
+        return 0
+    await db.execute(text(
+        "UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt WHERE id = CAST(:pid AS uuid)"
+    ), {"amt": claw, "pid": str(pid)})
+    db.add(GoldTransaction(player_id=UUID(str(pid)), amount=-claw,
+                           reason=_LEVEL_BACK_REASON, reference_id=str(sid)))
+    return claw
+
+
+async def _series_xp_before(db: AsyncSession, games) -> dict:
+    """{player id: (total XP now, XP of those of these games that are void
+    already)}, read before the games' XP goes back."""
+    voided: dict = {}
+    for g in games:
+        for pid, xp in ((g.player1_id, g.p1_xp_gained), (g.player2_id, g.p2_xp_gained)):
+            voided[str(pid)] = voided.get(str(pid), 0) + (int(xp or 0) if g.invalidated_at is not None else 0)
+    now = {}
+    for pid in sorted(voided):
+        now[pid] = int((await db.execute(text(
+            "SELECT total_xp FROM players WHERE id = CAST(:pid AS uuid)"), {"pid": pid})).scalar() or 0)
+    return {pid: (now[pid], voided[pid]) for pid in now}
+
+
+async def _reverse_series_level_gold(db: AsyncSession, sid, games, before: dict) -> None:
+    """The level rewards of 1v1 games that are voided together, once for each
+    player, after the XP of all of them is gone. `sid` is the reversed series,
+    or the game whose report set off the check's pass (its flag rows name it as
+    `triggered_by_match`). `before` is _series_xp_before's answer."""
+    for pid, (xp, voided_xp) in before.items():
+        await _take_level_gold_back(db, pid, sid, xp, voided_xp=voided_xp, games=[g.id for g in games])
+
+
+async def _lock_series_bettors(db: AsyncSession, series_ids, *, team: bool = False) -> None:
+    """Lock every bettor of these series, once, sorted by str(id), before the
+    first balance of any of them moves (REVERSALS 1 and 3).
+
+    Taking a payout back, giving a stake back and refunding an open bet are
+    separate passes over the same players. Each pass sorted by itself still
+    lets two reversals that share bettors wait for each other; one sorted pass
+    over all of them before the first write does not. The caller holds the
+    fighters and the series rows already: fighters, series, bettors in 1v1;
+    series, members, bettors in 2v2, as the completion takes them. No bet can
+    be added meanwhile: placing one locks the series row. The 1v1 settlement
+    (_settle_series_bets) takes the same pass."""
+    ids = [str(s) for s in series_ids]
+    if not ids:
+        return
+    if team:
+        bettors = (await db.execute(text(
+            "SELECT DISTINCT player_id FROM team_bets WHERE team_series_id = ANY(CAST(:sids AS uuid[]))"
+        ), {"sids": ids})).scalars().all()
+    else:
+        bettors = (await db.execute(text(
+            "SELECT DISTINCT player_id FROM bets WHERE series_id = ANY(CAST(:sids AS uuid[]))"
+        ), {"sids": ids})).scalars().all()
+    for pid in sorted(bettors, key=str):
         await db.execute(text(
-            "UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - :amt)"
-            " WHERE id = :pid"
-        ), {"amt": claw, "pid": player_obj.id})
-        db.expire(player_obj, ["gold_earned"])
+            "SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE"), {"pid": pid})
+
+
+async def _release_series_voided_by_check(db: AsyncSession, voided) -> None:
+    """The open bets and the pair's lease of series the automatic check has
+    just voided go back in the same step (REVERSALS 3). An open bet on a void
+    series can only go back, whatever the series' status, and nothing else
+    settles it: the settlement and its catch-up both leave a void series out.
+
+    This runs inside the report of ANOTHER, present game, so each series has a
+    savepoint of its own and nothing here can end that report: a stake that
+    cannot be returned (StakeRefundRefused) takes only its own series' refund
+    back, is logged, and stays for the stale-series sweep, which takes void
+    series too."""
+    if not voided:
+        return
+    voided = sorted(voided, key=lambda s: str(s.id))
+    try:
+        async with db.begin_nested():
+            await _lock_series_bettors(db, [s.id for s in voided])
+    except Exception as ex:
+        print(f"[BETS] bettors of series voided by the check not locked; "
+              f"their bets are left to the sweep: {ex}")
+        return
+    for s in voided:
+        try:
+            async with db.begin_nested():
+                await _ranked_ingame_lease_release(db, s)
+        except Exception as ex:
+            print(f"[LEASE] release failed for voided 1v1 {s.id}: {ex}")
+        try:
+            async with db.begin_nested():
+                n = await _refund_series_bets(db, s.id)
+                if n:
+                    print(f"[BETS] refunded {n} open bet(s) on 1v1 {s.id}, voided by the check")
+        except Exception as ex:
+            print(f"[BETS] open bets of voided 1v1 {s.id} are left to the sweep: {ex}")
 
 
 async def _check_anti_cheat(
     db: AsyncSession, match: Match, report: MatchReport, p1: Player, p2: Player,
 ) -> dict:
-    """Returns {'flags': [(reason, details, auto_invalidate), ...], 'invalidate': bool}."""
+    """Returns {'flags': [(reason, details, auto_invalidate), ...], 'invalidate': bool, 'retro_stamped': int,
+    'retro_flag': row}. retro_stamped counts the PRIOR games this report's retro pass voided (VOID-COUNTERS-1: their
+    players' counters are recounted), retro_flag is the flag of one of them, of one that ended a paid series if any."""
     flags = []
     invalidate = False
+    retro_stamped, retro_flag, _flag = 0, None, None
 
     # 1. Too many cards. Advisory-only (auto_invalidate=False). Vanilla
     # ROUNDS rules let the loser pick `rounds_lost + 1` cards (1 pre-match
@@ -9148,30 +9335,50 @@ async def _check_anti_cheat(
             # Retro-invalidate every prior sub-60s match in the window. They each
             # get their own flag row (so the admin tab shows them all) and their
             # gold/xp gets reversed via _reverse_match_gold_xp.
+            #
+            # REVERSALS 3: their series are locked first, once, in id order:
+            # after the two fighters (submit_match's identity pass) and before
+            # any bettor. A bet locks its series row too, so each bet is
+            # either committed and seen below or finds the series void.
+            prior_series = {}
+            for _psid in sorted({m.series_id for m in prior_rows if m.series_id is not None}, key=str):
+                _ps = (await db.execute(
+                    select(RankedSeries).where(RankedSeries.id == _psid)
+                    .with_for_update(key_share=True)
+                    .execution_options(populate_existing=True)
+                )).scalar_one_or_none()
+                if _ps is not None:
+                    prior_series[_psid] = _ps
+            voided_series = []
+            _xp_before = await _series_xp_before(db, prior_rows)
             for prior in prior_rows:
                 if prior.invalidated_at is not None:
                     continue
                 prior.invalidated_at = datetime.now(timezone.utc)
                 prior.invalidation_reason = "short_duration_pattern_retro"
-                db.add(FlaggedMatch(
+                retro_stamped += 1   # VOID-COUNTERS-1: the caller recounts only when > 0
+                db.add(_flag := FlaggedMatch(
                     match_id=prior.id,
                     series_id=prior.series_id,
                     player_steam_ids=[p1.steam_id, p2.steam_id],
                     flag_reason="short_duration_pattern",
                     flag_details={
-                        "retroactive": True,
-                        "triggered_by_match": str(match.id),
+                        "retroactive": True, "triggered_by_match": str(match.id),
                         "duration_seconds": prior.duration_seconds or prior.match_duration,
                     },
                     auto_invalidated=True,
                 ))
                 # Cascade: if the prior match's series exists and isn't already invalid,
-                # mark the series invalidated too. Glicko reversal is left to admin manual reverse.
+                # mark the series invalidated too. The rating, the series gold and the
+                # settled bets of a finished one are left to an admin's reversal
+                # (admin_reverse_series goes on for this reason).
                 if prior.series_id is not None:
-                    s = (await db.execute(select(RankedSeries).where(RankedSeries.id == prior.series_id))).scalar_one_or_none()
+                    s = prior_series.get(prior.series_id)
                     if s is not None and s.invalidated_at is None:
                         s.invalidated_at = datetime.now(timezone.utc)
-                        s.invalidation_reason = "short_duration_pattern_retro"
+                        s.invalidation_reason = _VOID_BY_CHECK_REASON
+                        voided_series.append(s)
+                        retro_flag, _flag.flag_details = (_flag, {**_flag.flag_details, "series_to_reverse": str(s.id)}) if s.status == "completed" else (retro_flag, _flag.flag_details)
                         # Player Cards (WP-D): its unopened earned packs go with it.
                         try:
                             async with db.begin_nested():   # (#235)
@@ -9179,6 +9386,14 @@ async def _check_anti_cheat(
                         except Exception as pcex:
                             print(f"[PC-EARNED] void failed for retro 1v1 {s.id}: {pcex}")
                 await _reverse_match_gold_xp(db, prior)
+            # REVERSALS 4b: the level rewards once for each of the two, after the
+            # XP of all the games voided here is gone. The report has held both
+            # rows since its identity pass, so this adds no lock, and it comes
+            # before the first bettor is locked. The present game has no part in
+            # it: this pass voids it too (`invalidate` above), and submit_match
+            # answers a void game before it counts any XP or reward of it.
+            await _reverse_series_level_gold(db, match.id, prior_rows, _xp_before)
+            await _release_series_voided_by_check(db, voided_series)
 
     # 3. Inactive reporter (advisory — flag only, no auto-invalidate).
     # Real AFK = player was never at the keyboard. Shots/blocks = 0 alone is
@@ -9266,7 +9481,7 @@ async def _check_anti_cheat(
             False,
         ))
 
-    return {"flags": flags, "invalidate": invalidate}
+    return {"flags": flags, "invalidate": invalidate, "retro_stamped": retro_stamped, "retro_flag": retro_flag or _flag}
 
 
 async def _add_advisory_flag(db: AsyncSession, flag) -> bool:
@@ -11993,6 +12208,13 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     except Exception as _fx:
         print(f"[ANTICHEAT] fps/lag flag check error: {_fx}")
     if ac["invalidate"]:
+        # VOID-COUNTERS-1 (B1): the retro pass above voided earlier games of these two, which
+        # were counted at their reports. The walks put the counters right, under the players locks held since the
+        # identity pass. A retro that stamped nothing runs no recount. What it leaves counted, the flag tells staff.
+        if ac.get("retro_stamped", 0) > 0:
+            _left = (await _void_recount(db, [p1.id, p2.id])).get("unknown")
+            if _left:
+                ac["retro_flag"].flag_details = {**ac["retro_flag"].flag_details, "ladder_credits_left": _left}
         if not await _commit_new_match(db):
             return await _duplicate_match_response(db, *_dup_key)
         return MatchResponse(
@@ -12282,25 +12504,17 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
 
     # Win-streak counters (July 12 item 2, migration 112). Flawless = five 5-0
     # WINS in a row (any non-sweep game, or any loss, resets); casual streaks
-    # count consecutive casual WINS (losing a casual game resets; ranked games
-    # don't touch the casual counter). Counters start at 0 from this deploy.
+    # count consecutive casual WINS (losing a casual game resets; a ranked game leaves that
+    # counter). Counters start at 0 from this deploy.
+    #
+    # The writer is _write_streak_counters (VOID-COUNTERS-1: moved out whole so
+    # that R1's pre-reset check is tested on its own; the order of the writes
+    # and grants is the one this block had, with the check before the resets).
     try:
         loser = p2 if p1_won else p1
-        swept_now = winner_rounds >= 5 and loser_rounds == 0
-        winner.consecutive_sweeps = (winner.consecutive_sweeps or 0) + 1 if swept_now else 0
-        loser.consecutive_sweeps = 0
-        if (winner.consecutive_sweeps or 0) >= 5:
-            await _grant_achievement_inline(db, winner.id, "flawless")
-        if not report.is_ranked:
-            winner.casual_win_streak = (winner.casual_win_streak or 0) + 1
-            loser.casual_win_streak = 0
-            cws = winner.casual_win_streak or 0
-            if cws >= 100:
-                await _grant_achievement_inline(db, winner.id, "casual_century")
-            if cws >= 200:
-                await _grant_achievement_inline(db, winner.id, "casual_conqueror")
-            if cws >= 500:
-                await _grant_achievement_inline(db, winner.id, "touch_grass")
+        await _write_streak_counters(db, winner, loser,
+                                     swept_now=winner_rounds >= 5 and loser_rounds == 0,
+                                     is_ranked=report.is_ranked)
     except Exception as e:
         print(f"[ACHIEVEMENT] streak counters failed: {e}")
 
@@ -12862,7 +13076,13 @@ async def get_leaderboard(
 ):
     """Get the ranked leaderboard sorted by Glicko-2 rating."""
 
-    # Leaderboard counts: completed series W/L + legacy individual ranked matches
+    # Leaderboard counts: completed series W/L + legacy individual ranked matches.
+    # VOID-COUNTERS-1: what the board SHOWS (wins,
+    # losses, total_matches and the win rate with them) counts valid series and
+    # valid legacy games only. The gate (>= :min_matches) is that same total: a
+    # void series puts nobody on the board (REVERSALS 5, ruled for all gates
+    # at once: this one, the count below, the podium, the page's standing and
+    # the cards' board).
     query = text(f"""
         WITH series_stats AS (
             SELECT
@@ -12874,24 +13094,24 @@ async def get_leaderboard(
                 SELECT rs.player1_id AS player_id,
                        CASE WHEN rs.winner_id = rs.player1_id THEN 1 ELSE 0 END AS won,
                        CASE WHEN rs.winner_id != rs.player1_id THEN 1 ELSE 0 END AS lost
-                FROM ranked_series rs WHERE rs.status = 'completed'
+                FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
                 UNION ALL
                 SELECT rs.player2_id AS player_id,
                        CASE WHEN rs.winner_id = rs.player2_id THEN 1 ELSE 0 END AS won,
                        CASE WHEN rs.winner_id != rs.player2_id THEN 1 ELSE 0 END AS lost
-                FROM ranked_series rs WHERE rs.status = 'completed'
+                FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
             ) sub
             GROUP BY sub.player_id
         ),
         legacy_stats AS (
             SELECT
                 p.id AS player_id,
-                COALESCE(SUM(CASE WHEN m.winner_id = p.id THEN 1 ELSE 0 END), 0) AS wins,
-                COALESCE(SUM(CASE WHEN m.winner_id IS NOT NULL AND m.winner_id != p.id THEN 1 ELSE 0 END), 0) AS losses,
+                SUM(CASE WHEN m.winner_id = p.id THEN 1 ELSE 0 END) AS wins,
+                SUM(CASE WHEN m.winner_id IS NOT NULL AND m.winner_id != p.id THEN 1 ELSE 0 END) AS losses,
                 COUNT(m.id) AS total
             FROM players p
             LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
-                AND m.is_ranked = true AND m.series_id IS NULL
+                AND m.is_ranked = true AND m.series_id IS NULL AND m.invalidated_at IS NULL
             WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
         ),
         combined AS (
@@ -12988,16 +13208,16 @@ async def get_leaderboard(
         WITH series_stats AS (
             SELECT sub.player_id, COUNT(*) AS total
             FROM (
-                SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed'
+                SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
                 UNION ALL
-                SELECT rs.player2_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed'
+                SELECT rs.player2_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
             ) sub GROUP BY sub.player_id
         ),
         legacy_stats AS (
             SELECT p.id AS player_id, COUNT(m.id) AS total
             FROM players p
             LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
-                AND m.is_ranked = true AND m.series_id IS NULL
+                AND m.is_ranked = true AND m.series_id IS NULL AND m.invalidated_at IS NULL
             WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
         ),
         combined AS (
@@ -13616,7 +13836,9 @@ async def get_player_stats(
     )
     glicko = rating_result.scalar_one_or_none()
 
-    # Get W/L stats
+    # Get W/L stats. VOID-COUNTERS-1: every number on the profile is over valid
+    # games and valid series only (`invalidated_at IS NULL`, the walks'
+    # predicate). The OR is bracketed, or the void test binds to its second arm.
     stats_query = text("""
         SELECT
             COUNT(*) AS total_matches,
@@ -13624,7 +13846,8 @@ async def get_player_stats(
             SUM(CASE WHEN m.winner_id IS NOT NULL AND m.winner_id != :pid THEN 1 ELSE 0 END) AS losses,
             MAX(m.ended_at) AS last_match
         FROM matches m
-        WHERE m.player1_id = :pid OR m.player2_id = :pid
+        WHERE (m.player1_id = :pid OR m.player2_id = :pid)
+          AND m.invalidated_at IS NULL
     """)
     stats = (await db.execute(stats_query, {"pid": player.id})).mappings().first()
 
@@ -13652,11 +13875,14 @@ async def get_player_stats(
     # matches without offer rows just yield times_offered=0, pass_rate=0).
     cards_query = text("""
         WITH offer_rows AS (
-            -- This player's stored rows of every match: ranked, casual and
-            -- invalidated alike, the scope times_picked has below (matches
-            -- is joined there without a filter). By player alone, so a hand
-            -- is never cut.
+            -- This player's stored rows of every game that counts, ranked and
+            -- casual. VOID-COUNTERS-1 (P1): a voided game's offers leave the
+            -- offer count and the pass rate, as its picks leave times_picked
+            -- below. Every offer has its game row (card_offers.match_id NOT
+            -- NULL, FK), so the join drops no other row. By player and by
+            -- match alone, so a hand is never cut.
             SELECT co.* FROM card_offers co
+            JOIN matches mo ON mo.id = co.match_id AND mo.invalidated_at IS NULL
             WHERE co.player_id = :pid
         ),
         /* The hand rule and both figures are _CARD_PASS_RATE_CTE, shared with
@@ -13677,6 +13903,7 @@ async def get_player_stats(
         JOIN matches m ON m.id = mc.match_id
         LEFT JOIN offers o ON o.card_name = mc.card_name
         WHERE mc.player_id = :pid
+          AND m.invalidated_at IS NULL
         GROUP BY mc.card_name, o.times_offered, o.pass_rate
         ORDER BY times_picked DESC
         LIMIT 10
@@ -13699,10 +13926,14 @@ async def get_player_stats(
     # the match history's three columns, each reversed, so the rows both
     # select are walked in exactly the reverse of the history's order.
     def _walk_streak(rows, pid):
-        """(best_win_streak, signed_current_streak) over chronological winner ids."""
+        """(best_win_streak, signed_current_streak) over chronological winner ids.
+        A row without a winner is neither a win nor a loss (NUMBERS-AGREE 7), as
+        in the win and loss counts: it ends no run and starts none."""
         best, run = 0, 0
         current = 0  # signed: >0 = trailing wins, <0 = trailing losses
         for r in rows:
+            if r["winner_id"] is None:
+                continue
             won = r["winner_id"] == pid
             if won:
                 run += 1
@@ -13856,6 +14087,7 @@ async def get_player_stats(
         FROM matches m
         WHERE (m.player1_id = :pid OR m.player2_id = :pid)
           AND m.is_ranked = false
+          AND m.invalidated_at IS NULL
     """)
     casual_wl = (await db.execute(casual_wl_query, {"pid": player.id})).mappings().first()
     casual_wins = casual_wl["casual_wins"] or 0 if casual_wl else 0
@@ -13873,7 +14105,8 @@ async def get_player_stats(
                     AND CASE WHEN m.player1_id = :pid THEN m.p1_rounds_won ELSE m.p2_rounds_won END = 0
                 THEN 1 ELSE 0 END) AS sweeps_taken
         FROM matches m
-        WHERE m.player1_id = :pid OR m.player2_id = :pid
+        WHERE (m.player1_id = :pid OR m.player2_id = :pid)
+          AND m.invalidated_at IS NULL
     """)
     sweep_data = (await db.execute(sweep_query, {"pid": player.id})).mappings().first()
     sweeps_given = sweep_data["sweeps_given"] or 0 if sweep_data else 0
@@ -13887,6 +14120,7 @@ async def get_player_stats(
                 SUM(CASE WHEN rs.winner_id IS NOT NULL AND rs.winner_id != :pid THEN 1 ELSE 0 END) AS losses
             FROM ranked_series rs
             WHERE rs.status = 'completed'
+              AND rs.invalidated_at IS NULL
               AND (rs.player1_id = :pid OR rs.player2_id = :pid)
         ),
         legacy_wl AS (
@@ -13897,6 +14131,7 @@ async def get_player_stats(
             WHERE (m.player1_id = :pid OR m.player2_id = :pid)
               AND m.is_ranked = true
               AND m.series_id IS NULL
+              AND m.invalidated_at IS NULL
         )
         SELECT
             COALESCE(s.wins, 0) + COALESCE(l.wins, 0) AS ranked_wins,
@@ -13907,7 +14142,8 @@ async def get_player_stats(
     ranked_series_wins = ranked_wl["ranked_wins"] if ranked_wl else 0
     ranked_series_losses = ranked_wl["ranked_losses"] if ranked_wl else 0
 
-    # Recent form (last 20 completed ranked SERIES, newest first — aligns with Elo changes)
+    # Recent form (last 20 completed ranked SERIES, newest first — aligns with Elo changes).
+    # A series without a winner is no loss (NUMBERS-AGREE 7): it takes no place in the form.
     form_query = text("""
         SELECT
             CASE WHEN rs.winner_id = :pid THEN 'W' ELSE 'L' END AS result,
@@ -13919,21 +14155,31 @@ async def get_player_stats(
                 WHEN rs.player1_id = :pid THEN rs.p1_series_wins || '-' || rs.p2_series_wins
                 ELSE rs.p2_series_wins || '-' || rs.p1_series_wins
             END AS score,
-            rs.completed_at AS ended_at
+            rs.completed_at AS ended_at,
+            -- VOID-COUNTERS-1 (R3 (3)): how many of
+            -- this standing series' games are voided; 0 when none.
+            (SELECT COUNT(*) FROM matches mv
+              WHERE mv.series_id = rs.id AND mv.invalidated_at IS NOT NULL) AS voided_games
         FROM ranked_series rs
         JOIN players p1 ON p1.id = rs.player1_id
         JOIN players p2 ON p2.id = rs.player2_id
         WHERE rs.status = 'completed'
+          AND rs.invalidated_at IS NULL
+          AND rs.winner_id IS NOT NULL
           AND (rs.player1_id = :pid OR rs.player2_id = :pid)
         ORDER BY rs.completed_at DESC
         LIMIT 20
     """)
     form_rows = (await db.execute(form_query, {"pid": player.id})).mappings().all()
+    # VOID-COUNTERS-1: `voided_games` is written LAST in the item. The 1.41.0
+    # client splits the array on "result" and reads the first :" of each part,
+    # so a trailing integer key moves no split (H1 (b)).
     recent_form = [
         {"result": r["result"], "ranked": True,
          "opponent": r["opponent_name"],
          "score": r["score"],
-         "date": r["ended_at"].isoformat() if r["ended_at"] else ""}
+         "date": r["ended_at"].isoformat() if r["ended_at"] else "",
+         "voided_games": int(r["voided_games"] or 0)}
         for r in form_rows
     ]
 
@@ -13957,6 +14203,7 @@ async def get_player_stats(
                     SELECT CASE WHEN m.player1_id = :pid THEN m.p1_fps_avg ELSE m.p2_fps_avg END AS f
                       FROM matches m
                      WHERE (m.player1_id = :pid OR m.player2_id = :pid)
+                       AND m.invalidated_at IS NULL
                 ) s WHERE f IS NOT NULL AND f > 0
             """), {"pid": player.id})).mappings().first()
         if fps_row and fps_row["avg_fps"]:
@@ -13973,9 +14220,11 @@ async def get_player_stats(
                 SELECT
                   (SELECT COUNT(*) FROM match_cards mc
                      JOIN matches m2 ON m2.id = mc.match_id
-                    WHERE mc.player_id = :pid)::float AS total_picks,
+                    WHERE mc.player_id = :pid
+                      AND m2.invalidated_at IS NULL)::float AS total_picks,
                   (SELECT COUNT(*) FROM matches m
-                    WHERE (m.player1_id = :pid OR m.player2_id = :pid))::float AS total_matches
+                    WHERE (m.player1_id = :pid OR m.player2_id = :pid)
+                      AND m.invalidated_at IS NULL)::float AS total_matches
             """), {"pid": player.id})).mappings().first()
         if cpg_row and (cpg_row["total_matches"] or 0) > 0:
             avg_cards_per_game = round((cpg_row["total_picks"] or 0) / cpg_row["total_matches"], 2)
@@ -13996,6 +14245,7 @@ async def get_player_stats(
                   FROM match_cards mc
                   JOIN matches m ON m.id = mc.match_id
                  WHERE mc.player_id = :pid
+                   AND m.invalidated_at IS NULL
                  GROUP BY mc.card_name
                 HAVING COUNT(*) >= 4
                  ORDER BY win_rate ASC, times_picked DESC
@@ -14029,6 +14279,7 @@ async def get_player_stats(
                 SELECT COALESCE(NULLIF(m.region, ''), 'unknown') AS region, COUNT(*) AS matches
                   FROM matches m
                  WHERE (m.player1_id = :pid OR m.player2_id = :pid)
+                   AND m.invalidated_at IS NULL
                  GROUP BY COALESCE(NULLIF(m.region, ''), 'unknown')
                  ORDER BY matches DESC
             """), {"pid": player.id})).mappings().all()
@@ -14535,16 +14786,16 @@ async def get_player_stats(
                 WITH series_stats AS (
                     SELECT sub.player_id, COUNT(*) AS total
                     FROM (
-                        SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed'
+                        SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
                         UNION ALL
-                        SELECT rs.player2_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed'
+                        SELECT rs.player2_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
                     ) sub GROUP BY sub.player_id
                 ),
                 legacy_stats AS (
                     SELECT p.id AS player_id, COUNT(m.id) AS total
                     FROM players p
                     LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
-                        AND m.is_ranked = true AND m.series_id IS NULL
+                        AND m.is_ranked = true AND m.series_id IS NULL AND m.invalidated_at IS NULL
                     WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
                 ),
                 combined AS (
@@ -14832,14 +15083,15 @@ async def _rating_history_window(db: AsyncSession, player_id, limit: int = RATIN
     name, which is what the axis code on both clients reads first. The table
     carries no pre-update rating (rating / rd / volatility / period_end only),
     so a plotter's first drawn point is the first row's rating — no baseline
-    is invented server-side either."""
+    is invented server-side either. The points of a series an admin took back
+    are left out, before the limit (REVERSALS 6)."""
     # created_at / id break period_end ties deterministically (review f residual):
     # two rows written in one period must land on the same side of the window
     # boundary on every read, and plot in the same order.
     newest = (
         select(RatingHistory.rating, RatingHistory.rating_deviation, RatingHistory.period_end,
                RatingHistory.created_at, RatingHistory.id)
-        .where(RatingHistory.player_id == player_id)
+        .where(RatingHistory.player_id == player_id, text("rating_history.reversed_at IS NULL"))
         .order_by(RatingHistory.period_end.desc(), RatingHistory.created_at.desc(), RatingHistory.id.desc())
         .limit(limit)
         .subquery("newest")
@@ -15336,6 +15588,8 @@ async def get_player_matches(
             m.winner_id,
             m.is_ranked,
             m.session_uuid,
+            -- VOID-COUNTERS-1 (R2): the list keeps a voided game and marks it.
+            (m.invalidated_at IS NOT NULL) AS voided,
             -- Room rules (migration 306): the series' frozen record.
             rs.rules AS series_rules,
             -- Sept 8 item 5. ONE Session button per (sitting, opponent) in each box,
@@ -15571,6 +15825,8 @@ async def get_player_matches(
             # Sept 8 item 5: the row that carries this box's one Session button for
             # its (sitting, opponent) group; the button opens ?sitting=<this match>.
             sitting_head=bool(row["sitting_head"]),
+            # VOID-COUNTERS-1 (R2): true exactly when invalidated_at is set.
+            voided=bool(row["voided"]),
         ))
 
     return entries
@@ -15914,7 +16170,8 @@ async def get_match_by_code(code: str, db: AsyncSession = Depends(get_db)):
                    fmp.damage_dealt, fmp.damage_dealt_timeline, fmp.kill_timeline
               FROM ffa_match_players fmp
               JOIN players p ON p.id = fmp.player_id
-             WHERE fmp.match_id = :mid
+             -- NUMBERS-AGREE 6: a lobby member who was not in this game is not listed
+             WHERE fmp.match_id = :mid AND NOT fmp.absent
              ORDER BY fmp.placement ASC, fmp.slot ASC"""),
             {"mid": row["id"]})).mappings().all()
         # Cards flattened to list[str] to match the other three branches — the
@@ -16204,41 +16461,41 @@ async def _card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ra
     # player filter we pool across everyone — community-wide pass rate.
     # Sept 1: the ranked filter applies to offers too (via the match row —
     # card_offers has no is_ranked column), so ?is_ranked= splits them along
-    # with the pick metrics (#328's same-predicate rule). Unfiltered calls
-    # keep the no-join plan. Only fixed fragments from these closed branches
-    # reach the f-string (#188 — never a request string).
-    offer_join = ""
+    # with the pick metrics (#328's same-predicate rule).
+    # VOID-COUNTERS-1: every branch joins the match row and keeps valid games
+    # only, as the builds below do, so a voided game's offers stand in no
+    # number. card_offers.match_id is NOT NULL with a foreign key to matches
+    # (sql/014), so the join drops no other offer. Only fixed fragments from
+    # these closed branches reach the f-string (#188 — never a request string).
     offer_conds = []
     if steam_id:
-        offer_conds.append("co.player_id = (SELECT id FROM players WHERE steam_id = :steam_id)")
+        offer_conds.append("AND co.player_id = (SELECT id FROM players WHERE steam_id = :steam_id)")
     if is_ranked == "true":
-        offer_join = "JOIN matches mo ON mo.id = co.match_id"
-        offer_conds.append("mo.is_ranked = true")
+        offer_conds.append("AND mo.is_ranked = true")
     elif is_ranked == "false":
-        offer_join = "JOIN matches mo ON mo.id = co.match_id"
-        offer_conds.append("mo.is_ranked = false")
-    offer_filter = ("WHERE " + " AND ".join(offer_conds)) if offer_conds else ""
+        offer_conds.append("AND mo.is_ranked = false")
+    offer_filter = " ".join(offer_conds)
 
     query = text(f"""
         WITH
         -- The hand rule and both figures are _CARD_PASS_RATE_CTE, shared with
         -- a player's top cards. The scopes are by player and by match alone,
-        -- so they never cut a hand. Invalidated matches count here as they do
-        -- in times_picked below; only sweeps and stacks leave them out.
+        -- so they never cut a hand. VOID-COUNTERS-1 (P1): a voided game's
+        -- offers are left out here, as its picks are in `builds` below.
         offer_rows AS (
             SELECT co.*
             FROM card_offers co
-            {offer_join}
-            {offer_filter}
+            JOIN matches mo ON mo.id = co.match_id
+            WHERE mo.invalidated_at IS NULL {offer_filter}
         ),
         {_CARD_PASS_RATE_CTE},
         builds AS (
             -- One row a card, game and player, with how often that player took
             -- the card in that game (match_cards is one row per pick, and a
             -- card may be picked twice, #278). Every pick figure comes from it.
+            -- VOID-COUNTERS-1 (P1): a voided game counts in none of them.
             SELECT b.card_name, b.match_id, b.player_id, b.picks,
                    m.winner_id = b.player_id AS won,
-                   m.invalidated_at IS NULL AS stands,
                    CASE WHEN m.player1_id = b.player_id THEN m.p2_rounds_won
                         ELSE m.p1_rounds_won END = 0 AS to_zero
               FROM (SELECT mc.card_name, mc.match_id, mc.player_id,
@@ -16249,18 +16506,17 @@ async def _card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ra
               -- Each distinct count below is a GROUP BY of its own: PostgreSQL
               -- can hash that, while COUNT(DISTINCT ...) sorts.
               JOIN matches m ON m.id = b.match_id
-             WHERE 1=1 {ranked_filter}
+             WHERE m.invalidated_at IS NULL {ranked_filter}
         ),
         per_card AS (
             -- sweeps_with_card, Aug 31 (Sid): 5-0 wins with the card in the
             -- WINNER's build; a game has one winner, so at most one row a card
             -- and game counts. stacked_builds: builds with >= 2 of the card.
-            -- Both leave voided games out; picks and wins count them.
             SELECT card_name,
                    SUM(picks)::bigint AS times_picked,
                    COALESCE(SUM(picks) FILTER (WHERE won), 0)::bigint AS wins_with_card,
-                   COUNT(*) FILTER (WHERE won AND stands AND to_zero) AS sweeps_with_card,
-                   COUNT(*) FILTER (WHERE stands AND picks >= 2) AS stacked_builds
+                   COUNT(*) FILTER (WHERE won AND to_zero) AS sweeps_with_card,
+                   COUNT(*) FILTER (WHERE picks >= 2) AS stacked_builds
               FROM builds
              GROUP BY card_name
         ),
@@ -16310,8 +16566,9 @@ async def _card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ra
 
 
 async def _card_rarity(db) -> dict:
-    """{card name: rarity} over ALL match_cards rows: a card's rarity is a
-    property of the CARD, so no filter of /cards changes it.
+    """{card name: rarity} over the picks of ALL valid games: a card's rarity is
+    a property of the CARD, so no filter of /cards changes it. A voided game's
+    picks do not vote (VOID-COUNTERS-1).
 
     Aug 7 item 2: card_rarity is a PER-PICK SNAPSHOT written by whichever
     client reported the match, so one card gathers several. The MODE is
@@ -16323,9 +16580,10 @@ async def _card_rarity(db) -> dict:
     turns shows as late."""
     rows = (await db.execute(text("""
         SELECT DISTINCT ON (card_name) card_name, COALESCE(card_rarity, 'Unknown') AS rarity
-          FROM (SELECT card_name, card_rarity, COUNT(*) AS votes
-                  FROM match_cards
-                 GROUP BY card_name, card_rarity) v
+          FROM (SELECT mc.card_name, mc.card_rarity, COUNT(*) AS votes
+                  FROM match_cards mc
+                  JOIN matches m ON m.id = mc.match_id AND m.invalidated_at IS NULL
+                 GROUP BY mc.card_name, mc.card_rarity) v
          -- card_name first: DISTINCT ON keeps the first row of each name.
          ORDER BY card_name,
                   (card_rarity IS NOT NULL AND card_rarity <> 'Unknown') DESC,
@@ -17144,8 +17402,10 @@ async def get_gold_sources(
     site — none invented): artist_royalty net of music_royalty_reversal; bet_win/
     team_bet_payout/ffa_bet_win (winnings only — returned principal refund_abandoned/
     team_bet_refund/ffa_bet_refund/admin_reverse/lobby_bet_refund/
-    refund_tournament_forfeit/music_album_refund is EXCLUDED entirely: not
-    income); series_win/series_loss/bet_tax + ranked-match xp;
+    refund_tournament_forfeit/music_album_refund/bet_stake_reversal is
+    EXCLUDED entirely: not income, and neither is level_reward_reversal, level
+    gold that went back); series_win/series_loss/bet_tax +
+    ranked-match xp;
     casual-match xp;
     level_reward (own bucket — the every-5-levels ding is the game's
     3rd-largest gold source, #251/#259, and folding it into a mode bucket
@@ -17184,13 +17444,17 @@ async def get_gold_sources(
            -- 'admin_reverse' (Aug 9, bet audit r1 find 10) and
            -- 'refund_tournament_forfeit' (Aug 22, lifecycle r1 find 12) return
            -- principal, as their siblings do; so does 'music_album_refund'
-           -- (migration 413: a withdrawn album's price back to its buyer).
+           -- (migration 413: a withdrawn album's price back to its buyer),
+           -- and 'bet_stake_reversal' (REVERSALS 1: the stake of a settled
+           -- bet on a series that was taken back). 'level_reward_reversal'
+           -- (REVERSALS 4b) is level gold taken back: never income either.
            -- Gold received in a card trade (migration 434) is another
            -- player's gold changing hands, not income, and its reversal
            -- returns principal: neither is a source.
            AND gt.reason NOT IN ('refund_abandoned', 'team_bet_refund', 'ffa_bet_refund',
                                  'admin_reverse', 'lobby_bet_refund',
                                  'refund_tournament_forfeit', 'music_album_refund',
+                                 'bet_stake_reversal', 'level_reward_reversal',
                                  'trade_gold_received', 'trade_gold_reversal')
          GROUP BY 1 HAVING SUM(gt.amount) > 0
          ORDER BY SUM(gt.amount) DESC
@@ -25390,11 +25654,13 @@ async def get_ranked_streak(db: AsyncSession, steam_id: str) -> int:
           AND (rs.player1_id = :pid OR rs.player2_id = :pid)
         ORDER BY rs.completed_at DESC, rs.created_at DESC, rs.id DESC
     """), {"pid": p.id})).mappings().all()
-    if not streak_rows:
+    # A series without a winner is neither a win nor a loss (NUMBERS-AGREE 7).
+    decided = [r for r in streak_rows if r["winner_id"] is not None]
+    if not decided:
         return 0
-    first_won = (streak_rows[0]["winner_id"] == p.id)
+    first_won = (decided[0]["winner_id"] == p.id)
     count = 0
-    for sr in streak_rows:
+    for sr in decided:
         if (sr["winner_id"] == p.id) == first_won:
             count += 1
         else:
@@ -25434,7 +25700,11 @@ async def get_recent_series(
             g2.rating AS p2_rating,
             g2.peak_rating AS p2_peak,
             pw.steam_id AS winner_steam_id,
-            pw.display_name AS winner_name
+            pw.display_name AS winner_name,
+            -- VOID-COUNTERS-1 (R3 (3) as ruled): games of this standing series
+            -- that are voided; 0 when none.
+            (SELECT COUNT(*) FROM matches mv
+              WHERE mv.series_id = rs.id AND mv.invalidated_at IS NOT NULL) AS voided_games
         FROM ranked_series rs
         JOIN players p1 ON p1.id = rs.player1_id
         JOIN players p2 ON p2.id = rs.player2_id
@@ -25442,6 +25712,9 @@ async def get_recent_series(
         LEFT JOIN glicko_ratings g2 ON g2.player_id = rs.player2_id
         LEFT JOIN players pw ON pw.id = rs.winner_id
         WHERE rs.status = 'completed'
+          -- VOID-COUNTERS-1 (R3 (4)): a voided series is not in the feed. A
+          -- series posted to Discord before its void stays posted.
+          AND rs.invalidated_at IS NULL
           AND rs.completed_at >= :cutoff
           -- Only surface series whose Glicko rating_change is finalized.
           -- Series completion commits status='completed' first, then writes
@@ -25574,6 +25847,10 @@ async def get_recent_series(
             # separate endpoints, so only this 1v1 shape carries the tag.
             "tournament": row["series_id"] in tourn_by_series,
             "tournament_label": tourn_by_series.get(row["series_id"], ""),
+            # VOID-COUNTERS-1: LAST in the entry, after `bets` (H1 (b): the
+            # 1.41.0 client splits entries on "series_id" and bracket-matches
+            # the bets block, so a trailing integer moves neither).
+            "voided_games": int(row["voided_games"] or 0),
         })
 
     return {"series": series_list}
@@ -32386,6 +32663,10 @@ async def _settle_series_bets(db: AsyncSession, series: RankedSeries):
         return
     await _assert_no_service_subject(
         db, affected_player_ids=[bet.player_id for bet in rows] + [series.winner_id])
+    # The bettors in the order the reversals and refunds take, by the id's
+    # text: the bets come back in no order, and a settlement that paid them as
+    # they came could wait for a reversal of another series that waited for it.
+    await _lock_series_bettors(db, [series.id])
     now = datetime.now(timezone.utc)
     winner_obj = (await db.execute(
         select(Player).where(Player.id == series.winner_id)
@@ -32412,9 +32693,8 @@ async def _settle_series_bets(db: AsyncSession, series: RankedSeries):
             continue
         if won:
             # Credit to bettor — payout INCLUDES stake return.
-            # r2 find 3: atomic delta — bettor rows sit outside this
-            # transaction's locked set, so an absolute write can
-            # lost-update against a concurrent stake debit or payout.
+            # r2 find 3: atomic delta — an absolute write of a balance read
+            # before the lock can lost-update against a stake debit or payout.
             await db.execute(text(
                 "UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id = :pid"
             ), {"amt": payout, "pid": bet.player_id})
@@ -32876,10 +33156,9 @@ _PC_POOL_MEMBER_SQL = """(p.deleted_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM player_bans b WHERE b.steam_id = p.steam_id AND """ + player_ban_active_sql("b") + """))""")
 
 # board_rank (c3 F): eligibility is the LIVE leaderboard's own count — every
-# completed series, an invalidated one included, plus legacy matches — with
-# its tie-breaker (rating, then player id); the card's W/L (`series`) is the
-# truthful record and excludes invalidated series, as pool_rank's
-# has-a-series rule does (design v4 §2).
+# completed series that stands, plus the legacy matches that do — with its
+# tie-breaker (rating, then player id); the card's W/L (`series`) and
+# pool_rank's has-a-series rule leave a voided series out too (design v4 §2).
 #
 # THE BOARD A CARD'S RANK MEANS, as ONE text, in the spelling
 # `_PC_POOL_STEAM_ID_SQL` already uses. Two statements stand on it: the
@@ -32904,13 +33183,14 @@ _PC_BOARD_CTE_SQL = f"""
           FROM players p
           JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                         AND m.is_ranked = true AND m.series_id IS NULL
+                        AND m.invalidated_at IS NULL
          WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
     ),
     board_series AS (
         SELECT s.player_id, COUNT(*) AS total
-          FROM (SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed'
+          FROM (SELECT rs.player1_id AS player_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL
                 UNION ALL
-                SELECT rs.player2_id FROM ranked_series rs WHERE rs.status = 'completed') s
+                SELECT rs.player2_id FROM ranked_series rs WHERE rs.status = 'completed' AND rs.invalidated_at IS NULL) s
          GROUP BY s.player_id
     ),
     board AS (
@@ -33328,6 +33608,18 @@ _PC_TRADE_MOVE_SQL = """
     RETURNING id
 """
 
+# The reversal's own move (REVERSALS 10; the word above stays derived from the
+# accept's). The prints this trade marked first (:marked, the list the accept
+# stored) come back unmarked; a mark an earlier, standing trade put on stays.
+# pc_prints_immutable (494) admits the clearing in this case only.
+_PC_TRADE_MOVE_BACK_SQL = """
+    UPDATE pc_prints SET owner_player_id = CAST(:to AS uuid),
+                         acquired_by_trade = acquired_by_trade AND NOT id = ANY(CAST(:marked AS uuid[]))
+     WHERE id = ANY(CAST(:ids AS uuid[]))
+       AND owner_player_id = CAST(:from AS uuid) AND discarded_at IS NULL
+    RETURNING id
+"""
+
 
 def _pc_trade_derive(claim_sql: str, move_sql: str) -> bool:
     """True when the claim's WHERE binds status = 'proposed' and
@@ -33587,12 +33879,13 @@ async def _pc_trade_lock_players(db: AsyncSession, pids) -> None:
 
 async def _pc_trade_lock_prints(db: AsyncSession, print_ids) -> dict:
     """L4: the named prints, ascending id, FOR NO KEY UPDATE OF pr, each read
-    with its owner, its liveness and its subject's ban. A print that no
-    longer exists is absent from the answer."""
+    with its owner, its liveness, its traded mark and its subject's ban. A
+    print that no longer exists is absent from the answer."""
     rows = {}
     for print_id in sorted({str(p) for p in print_ids}):
         row = (await db.execute(text("""
-            SELECT pr.id, pr.owner_player_id, pr.discarded_at, s.steam_id AS subject_steam_id,
+            SELECT pr.id, pr.owner_player_id, pr.discarded_at, pr.acquired_by_trade,
+                   s.steam_id AS subject_steam_id,
                    EXISTS (SELECT 1 FROM player_bans b
                             WHERE b.steam_id = s.steam_id AND """ + player_ban_active_sql("b") + """) AS subject_banned
               FROM pc_prints pr
@@ -36772,11 +37065,15 @@ async def _pc_trade_accept_tx(request, db: AsyncSession, steam_id: str, sig: str
             "to": target, "ids": [str(p) for p in ids], "from": source})).all()
         if len(moved) != len(ids):
             raise _pc_trade_refusal("transfer_conflict")
+    # A12 also stores which prints THIS move marked first (read under A9's
+    # locks, before A11), so that its reversal clears those and no other.
     done = (await db.execute(text("""
-        UPDATE pc_trades SET status = 'executed', executed_at = now(), closed_at = now()
+        UPDATE pc_trades SET status = 'executed', executed_at = now(), closed_at = now(),
+                             marked_prints = CAST(:marked AS uuid[])
          WHERE id = CAST(:t AS uuid) AND status = 'executing'
         RETURNING id
-    """), {"t": tid})).scalar_one_or_none()                                         # A12
+    """), {"t": tid, "marked": [p for p, row in locked.items()
+                                if not row["acquired_by_trade"]]})).scalar_one_or_none()   # A12
     if done is None:
         raise _pc_trade_refusal("transfer_conflict")
     await _pc_trade_review_check(db, t)                                            # A12b: G9
@@ -37147,14 +37444,15 @@ async def _pc_trade_reverse_lock(db: AsyncSession, t) -> dict:
 
 async def _pc_trade_reverse_claim(db: AsyncSession, tid: str, admin_steam_id: str):
     """3.10 step 4: both time checks and reversed_at read clock_timestamp(),
-    under L3 (F5, F49)."""
+    under L3 (F5, F49). Answers the claimed row with the trade's marked_prints
+    (494; None: it executed before the list was kept), or None."""
     return (await db.execute(text("""
         UPDATE pc_trades SET status = 'reversed', reversed_at = clock_timestamp(), reversed_by = CAST(:admin AS text)
          WHERE id = CAST(:t AS uuid) AND status = 'executed'
            AND executed_at > clock_timestamp() - make_interval(mins => CAST(:w AS integer))
-        RETURNING id
+        RETURNING id, marked_prints
     """), {"t": tid, "admin": admin_steam_id,
-           "w": int(_pc.PC_TRADE["reversal_window_minutes"])})).scalar_one_or_none()
+           "w": int(_pc.PC_TRADE["reversal_window_minutes"])})).first()
 
 
 async def _pc_trade_reverse_refusal(db: AsyncSession, tid: str):
@@ -37202,15 +37500,19 @@ async def _admin_pc_trade_reverse_tx(db: AsyncSession, admin_steam_id: str, sig:
             if row is None or row["discarded_at"] is not None or str(row["owner_player_id"]) != holder:
                 raise _pc_trade_refusal("moved_on", permanent=True, state="executed")
     moved_back = {}
+    unmark = [str(p) for p in claimed.marked_prints or ()]
+    if claimed.marked_prints is None:
+        print(f"[PC-TRADE] reversal trade={tid}: executed before the marks were listed (494); "
+              f"no traded mark is cleared")
     for ids, source, target, key in ((t["a_prints"], hi, lo, "to_lo"), (t["b_prints"], lo, hi, "to_hi")):
-        moved = (await db.execute(text(_PC_TRADE_MOVE_SQL), {                      # step 6: the move back
-            "to": target, "ids": [str(p) for p in ids], "from": source})).all()
+        moved = (await db.execute(text(_PC_TRADE_MOVE_BACK_SQL), {                 # step 6: the move back
+            "to": target, "ids": [str(p) for p in ids], "from": source, "marked": unmark})).all()
         if len(moved) != len(ids):
             raise _pc_trade_refusal("moved_on", permanent=True, state="executed")
         moved_back[key] = sorted(str(r[0]) for r in moved)
     details = {"trade_id": tid, "pair_lo_steam_id": t["lo_steam_id"], "pair_hi_steam_id": t["hi_steam_id"],
-               "moved_back": moved_back, "executed_at": _pc_iso(t["executed_at"]), "reason": reason,
-               "gold": gold}
+               "moved_back": moved_back, "unmarked": sorted(unmark), "executed_at": _pc_iso(t["executed_at"]),
+               "reason": reason, "gold": gold}
     await _modlog_write(db, actor=admin_steam_id, action="pc_trade_reverse", target_steam_id=tid,   # step 7
                         affected=[t["lo_steam_id"], t["hi_steam_id"]], reason=reason or None,
                         details=details)
@@ -37230,7 +37532,8 @@ async def admin_pc_trade_reverse(
     """Reverse an executed trade within reversal_window_minutes (3.10):
     admin HMAC over the admin canonical, action 'pc_trade_reverse', target
     the trade id. Every print goes back to its giver or nothing moves (409
-    moved_on); the moderator log record commits with the reversal. A trade
+    moved_on), without the traded mark where this trade was the one that put
+    it on; the moderator log record commits with the reversal. A trade
     holding gold (434) also moves its gold back in the same transaction (the
     receiver's balance may go below zero); the answer's `gold` names the
     payer and the amount, or is null."""
@@ -42740,28 +43043,28 @@ async def _return_stake_exactly(db: AsyncSession, player_id, amount,
     RAISES `StakeRefundRefused` rather than paying part of it. Every caller
     CLAIMS the stake with a conditional `UPDATE ... RETURNING` in THIS
     transaction, so the raise takes the claim down with it and the wager goes
-    back to unsettled for the next pass to find. The ban is the exception
-    (`_refund_series_bets_each`): no later pass reads its void series, so the
-    ban's record and its answer say how many stakes stayed open.
+    back to unsettled for the next pass to find. The ban goes on without such a
+    stake (`_refund_series_bets_each`): its record and its answer say how many
+    stayed open, and the sweep of void series (`_prune_stale_series`) takes them.
 
     WHAT A REFUSAL COSTS IS THE THING TO JUDGE IT BY (#430), and it is not the
     same at the four kinds of call site. Each is named from a resolved caller
     rather than covered by one sentence, because the first draft of this list
     was written from the shape it expected and got two of them wrong:
 
-      * AN UNGUARDED REQUEST HANDLER -- `admin_reverse_series` through
-        `_refund_series_bets`, and `cancel_lobby_bet` through
+      * AN UNGUARDED REQUEST HANDLER -- `cancel_lobby_bet` through
         `_lobby_bet_pay_refund` -- surfaces it as a 500 over a transaction
-        that rolled back. Nothing moved, the operator or the bettor retries,
-        and that is the conservative direction.
+        that rolled back. Nothing moved, the bettor retries, and that is the
+        conservative direction. The two admin reversals roll back the same
+        way and say why (_reversal_refused).
       * THE CONFIG-SKEW SETTLEMENT does better and deliberately: it catches
         the refusal and re-raises it as a 503 `FfaReportRefusal` carrying the
         lobby's progress, so the client's outbox RETRIES a report that
         changed nothing instead of spending it on a 4xx. The settlement does
         not commit either way.
       * A SAVEPOINTED BATCH (`_refund_lobby_bets`, `_refund_ffa_lobby_bets`,
-        `_reconcile_team_series_bets`, and so the team reversal that calls the
-        last of them) loses its own batch and nothing outside it; the caller's
+        `_reconcile_team_series_bets`, and so the OPEN bets of the team
+        reversal that calls it) loses its own batch and nothing outside it; the caller's
         disband, leave or reversal still commits and the janitor retries.
       * A BATCH SWEEP over rows belonging to DIFFERENT players
         (`_flush_lobby_bet_refunds`, `_prune_stale_series`) must SKIP the
@@ -42881,8 +43184,8 @@ async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_
     its gold.
 
     One refusal ends one bet only: a balance that does not cover the stake
-    (StakeRefundRefused). That bet stays unsettled. No sweep reads the bets of
-    an 'abandoned' series, so the printed line asks for an operator. Every
+    (StakeRefundRefused). That bet stays unsettled, and _prune_stale_series tries
+    it again in every pass (its mode 4): nobody pays it by hand. Every
     other error goes to the caller, the service hold among them: it is asked
     for all bettors before the first bet is written. Returns (how many stakes
     went back, how many stayed open). Does not commit. A ban brings only an
@@ -42912,15 +43215,88 @@ async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_
         except StakeRefundRefused:
             # Not the exception's own text: it names the account.
             print(f"[SERIES] void series {sid}: bet {bet_id} over {amount} gold could not go back "
-                  f"and stays open; needs an operator")
+                  f"and stays open; the sweep of void series tries it again")
             left_open += 1
             continue
         paid += 1
     return paid, left_open
 
 
+# The ledger's word for a stake that comes back because the series its bet was
+# settled on was taken back (REVERSALS 1). It returns principal, as the refunds
+# do, so it stands in get_gold_sources' list of what is no income.
+_STAKE_BACK_REASON = "bet_stake_reversal"
+
+
+async def _return_settled_stakes(db: AsyncSession, sid, *, team: bool = False) -> dict:
+    """A reversed series counts as not played, so every bet that was settled on
+    it as WON or LOST gets its stake back, once. The payout and the fighters'
+    tax are taken back by the caller from the ledger's own rows; a payout holds
+    the stake, so without this a bettor who won ended the reversal a whole
+    stake short, and one who lost was never paid back at all.
+
+    ONE statement marks the bet and names who is paid: 'won' and 'lost' become
+    'refunded', the word every bet page knows for a stake that went back, so a
+    second pass finds nothing. A bet that is 'refunded' already has its stake
+    (a series that stands still for an hour refunds its bets and may be
+    finished days later): it is settled too, and must not be paid twice. A
+    settled bet without a kind (rows older than migration 180) cannot be told
+    apart from those: it is not paid but listed, for a person to look at.
+
+    The caller holds every bettor's row (_lock_series_bettors). A stake the
+    balance cannot cover raises StakeRefundRefused and ends the reversal with
+    nothing moved, as an open bet's refund does in the 1v1 route.
+
+    Returns {"returned": stakes given back, "without_kind": [bet ids]}."""
+    if team:
+        rows = (await db.execute(text("""
+            UPDATE team_bets SET settlement_kind = 'refunded', payout = amount
+             WHERE team_series_id = CAST(:sid AS uuid) AND settlement_kind IN ('won', 'lost')
+            RETURNING id, player_id, amount
+        """), {"sid": str(sid)})).all()
+        unknown = (await db.execute(text("""
+            SELECT id FROM team_bets
+             WHERE team_series_id = CAST(:sid AS uuid)
+               AND settled_at IS NOT NULL AND settlement_kind IS NULL
+             ORDER BY id
+        """), {"sid": str(sid)})).scalars().all()
+    else:
+        rows = (await db.execute(text("""
+            UPDATE bets SET settlement_kind = 'refunded', payout = amount
+             WHERE series_id = CAST(:sid AS uuid) AND settlement_kind IN ('won', 'lost')
+            RETURNING id, player_id, amount
+        """), {"sid": str(sid)})).all()
+        unknown = (await db.execute(text("""
+            SELECT id FROM bets
+             WHERE series_id = CAST(:sid AS uuid)
+               AND settled_at IS NOT NULL AND settlement_kind IS NULL
+             ORDER BY id
+        """), {"sid": str(sid)})).scalars().all()
+    await _assert_no_service_subject(db, affected_player_ids=[r.player_id for r in rows])
+    for r in sorted(rows, key=lambda x: (str(x.player_id), x.id)):
+        await _return_stake_exactly(db, r.player_id, r.amount,
+                                    reason=_STAKE_BACK_REASON, reference_id=str(sid))
+    if unknown:
+        print(f"[BETS] reversal of {'2v2' if team else '1v1'} {sid}: {len(unknown)} settled "
+              f"bet(s) without a kind keep their stake as it is: {[int(u) for u in unknown]}")
+    return {"returned": len(rows), "without_kind": [int(u) for u in unknown]}
+
+
+async def _reversal_refused(db: AsyncSession, ex: StakeRefundRefused) -> HTTPException:
+    """A stake that the balance cannot cover ends a whole reversal: nothing
+    moves, and the admin reads whose stake it is and why, not a bare 500. The
+    stake and the player stand in the refusal's own words (_return_stake_exactly)."""
+    await db.rollback()
+    who = _re.match(r"refund of (\d+) gold to player (\S+) ", str(ex))
+    name = (await db.execute(text("SELECT display_name FROM players WHERE id = CAST(:pid AS uuid)"),
+                             {"pid": who.group(2)})).scalar() if who else None
+    return HTTPException(409, f"Nothing was reversed. A stake of {who.group(1) if who else '?'} gold cannot go "
+                              f"back to {name or 'a bettor'}: their account has less than that booked as spent. "
+                              f"Have that account looked at, then reverse the series again.")
+
+
 async def _prune_stale_series(db: AsyncSession) -> int:
-    """Clean up stale series. Three modes:
+    """Clean up stale series. Four modes:
       1. **No match reported within 30 min of creation** — players never
          actually played anything (preflight created the series row but the
          room died before round 1). Series abandoned + bets refunded.
@@ -42952,6 +43328,12 @@ async def _prune_stale_series(db: AsyncSession) -> int:
          retracts the terminal status too, so nothing matches here — the
          next tournament sweep retry re-runs the terminal write and its
          refund together (lifecycle r2 find 8).
+      4. **A void series with unsettled bets, whatever its status** — refund
+         the bets, touch nothing else. Nothing settles a bet on a void series
+         (the settlement and the janitor's catch-up both leave it out), so
+         the stake can only go back. Whoever voids a series gives its stakes
+         back in the same step; this pass takes what that step had to leave,
+         for one a bettor whose booked gold did not cover the stake just then.
     Returns the number of series changed across all modes."""
     if IS_REPLICA:
         _replica_skip("prune_stale_series")
@@ -42965,7 +43347,7 @@ async def _prune_stale_series(db: AsyncSession) -> int:
     # Mode 1: no match reported → abandon.
     stale_rows_a = (await db.execute(text(
         "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
-        "WHERE rs.status = 'active' "
+        "WHERE rs.status = 'active' AND rs.invalidated_at IS NULL "
         "  AND rs.is_tournament = FALSE "
         "  AND rs.created_at < NOW() - make_interval(mins => CAST(:cutoff AS integer)) "
         "  AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id) "
@@ -43012,6 +43394,15 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         "ORDER BY rs.id "
         "LIMIT 50"
     ))).all()
+    # Mode 4: open stakes on a void series (see docstring). No time window.
+    stale_rows_d = (await db.execute(text(
+        "SELECT rs.id, rs.player1_id, rs.player2_id FROM ranked_series rs "
+        "WHERE rs.invalidated_at IS NOT NULL "
+        "  AND EXISTS (SELECT 1 FROM bets b WHERE b.series_id = rs.id "
+        "              AND b.settled_at IS NULL) "
+        "ORDER BY rs.id "
+        "LIMIT 50"
+    ))).all()
     changed = 0
     # ONE TRANSACTION PER SERIES, not one per batch (r12 LOW, #204). Every
     # loop below locks a series and then writes the players its bets belong
@@ -43024,7 +43415,7 @@ async def _prune_stale_series(db: AsyncSession) -> int:
     # it is the transaction ending at the item boundary.
     #
     # Safe to commit per item because every item is independent and already
-    # idempotent: all three modes now lock the series and re-ask their own
+    # idempotent: all four modes now lock the series and re-ask their own
     # selection predicate before writing (mode 1 gained that in r13 — until then
     # it decided from the unlocked snapshot and overwrote whatever had arrived),
     # _refund_series_bets claims the rows it pays, and a mode-1 abandon takes the
@@ -43035,7 +43426,7 @@ async def _prune_stale_series(db: AsyncSession) -> int:
     # REFUSE (StakeRefundRefused — one bettor's gold_spent does not cover the
     # stake their wager records), and an unguarded call let that refusal
     # propagate out of this function entirely, so the remaining mode-2 rows and
-    # the WHOLE mode-1 abandon loop never ran. The three selects above are
+    # the WHOLE mode-1 abandon loop never ran. The four selects above are
     # ordered and unfiltered, so the next tick rebuilds the same sets in the
     # same order and stops at the same series: the sweep is dead, for every
     # OTHER pair, for as long as that one bettor's row exists. `_refund_or_skip`
@@ -43074,10 +43465,10 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         # are refused; roomless async binding excludes terminal rows), and
         # the claim inside _refund_series_bets already makes any racer pay
         # at most once. The lock still serializes cleanly with an admin
-        # reversal's FOR UPDATE.
+        # reversal's FOR UPDATE. A void series is taken too (mode 2 says why).
         _still_c = (await db.execute(text(
             "SELECT 1 FROM ranked_series WHERE id = :sid "
-            "  AND status = 'active' AND invalidated_at IS NULL "
+            "  AND status = 'active' "
             "FOR NO KEY UPDATE"), {"sid": str(sid)})).first()
         if _still_c is None:
             await db.commit()
@@ -43110,9 +43501,13 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         # series that was snapshotted stalled at 1-0 and then RESUMED — a fresh
         # match committing at 1-1 while this loop was working — still satisfied
         # active/<2 and had its wagers refunded out from under a live game.
+        # REVERSALS 3: it asks nothing about a void, as the pick does not. The
+        # automatic check leaves a series it voided 'active', and an open bet
+        # on a void series can only go back; asked here, such a series was
+        # picked and dropped by every pass, for ever.
         _still_b = (await db.execute(text(
             "SELECT 1 FROM ranked_series rs WHERE rs.id = :sid "
-            "  AND rs.status = 'active' AND rs.invalidated_at IS NULL "
+            "  AND rs.status = 'active' "
             "  AND rs.is_tournament = FALSE "
             "  AND rs.p1_series_wins < 2 AND rs.p2_series_wins < 2 "
             "  AND EXISTS (SELECT 1 FROM matches m WHERE m.series_id = rs.id) "
@@ -43133,6 +43528,26 @@ async def _prune_stale_series(db: AsyncSession) -> int:
         if n:
             changed += 1
             print(f"[SERIES] refunded {n} bet(s) on stalled series {sid} (series stays resumable)")
+    for sid, player1_id, player2_id in stale_rows_d:
+        await _assert_no_service_subject(
+            db, affected_player_ids=[player1_id, player2_id])
+        # The whole selection again under the series lock, as in mode 2.
+        _still_d = (await db.execute(text(
+            "SELECT 1 FROM ranked_series rs WHERE rs.id = :sid "
+            "  AND rs.invalidated_at IS NOT NULL "
+            "  AND EXISTS (SELECT 1 FROM bets b "
+            "               WHERE b.series_id = rs.id AND b.settled_at IS NULL) "
+            "FOR NO KEY UPDATE OF rs"), {"sid": str(sid)})).first()
+        if _still_d is None:
+            await db.commit()
+            continue
+        n = await _refund_or_skip(sid, "refund_abandoned")
+        if n is None:
+            continue
+        await db.commit()
+        if n:
+            changed += 1
+            print(f"[SERIES] refunded {n} bet(s) on void series {sid}")
     abandon_rows = [
         (sid, player1_id, player2_id, PRUNE_REASON_NO_MATCH)
         for sid, player1_id, player2_id in stale_rows_a
@@ -45661,7 +46076,7 @@ async def get_player_bets(
         180; Codex client find 16 — a refunded bet on a series that LATER
         completes must never be relabelled by a rederivation). Everything
         below the kind check is the legacy fallback for pre-180 rows settled
-        with an ambiguous payout: `outcome_recorded` is (series completed)
+        with an ambiguous payout: `outcome_recorded` is (series completed, not voided)
         for ranked/team and (this game's _rN match row exists) for FFA. Only
         when the outcome IS recorded does the arithmetic tiebreak run, and it
         uses the mode's own rule on the mode's own stored precision: FFA
@@ -45702,7 +46117,7 @@ async def get_player_bets(
                 vs.display_name  AS vs_name,
                 rs.status        AS series_status,
                 (rs.p1_series_wins || '-' || rs.p2_series_wins) AS series_score,
-                (rs.status = 'completed') AS outcome_recorded,
+                (rs.status = 'completed' AND rs.invalidated_at IS NULL) AS outcome_recorded,
                 b.settlement_kind
             FROM bets b
             JOIN players p        ON p.id = b.player_id
@@ -45754,7 +46169,7 @@ async def get_player_bets(
                 '2v2' AS vs_name,
                 ts.status,
                 (COALESCE(ts.t1_series_wins,0) || '-' || COALESCE(ts.t2_series_wins,0)) AS series_score,
-                (ts.status = 'completed') AS outcome_recorded,
+                (ts.status = 'completed' AND ts.invalidated_at IS NULL) AS outcome_recorded,
                 tb.settlement_kind
             FROM team_bets tb
             JOIN players p       ON p.id = tb.player_id
@@ -51394,6 +51809,192 @@ async def _ladder_add_late_gold(db, game_ref, mark: dict, upto: dict, source: st
             print(f"[LADDER-CREDIT] 1v1 late {source} gold dropped (game={game_ref}): {_lex}")
 
 
+# ── VOID-COUNTERS-1: a void puts the stored counters right ─────────────────
+# The streak counters were written from the deploy of migration 112 on
+# (2026-07-12): their walk starts there.
+#
+_STREAK_COUNTERS_SINCE = datetime(2026, 7, 12, tzinfo=timezone.utc)
+# The casual streak achievements, in the writer's order (submit_match).
+_CASUAL_STREAK_ACHIEVEMENTS = (("casual_century", 100), ("casual_conqueror", 200),
+                               ("touch_grass", 500))
+# The players columns the recount writes, in one UPDATE per player (#1215).
+_VOID_RECOUNT_COLUMNS = ("consecutive_sweeps", "casual_win_streak", "record_max_single_hit",
+                         "record_max_health", "record_bounce_kill")
+
+
+async def _write_streak_counters(db: AsyncSession, winner: Player, loser: Player, *, swept_now: bool,
+                                 is_ranked: bool) -> None:
+    """submit_match's win-streak counters (July 12 item 2, migration 112), for
+    one valid 1v1 report. Flawless = five 5-0 WINS in a row (any non-sweep
+    game, or any loss, resets); the casual streak counts consecutive casual
+    WINS (a casual loss resets; ranked games do not touch it). `winner` and
+    `loser` are the two Player rows, held FOR NO KEY UPDATE by submit_match.
+
+    VOID-COUNTERS-1 R1, THE PRE-RESET CHECK: a void's recount (_void_recount)
+    can raise a stored run past a threshold, and the recount itself grants
+    nothing. A run that reached a threshold on valid games has earned its
+    achievement whether this valid report extends it or breaks it. So each
+    counter that this report resets is tested BEFORE its reset, through the
+    same idempotent _grant_achievement_inline: a held achievement is not
+    granted twice, so the grant happens once."""
+    for _reset in ((loser,) if swept_now else (winner, loser)):
+        if (_reset.consecutive_sweeps or 0) >= 5:
+            await _grant_achievement_inline(db, _reset.id, "flawless")
+    if not is_ranked:
+        for _key, _at in _CASUAL_STREAK_ACHIEVEMENTS:
+            if (loser.casual_win_streak or 0) >= _at:
+                await _grant_achievement_inline(db, loser.id, _key)
+    winner.consecutive_sweeps = (winner.consecutive_sweeps or 0) + 1 if swept_now else 0
+    loser.consecutive_sweeps = 0
+    if (winner.consecutive_sweeps or 0) >= 5:
+        await _grant_achievement_inline(db, winner.id, "flawless")
+    if not is_ranked:
+        winner.casual_win_streak = (winner.casual_win_streak or 0) + 1
+        loser.casual_win_streak = 0
+        cws = winner.casual_win_streak or 0
+        for _key, _at in _CASUAL_STREAK_ACHIEVEMENTS:
+            if cws >= _at:
+                await _grant_achievement_inline(db, winner.id, _key)
+
+
+async def _void_recount(db: AsyncSession, player_ids) -> dict:
+    """Put every stored counter of the listed players right after a void, in the
+    void's own transaction, after it stamped invalidated_at. Called by the four
+    void paths (admin_reverse_series, the anti-cheat retro inside submit_match,
+    admin_reverse_team_series, admin_resolve_team_series "void").
+
+    WHAT IT WRITES:
+      - players.consecutive_sweeps: the walk over the player's VALID 1v1 games
+        since _STREAK_COUNTERS_SINCE in report order (created_at DESC, id DESC),
+        the run of 5-0 wins to the first game that is not one;
+      - players.casual_win_streak: the same walk over valid casual games, the
+        run of wins to the first game that is not a win;
+      - the three career records, ONLY where a voided game holds the stored value
+        and no valid game THAT COULD SET IT reaches it: it gives way to the best
+        valid value under the writer's build rule (single hit and health: the
+        seat picked <= 5 cards and no card that normalises to 'grow'; bounce:
+        no rule), NULL when no valid game qualifies;
+      - the ladders through title_ladders.void_recount_ladders (Apex streak by
+        the walk; count ladders by the stored delta; best run and tier never
+        lowered).
+    A 1v1 game told after an account was deleted is stored against the one row that
+    stands for all of them (NAMELESS_STEAM_ID), and its report writes no counter
+    (_recorded_for_nobody): it is in no walk here. A game played before the deletion
+    keeps its own anonymised row; it was counted, and is.
+    WHAT IT NEVER DOES: grant (an achievement, gold, a rung, an equip), take a
+    held thing away, or move a rating, a result or gold. A run it raises past
+    a threshold is granted at the player's next valid report by the writer's
+    own checks (R1's pre-reset check included).
+
+    LOCKS: the caller holds each listed player's row (FOR NO KEY UPDATE or
+    stronger) in submit_match's order before the call; this takes no players
+    lock of its own and touches no other player's row (#204). Values are
+    walked from rows, never typed (the standing ruling: a walk, inside one
+    transaction)."""
+    await db.flush()   # the walks must see this transaction's invalidated_at
+    pids = sorted({str(p) for p in player_ids if p is not None})
+    changed = {c: 0 for c in _VOID_RECOUNT_COLUMNS}
+    for pid in pids:
+        row = (await db.execute(text("""
+            WITH nobody AS (SELECT id FROM players WHERE steam_id = :nobody),
+            g AS (
+                SELECT m.id, m.created_at, m.is_ranked,
+                       COALESCE(m.winner_id = CAST(:pid AS uuid), false) AS won,
+                       COALESCE(m.winner_id = CAST(:pid AS uuid)
+                                AND CASE WHEN m.player1_id = CAST(:pid AS uuid)
+                                         THEN m.p1_rounds_won ELSE m.p2_rounds_won END >= 5
+                                AND CASE WHEN m.player1_id = CAST(:pid AS uuid)
+                                         THEN m.p2_rounds_won ELSE m.p1_rounds_won END = 0,
+                                false) AS sweep
+                  FROM matches m
+                 WHERE (m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))
+                   AND m.invalidated_at IS NULL
+                   AND m.created_at >= :since
+                   AND NOT EXISTS (SELECT 1 FROM nobody n WHERE n.id IN (m.player1_id, m.player2_id))
+            ),
+            s AS (SELECT sweep, ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) AS rn FROM g),
+            c AS (SELECT won, ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) AS rn
+                    FROM g WHERE NOT is_ranked),
+            r AS (
+                SELECT (m.invalidated_at IS NULL) AS valid,
+                       CASE WHEN m.player1_id = CAST(:pid AS uuid)
+                            THEN m.p1_max_single_hit ELSE m.p2_max_single_hit END AS hit,
+                       CASE WHEN m.player1_id = CAST(:pid AS uuid)
+                            THEN m.p1_max_health ELSE m.p2_max_health END AS hp,
+                       CASE WHEN m.player1_id = CAST(:pid AS uuid)
+                            THEN m.p1_best_bounce_kill ELSE m.p2_best_bounce_kill END AS bounce,
+                       (SELECT COUNT(*) <= 5
+                               AND NOT COALESCE(bool_or(lower(replace(mc.card_name, ' ', '')) = 'grow'), false)
+                          FROM match_cards mc
+                         WHERE mc.match_id = m.id AND mc.player_id = CAST(:pid AS uuid)) AS qual
+                  FROM matches m
+                 WHERE (m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))
+                   AND NOT EXISTS (SELECT 1 FROM nobody o WHERE o.id IN (m.player1_id, m.player2_id))
+            )
+            SELECT
+                p.consecutive_sweeps, p.casual_win_streak,
+                p.record_max_single_hit, p.record_max_health, p.record_bounce_kill,
+                (SELECT COALESCE(MIN(rn) FILTER (WHERE NOT sweep) - 1, COUNT(*)) FROM s) AS w_sweeps,
+                (SELECT COALESCE(MIN(rn) FILTER (WHERE NOT won) - 1, COUNT(*)) FROM c) AS w_casual,
+                (SELECT bool_or(valid AND qual AND hit >= p.record_max_single_hit) FROM r) AS v_hit,
+                (SELECT MAX(hit) FILTER (WHERE valid AND qual AND hit > 0) FROM r)      AS q_hit,
+                (SELECT bool_or(NOT valid AND hit = p.record_max_single_hit) FROM r) AS x_hit,
+                (SELECT bool_or(valid AND qual AND hp >= p.record_max_health) FROM r) AS v_hp,
+                (SELECT MAX(hp) FILTER (WHERE valid AND qual AND hp > 0) FROM r)        AS q_hp,
+                (SELECT bool_or(NOT valid AND hp = p.record_max_health) FROM r) AS x_hp,
+                (SELECT bool_or(valid AND bounce >= p.record_bounce_kill) FROM r) AS v_bounce,
+                (SELECT MAX(bounce) FILTER (WHERE valid AND bounce > 0) FROM r)         AS q_bounce,
+                (SELECT bool_or(NOT valid AND bounce = p.record_bounce_kill) FROM r) AS x_bounce
+              FROM players p
+             WHERE p.id = CAST(:pid AS uuid)
+        """), {"pid": pid, "since": _STREAK_COUNTERS_SINCE, "nobody": NAMELESS_STEAM_ID})).mappings().first()
+        if row is None:
+            continue
+
+        def _record(stored, valid_reaches, qualified_max, voided_reaches):
+            # The record gives way only where a voided game holds exactly the
+            # stored value and no valid game THAT COULD SET IT (a build that
+            # qualifies) holds it or more. Any other game says nothing.
+            if stored is None or not voided_reaches:
+                return stored
+            if valid_reaches:
+                return stored
+            return qualified_max
+
+        new = {
+            "consecutive_sweeps": int(row["w_sweeps"] or 0),
+            "casual_win_streak": int(row["w_casual"] or 0),
+            "record_max_single_hit": _record(row["record_max_single_hit"], row["v_hit"],
+                                             row["q_hit"], row["x_hit"]),
+            "record_max_health": _record(row["record_max_health"], row["v_hp"],
+                                         row["q_hp"], row["x_hp"]),
+            "record_bounce_kill": _record(row["record_bounce_kill"], row["v_bounce"],
+                                          row["q_bounce"], row["x_bounce"]),
+        }
+        # A streak column reads NULL as 0 (the writer's `or 0`); a record is
+        # compared exactly (NULL is "no record").
+        diff = [c for c in _VOID_RECOUNT_COLUMNS
+                if (int(row[c] or 0) != new[c] if c in ("consecutive_sweeps", "casual_win_streak")
+                    else row[c] != new[c])]
+        if diff:
+            await db.execute(text(
+                "UPDATE players SET " + ", ".join("%s = :%s" % (c, c) for c in diff)
+                + " WHERE id = CAST(:pid AS uuid)"
+            ), {"pid": pid, **{c: new[c] for c in diff}})
+            for c in diff:
+                changed[c] += 1
+            # A loaded Player of this session must not flush its old values
+            # over the walk's (no lazy load either: the value is set as read).
+            for obj in list(db.sync_session.identity_map.values()):
+                if isinstance(obj, Player) and str(obj.id) == pid:
+                    for c in diff:
+                        set_committed_value(obj, c, new[c])
+    ladders = await title_ladders.void_recount_ladders(db, pids)
+    out = {"players": len(pids), **changed, **ladders}
+    print(f"[VOID-RECOUNT] {out}")
+    return out
+
+
 async def _grant_achievement_inline(db: AsyncSession, player_id, achievement_key: str) -> bool:
     """Idempotent inline grant — insert PlayerAchievement row (+ gold when the
     key pays anything), no commit.
@@ -55014,6 +55615,29 @@ async def admin_grant_achievement(req: _AdminGrantAchReq, db: AsyncSession = Dep
     return {"status": "granted", "achievement_key": req.achievement_key, "gold_awarded": gold_amt}
 
 
+# REVERSALS 7: what a reversal does NOT take back, by name, in the answer and
+# in the staff record, so that nobody reads "reversed" as "everything". Each is
+# left on purpose: a grant is never undone, an opened pack's prints stay, the ladder
+# count goes back by its stored amount but a rung and a best run never fall, the
+# rating's uncertainty and its count of games have no stored step to undo, the lifetime
+# sums and the disconnect count are totals no void moves, a bracket keeps its result.
+_REVERSAL_LEAVES_BOTH = (
+    "achievements and their gold",
+    "opened card packs",
+    "title ladder rungs and best runs",
+    "rating uncertainty and the period's game count",
+)
+_REVERSAL_LEAVES_1V1 = _REVERSAL_LEAVES_BOTH + (
+    "lifetime hit and block counters", "lifetime key counts", "disconnect counts",
+    "tournament brackets and prizes",
+)
+_REVERSAL_LEAVES_2V2 = _REVERSAL_LEAVES_BOTH + (
+    "the 2v2 peak rating",
+)
+# A 2v2 series that staff voided before its end moved no rating and paid no pack.
+_REVERSAL_LEAVES_2V2_VOID = ("achievements and their gold", "title ladder rungs and best runs")
+
+
 class _AdminReverseSeriesReq(BaseModel):
     admin_steam_id: str
     series_id: str
@@ -55053,8 +55677,19 @@ async def admin_reverse_series(req: _AdminReverseSeriesReq, db: AsyncSession = D
     )).scalar_one_or_none()
     if series is None:
         raise HTTPException(404, "Series not found")
-    if series.invalidated_at is not None:
+    # REVERSALS 2: the automatic check voids a finished series of the pair and
+    # leaves its rating, series gold and paid bets to this route, so its void
+    # is no answer here. Whether a series was already taken back stands on its
+    # own row, read under its lock: this route puts its own reason in the
+    # place of the check's (below), so a second press ends here. The gold
+    # ledger is no proof of it: a series without a gold row leaves none there.
+    if (series.invalidated_at is not None
+            and series.invalidation_reason != _VOID_BY_CHECK_REASON):
         return {"status": "already_invalidated"}
+    # REVERSALS 9: only a finished series moved a rating. A running one, or one
+    # the check voided while it ran, is voided by this same route: its games'
+    # pay, its open bets and the pair's lease are put back, no rating moves.
+    _was_completed = series.status == "completed"
     await _assert_no_service_subject(
         db, affected_player_ids=[series.player1_id, series.player2_id])
     txns = (await db.execute(
@@ -55065,15 +55700,26 @@ async def admin_reverse_series(req: _AdminReverseSeriesReq, db: AsyncSession = D
     )).scalars().all()
     await _assert_no_service_subject(
         db, affected_player_ids=[tx.player_id for tx in txns])
+    await _lock_series_bettors(db, [series.id])
 
     for pid, rc in [(series.player1_id, series.p1_rating_change),
                     (series.player2_id, series.p2_rating_change)]:
-        if rc is None:
+        if rc is None or not _was_completed:
             continue
         g = (await db.execute(select(GlickoRating).where(GlickoRating.player_id == pid))).scalar_one_or_none()
         if g is not None:
             g.rating = float(g.rating) - float(rc)
             g.updated_at = datetime.now(timezone.utc)
+    # REVERSALS 6: the graph's two points and the peak. The lowered ratings are
+    # written first: the peak's statement reads them (a text statement does not
+    # flush by itself).
+    _points = _peaks = 0
+    if _was_completed:
+        await db.flush()
+        for _row in (await db.execute(text(_RATING_HISTORY_REVERSE_SQL), {"sid": str(series.id)})).all():
+            _points += 1
+            _peaks += len((await db.execute(
+                text(_PEAK_AFTER_REVERSAL_SQL), {"pid": str(_row.player_id), "was": _row.rating})).all())
 
     # July 20 item 6: also claw back the new loser-side series gold — the 2v2
     # counterpart already reverses win AND loss reasons; without series_loss
@@ -55085,24 +55731,45 @@ async def admin_reverse_series(req: _AdminReverseSeriesReq, db: AsyncSession = D
             player_id=tx.player_id, amount=-tx.amount,
             reason="reversal", reference_id=str(series.id),
         ))
-        # Aug 9 bet audit r1 find 3: atomic delta — an absolute write here can
-        # lost-update against a concurrent credit on the same player row
-        # (bettors sit outside this transaction's locked set by design).
+        # Aug 9 bet audit r1 find 3: atomic delta — never an absolute write
+        # of a value read earlier (the bettors are locked since the pass above).
         await db.execute(text(
-            "UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - :amt)"
+            "UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt"
             " WHERE id = :pid"
         ), {"amt": tx.amount, "pid": tx.player_id})
+    # REVERSALS 1: the payouts went back whole, stake included; the stakes of
+    # the settled bets, won and lost alike, now come back to their bettors.
+    try:
+        _stakes = await _return_settled_stakes(db, series.id)
+    except StakeRefundRefused as _refusal:
+        raise await _reversal_refused(db, _refusal)
 
     matches_in_series = (await db.execute(select(Match).where(Match.series_id == series.id))).scalars().all()
-    for m in matches_in_series:
-        if m.invalidated_at is not None:
-            continue
+    _xp_before = await _series_xp_before(db, matches_in_series)
+    # The games that stand; one the check voided before is not counted again.
+    _voided_now = [m for m in matches_in_series if m.invalidated_at is None]
+    for m in _voided_now:
         m.invalidated_at = datetime.now(timezone.utc)
         m.invalidation_reason = "admin_reverse"
         await _reverse_match_gold_xp(db, m)
+    # REVERSALS 4b: the level rewards once, after the XP of all its games is gone
+    await _reverse_series_level_gold(db, series.id, matches_in_series, _xp_before)
 
     series.invalidated_at = datetime.now(timezone.utc)
     series.invalidation_reason = req.reason[:64]
+    # The reason is the mark of a reversal (above): the reason stored here is
+    # never the check's own word, so that a series is reversed once.
+    if series.invalidation_reason == _VOID_BY_CHECK_REASON:
+        series.invalidation_reason = "admin_reverse"
+    if not _was_completed:
+        # A finished series let its pair go at its last game. Fenced to this
+        # series, so a lease either player took since stays.
+        await _ranked_ingame_lease_release(db, series)
+    # VOID-COUNTERS-1 (B1): the stored counters of the two players are put
+    # right by the walks over their valid games, inside this transaction. Both
+    # players rows are held FOR NO KEY UPDATE since the pair pass above
+    # (submit_match's order); the recount locks no other player row.
+    _counts = await _void_recount(db, [series.player1_id, series.player2_id])
     # Player Cards (WP-D): the series' unopened earned packs are voided with
     # the result (an opened pack's prints stay — irreversible by policy).
     try:
@@ -55114,20 +55781,29 @@ async def admin_reverse_series(req: _AdminReverseSeriesReq, db: AsyncSession = D
     # Aug 9 bet audit find 1: unsettled bets on the voided result are
     # refunded (the 2v2 twin has always done this via its reconcile; the 1v1
     # reversal previously stranded them forever — the janitor settle arm
-    # requires invalidated_at IS NULL and the prune arms never match an
-    # invalidated row).
-    _refunded = await _refund_series_bets(db, series.id, "admin_reverse")
+    # requires invalidated_at IS NULL).
+    try:
+        _refunded = await _refund_series_bets(db, series.id, "admin_reverse")
+    except StakeRefundRefused as _refusal:
+        raise await _reversal_refused(db, _refusal)
 
     await _modlog_write(
         db, actor=req.admin_steam_id, action="reverse_series",
         target_series_id=series.id,
         affected=await _modlog_steam_ids(db, [series.player1_id, series.player2_id]),
         reason=req.reason if "reason" in req.model_fields_set else None,
-        details={"reason": req.reason, "matches_reversed": len(matches_in_series),
-                 "bets_refunded": _refunded},
+        details={"reason": req.reason, "matches_reversed": len(_voided_now), "ladder_credits_left": _counts["unknown"],
+                 "bets_refunded": _refunded, "stakes_returned": _stakes["returned"],
+                 "bets_without_kind": _stakes["without_kind"],
+                 "rating_reversed": _was_completed, "rating_points_marked": _points,
+                 "peaks_lowered": _peaks, "not_reversed": list(_REVERSAL_LEAVES_1V1)},
     )
     await db.commit()
-    return {"status": "reversed", "series_id": req.series_id, "matches_reversed": len(matches_in_series)}
+    return {"status": "reversed", "series_id": req.series_id, "matches_reversed": len(_voided_now),
+            "ladder_credits_left": _counts["unknown"], "bets_refunded": _refunded, "stakes_returned": _stakes["returned"],
+            "bets_without_kind": len(_stakes["without_kind"]),
+            "rating_reversed": _was_completed, "rating_points_marked": _points,
+            "peaks_lowered": _peaks, "not_reversed": list(_REVERSAL_LEAVES_1V1)}
 
 
 class _AdminReviewFlagReq(BaseModel):
@@ -58197,7 +58873,9 @@ async def admin_resolve_team_series(
 
     action='complete' applies the SAME Glicko/gold/xp as a normal completion via
     _complete_team_series_with_ratings (awards a DC/forfeit after the fact).
-    action='void' cancels the series with no winner and no rating/economy effect.
+    action='void' cancels the series with no winner and moves no rating and no gold: what its
+    games had paid stays with the players. The answer and the record say how much, and
+    admin_reverse_team_series takes it back.
     Operates on any series not already completed/cancelled."""
     expected = os.getenv("API_SECRET_KEY", "")
     internal_ok = bool(expected) and x_internal_key == expected
@@ -58227,7 +58905,11 @@ async def admin_resolve_team_series(
             " WHERE s.id = :sid"), {"sid": sid_uuid})).scalars().all()
         await _ban_lock_and_gate(db, list(_roster), None)
     srow = (await db.execute(
-        text("SELECT status, invalidation_reason, t1a_id, t1b_id, t2a_id, t2b_id "
+        text("SELECT status, invalidation_reason, t1a_id, t1b_id, t2a_id, t2b_id, "
+             "COALESCE(t1a_xp_earned,0) + COALESCE(t1b_xp_earned,0)"
+             " + COALESCE(t2a_xp_earned,0) + COALESCE(t2b_xp_earned,0) AS game_xp_left, "
+             "COALESCE(t1a_gold_earned,0) + COALESCE(t1b_gold_earned,0)"
+             " + COALESCE(t2a_gold_earned,0) + COALESCE(t2b_gold_earned,0) AS game_gold_left "
              "FROM team_series WHERE id=:sid FOR UPDATE"), {"sid": sid_uuid},
     )).mappings().first()
     if srow is None:
@@ -58259,7 +58941,9 @@ async def admin_resolve_team_series(
                         action="resolve_team_series", target_series_id=sid_uuid,
                         affected=await _modlog_steam_ids(
                             db, [srow["t1a_id"], srow["t1b_id"], srow["t2a_id"], srow["t2b_id"]]),
-                        details={"action": action, "winner_team": winner_team})
+                        details={"action": action, "winner_team": winner_team,
+                                 **({k: int(srow[k]) for k in ("game_xp_left", "game_gold_left")}
+                                    if action == "void" else {})})
 
     if action == "void":
         await db.execute(
@@ -58273,14 +58957,32 @@ async def admin_resolve_team_series(
                        invalidation_reason='admin_void' WHERE series_id=:sid AND invalidated_at IS NULL"""),
             {"sid": sid_uuid},
         )
+        # VOID-COUNTERS-1 (B1): the four members are locked
+        # here, sorted str(pid), FOR NO KEY UPDATE, one indexed SELECT each
+        # (#197, #202), and BEFORE the queue rows: a queue join and the
+        # completion helper take a player's row first and the queue row second,
+        # so the other order here could wait for a join that waits for us.
+        _void_members = [srow["t1a_id"], srow["t1b_id"], srow["t2a_id"], srow["t2b_id"]]
+        for _pid in sorted({str(p) for p in _void_members}):
+            await db.execute(
+                text("SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE"),
+                {"pid": _pid},
+            )
         void_queue_ids = list((await db.execute(text(
             "SELECT player_id FROM team_queue WHERE series_id = :sid"
         ), {"sid": sid_uuid})).scalars().all())
         await _lock_queue_rows_ordered(db, "team_queue", void_queue_ids)
         await db.execute(text("DELETE FROM team_queue WHERE series_id=:sid"), {"sid": sid_uuid})
+        _counts = await _void_recount(db, _void_members)
         await _reconcile_team_series_bets(db, sid_uuid, "admin_void")
         await db.commit()
-        return {"status": "voided", "series_id": series_id}
+        _xp, _gold = int(srow["game_xp_left"]), int(srow["game_gold_left"])
+        return {"status": "voided", "series_id": series_id, "ladder_credits_left": _counts["unknown"],
+                "game_xp_left": _xp, "game_gold_left": _gold,
+                "note": (f"The games of this series had paid {_xp} XP and {_gold} gold. The void leaves that with the "
+                         "players, with any level reward it brought. To take it back, reverse the series: "
+                         "in-game Admin tab, Recent Ranked Series, Reverse (POST /api/v1/admin/team/reverse-series)."
+                         if _xp or _gold else "No game of this series had paid anything.")}
 
     if action == "complete":
         if winner_team not in (1, 2):
@@ -58303,17 +59005,37 @@ async def admin_recent_series(
 ):
     """Unified recent 1v1 + 2v2 series for the mod admin panel. Each entry carries a
     per-ladder series #, players + card picks, series score, status, and who DC'd (2v2).
-    incomplete=true → resolvable (Award/Void); completed → reversible. Admin-HMAC gated
-    (canonical admin:{steam}:list_recent_series:)."""
+    incomplete=true → resolvable (Award/Void); completed → reversible. pay_left=true → a 2v2
+    series that staff voided and whose games' pay is still with the players. Admin-HMAC gated
+    (canonical admin:{steam}:list_recent_series:).
+
+    The panel takes a series back by its row (a 1v1 series also by its id), so the newest that wait
+    for that, up to half of the list, stand first whatever their age: a 2v2 series with pay_left, and
+    a finished 1v1 series that the check voided, unless staff closed its flag as a false positive.
+    `place` counts those that wait and the others by themselves. The rest goes by age, waiting or not."""
     if not await _is_admin(db, admin_steam_id):
         raise HTTPException(403, "Not an admin")
     if not _verify_admin_hmac(admin_steam_id, "list_recent_series", "", hmac_signature):
         raise HTTPException(403, "Bad admin signature")
 
     # ── 2v2 ──
+    # pay_left asks for the void's staff record too, one that says what stayed (`game_xp_left`,
+    # written by admin_resolve_team_series); `waits` below asks for the check's mark on a flag
+    # (`series_to_reverse`) that staff has not closed as a false positive. A void without the
+    # record or the mark is listed as cancelled.
     team_rows = (await db.execute(text("""
-        WITH numbered AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at) AS num FROM team_series)
-        SELECT s.id, n.num, s.status, s.created_at, s.completed_at,
+        WITH numbered AS (
+            SELECT t.id, t.pay_left, ROW_NUMBER() OVER (ORDER BY t.created_at) AS num,
+                   ROW_NUMBER() OVER (PARTITION BY t.pay_left ORDER BY t.created_at DESC) AS place
+              FROM (SELECT id, created_at,
+                           (status = 'cancelled' AND invalidation_reason = 'admin_void' AND invalidated_at IS NULL
+                            AND COALESCE(t1a_xp_earned, 0) + COALESCE(t1b_xp_earned, 0)
+                              + COALESCE(t2a_xp_earned, 0) + COALESCE(t2b_xp_earned, 0) > 0
+                            AND id IN (SELECT target_series_id FROM admin_actions
+                                        WHERE action = 'resolve_team_series' AND target_series_id IS NOT NULL
+                                          AND details->>'game_xp_left' IS NOT NULL)) IS TRUE AS pay_left
+                      FROM team_series) t)
+        SELECT s.id, n.num, n.pay_left, s.status, s.created_at, s.completed_at,
                s.t1_series_wins, s.t2_series_wins, s.winner_team,
                s.t1a_id, s.t1b_id, s.t2a_id, s.t2b_id, s.dc_player_id,
                p1a.display_name AS t1a_name, p1a.steam_id AS t1a_sid,
@@ -58328,7 +59050,8 @@ async def admin_recent_series(
           JOIN players p2a ON p2a.id = s.t2a_id
           JOIN players p2b ON p2b.id = s.t2b_id
           LEFT JOIN players dcp ON dcp.id = s.dc_player_id
-         ORDER BY s.created_at DESC LIMIT :lim
+         WHERE n.place <= :lim
+         ORDER BY s.created_at DESC
     """), {"lim": limit})).mappings().all()
 
     team_ids = [r["id"] for r in team_rows]
@@ -58364,12 +59087,16 @@ async def admin_recent_series(
     for r in team_rows:
         two.append({
             "ladder": "2v2", "series_number": int(r["num"]), "series_id": str(r["id"]),
-            "status": r["status"], "num_players": 4,
+            # The panel offers "Reverse" on "completed" only. A series that staff
+            # voided and whose games' pay is still out waits for that press, as
+            # a 1v1 series the check voided does (below).
+            "status": "completed" if r["pay_left"] else r["status"], "num_players": 4,
             "created_at": r["created_at"].isoformat() if r["created_at"] else "",
             "completed_at": r["completed_at"].isoformat() if r["completed_at"] else "",
             "score": f"{r['t1_series_wins'] or 0}-{r['t2_series_wins'] or 0}",
             "winner_team": r["winner_team"] or 0,
             "incomplete": r["status"] in ("active", "dc_paused", "dc_incomplete"),
+            "pay_left": r["pay_left"],
             "dc_name": r["dc_name"] or "", "dc_steam": r["dc_sid"] or "",
             "p1_name": r["t1a_name"], "p1_steam": r["t1a_sid"], "p1_team": 1, "p1_cards": _tc(r, "t1a"),
             "p2_name": r["t1b_name"], "p2_steam": r["t1b_sid"], "p2_team": 1, "p2_cards": _tc(r, "t1b"),
@@ -58379,18 +59106,24 @@ async def admin_recent_series(
 
     # ── 1v1 ──
     solo_rows = (await db.execute(text("""
-        WITH numbered AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at) AS num FROM ranked_series)
-        SELECT s.id, n.num, s.status, s.created_at, s.completed_at,
+        WITH numbered AS (
+            SELECT t.id, t.waits, ROW_NUMBER() OVER (ORDER BY t.created_at) AS num,
+                   ROW_NUMBER() OVER (PARTITION BY t.waits ORDER BY t.created_at DESC) AS place
+              FROM (SELECT id, created_at,
+                           (status = 'completed' AND invalidated_at IS NOT NULL AND invalidation_reason = :by_check
+                            AND id IN (SELECT series_id FROM flagged_matches WHERE review_action IS DISTINCT FROM 'false_positive'
+                                          AND flag_details->>'series_to_reverse' = series_id::text)) IS TRUE AS waits
+                      FROM ranked_series) t)
+        SELECT s.id, n.num, n.waits, s.status, s.created_at, s.completed_at,
                s.p1_series_wins, s.p2_series_wins, s.winner_id,
                s.player1_id, s.player2_id, s.invalidated_at,
                p1.display_name AS p1_name, p1.steam_id AS p1_sid,
                p2.display_name AS p2_name, p2.steam_id AS p2_sid
           FROM ranked_series s
           JOIN numbered n ON n.id = s.id
-          JOIN players p1 ON p1.id = s.player1_id
-          JOIN players p2 ON p2.id = s.player2_id
-         ORDER BY s.created_at DESC LIMIT :lim
-    """), {"lim": limit})).mappings().all()
+          JOIN players p1 ON p1.id = s.player1_id JOIN players p2 ON p2.id = s.player2_id
+         WHERE n.place <= :lim ORDER BY s.created_at DESC
+    """), {"lim": limit, "by_check": _VOID_BY_CHECK_REASON})).mappings().all()
 
     solo_ids = [r["id"] for r in solo_rows]
     solo_cards = {}
@@ -58406,7 +59139,10 @@ async def admin_recent_series(
     one = []
     for r in solo_rows:
         winner = 1 if r["winner_id"] == r["player1_id"] else (2 if r["winner_id"] == r["player2_id"] else 0)
-        status = "cancelled" if r["invalidated_at"] is not None else r["status"]
+        # REVERSALS 2: a finished series the automatic check voided still waits
+        # for an admin's reversal, and the panel offers that on "completed". One
+        # it voided while it ran has no result; without a flag that asks: see above.
+        status = "cancelled" if r["invalidated_at"] is not None and not r["waits"] else r["status"]
         one.append({
             "ladder": "1v1", "series_number": int(r["num"]), "series_id": str(r["id"]),
             "status": status, "num_players": 2,
@@ -58415,6 +59151,7 @@ async def admin_recent_series(
             "score": f"{r['p1_series_wins'] or 0}-{r['p2_series_wins'] or 0}",
             "winner_team": winner,
             "incomplete": status not in ("completed", "cancelled"),
+            "pay_left": False,
             "dc_name": "", "dc_steam": "",
             "p1_name": r["p1_name"], "p1_steam": r["p1_sid"], "p1_team": 1,
             "p1_cards": _games_join(solo_cards.get((r["id"], r["player1_id"]), [])),
@@ -58426,7 +59163,61 @@ async def admin_recent_series(
 
     combined = two + one
     combined.sort(key=lambda x: x["created_at"] or "", reverse=True)
+    waits = {str(r["id"]) for r in team_rows if r["pay_left"]} | {str(r["id"]) for r in solo_rows if r["waits"]}
+    first = set([x["series_id"] for x in combined if x["series_id"] in waits][:max(1, limit // 2)])
+    combined.sort(key=lambda x: x["series_id"] not in first)   # a stable sort: each part stays newest first
     return {"series": combined[:limit]}
+
+
+async def _reverse_team_series_game_pay(db: AsyncSession, sid, seats) -> dict:
+    """Take back what the games of a 2v2 series paid as they were reported
+    (REVERSALS 4): the XP, its gold, and the level rewards of the borders each
+    member falls back under. 1v1 takes XP and its gold back game by game
+    (_reverse_match_gold_xp); a 2v2 game keeps no XP of its own, only each
+    seat's sum on the series row, so this runs once for the whole series. The
+    level rewards go by the one rule for both modes (_take_level_gold_back).
+
+    `seats` is [(player id, the seat's XP sum)]. Gold is taken from the ledger
+    rows of all the series' games, voided or not, row for row: `team_xp` off
+    gold_earned AND team_gold_earned (the writer put it on both). Level gold
+    was put on gold_earned only and goes off that.
+
+    The caller holds the series row and the four members' rows, and calls
+    this once: the reversal leaves the series 'cancelled'.
+    Returns {"xp": XP taken back, "gold": gold taken back}."""
+    pids = [str(pid) for pid, _ in seats]
+    games = (await db.execute(text(
+        "SELECT id FROM team_matches WHERE series_id = :sid"), {"sid": sid})).scalars().all()
+    paid = (await db.execute(text("""
+        SELECT player_id, amount FROM gold_transactions
+         WHERE player_id = ANY(CAST(:pids AS uuid[]))
+           AND reference_id = ANY(CAST(:refs AS text[]))
+           AND reason = 'team_xp'
+         ORDER BY player_id::text, id
+    """), {"pids": pids, "refs": [str(g) for g in games]})).mappings().all()
+    gold = 0
+    for tx in paid:
+        await db.execute(text(
+            "UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt,"
+            " team_gold_earned = COALESCE(team_gold_earned,0) - :amt WHERE id = :pid"
+        ), {"amt": tx["amount"], "pid": tx["player_id"]})
+        db.add(GoldTransaction(player_id=tx["player_id"], amount=-tx["amount"],
+                               reason="team_series_reversal", reference_id=str(sid)))
+        gold += int(tx["amount"])
+    xp_total = 0
+    for pid, xp in sorted(seats, key=lambda s: str(s[0])):
+        xp = int(xp or 0)
+        if xp <= 0:
+            continue
+        before = int((await db.execute(text(
+            "SELECT COALESCE(total_xp,0) FROM players WHERE id = :pid"), {"pid": pid})).scalar() or 0)
+        await db.execute(text(
+            "UPDATE players SET total_xp = GREATEST(0, COALESCE(total_xp,0) - :xp),"
+            " team_xp_earned = GREATEST(0, COALESCE(team_xp_earned,0) - :xp)"
+            " WHERE id = :pid"), {"xp": xp, "pid": pid})
+        xp_total += xp
+        gold += await _take_level_gold_back(db, pid, sid, before)
+    return {"xp": xp_total, "gold": gold}
 
 
 class _AdminReverseTeamSeriesReq(BaseModel):
@@ -58439,23 +59230,35 @@ class _AdminReverseTeamSeriesReq(BaseModel):
 @app.post("/api/v1/admin/team/reverse-series", tags=["Admin"])
 async def admin_reverse_team_series(req: _AdminReverseTeamSeriesReq, db: AsyncSession = Depends(get_db)):
     """Reverse a COMPLETED 2v2 series: undo each slot's Glicko rating change, decrement
-    completed_series, reverse the series-completion gold (+ bet payouts/tax), invalidate its
+    completed_series, reverse the series-completion gold (+ bet payouts/tax) and what each
+    game paid (XP, its gold, level rewards), give the settled stakes back, invalidate its
     matches, and cancel the series. Rating-only reversal (RD/volatility not restored),
-    matching the 1v1 admin/reverse-series. Admin-HMAC gated."""
+    matching the 1v1 admin/reverse-series. Admin-HMAC gated.
+
+    A series that staff VOIDED (admin_resolve_team_series) moved no rating, but the void
+    leaves the players what its games had paid: this route takes that back, once."""
     await _require_admin(db, req.admin_steam_id, "reverse_team_series", req.series_id, req.hmac_signature)
     try:
         sid = UUID(req.series_id)
     except (ValueError, TypeError):
         raise HTTPException(400, "Invalid series_id")
     s = (await db.execute(text("""
-        SELECT status, t1a_id, t1b_id, t2a_id, t2b_id,
-               t1a_rating_change, t1b_rating_change, t2a_rating_change, t2b_rating_change
+        SELECT status, invalidated_at, invalidation_reason, t1a_id, t1b_id, t2a_id, t2b_id,
+               t1a_rating_change, t1b_rating_change, t2a_rating_change, t2b_rating_change,
+               t1a_xp_earned, t1b_xp_earned, t2a_xp_earned, t2b_xp_earned
           FROM team_series WHERE id = :sid FOR UPDATE
     """), {"sid": sid})).mappings().first()
     if s is None:
         raise HTTPException(404, "Series not found")
-    if s["status"] != "completed":
+    # Only a completed series moved a rating. A staff void stamps the games but
+    # leaves the series' own invalidated_at empty, and every reversal fills it
+    # (below): an empty one beside the void's reason says that nobody has taken
+    # the games' pay back yet. Read under the series' lock.
+    _was_completed = s["status"] == "completed"
+    if not _was_completed and not (s["status"] == "cancelled" and s["invalidated_at"] is None
+                                   and s["invalidation_reason"] == "admin_void"):
         return {"status": "noop", "reason": f"series is '{s['status']}', not completed"}
+    _leaves = list(_REVERSAL_LEAVES_2V2 if _was_completed else _REVERSAL_LEAVES_2V2_VOID)
 
     slots = [(s["t1a_id"], s["t1a_rating_change"]), (s["t1b_id"], s["t1b_rating_change"]),
              (s["t2a_id"], s["t2a_rating_change"]), (s["t2b_id"], s["t2b_rating_change"])]
@@ -58481,7 +59284,8 @@ async def admin_reverse_team_series(req: _AdminReverseTeamSeriesReq, db: AsyncSe
             text("SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE"),
             {"pid": _pid},
         )
-    for pid, rc in sorted((sl for sl in slots if sl[0] is not None), key=lambda sl: str(sl[0])):
+    await _lock_series_bettors(db, [sid], team=True)
+    for pid, rc in sorted((sl for sl in slots if _was_completed and sl[0] is not None), key=lambda sl: str(sl[0])):
         await db.execute(text("""
             UPDATE glicko_ratings_2v2
                SET rating = rating - :rc,
@@ -58491,46 +59295,67 @@ async def admin_reverse_team_series(req: _AdminReverseTeamSeriesReq, db: AsyncSe
         """), {"rc": float(rc or 0), "pid": pid})
 
     # Reverse series-completion gold (win/loss bonus + bet payouts/tax). Win/loss bonus also
-    # bumped team_gold_earned; bet payouts/tax only gold_earned. Bettor rows sit
-    # outside the four held member locks (same accepted class as live bet
-    # settlement); ORDER BY player_id::text matches the settle path's order so
-    # the two can't invert against each other.
+    # bumped team_gold_earned; bet payouts/tax only gold_earned. Members and
+    # bettors are all locked by the two passes above.
     for tx in reverse_txns:
         await db.execute(text(
-            "UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - :amt) WHERE id = :pid"
+            "UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt WHERE id = :pid"
         ), {"amt": tx["amount"], "pid": tx["player_id"]})
         if tx["reason"] in ("team_series_win", "team_series_loss"):
             await db.execute(text(
-                "UPDATE players SET team_gold_earned = GREATEST(0, COALESCE(team_gold_earned,0) - :amt) WHERE id = :pid"
+                "UPDATE players SET team_gold_earned = COALESCE(team_gold_earned,0) - :amt WHERE id = :pid"
             ), {"amt": tx["amount"], "pid": tx["player_id"]})
         db.add(GoldTransaction(player_id=tx["player_id"], amount=-tx["amount"],
                                reason="team_series_reversal", reference_id=str(sid)))
+    # REVERSALS 1: as in the 1v1 route, the stakes of the settled bets come back.
+    try:
+        _stakes = await _return_settled_stakes(db, sid, team=True)
+    except StakeRefundRefused as _refusal:
+        raise await _reversal_refused(db, _refusal)
+    # REVERSALS 4: and so does what each game paid when it was reported.
+    _pay = await _reverse_team_series_game_pay(
+        db, sid, [(s[f"{seat}_id"], s[f"{seat}_xp_earned"]) for seat in ("t1a", "t1b", "t2a", "t2b")
+                  if s[f"{seat}_id"] is not None])
+    if not _was_completed and not (reverse_txns or _stakes["returned"] or _pay["xp"] or _pay["gold"]):
+        return {"status": "noop", "reason": "the series is void and its games left nothing with the players"}
 
     await db.execute(text("""
-        UPDATE team_matches SET invalidated_at = NOW(), invalidation_reason = 'admin_reverse'
-         WHERE series_id = :sid AND invalidated_at IS NULL
+        UPDATE team_matches SET invalidated_at = COALESCE(invalidated_at, NOW()), invalidation_reason = 'admin_reverse'
+         WHERE series_id = :sid AND (invalidated_at IS NULL OR invalidation_reason = 'admin_void')
     """), {"sid": sid})
     await db.execute(text("""
-        UPDATE team_series SET status = 'cancelled', winner_team = NULL,
+        UPDATE team_series SET status = 'cancelled',
                invalidated_at = NOW(), invalidation_reason = :rsn
          WHERE id = :sid
     """), {"sid": sid, "rsn": (req.reason or "admin_reverse")[:64]})
+    # VOID-COUNTERS-1 (B1): the four members' counters, put right by the walks
+    # over valid games. Their rows are held FOR NO KEY UPDATE since the sorted
+    # member pass above; the recount locks no other player row. It may read who
+    # won the series, so the winner is cleared behind it.
+    _counts = await _void_recount(db, [pid for pid, _ in slots if pid is not None])
+    await db.execute(text("UPDATE team_series SET winner_team = NULL WHERE id = :sid"), {"sid": sid})
     # Player Cards (WP-D): the series' unopened earned packs go with the result.
     try:
         async with db.begin_nested():   # a failed void must not abort the reversal (#235)
             await _pc_void_earned_packs(db, mode="team", series_id=sid, label="admin-reverse")
     except Exception as pcex:
         print(f"[PC-EARNED] void failed for team {sid}: {pcex}")
-    # Unsettled bets on the now-voided result are refunded (settled bets are
-    # deliberately untouched — winnings clawback is a separate policy call).
+    # Open bets on the now-voided result are refunded; the settled ones were
+    # taken back above, payout and stake.
     await _reconcile_team_series_bets(db, sid, "admin_reverse")
     await _modlog_write(db, actor=req.admin_steam_id, action="reverse_team_series",
                         target_series_id=sid,
                         affected=await _modlog_steam_ids(db, [pid for pid, _ in slots]),
                         reason=req.reason if "reason" in req.model_fields_set else None,
-                        details={"reason": req.reason})
+                        details={"reason": req.reason, "stakes_returned": _stakes["returned"],
+                                 "bets_without_kind": _stakes["without_kind"], "ladder_credits_left": _counts["unknown"],
+                                 "game_xp_reversed": _pay["xp"], "game_gold_reversed": _pay["gold"],
+                                 "rating_reversed": _was_completed, "not_reversed": _leaves})
     await db.commit()
-    return {"status": "reversed", "series_id": req.series_id}
+    return {"status": "reversed", "series_id": req.series_id, "stakes_returned": _stakes["returned"],
+            "bets_without_kind": len(_stakes["without_kind"]), "ladder_credits_left": _counts["unknown"],
+            "game_xp_reversed": _pay["xp"], "game_gold_reversed": _pay["gold"],
+            "rating_reversed": _was_completed, "not_reversed": _leaves}
 
 
 async def _modlog_rebuild_start(db: AsyncSession, *, players_planned: int,
@@ -58573,7 +59398,7 @@ async def admin_rebuild_team_glicko(
         return (await db.execute(text("""
             SELECT id, t1a_id, t1b_id, t2a_id, t2b_id, winner_team, completed_at
               FROM team_series
-             WHERE status='completed' AND winner_team IN (1,2)
+             WHERE status='completed' AND invalidated_at IS NULL AND winner_team IN (1,2)
                AND t1a_id IS NOT NULL AND t1b_id IS NOT NULL
                AND t2a_id IS NOT NULL AND t2b_id IS NOT NULL
                AND NOT EXISTS (
@@ -58681,7 +59506,7 @@ async def admin_rebuild_team_glicko(
         )
         live_sids = set((await db.execute(text("""
             SELECT id FROM team_series
-             WHERE status='completed' AND winner_team IN (1,2)
+             WHERE status='completed' AND invalidated_at IS NULL AND winner_team IN (1,2)
                AND t1a_id IS NOT NULL AND t1b_id IS NOT NULL
                AND t2a_id IS NOT NULL AND t2b_id IS NOT NULL
                AND NOT EXISTS (
@@ -62482,7 +63307,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # above is `FOR NO KEY UPDATE` with NO `SKIP LOCKED`: it WAITS. The 1v2
     # horizon janitor takes the same mode on the same row WITH `SKIP LOCKED`
     # — its locking read is
-    # PIN main.py:5396 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
+    # PIN main.py:5419 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
     # and the clause is the line under it. So the two can
     # never both decide this row: either the janitor meets this report's lock
     # and DECLINES the row for that tick, or it commits its void first and
@@ -95873,6 +96698,15 @@ app.add_exception_handler(DBAPIError, _storable_text_refusal_handler)
 # `storable_text_build`; absent before it. The live signal beside it is GET
 # /api/v1/admin/modlog?admin_steam_id=%00: 422 on this build, 400 before it.
 _STORABLE_TEXT_BUILD = 1
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of VOID-COUNTERS-1 (1; 2 with REVERSALS): a void takes its game out of the stored streaks,
+# records and title ladders (_void_recount), and every ladder claim stores its
+# amount in 442's column. A code constant, equal on both boxes by construction,
+# probed by the release train; get_mod_version reads it for `reverses_void_pay`,
+# nothing else does (#306). On /health `void_counters_build`; absent before it.
+_VOID_COUNTERS_BUILD = 2
 
 
 # Release-train verification plumbing, not a design mechanism: the build

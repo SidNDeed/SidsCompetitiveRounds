@@ -187,7 +187,7 @@ def flag_payload(row) -> dict:
                 f"This {_value(details.get('duration_seconds', row['duration']), 's')} "
                 f"match was retroactively included when game "
                 f"{str(details.get('triggered_by_match') or '').replace('-', '')[:12].upper()} "
-                f"completed the short-duration pattern.{context_text}"
+                f"completed the short-duration pattern.{_what_stays(row, details)}{context_text}"
             )
         else:
             evidence = (
@@ -431,6 +431,8 @@ async def fetch_flag_context_rows(
                        )
                    )
                ) AS related_match_context,
+               (SELECT rs.invalidation_reason FROM ranked_series rs
+                 WHERE rs.id = fm.series_id AND rs.invalidated_at IS NOT NULL) AS series_void_reason,
                p1.steam_id AS p1_steam_id, p1.display_name AS p1_name,
                p2.steam_id AS p2_steam_id, p2.display_name AS p2_name,
                reporter.steam_id AS reporter_steam_id, reporter.display_name AS reporter_name,
@@ -540,3 +542,29 @@ def _details_out(raw):
     if windows is None or windows == "" or _sample_out(windows, 3):
         return raw
     return dict(details, suspect_windows=None)
+
+
+# main._VOID_BY_CHECK_REASON, which the automatic check writes on a finished
+# series it voids. A reversal puts its own reason in its place, and the reason is
+# read of a void series only, so while it stands the series waits for a person.
+_SERIES_WAITS = "short_duration_pattern_retro"
+
+
+def _what_stays(row, details: dict) -> str:
+    """What the automatic check left as it was when it voided this game. The
+    check takes back what the games paid. A finished series that it voided with
+    this game (main._check_anti_cheat stores `series_to_reverse` on the flag)
+    waits for staff, and this line is what tells them: it ends when the series
+    waits no more, and when staff closes this flag as a false positive (then the
+    void was wrong, and the review route asks for a repair by hand instead).
+    `ladder_credits_left` (main.submit_match) stays true."""
+    out = ""
+    sid = details.get("series_to_reverse")
+    if sid and row["series_void_reason"] == _SERIES_WAITS and row["review_action"] != "false_positive":
+        out = (" Its series was finished and is void now. Its rating change, series gold and settled bets"
+               " stand until staff takes them back: in-game Admin tab, Recent Ranked Series, Reverse,"
+               f" or \"Reverse Series...\" with the series id {_plain(sid, 40)}.")
+    n = details.get("ladder_credits_left")
+    if n:
+        out += f" Title ladder credits without a stored amount, left as counted: {_plain(n, 12)}."
+    return out

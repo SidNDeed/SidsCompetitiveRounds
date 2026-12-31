@@ -860,6 +860,9 @@ COMPOSED = {
         'a stored record line, written again without the deleted name',
     ('main.py', 'sql', 'Deleted User'):
         'a stored record line, written again without the deleted name',
+    # main.py, the answer of the staff's void of a 2v2 series: what the series had paid stays with the players
+    ('main.py', 'note', 'The games of this series had paid XP and gold The void leaves that wit'):
+        'an admin, portal or evidence surface, not a player label',
     # mode_evidence.py: 'mode 2v2|' and 'mode ffa|' || id || day are the findings' dedup keys
     ('mode_evidence.py', 'sql', 'mode'):
         'an internal cache, limit or room key, never shown',

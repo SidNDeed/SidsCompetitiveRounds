@@ -76,6 +76,8 @@ class SqliteAsyncSession:
 def _history_engine(n_rows: int, other_rows: int = 7):
     eng = create_engine("sqlite://")
     RatingHistory.__table__.create(eng)
+    with eng.begin() as conn:   # 493's column, which the model does not declare
+        conn.exec_driver_sql("ALTER TABLE rating_history ADD COLUMN reversed_at TIMESTAMP")
     rows = [
         {"id": uuid.uuid4(), "player_id": PLAYER, "rating": 1000.0 + i,
          "rating_deviation": 60.0 + (i % 7), "volatility": 0.06,
@@ -130,6 +132,18 @@ def test_1v1_window_short_history_returns_every_row():
     hist, _ = _window(_history_engine(3))
     assert [h["rating"] for h in hist] == [1000, 1001, 1002]
     assert [h["period_end"] for h in hist] == [(BASE + timedelta(hours=i)).isoformat() for i in range(3)]
+
+
+def test_1v1_window_leaves_out_the_points_of_a_reversed_series():
+    """REVERSALS 6: a marked point is not drawn and takes no place in the
+    window: the 500 newest that count, whatever was taken back between."""
+    eng = _history_engine(510)
+    with eng.begin() as conn:
+        done = conn.exec_driver_sql("UPDATE rating_history SET reversed_at = '2026-12-22'"
+                                    " WHERE rating IN (1509.0, 1300.0)")
+        assert done.rowcount == 2
+    hist, _ = _window(eng)
+    assert [h["rating"] for h in hist] == [r for r in range(1008, 1509) if r != 1300]
 
 
 def test_1v1_window_honours_the_limit_parameter_from_the_newest_end():

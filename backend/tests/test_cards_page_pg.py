@@ -6,6 +6,8 @@ the card name added as the second sort key: it left the order of equal figures
 to the database. Its part on the offers is not of that commit: it is the hand
 rule (a card once a game, player and round, picked if any row of it is, and
 only in a round of three cards or more), written in another form than main's.
+A voided game stands in no figure (VOID-COUNTERS-1): the old statement counted
+its picks, wins and offers, and its form here does not.
 The data hold what the two forms could disagree about: cards taken twice in one
 game, voided games, games without a winner, 5-0 wins, a rarity that varies, a
 card row of a player of neither seat, equal counts, offers stored twice, rounds
@@ -60,7 +62,8 @@ shown AS (
 offers AS (
     SELECT card_name, COUNT(*) AS times_offered, ROUND(1.0 - SUM(taken)::numeric / COUNT(*), 4) AS pass_rate
     FROM shown GROUP BY card_name),
-rarity_votes AS (SELECT card_name, card_rarity, COUNT(*) AS votes FROM match_cards GROUP BY card_name, card_rarity),
+rarity_votes AS (SELECT card_name, card_rarity, COUNT(*) AS votes FROM match_cards
+    WHERE match_id IN (SELECT id FROM matches WHERE invalidated_at IS NULL) GROUP BY card_name, card_rarity),
 rarity AS (
     SELECT DISTINCT ON (card_name) card_name, card_rarity FROM rarity_votes
     ORDER BY card_name, (card_rarity IS NOT NULL AND card_rarity <> 'Unknown') DESC, votes DESC, card_rarity),
@@ -89,7 +92,7 @@ LEFT JOIN offers o ON o.card_name = mc.card_name
 LEFT JOIN rarity r ON r.card_name = mc.card_name
 LEFT JOIN sweeps sw ON sw.card_name = mc.card_name
 LEFT JOIN stacks st ON st.card_name = mc.card_name
-WHERE 1=1 {player_filter} {ranked_filter}
+WHERE m.invalidated_at IS NULL {player_filter} {ranked_filter}
 GROUP BY mc.card_name, r.card_rarity, o.times_offered, o.pass_rate, sw.sweeps_with_card, st.stacked_builds
 HAVING COUNT(*) >= :min_picks
 ORDER BY {by} {way}, card_name
@@ -100,12 +103,12 @@ LIMIT :limit
 async def old_cards(db, steam_id=None, is_ranked=None, sort_by="times_picked", order="desc", min_picks=1, limit=200):
     """What the old statement gives, each row a plain dict in the answer's own types."""
     who = "(SELECT id FROM players WHERE steam_id = :steam_id)"
-    conds = ["co.player_id = " + who] if steam_id else []
+    conds = ["mo.invalidated_at IS NULL"] + (["co.player_id = " + who] if steam_id else [])
     if is_ranked in ("true", "false"):
         conds.append("mo.is_ranked = " + is_ranked)
     sql = OLD_CARDS.format(
-        offer_join="JOIN matches mo ON mo.id = co.match_id" if is_ranked in ("true", "false") else "",
-        offer_filter="WHERE " + " AND ".join(conds) if conds else "",
+        offer_join="JOIN matches mo ON mo.id = co.match_id",
+        offer_filter="WHERE " + " AND ".join(conds),
         player_filter="AND mc.player_id = " + who if steam_id else "",
         ranked_filter="AND m.is_ranked = " + is_ranked if is_ranked in ("true", "false") else "",
         by=sort_by if sort_by in ("times_picked", "win_rate", "card_name") else "times_picked",

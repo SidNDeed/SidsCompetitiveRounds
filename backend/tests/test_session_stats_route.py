@@ -1110,7 +1110,9 @@ def test_the_tail_is_appended_and_the_route_changes_two_lines():
     # _REPORT_CARD_STATEMENTS binding line (a statement joined onto that line
     # with ';' was hidden from every reader that works line by line). The two
     # are found by their text: every change above them moves their numbers.
-    assert lines[42] == "import combat_evidence as _cbev, combat_player_events as _cpe"
+    # The import line is found by its text too: the reversals (27 Dec 2026) bring an import above it, and it moved
+    # from line 43 to 44.
+    assert lines.count("import combat_evidence as _cbev, combat_player_events as _cpe") == 1
     pair = ["_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}",
             "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"]
     assert [lines.count(line) for line in pair] == [1, 1]

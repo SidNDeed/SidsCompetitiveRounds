@@ -278,7 +278,8 @@ SQL_FILE_PLAYER = (
 )
 
 # The player's 1v1 games (the matches rows the stats page counts), the decided
-# ranked series and legacy ranked games its win and loss numbers are made of,
+# ranked series and legacy ranked games its win and loss numbers are made of
+# (neither a voided game nor a voided series: REVERSALS 5),
 # the held reports that name them, the series of theirs that a moderator
 # reversed (the moderator log's records of it), and the different players who
 # reported them in the last 30 days, the signed report list's reporters_30d
@@ -294,9 +295,10 @@ SQL_FILE_NUMBERS = (
     "               COUNT(*) FILTER (WHERE m.is_ranked AND m.series_id IS NULL"
     "                                  AND m.winner_id IS NOT NULL) AS legacy"
     "          FROM matches m"
-    "         WHERE m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid)) g,"
+    "         WHERE (m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))"
+    "           AND m.invalidated_at IS NULL) g,"
     "       (SELECT COUNT(*) AS decided FROM ranked_series rs"
-    "         WHERE rs.status = 'completed' AND rs.winner_id IS NOT NULL"
+    "         WHERE rs.status = 'completed' AND rs.winner_id IS NOT NULL AND rs.invalidated_at IS NULL"
     "           AND (rs.player1_id = CAST(:pid AS uuid) OR rs.player2_id = CAST(:pid AS uuid))) s,"
     "       (SELECT COUNT(*) AS held FROM match_report_quarantine q"
     "         WHERE q.status = 'pending' AND q.player_ids @> ARRAY[CAST(:pid AS uuid)]) h,"
@@ -321,17 +323,19 @@ SQL_USUAL = (
     " SELECT CAST(COALESCE(p.ranked_dc_count, 0) AS double precision)"
     "        / NULLIF(COALESCE(s.n, 0) + g.legacy + COALESCE(p.ranked_dc_count, 0), 0) AS share"
     "   FROM (SELECT u.pid, COUNT(*) FILTER (WHERE u.series_id IS NULL AND u.winner_id IS NOT NULL) AS legacy"
-    "           FROM (SELECT m.player1_id AS pid, m.series_id, m.winner_id FROM matches m WHERE m.is_ranked"
+    "           FROM (SELECT m.player1_id AS pid, m.series_id, m.winner_id FROM matches m"
+    "                  WHERE m.is_ranked AND m.invalidated_at IS NULL"
     "                 UNION ALL"
-    "                 SELECT m.player2_id, m.series_id, m.winner_id FROM matches m WHERE m.is_ranked) u"
+    "                 SELECT m.player2_id, m.series_id, m.winner_id FROM matches m"
+    "                  WHERE m.is_ranked AND m.invalidated_at IS NULL) u"
     "          GROUP BY u.pid HAVING COUNT(*) >= CAST(:min_games AS integer)) g"
     "   JOIN players p ON p.id = g.pid AND p.deleted_at IS NULL"
     "   LEFT JOIN (SELECT v.pid, COUNT(*) AS n"
     "                FROM (SELECT rs.player1_id AS pid FROM ranked_series rs"
-    "                       WHERE rs.status = 'completed' AND rs.winner_id IS NOT NULL"
+    "                       WHERE rs.status = 'completed' AND rs.winner_id IS NOT NULL AND rs.invalidated_at IS NULL"
     "                      UNION ALL"
     "                      SELECT rs.player2_id FROM ranked_series rs"
-    "                       WHERE rs.status = 'completed' AND rs.winner_id IS NOT NULL) v"
+    "                       WHERE rs.status = 'completed' AND rs.winner_id IS NOT NULL AND rs.invalidated_at IS NULL) v"
     "               GROUP BY v.pid) s ON s.pid = p.id) x"
 )
 

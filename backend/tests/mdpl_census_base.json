@@ -789,6 +789,24 @@
    "keys": [],
    "phases": []
   },
+  "_lock_series_bettors | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
+   "class": "READ",
+   "entries": [
+    "admin_reverse_series",
+    "admin_reverse_team_series",
+    "get_active_series",
+    "submit_match"
+   ],
+   "held": [
+    "players",
+    "queue_leases",
+    "team_series"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
   "_mail_censor_or_raise | INSERT INTO mail_censor_hits (sender_id) VALUES (:sid) | 0": {
    "class": "KEY",
    "entries": [
@@ -960,12 +978,13 @@
    "phases": []
   },
   "_maybe_grant_level_rewards | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -1681,6 +1700,7 @@
     "ovt_lobby_leave",
     "queue_cleanup_loop",
     "submit_ffa_match",
+    "submit_match",
     "team_lobby_leave",
     "team_lobby_start",
     "team_queue_cleanup_loop",
@@ -1725,6 +1745,7 @@
     "ovt_lobby_leave",
     "queue_cleanup_loop",
     "submit_ffa_match",
+    "submit_match",
     "team_lobby_leave",
     "team_lobby_start",
     "team_queue_cleanup_loop",
@@ -1786,38 +1807,54 @@
    "keys": [],
    "phases": []
   },
-  "_reverse_match_gold_xp | GoldTransaction(...) | 1": {
-   "class": "CLEAR",
-   "entries": [
-    "admin_reverse_series",
-    "submit_match"
-   ],
-   "held": [],
-   "keys": [],
-   "phases": []
-  },
-  "_reverse_match_gold_xp | UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - : | 0": {
-   "class": "UPGRADE",
+  "_reverse_match_gold_xp | UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt WHERE id | 0": {
+   "class": "READ",
    "entries": [
     "admin_reverse_series",
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "team_bets"
    ],
    "keys": [],
    "phases": [
     "A"
    ]
   },
-  "_reverse_match_gold_xp | UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - : | 1": {
-   "class": "UPGRADE",
+  "_reverse_team_series_game_pay | GoldTransaction(...) | 0": {
+   "class": "CLEAR",
    "entries": [
-    "admin_reverse_series",
-    "submit_match"
+    "admin_reverse_team_series"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_reverse_team_series_game_pay | UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt, team_go | 0": {
+   "class": "READ",
+   "entries": [
+    "admin_reverse_team_series"
    ],
    "held": [
-    "players"
+    "players",
+    "team_bets",
+    "team_series"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
+  "_reverse_team_series_game_pay | UPDATE players SET total_xp = GREATEST(0, COALESCE(total_xp,0) - :xp), t | 0": {
+   "class": "READ",
+   "entries": [
+    "admin_reverse_team_series"
+   ],
+   "held": [
+    "players",
+    "team_bets",
+    "team_series"
    ],
    "keys": [],
    "phases": [
@@ -2226,6 +2263,60 @@
     "A"
    ]
   },
+  "_take_level_gold_back | GoldTransaction(...) | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "admin_reverse_series",
+    "admin_reverse_team_series",
+    "submit_match"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "_take_level_gold_back | UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt WHERE id | 0": {
+   "class": "READ",
+   "entries": [
+    "admin_reverse_series",
+    "admin_reverse_team_series",
+    "submit_match"
+   ],
+   "held": [
+    "players",
+    "team_bets",
+    "team_series"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
+  "_void_recount | UPDATE players SET {?} WHERE id = CAST(:pid AS uuid) | 0": {
+   "class": "READ",
+   "entries": [
+    "admin_resolve_team_series",
+    "admin_reverse_series",
+    "admin_reverse_team_series",
+    "submit_match"
+   ],
+   "held": [
+    "admin_users",
+    "ffa_queue",
+    "ovt_queue",
+    "players",
+    "queue_leases",
+    "ranked_queue",
+    "team_bets",
+    "team_queue",
+    "team_series"
+   ],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "A"
+   ]
+  },
   "admin_ffa_g3_seat | INSERT INTO ffa_g3_seats (player_id, added_at, expires_at) VALUES (:pid, | 0": {
    "class": "CLEAR",
    "entries": [
@@ -2356,6 +2447,22 @@
    "keys": [],
    "phases": []
   },
+  "admin_resolve_team_series | SELECT 1 FROM players WHERE id = :pid FOR NO KEY UPDATE | 0": {
+   "class": "KEY",
+   "entries": [
+    "admin_resolve_team_series"
+   ],
+   "held": [
+    "admin_users",
+    "team_series"
+   ],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
+   "phases": [
+    "A"
+   ]
+  },
   "admin_reverse_series | GoldTransaction(...) | 0": {
    "class": "CLEAR",
    "entries": [
@@ -2374,7 +2481,7 @@
    "keys": [],
    "phases": []
   },
-  "admin_reverse_series | UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - : | 0": {
+  "admin_reverse_series | UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt WHERE id | 0": {
    "class": "UPGRADE",
    "entries": [
     "admin_reverse_series"
@@ -2409,7 +2516,7 @@
     "A"
    ]
   },
-  "admin_reverse_team_series | UPDATE players SET gold_earned = GREATEST(0, COALESCE(gold_earned,0) - : | 0": {
+  "admin_reverse_team_series | UPDATE players SET gold_earned = COALESCE(gold_earned,0) - :amt WHERE id | 0": {
    "class": "READ",
    "entries": [
     "admin_reverse_team_series"
@@ -2423,7 +2530,7 @@
     "A"
    ]
   },
-  "admin_reverse_team_series | UPDATE players SET team_gold_earned = GREATEST(0, COALESCE(team_gold_ear | 0": {
+  "admin_reverse_team_series | UPDATE players SET team_gold_earned = COALESCE(team_gold_earned,0) - :am | 0": {
    "class": "READ",
    "entries": [
     "admin_reverse_team_series"
@@ -3600,12 +3707,13 @@
    "phases": []
   },
   "submit_match | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -3613,12 +3721,13 @@
    ]
   },
   "submit_match | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 1": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -3626,12 +3735,13 @@
    ]
   },
   "submit_match | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 2": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -3639,12 +3749,13 @@
    ]
   },
   "submit_match | UPDATE players SET gold_earned = COALESCE(gold_earned,0) + :amt WHERE id | 3": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -3652,12 +3763,13 @@
    ]
   },
   "submit_match | UPDATE players SET record_bounce_kill = GREATEST(COALESCE(record_bounce_ | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -3665,12 +3777,13 @@
    ]
   },
   "submit_match | UPDATE players SET record_max_health = GREATEST(COALESCE(record_max_heal | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [
@@ -3678,12 +3791,13 @@
    ]
   },
   "submit_match | UPDATE players SET record_max_single_hit = GREATEST(COALESCE(record_max_ | 0": {
-   "class": "UPGRADE",
+   "class": "READ",
    "entries": [
     "submit_match"
    ],
    "held": [
-    "players"
+    "players",
+    "queue_leases"
    ],
    "keys": [],
    "phases": [

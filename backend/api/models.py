@@ -230,6 +230,8 @@ class RatingHistory(Base):
     # the link and keeps the rating update. The same trap note as
     # RankedSeries.last_activity_at applies: `row.series_id = x` on an
     # instance is a silent no-op (#346) — never assign it through the ORM.
+    # rating_history.reversed_at (migration 493, REVERSALS 6) is left out for
+    # the same reason: the 1v1 reversal writes it, the graph's window reads it.
 
     player = relationship("Player", back_populates="rating_history")
 
@@ -658,8 +660,10 @@ class Bet(Base):
     settled_at = Column(DateTime(timezone=True), nullable=True)
     payout = Column(Integer, nullable=True)
     # 'won' | 'lost' | 'refunded' — stamped by the settling code path
-    # (migration 180). Immutable settlement cause; the ledger prefers it over
-    # any payout arithmetic (Codex v1.36 find 16).
+    # (migration 180). The settlement's cause; the ledger prefers it over any
+    # payout arithmetic (Codex v1.36 find 16). It changes once at most: when the
+    # series is taken back, 'won' and 'lost' become 'refunded' as the stake goes
+    # back (main._return_settled_stakes, REVERSALS 1).
     settlement_kind = Column(String(10), nullable=True)
 
     __table_args__ = (UniqueConstraint("player_id", "series_id", name="uq_bet_player_series"),)

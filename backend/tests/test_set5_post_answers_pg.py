@@ -1,7 +1,7 @@
 """A whole match report and the four whole evidence records of v1.41.1 are
 answered the same by the api before set 5 and by this tree's api.
 
-test_set5_released_clients_pg sends every request of the released clients, but
+test_read_gate_trunk_oracle sends every request of the released clients, but
 each POST with an empty body: what it holds equal is a refusal. Here the bodies
 are whole ones.
 

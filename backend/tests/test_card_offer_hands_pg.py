@@ -279,16 +279,16 @@ def test_pg_the_three_readers_agree_on_one_planted_set():
         card: offers for card, (offers, _rate) in got["top"].items()}
 
 
-def test_pg_invalidated_matches_count_in_both_rates_and_not_on_the_board():
-    """What each reader did with an invalidated match before the shared rule,
-    unchanged: both pass rates count it, the Luckiest board leaves it out."""
+def test_pg_a_voided_match_counts_in_no_rate_and_not_on_the_board():
+    """VOID-COUNTERS-1: no reader takes an offer of a voided match. The two pass
+    rates counted it before; the Luckiest board never did."""
     hands = {1: PLANTED[1], 2: PLANTED[2]}
     one = _read(_match(hands))
     assert len(one["luckiest"]) == 1
     got = _read(_match(hands), _match(hands, invalidated=True))
-    _expect(got, {A: (4, 0.5), B: (4, 0.5), C: (4, 1.0), D: (2, 1.0),
-                  E: (2, 1.0), FF: (2, 1.0), G: (2, 1.0)})
-    assert len(got["luckiest"]) == 1
+    _expect(got, {A: (2, 0.5), B: (2, 0.5), C: (2, 1.0), D: (1, 1.0),
+                  E: (1, 1.0), FF: (1, 1.0), G: (1, 1.0)})
+    assert got == one
 
 
 def test_pg_the_ranked_filter_still_splits_the_offers():

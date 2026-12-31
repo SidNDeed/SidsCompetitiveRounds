@@ -107,6 +107,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "435_admin_roster_grant.sql",
          "440_team_evidence.sql",
          "441_game_points.sql",
+         "442_void_counters_credit_delta.sql",
+         "443_void_counters_repair.sql",
          "448_admin_roster_test_account.sql",
          "449_matches_seen_play.sql",
          "472_cheat_modes.sql",
@@ -120,6 +122,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "489_matches_ranked_no_series_index.sql",
          "491_player_reports_closed.sql",
          "492_player_reports_open.sql",
+         "493_rating_history_reversed.sql",
+         "494_pc_trade_marks.sql",
          "495_player_and_feed_indexes.sql",
          "501_region_detail_without_pings.sql",
          "502_indexes_once.sql",
@@ -185,6 +189,9 @@ _LEFT_OUT_OF_OWNED = {
         "line; it came with an earlier landing and its text stays as laid",
 }
 _LEFT_OUT_OF_RERUNS = {
+    "443_void_counters_repair.sql":
+        "test_void_counters_pg.py runs it over the games it repairs, and a "
+        "second time, which writes nothing",
     "444_async_lb_concede_repair.sql":
         "in a database without that one tournament its first run writes "
         "nothing, so a second run would show nothing",
