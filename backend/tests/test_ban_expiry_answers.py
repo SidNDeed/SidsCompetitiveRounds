@@ -232,7 +232,35 @@ def _state_writes(fn, module_names):
 CALLER_STATE_ALLOWED = {
     ("main.py", "_h2h_card_blocks", "_h2h_card_last_warn"):
         "a log throttle: when the last failure warning was printed; it decides no answer",
+    # tournaments._bracket_veto stands inside _mint_forfeit_decided_podium and rebinds these two of its locals
+    # (test_the_podiums_two_names_are_locals_of_one_call holds that they are).
+    ("tournaments.py", "_mint_forfeit_decided_podium", "_veto_checked"):
+        "a local of that one call: whether the bracket's series were read once in it; nothing about a ban",
+    ("tournaments.py", "_mint_forfeit_decided_podium", "_veto_present"):
+        "a local of that one call: what that read of the bracket's series said; nothing about a ban",
 }
+
+
+def _times_bound(tree):
+    """How many places of the module bind each name, whatever kind of place and in whatever function: an import, an
+    assignment or a loop, an argument, a function or a class, a caught error, a case of a match."""
+    n = {}
+    for x in ast.walk(tree):
+        if isinstance(x, (ast.Import, ast.ImportFrom)):
+            got = [a.asname or a.name.split(".")[0] for a in x.names]
+        elif isinstance(x, ast.Name):
+            got = [] if isinstance(x.ctx, ast.Load) else [x.id]
+        elif isinstance(x, ast.arg):
+            got = [x.arg]
+        elif isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            got = [x.name]
+        elif isinstance(x, ast.MatchMapping):
+            got = [x.rest]
+        else:
+            continue
+        for name in got:
+            n[name] = n.get(name, 0) + 1
+    return n
 
 
 def _walk_set(sources=None):
@@ -260,15 +288,27 @@ def _walk_set(sources=None):
     # FIX2 section 4: a reader reached in a form the one-hop walk does not follow -- named but not called
     # (to_thread(reader), partial), called through an attribute (main.reader) or imported by name from another
     # module -- fails, naming it, instead of being left out of the walk
+    # One such form is followed: `_t.reader(...)`, where the module's top level binds _t by `import x as _t` and x.py
+    # holds that reader (tournament_noshow.py asks tournaments.py so), and nothing else in the module binds that name
+    # again (_times_bound): a second binding could be another file. The function around the call is its caller.
     every = {q.split(".")[-1] for (_m, q) in walk}
+    readers_of = {}
+    for (m, q) in walk:
+        readers_of.setdefault(m, set()).add(q)
     odd = []
     for module, tree in trees.items():
+        bound = _times_bound(tree)
+        alias = {a.asname or a.name: a.name + ".py" for s in tree.body if isinstance(s, ast.Import) for a in s.names
+                 if bound[(a.asname or a.name).split(".")[0]] == 1}
+        followed = {id(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                    and isinstance(c.func.value, ast.Name)
+                    and c.func.attr in readers_of.get(alias.get(c.func.value.id), ())}
         names = {q.split(".")[-1] for (m, q) in walk if m == module}
         called = {id(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
         for n in ast.walk(tree):
             if isinstance(n, ast.Name) and n.id in names and id(n) not in called:
                 odd.append("%s:%d %s named, not called" % (module, n.lineno, n.id))
-            elif isinstance(n, ast.Attribute) and n.attr in every:
+            elif isinstance(n, ast.Attribute) and n.attr in every and id(n) not in followed:
                 odd.append("%s:%d %s through an attribute" % (module, n.lineno, ast.unparse(n)))
             elif isinstance(n, ast.alias) and n.name in every:
                 odd.append("%s: %s imported by name" % (module, n.name))
@@ -276,7 +316,7 @@ def _walk_set(sources=None):
             if (module, qual) in walk:
                 continue
             calls = {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-            if calls & names:
+            if calls & names or any(id(c.func) in followed for c in ast.walk(fn) if isinstance(c, ast.Call)):
                 walk[(module, qual)] = ("caller", fn)
     assert not odd, ("_walk_set: a reader is reached in a form the walk does not follow", odd)
     return walk, trees
@@ -632,6 +672,91 @@ def test_control_a_reader_or_caller_that_keeps_ban_state_is_reported():
         ("planted_reader", "global", ("_last_ban_answer",)),
         ("planted_reader", "mutates", "_banned_seen"),
     ], got
+
+
+READER_ELSEWHERE = """
+async def planted_reader(db):
+    return await db.execute(text("SELECT 1 FROM player_bans b WHERE " + player_ban_active_sql("b")))
+"""
+CALLER_BY_ALIAS = """
+import planted_a as _a
+
+_kept = {}
+
+
+async def planted_caller(db):
+    rows = await _a.planted_reader(db)
+    _kept["rows"] = rows
+    return rows
+"""
+
+
+def test_control_a_reader_called_through_its_modules_alias_is_followed():
+    """The caller in another module is walked and its kept state is reported; the same call through a name that no
+    import of the module binds, and the reader handed on without a call, still fail the walk by name."""
+    walk, trees = _walk_set({"planted_a.py": READER_ELSEWHERE, "planted_b.py": CALLER_BY_ALIAS})
+    assert {k: v[0] for k, v in walk.items()} == {("planted_a.py", "planted_reader"): "reader",
+                                                 ("planted_b.py", "planted_caller"): "caller"}
+    assert [(q, hit[0], hit[2]) for _m, q, hit in _reader_state_problems(walk, trees)] == [
+        ("planted_caller", "stores", "_kept")]
+    for old, new in (("import planted_a as _a", "_a = object()"), ("await _a.planted_reader(db)", "_a.planted_reader")):
+        assert CALLER_BY_ALIAS.count(old) == 1
+        with pytest.raises(AssertionError, match="planted_b.py:[0-9]+ _a.planted_reader through an attribute"):
+            _walk_set({"planted_a.py": READER_ELSEWHERE, "planted_b.py": CALLER_BY_ALIAS.replace(old, new)})
+
+
+def test_control_a_module_name_bound_a_second_time_is_not_followed():
+    """The import still stands at the top, and the same name is bound once more: at the module's level, in the calling
+    function, as its argument, by an import inside it, or in a function that has nothing to do with the call. The walk
+    does not guess which file is meant: it fails by name."""
+    top, call = "import planted_a as _a\n", "    rows = await _a.planted_reader(db)\n"
+    head = "async def planted_caller(db):\n"
+    for old, new in ((top, top + "_a = object()\n"), (call, "    _a = object()\n" + call),
+                     (head, "async def planted_caller(db, _a):\n"), (call, "    import planted_c as _a\n" + call),
+                     (head, "def elsewhere():\n    for _a in ():\n        pass\n\n\n" + head),
+                     (top, top + "from planted_c import planted_a as _a\n")):
+        assert CALLER_BY_ALIAS.count(old) == 1, old
+        with pytest.raises(AssertionError, match="planted_b.py:[0-9]+ _a.planted_reader through an attribute"):
+            _walk_set({"planted_a.py": READER_ELSEWHERE, "planted_b.py": CALLER_BY_ALIAS.replace(old, new)})
+
+
+PODIUM_LOCALS = ("_mint_forfeit_decided_podium", ("_veto_checked", "_veto_present"))
+
+
+def _podium_locals_problems(tree):
+    """CALLER_STATE_ALLOWED's two rows of tournaments.py hold only while the named function stands at the module's
+    level, binds both names in its own body, and neither name is the module's: bound there, or made it by a `global`."""
+    owner, names = PODIUM_LOCALS
+    fns = [n for n in tree.body if isinstance(n, _FUNCS) and getattr(n, "name", None) == owner]
+    if len(fns) != 1:
+        return ["%d functions named %s" % (len(fns), owner)]
+    own = {t.id for n in fns[0].body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    made = {x for n in ast.walk(tree) if isinstance(n, ast.Global) for x in n.names}
+    at_top = _module_names(tree) | made
+    return ["%s is no local of %s" % (x, owner) for x in names if x not in own] + [
+        "%s is a name of the module" % x for x in names if x in at_top]
+
+
+def test_the_podiums_two_names_are_locals_of_one_call():
+    assert {(m, q, x) for (m, q, x) in CALLER_STATE_ALLOWED if m == "tournaments.py"} == {
+        ("tournaments.py", PODIUM_LOCALS[0], x) for x in PODIUM_LOCALS[1]}
+    assert _podium_locals_problems(_module_trees()["tournaments.py"]) == []
+
+
+def test_control_the_podiums_two_names_elsewhere_are_reported():
+    """Bound at the module's level, made the module's by a `global`, or owned by a function of another name: red."""
+    with open(os.path.join(HERE, "..", "api", "tournaments.py"), encoding="utf-8") as f:
+        src = f.read()
+    owner, names = PODIUM_LOCALS
+    assert _podium_locals_problems(ast.parse(src)) == []
+    for x in names:
+        assert _podium_locals_problems(ast.parse(src + "\n%s = False\n" % x)) == ["%s is a name of the module" % x]
+        planted = src + "\n\ndef _planted():\n    global %s\n    %s = True\n" % (x, x)
+        assert _podium_locals_problems(ast.parse(planted)) == ["%s is a name of the module" % x]
+        gone = src.replace("\n    %s = False\n" % x, "\n    pass\n")
+        assert gone != src and _podium_locals_problems(ast.parse(gone)) == ["%s is no local of %s" % (x, owner)]
+    renamed = src.replace("def %s(" % owner, "def %s_2(" % owner)
+    assert renamed != src and _podium_locals_problems(ast.parse(renamed)) == ["0 functions named %s" % owner]
 
 
 def test_control_module_level_ban_state_is_found():

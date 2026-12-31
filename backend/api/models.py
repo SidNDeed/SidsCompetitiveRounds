@@ -563,6 +563,9 @@ class RankedSeries(Base):
     # three sites and was silently inert; only cold review caught it. If you
     # need to stamp it, use raw SQL. (Compare the tournament_id note above:
     # that one at least failed loudly, as a constructor kwarg.)
+    #
+    # Not declared either: sat_down_rooms (487), raw SQL in
+    # _publish_pair_sitting and _pair_sitting_ended_by_ban.
 
     player1 = relationship("Player", foreign_keys=[player1_id])
     player2 = relationship("Player", foreign_keys=[player2_id])
@@ -998,10 +1001,10 @@ def ban_cap_sql(start: str) -> str:
 # With `at`, the same definition evaluated at an earlier instant instead of
 # now (the pool snapshot's "was this account banned when the snapshot was
 # taken", fix 1 F3): the row existed by then, and neither its lift nor its
-# expiry had come by then -- a ban ends at the EARLIER of the two. `at` is
-# only ever a bind cast, `CAST(:name AS timestamptz)`; anything else raises.
+# expiry had come by then -- a ban ends at the EARLIER of the two. `at` is a cast bind,
+# `CAST(:name AS timestamptz)`, or a column of `moment`, tournaments._evidence's clock; else it raises.
 _PLAYER_BAN_ALIAS = frozenset("abcdefghijklmnopqrstuvwxyz_0123456789")
-_PLAYER_BAN_AT = re.compile(r"CAST\(:[a-z_][a-z_0-9]* AS timestamptz\)\Z")
+_PLAYER_BAN_AT = re.compile(r"(?:CAST\(:[a-z_][a-z_0-9]* AS timestamptz\)|moment\.[a-z_]+)\Z")
 
 
 def player_ban_active_sql(alias: str, at: str | None = None) -> str:
@@ -1011,7 +1014,7 @@ def player_ban_active_sql(alias: str, at: str | None = None) -> str:
         return (f"({alias}.unbanned_at IS NULL"
                 f" AND ({alias}.expires_at IS NULL OR {alias}.expires_at > NOW()))")
     if not isinstance(at, str) or not _PLAYER_BAN_AT.match(at):
-        raise ValueError(f"not a timestamptz bind cast: {at!r}")
+        raise ValueError(f"not a timestamptz bind cast, nor the statement's moment: {at!r}")
     return (f"({alias}.banned_at <= {at}"
             f" AND ({alias}.unbanned_at IS NULL OR {alias}.unbanned_at > {at})"
             f" AND ({alias}.expires_at IS NULL OR {alias}.expires_at > {at}))")
@@ -1092,6 +1095,13 @@ class Tournament(Base):
     photon_region = Column(String(16), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     created_by = Column(String(16), nullable=False, default="cron")
+    # Migration 483: 'tiebreak' (every tournament's rule until someone sets
+    # it) or 'ask' (tournament_noshow.py).
+    noshow_policy = Column(String(8), nullable=False, default="tiebreak")
+
+    __table_args__ = (
+        CheckConstraint("noshow_policy IN ('tiebreak', 'ask')", name="ck_tournaments_noshow_policy"),
+    )
 
 
 class TournamentSignup(Base):
@@ -1107,6 +1117,9 @@ class TournamentSignup(Base):
     cached_elo_at_lock = Column(Double, nullable=True)
     ready_at = Column(DateTime(timezone=True), nullable=True)
     forfeited = Column(Boolean, nullable=False, default=False)
+    # Set with `forfeited` when the account was refused (banned) as a match's
+    # deadline went off: out of the tournament, but no no-show (migration 487).
+    disqualified_at = Column(DateTime(timezone=True), nullable=True)
     placed_rank = Column(SmallInteger, nullable=True)
     region_at_signup = Column(String(16), nullable=True)
 
@@ -1165,6 +1178,9 @@ class TournamentMatch(Base):
     # correct call — an ORM assignment to an UNDECLARED column is a silent
     # no-op that emits no SQL and raises nothing (#346).
     photon_region = Column(String(16), nullable=True)
+    # When the staff channel was told that this match's series has ended and the
+    # bracket did not move (tournament_stuck.report_stuck; migration 496).
+    stuck_posted_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (UniqueConstraint("tournament_id", "round", "bracket_side", "slot_idx"),)
 
@@ -1211,6 +1227,53 @@ class TournamentDeadlineExtension(Base):
             name="ck_tournament_deadline_extensions_distinct_players",
         ),
     )
+
+
+class TournamentNoshowAsk(Base):
+    """The ask after a match neither player played (migration 483), one row per
+    match. tournament_noshow.py says what the states mean, who writes them and
+    in which order the locks are taken. The table's other CHECKs stand in the
+    migration alone."""
+    __tablename__ = "tournament_noshow_asks"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    match_id = Column(UUID(as_uuid=True), ForeignKey("tournament_matches.id", ondelete="CASCADE"), nullable=False)
+    tournament_id = Column(UUID(as_uuid=True), ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False)
+    p1_signup_id = Column(UUID(as_uuid=True), ForeignKey("tournament_signups.id"), nullable=False)
+    p2_signup_id = Column(UUID(as_uuid=True), ForeignKey("tournament_signups.id"), nullable=False)
+    state = Column(String(16), nullable=False, default="asking")
+    ask_minutes = Column(SmallInteger, nullable=False, default=1440)
+    entered_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    ask_until = Column(DateTime(timezone=True), nullable=False)
+    organizer_until = Column(DateTime(timezone=True), nullable=True)
+    due_at = Column(DateTime(timezone=True), nullable=False)
+    p1_choice_signup_id = Column(UUID(as_uuid=True), nullable=True)
+    p2_choice_signup_id = Column(UUID(as_uuid=True), nullable=True)
+    p1_answered_at = Column(DateTime(timezone=True), nullable=True)
+    p2_answered_at = Column(DateTime(timezone=True), nullable=True)
+    organizer_choice_signup_id = Column(UUID(as_uuid=True), nullable=True)
+    organizer_player_id = Column(UUID(as_uuid=True), ForeignKey("players.id"), nullable=True)
+    organizer_decided_at = Column(DateTime(timezone=True), nullable=True)
+    decided_by = Column(String(12), nullable=True)
+    decided_signup_id = Column(UUID(as_uuid=True), nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+    p1_last_ready_at = Column(DateTime(timezone=True), nullable=True)
+    p2_last_ready_at = Column(DateTime(timezone=True), nullable=True)
+    p1_checkin_answer = Column(String(32), nullable=True)
+    p2_checkin_answer = Column(String(32), nullable=True)
+    p1_checkin_at = Column(DateTime(timezone=True), nullable=True)
+    p2_checkin_at = Column(DateTime(timezone=True), nullable=True)
+    p1_extension_at = Column(DateTime(timezone=True), nullable=True)
+    p2_extension_at = Column(DateTime(timezone=True), nullable=True)
+    games_played = Column(SmallInteger, nullable=False, default=0)
+    p1_series_wins = Column(SmallInteger, nullable=False, default=0)
+    p2_series_wins = Column(SmallInteger, nullable=False, default=0)
+    p1_dm_state = Column(String(12), nullable=False, default="pending")
+    p2_dm_state = Column(String(12), nullable=False, default="pending")
+    org_event_rev = Column(SmallInteger, nullable=False, default=1)
+    org_posted_rev = Column(SmallInteger, nullable=False, default=0)
+
+    __table_args__ = (UniqueConstraint("match_id", name="uq_tournament_noshow_asks_match"),)
 
 
 class TournamentTimeVote(Base):

@@ -668,7 +668,8 @@
     "submit_ffa_match",
     "submit_match",
     "submit_team_match",
-    "team_series_report_dc"
+    "team_series_report_dc",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -686,7 +687,8 @@
     "submit_ffa_match",
     "submit_match",
     "submit_team_match",
-    "team_series_report_dc"
+    "team_series_report_dc",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -704,7 +706,8 @@
     "submit_ffa_match",
     "submit_match",
     "submit_team_match",
-    "team_series_report_dc"
+    "team_series_report_dc",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "READ",
    "held": [
@@ -735,7 +738,7 @@
    "phases": [
     "A"
    ],
-   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and i18n_review holds the reviewed proposal's rows when it grants its proposer an achievement, while the deletion of P rewrites the i18n rows that name P, the same circle when the proposer is P"
+   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and i18n_review holds the reviewed proposal's rows when it grants its proposer an achievement, while the deletion of P rewrites the i18n rows that name P, the same circle when the proposer is P; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here nothing that the deletion waits for but the FOR KEY SHARE of its own inserts on players rows, so what it adds is the class UPGRADE: the deletion's wait at its tombstone ends at 0.5 s and both finish; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish"
   },
   "_grant_title_item | INSERT INTO player_items (player_id, item_id, purchase_price, royalty_pa | 0": {
    "class": "CLEAR",
@@ -749,7 +752,8 @@
     "submit_ffa_match",
     "submit_match",
     "submit_team_match",
-    "team_series_report_dc"
+    "team_series_report_dc",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -1684,7 +1688,8 @@
     "queue_poll",
     "queue_ready",
     "series_preflight",
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -2076,7 +2081,8 @@
     "team_queue_cleanup_loop",
     "team_queue_leave",
     "team_queue_poll",
-    "team_series_state"
+    "team_series_state",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "READ",
    "held": [
@@ -2091,7 +2097,7 @@
    "phases": [
     "B"
    ],
-   "why": "phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
+   "why": "phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle.; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here no row that the deletion waits for (CLEAR), so it adds no circle"
   },
   "_return_stake_exactly | UPDATE players SET gold_spent = COALESCE(gold_spent, 0) - CAST(:amt AS i | 0": {
    "class": "READ",
@@ -2122,7 +2128,8 @@
     "team_queue_cleanup_loop",
     "team_queue_leave",
     "team_queue_poll",
-    "team_series_state"
+    "team_series_state",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "READ",
    "held": [
@@ -2166,7 +2173,7 @@
     "A",
     "B"
    ],
-   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle."
+   "why": "phase A: it settles, reverses or cleans up a series, match or lobby that P plays in or hosts, holding that game's rows (its held tables) when it writes each party's players row, P's among them, and the deletion of P, holding P's players row from its first write, later waits on rows of the same tables when it cancels P's open series and lobbies and deletes P's queue rows, leases, seat holds and report rows, so a circle is possible while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; and phase B: the ledger row it writes for a player (an ORM insert, FOR KEY SHARE on that players row) waits for the deletion when the player is P, and the entry may hold inbox-revision or recipient rows from ending invites or sending a notice earlier in the same transaction; the deletion afterwards deletes P's recipient and revision rows and bumps the revisions of the invitees of P's lobbies, so a circle is possible when a game of P's settles or is cleaned up during P's deletion; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish No-wait holds (NB_HOLDS): the reader also counts as held, through queue_cleanup_loop's hoist, the moderation_cases and pending_dms rows _mail_purge_due takes FOR NO KEY UPDATE SKIP LOCKED in the loop's mail-retention arm; that arm runs in a session of its own and commits (M:6145) before the loop reaches another arm, and every arm opens its own session, so those rows are never held while this statement waits and they add no circle.; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here nothing that the deletion waits for but the FOR KEY SHARE of its own inserts on players rows, so what it adds is the class UPGRADE: the deletion's wait at its tombstone ends at 0.5 s and both finish; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish"
   },
   "_reverse_match_gold_xp | GoldTransaction(...) | 0": {
    "class": "CLEAR",
@@ -5276,7 +5283,8 @@
   "tournaments:_activate_ready_matches | RankedSeries(...) | 0": {
    "class": "CLEAR",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -5286,7 +5294,8 @@
   "tournaments:_enqueue_completion_notices_inner._ins | INSERT INTO tournament_notices (tournament_id, player_id, notice_type, p | 0": {
    "class": "CLEAR",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -5297,6 +5306,7 @@
    "class": "CLEAR",
    "entries": [
     "submit_match",
+    "tournament_stuck:advance_stuck_match",
     "tournaments:play_now"
    ],
    "fallback": "CLEAR",
@@ -5307,7 +5317,8 @@
   "tournaments:_pay_prizes.do_grant | INSERT INTO gold_transactions (player_id, amount, reason, reference_id,  | 0": {
    "class": "CLEAR",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -5317,7 +5328,8 @@
   "tournaments:_pay_prizes.do_grant | INSERT INTO gold_transactions (player_id, amount, reason, reference_id,  | 1": {
    "class": "CLEAR",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -5327,7 +5339,8 @@
   "tournaments:_pay_prizes.do_grant | INSERT INTO gold_transactions (player_id, amount, reason, reference_id,  | 2": {
    "class": "CLEAR",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "CLEAR",
    "held": [],
@@ -5337,72 +5350,110 @@
   "tournaments:_pay_prizes.do_grant | UPDATE players SET gold_earned = COALESCE(gold_earned, 0) + :g WHERE id  | 0": {
    "class": "READ",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "READ",
    "held": [
     "players",
     "queue_leases"
    ],
-   "keys": [],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
    "phases": [
     "A"
    ],
-   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends"
+   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here nothing that the deletion waits for but the FOR KEY SHARE of its own inserts on players rows, so what it adds is the class UPGRADE: the deletion's wait at its tombstone ends at 0.5 s and both finish; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish"
   },
   "tournaments:_pay_prizes.do_grant | UPDATE players SET gold_earned = COALESCE(gold_earned, 0) + :g WHERE id  | 1": {
    "class": "READ",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "READ",
    "held": [
     "players",
     "queue_leases"
    ],
-   "keys": [],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
    "phases": [
     "A"
    ],
-   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends"
+   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here nothing that the deletion waits for but the FOR KEY SHARE of its own inserts on players rows, so what it adds is the class UPGRADE: the deletion's wait at its tombstone ends at 0.5 s and both finish; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish"
   },
   "tournaments:_pay_prizes.do_grant | UPDATE players SET gold_earned = gold_earned + :g WHERE id = :pid | 0": {
    "class": "READ",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "READ",
    "held": [
     "players",
     "queue_leases"
    ],
-   "keys": [],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
    "phases": [
     "A"
    ],
-   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends"
+   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here nothing that the deletion waits for but the FOR KEY SHARE of its own inserts on players rows, so what it adds is the class UPGRADE: the deletion's wait at its tombstone ends at 0.5 s and both finish; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish"
   },
   "tournaments:_pay_prizes.do_grant | UPDATE players SET total_xp = COALESCE(total_xp, 0) + :x WHERE id = :pid | 0": {
    "class": "READ",
    "entries": [
-    "submit_match"
+    "submit_match",
+    "tournament_stuck:advance_stuck_match"
    ],
    "fallback": "READ",
    "held": [
     "players",
     "queue_leases"
    ],
-   "keys": [],
+   "keys": [
+    "_ban_lock_and_gate | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
+   ],
    "phases": [
     "A"
    ],
-   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends"
+   "why": "phase A: when a reported 1v1 match ends a tournament, submit_match pays the tournament's prizes (tournaments._pay_prizes) while holding the match's lease rows and the FOR KEY SHARE locks of its inserts (its held tables) and credits each prize winner's players row, so when P plays that match and wins a prize the entry can hold P's lease row when it waits for P's players row, and the deletion of P, holding P's row from its first write, later deletes P's lease rows: a circle while P's own game settles; bound (iii); scene: test_a_peer_that_began_to_wait_first_is_not_the_one_postgresql_ends; tournament_stuck:advance_stuck_match (the staff's second try for a match whose report did not move the bracket; it takes the way of the match report from tournaments.advance_tournament_match on, and its one identity key is the staff member's) reaches it too: read alone, that entry holds here nothing that the deletion waits for but the FOR KEY SHARE of its own inserts on players rows, so what it adds is the class UPGRADE: the deletion's wait at its tombstone ends at 0.5 s and both finish; bound (iii); scene: test_a_route_that_named_the_player_in_an_insert_and_a_deletion_both_finish"
   },
   "tournaments:_replace_time_votes | TournamentTimeVote(...) | 0": {
    "class": "CLEAR",
    "entries": [
     "tournaments:signup",
     "tournaments:time_vote"
+   ],
+   "fallback": "CLEAR",
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
+  "tournaments:_tell_called_up | WITH dm AS ( INSERT INTO pending_dms (steam_id, content) SELECT p.steam_ | 0": {
+   "class": "READ",
+   "entries": [
+    "tournaments:unsignup"
+   ],
+   "fallback": "READ",
+   "held": [
+    "pending_dms",
+    "players"
+   ],
+   "keys": [],
+   "phases": [
+    "B"
+   ],
+   "why": "phase B: a confirmed leave from a locked bracket (tournaments:unsignup, called by the bot) has read the leaver's Discord link FOR UPDATE and so holds the leaver's own players row when the free place goes to the first player of the waiting list, and the notice it writes names that promoted player (tournament_notices.player_id, FOR KEY SHARE on that players row); the route takes no identity key; when the promoted player is P after P's tombstone the insert waits for the deletion, which afterwards can take FOR KEY SHARE on another player's row by a foreign key (step 1, phase B: players / KEY SHARE), and that row can be the leaver's, so a circle is possible when P is called up during P's deletion by the leave of a player whom the deletion's last writes name; a deleted P is not promoted (_player_id_banned answers removed); the pending_dms row that the reader counts as held is the message this same statement inserts (it reads the one ON CONFLICT DO UPDATE for the first insert too), a new row that no other transaction sees before the commit, so no delete of the deletion waits for it; bound (iii); scene: test_a_route_holding_the_player_s_inbox_row_after_the_tombstone_and_a_deletion_both_finish (the same order, the leaver's players row in the place of the inbox row)"
+  },
+  "tournaments:lock_tournament | WITH told AS ( INSERT INTO tournament_notices (tournament_id, player_id, | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "tournaments:force_vote"
    ],
    "fallback": "CLEAR",
    "held": [],

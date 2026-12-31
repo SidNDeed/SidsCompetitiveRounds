@@ -343,7 +343,7 @@ def test_row32_c_no_dm_while_no_time_has_8_votes_then_the_same_notices_go_out_na
     tick(rig)   # a time reached 8: the queued notices go out, naming it
     assert [d.uid for d in rig.client.dms] == [int(H.discord_of(n)) for n in (1, 2, 3)]
     assert {d.content for d in rig.client.dms} == {
-        f"Are you still available to play in the **Synchronized tournament** at <t:{S1}:F>?"}
+        f"Are you still available to play in the **Sync tournament** at <t:{S1}:F>?"}
     assert api.acked == ["n1", "n2", "n3"]
     assert len(api.current_reads) == 4
 
@@ -355,7 +355,7 @@ def test_row32_c_the_dm_names_the_time_it_asks_about_and_states_the_rule():
     assert len(rig.client.dms) == 1
     dm = rig.client.dms[0]
     assert dm.uid == int(H.discord_of(1))
-    assert dm.content == f"Are you still available to play in the **Synchronized tournament** at <t:{S1}:F>?"
+    assert dm.content == f"Are you still available to play in the **Sync tournament** at <t:{S1}:F>?"
     lines = dm.embed.description.split("\n")
     assert lines[0] == f"Asked about: <t:{S1}:F>"
     assert lines[1] == (f"{RULE}: 8 players agree on <t:{S1}:F> so far - enough to lock it. "
@@ -369,7 +369,7 @@ def test_row32_c_tied_times_at_8_are_both_named():
     rig = rig_for(api)
     tick(rig)
     assert [d.content for d in rig.client.dms] == [
-        f"Are you still available to play in the **Synchronized tournament** at <t:{S1}:F> or <t:{S2}:F>?"]
+        f"Are you still available to play in the **Sync tournament** at <t:{S1}:F> or <t:{S2}:F>?"]
 
 
 @pytest.mark.parametrize("current_tid, current_status", [(OTHER_TID, "voting"), (TID, "locked")])
@@ -436,10 +436,11 @@ def test_row32_d_the_faq_answer_carries_the_live_tally_in_discord():
     rig.ns["_watch_cache"] = {"tournaments": [async_watch(), sync_watch()]}
     answer = H.run(rig.ns["_faq_resolve_answer"](entry, {"content": "how do tournaments work"}))
     clean(rig)
-    assert answer.endswith(f"\n**Current sync tournament:** {RULE}: 3 of 8 agree on <t:{S1}:F> so far. "
+    assert answer.endswith(f"\n**Current Sync tournament:** {RULE}: 3 of 8 agree on <t:{S1}:F> so far. "
                            f"{HOW_TO_VOTE}")
     assert ("Once 8 players agree on one time you'll get an availability-check DM that names that time"
             in answer)
+    assert "The final Sync time locks in" in answer and " sync " not in answer
     assert api.current_reads == [{"kind": "sync", "steam_id": H.steam_of(1)}]
     # In-game (no Discord message): the static answer, no read.
     assert H.run(rig.ns["_faq_resolve_answer"](entry, None)) == entry["answer"]
@@ -495,14 +496,14 @@ def test_row32_e_the_signup_count_line_states_the_rule_not_a_signup_count_to_sta
                         default_start_ts=datetime.fromtimestamp(DEFAULT, timezone.utc),
                         scheduled_start_ts=None, lock_at=datetime.fromtimestamp(LOCK, timezone.utc))
     line = T._signup_count_line(t, 8, _server_tallies([(S1, 3), (S2, 1)]))
-    assert line == (f"( 8 / 16 ) players have entered the Synchronized tournament. {RULE}: 3 of 8 agree on"
+    assert line == (f"( 8 / 16 ) players have entered the Sync tournament. {RULE}: 3 of 8 agree on"
                     f" <t:{S1}:F> so far. {HOW_TO_VOTE} Default start: <t:{DEFAULT}:F>."), line
     assert "required to start" not in line and line.isascii()
     t.status, t.scheduled_start_ts = "locked", datetime.fromtimestamp(S1, timezone.utc)
-    assert T._signup_count_line(t, 8) == ("( 8 / 16 ) players have entered the Synchronized tournament. 8 players"
+    assert T._signup_count_line(t, 8) == ("( 8 / 16 ) players have entered the Sync tournament. 8 players"
                                           f" required to start. Current start time is <t:{S1}:F>.")
     t.kind, t.status = "async", "voting"
-    assert T._signup_count_line(t, 3) == ("( 3 / 16 ) players have entered the Asynchronous tournament. 8 players"
+    assert T._signup_count_line(t, 3) == ("( 3 / 16 ) players have entered the Async tournament. 8 players"
                                           f" required to start. Signups close <t:{LOCK}:F>.")
 
 
@@ -526,15 +527,15 @@ def test_row32_f_the_unsignup_line_and_the_push_back_state_the_rule_and_name_the
         assert r.status_code == 200, (r.status_code, r.text[:300])
         posts = lambda: env.rows(f"SELECT content FROM {Q.SCHEMA}.pending_channel_posts ORDER BY created_at, id")
         left = [p["content"] for p in await posts()]
-        assert left[-1] == ("A player left the Synchronized tournament \u2014 ( 7 / 16 ) players have entered the"
-                            f" Synchronized tournament. {RULE}: 4 of 8 agree on <t:{unix}:F> so far. {HOW_TO_VOTE}"
+        assert left[-1] == ("A player left the Sync tournament \u2014 ( 7 / 16 ) players have entered the"
+                            f" Sync tournament. {RULE}: 4 of 8 agree on <t:{unix}:F> so far. {HOW_TO_VOTE}"
                             f" Default start: <t:{unix}:F>."), left[-1]
         status, _start = await Q.lock(env, tid)
         assert status == "voting"
         pushed = (await posts())[-1]["content"]
         later = unix + 7 * 86400
         tail = pushed.split(" \u2014 the ", 1)[-1]
-        assert tail == ("Synchronized tournament has been pushed back: no start time had 8 players agreeing on"
+        assert tail == ("Sync tournament has been pushed back: no start time had 8 players agreeing on"
                         f" it. New start time is <t:{later}:F>. {RULE}: 4 of 8 agree on <t:{later}:F> so far."
                         f" {HOW_TO_VOTE} Your time votes carried over to the same times next week \u2014 update"
                         " them in the F5 tab if that no longer works for you."), pushed

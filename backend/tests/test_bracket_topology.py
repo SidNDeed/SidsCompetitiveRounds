@@ -30,12 +30,13 @@ import os
 import sys
 import uuid
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "api")))
-from tournament_bracket import SignupInput, build_double_elim_bracket  # noqa: E402
+from tournament_bracket import SignupInput, build_bracket, build_double_elim_bracket, seed_key  # noqa: E402
 
 TERMINAL = ("completed", "forfeit", "double_forfeit", "bye_auto")
 SIZES = list(range(8, 17))
@@ -295,6 +296,95 @@ def test_mirror_terminal_set_matches_the_resolver():
     _maybe_complete_tournament both accept."""
     import tournaments
     assert tuple(tournaments._MATCH_TERMINAL_STATES) + ("bye_auto",) == TERMINAL
+
+
+# -- equal ratings ---------------------------------------------------------------
+
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+# four entrants of one rating, in the order they are seeded: (missed share, minutes after T0, last digit of the id)
+EQUALS = {"the missed share decides": [(0.1, 30, 4), (0.2, 20, 3), (0.3, 10, 2), (0.4, 0, 1)],
+          "the signup time decides": [(0.2, 0, 4), (0.2, 10, 3), (0.2, 20, 2), (0.2, 30, 1)],
+          "only the id differs": [(0.2, 0, 1), (0.2, 0, 2), (0.2, 0, 3), (0.2, 0, 4)],
+          "no signup time is known": [(0.0, None, 1), (0.0, None, 2), (0.0, 0, 3), (0.0, 10, 4)]}
+
+
+@pytest.mark.parametrize("build", [build_bracket, build_double_elim_bracket], ids=["single", "double"])
+@pytest.mark.parametrize("name", list(EQUALS))
+def test_four_equal_ratings_have_one_order_whatever_order_they_come_in(name, build):
+    """Eight entrants, the four equal ones the best: seeds 1 to 4 sit in the first
+    seats of first-round matches 1, 3, 4 and 2."""
+    best = [SignupInput(uuid.UUID(int=n), uuid.uuid4(), elo=1500.0, penalty=share,
+                        signed_up_at=None if mins is None else T0 + timedelta(minutes=mins))
+            for share, mins, n in EQUALS[name]]
+    rest = [SignupInput(uuid.UUID(int=100 + i), uuid.uuid4(), elo=1400.0 - i, signed_up_at=T0) for i in range(4)]
+    want = [s.signup_id for s in best]
+    for turn in range(4):
+        for order in (best[turn:] + best[:turn], (best[turn:] + best[:turn])[::-1]):
+            rows = build(rest[:2] + order + rest[2:])
+            first = {r.slot_idx: r.p1_signup_id for r in rows if r.bracket_side == "W" and r.round == 1}
+            assert [first[0], first[2], first[3], first[1]] == want, (name, turn)
+            assert [s.signup_id for s in sorted(order + rest, key=seed_key)][:4] == want
+
+
+# -- who can meet whom in the second losers round -------------------------------
+
+def _can_reach(rows):
+    """match id -> the players who can sit on its first and on its second side,
+    whatever the results are."""
+    by_id, sides = {r.id: r for r in rows}, {}
+
+    def of(m):
+        if m.id not in sides:
+            sides[m.id] = tuple(of(by_id[p])[0] | of(by_id[p])[1] for p in m.prereq_match_ids) or (
+                {m.p1_signup_id} - {None}, {m.p2_signup_id} - {None})
+        return sides[m.id]
+    for r in rows:
+        of(r)
+    return sides
+
+
+def _losers_round_two(rows):
+    return [r for r in rows if r.bracket_side == "L" and r.round == 2]
+
+
+@pytest.mark.parametrize("n", range(5, 17))
+def test_no_match_of_losers_round_two_can_repeat_an_earlier_one(n):
+    """The players who can reach its two sides come from different halves or
+    quarters of the first round: they cannot have met. Each loser of winners
+    round two still has exactly one place."""
+    rows = build_double_elim_bracket(_make(n))
+    sides, second = _can_reach(rows), _losers_round_two(rows)
+    assert len(second) == (2 if n <= 8 else 4)
+    for m in second:
+        a, b = sides[m.id]
+        assert a and b and not a & b, (n, m.slot_idx, len(a & b))
+    wb2 = {r.id for r in rows if r.bracket_side == "W" and r.round == 2}
+    assert {m.prereq_match_ids[1] for m in second} == wb2, n
+
+
+@pytest.mark.parametrize("n", [8, 16])
+def test_control_pairing_losers_round_two_straight_can_repeat(n):
+    rows = build_double_elim_bracket(_make(n))
+    second = sorted(_losers_round_two(rows), key=lambda r: r.slot_idx)
+    for m, straight in zip(second, [r.prereq_match_ids[1] for r in reversed(second)]):
+        m.prereq_match_ids = [m.prereq_match_ids[0], straight]
+    sides = _can_reach(rows)
+    assert all(sides[m.id][0] & sides[m.id][1] for m in second), n
+
+
+@pytest.mark.parametrize("decide", DECIDERS)
+@pytest.mark.parametrize("n", range(4, 17))
+def test_every_size_resolves_and_no_pair_meets_again_in_losers_round_two(n, decide):
+    rows = build_double_elim_bracket(_make(n))
+    _check_full_run(n, rows, decide)
+    if n == 4:
+        return                                      # one match: its two may have met
+    second = _losers_round_two(rows)
+    late = {r.id for r in second} | {r.id for r in rows if r.bracket_side in ("GF",) or r.round > 2}
+    met = {frozenset((r.p1_signup_id, r.p2_signup_id)) for r in rows
+           if r.id not in late and r.p1_signup_id and r.p2_signup_id}
+    for m in second:
+        assert frozenset((m.p1_signup_id, m.p2_signup_id)) not in met, (n, m.slot_idx)
 
 
 # -- negative controls: the checks above can fail ------------------------------

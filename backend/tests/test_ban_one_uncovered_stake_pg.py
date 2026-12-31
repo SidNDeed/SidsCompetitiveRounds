@@ -19,8 +19,11 @@ open.
   * mutant: one savepoint round all bets of the series instead of one for
     each: the two good stakes stay out too.
 
-A series of a tournament is void too, but there every stake goes back or none:
-one that cannot go back refuses the ban, and nothing is written. A forfeit
+The series that a bracket match names stays, with its score and its open
+stakes: the match's deadline ends it. A tournament's series that no match names
+is void too, and every stake on it goes back. A stake on either that its
+bettor's balance does not cover refuses the ban whole (409), nothing is written,
+and what that bettor has open on the other series counts. A forfeit
 without a ban gives all stakes back or none as well. Both forms of the refund
 hold all bets, taken in one order, before a balance is written, and ask the
 service hold with the bettors' Steam ids of today.
@@ -287,7 +290,7 @@ def test_mutant_one_savepoint_round_all_bets_leaves_the_good_stakes_out_too(
     assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
 
 
-# A series of a tournament: every stake goes back, or the ban is refused whole.
+# A series of a tournament: the one a match names stays, and a stake its bettor cannot cover refuses the ban whole.
 
 COVERED = ((20, 120), (10, 10), (30, 130))
 
@@ -338,13 +341,21 @@ async def _series_row(sm, series):
                            " invalidation_reason FROM ranked_series WHERE id = :i", i=series)
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["a_match_names_it", "no_match_names_it"])
 @pytest.mark.parametrize("route", ROUTES)
-def test_a_ban_ends_a_tournaments_series_and_gives_every_stake_back(case, soft, route):  # noqa: F811
-    """A stake on x's ordinary series beside it cannot go back: it alone stays
-    open, and the ban goes through. y's place in the queue is free."""
+def test_a_ban_leaves_the_series_a_match_names_and_ends_one_that_none_names(case, soft, route, named):  # noqa: F811
+    """The series of a bracket match stays as it is, with its score and its
+    open stakes. One of the tournament that no match names any more ends, and
+    every stake on it goes back. A stake on x's ordinary series beside it
+    cannot go back: it alone is left open by the ban, which goes through. y's
+    place in the queue is free either way."""
     async def body(sm):
         w = await _world(sm, COVERED)
         match, _seats = await _bracket(sm, w)
+        if not named:
+            async with sm() as db:
+                await db.execute(text("UPDATE tournament_matches SET series_id = NULL WHERE id = :m"), {"m": match})
+                await db.commit()
         other = await _ordinary(sm, w, spent=5)
         async with sm() as db:
             for a, b in ((w.x, w.y), (w.y, w.x)):
@@ -361,12 +372,16 @@ def test_a_ban_ends_a_tournaments_series_and_gives_every_stake_back(case, soft, 
             left=await _rows(sm, "SELECT b.settled_at IS NULL, p.gold_spent FROM bets b JOIN players p"
                                  " ON p.id = b.player_id WHERE b.series_id = :i", i=other))
     got = L._with_sm(case, body)
-    # red before this change: the tournament's series stayed active and its three bets stayed open
-    assert got.series == [("abandoned", 0, 1, True, "member_banned")], got.series
     assert got.match == [("ready", None)], got.match
-    assert got.seen.bets == [(True, "refunded", 20), (True, "refunded", 10), (True, "refunded", 30)], got.seen.bets
-    assert got.seen.gold == [(1000, 100), (1000, 0), (1000, 100)], got.seen.gold
-    assert got.seen.ledger == [[(n, "refund_abandoned", got.sid)] for n in (20, 10, 30)], got.seen.ledger
+    if named:
+        assert got.series == [("active", 0, 1, False, None)], got.series
+        assert got.seen.bets == [OPEN, OPEN, OPEN] and got.seen.ledger == [[], [], []], vars(got.seen)
+        assert got.seen.gold == [(1000, 120), (1000, 10), (1000, 130)], got.seen.gold
+    else:
+        assert got.series == [("abandoned", 0, 1, True, "member_banned")], got.series
+        assert got.seen.bets == [(True, "refunded", 20), (True, "refunded", 10), (True, "refunded", 30)], got.seen.bets
+        assert got.seen.gold == [(1000, 100), (1000, 0), (1000, 100)], got.seen.gold
+        assert got.seen.ledger == [[(n, "refund_abandoned", got.sid)] for n in (20, 10, 30)], got.seen.ledger
     key, value = SAYS[route]
     assert got.answer[key] == value and got.answer["stakes_left_open"] == 1, got.answer
     assert got.record == [("ban", "1", sorted(RECORD_KEYS[route] + ["stakes_left_open"]))], got.record
@@ -385,11 +400,12 @@ def test_a_stake_on_a_tournaments_series_that_cannot_go_back_refuses_the_whole_b
         await _bracket(sm, w)
         await _ordinary(sm, w, spent=40)
         before = await L._digest(sm)
-        with pytest.raises(main.StakeRefundRefused):    # red before this change: the ban goes through
+        with pytest.raises(HTTPException) as refused:    # asked first: the series itself would stay, and no refund would say no
             await _ban(sm, w, route)
         after = await L._digest(sm)
-        return sorted(t for t in before if before[t] != after.get(t)), await _seen(sm, w)
-    changed, seen = L._with_sm(case, body)
+        return refused.value, sorted(t for t in before if before[t] != after.get(t)), await _seen(sm, w)
+    refused, changed, seen = L._with_sm(case, body)
+    assert refused.status_code == 409 and refused.detail.startswith("Ban refused, nothing changed: bet "), refused.detail
     assert changed == [], changed
     assert seen.bans == [] and seen.series == [("active", None)], vars(seen)
     assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
@@ -460,14 +476,15 @@ def test_a_series_that_ends_between_the_bans_search_and_its_lock_still_frees_the
 
 
 @pytest.mark.parametrize("ordinary_id", ["before", "after"])
-@pytest.mark.parametrize("spent", [10, 5], ids=["covers_one", "covers_none"])
-def test_a_bettors_stake_on_the_tournaments_series_is_asked_before_the_one_on_an_ordinary_series(
+@pytest.mark.parametrize("spent", [20, 10, 5], ids=["covers_both", "covers_one", "covers_none"])
+def test_a_bettors_stakes_on_both_series_are_asked_together_before_one_moves(
         case, soft, capsys, spent, ordinary_id):  # noqa: F811
     """One account has 10 on each of x's two series. The ordinary series' id
     stands before or after the tournament's, and the answer is the same. A
-    balance that covers one stake pays the tournament's; the ban stands and the
-    other stake stays open. One that covers neither refuses the ban whole, and
-    no line says that a stake stayed open."""
+    balance that covers both: the ban stands, the ordinary stake goes back and
+    the bracket's stays open with its series. One that covers one of them, or
+    neither, refuses the ban whole (ruled 22 December 2026), and no line says
+    that a stake stayed open."""
     async def body(sm):
         w = await _world(sm, ((10, spent),))
         await _bracket(sm, w)
@@ -476,7 +493,8 @@ def test_a_bettors_stake_on_the_tournaments_series_is_asked_before_the_one_on_an
         before = await L._digest(sm)
         try:
             answer = await _ban(sm, w, "admin_ban")
-        except main.StakeRefundRefused:
+        except HTTPException as refused:
+            assert refused.status_code == 409, refused.detail
             answer = None
         after = await L._digest(sm)
         return SimpleNamespace(
@@ -487,16 +505,14 @@ def test_a_bettors_stake_on_the_tournaments_series_is_asked_before_the_one_on_an
             gold=await _rows(sm, "SELECT gold_spent FROM players WHERE id = :p", p=w.pids[0]))
     got = L._with_sm(case, body)
     lines = [ln for ln in capsys.readouterr().out.splitlines() if "could not go back" in ln]
-    if spent == 10:
-        # red for [before] when each series is paid as it is ended: the ordinary stake takes the cover
-        assert got.answer and got.answer["stakes_left_open"] == 1, vars(got)
-        assert got.bets == [(False, False), (True, True)] and got.gold == [(0,)], vars(got)
-        assert got.tour[0][0] == got.other[0][0] == "abandoned" and len(lines) == 1, (vars(got), lines)
+    assert lines == [], lines
+    if spent == 20:
+        assert got.answer and "stakes_left_open" not in got.answer, vars(got)
+        assert got.bets == [(False, True), (True, False)] and got.gold == [(10,)], vars(got)
+        assert got.tour[0][:3] == ("active", 0, 1) and got.other[0][0] == "abandoned", vars(got)
     else:
         assert got.answer is None and got.changed == [], vars(got)
-        assert got.bets == [(False, False), (True, False)] and got.gold == [(5,)], vars(got)
-        # red for [before] then: the line was printed and the ban undone
-        assert lines == [], lines
+        assert got.bets == [(False, False), (True, False)] and got.gold == [(spent,)], vars(got)
 
 
 def test_control_a_forfeit_without_a_ban_gives_all_stakes_back_or_none(case, soft):  # noqa: F811

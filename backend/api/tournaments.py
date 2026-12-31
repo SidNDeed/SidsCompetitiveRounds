@@ -18,7 +18,7 @@ import os
 import random
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -26,7 +26,7 @@ import discord_text as _dtext   # BOT-TEXT-ESCAPE-1: typed names in composed cha
 from sqlalchemy import and_, func, or_, select, text, delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from sqlalchemy.orm.attributes import set_committed_value
 from database import async_session, get_db
 from models import (
     GlickoRating,
@@ -53,7 +53,7 @@ from schemas import (
     TournamentTimeSlotTally,
     TournamentTimeVoteRequest,
 )
-from tournament_bracket import SignupInput, build_bracket, build_double_elim_bracket
+from tournament_bracket import SignupInput, build_bracket, build_double_elim_bracket, seed_key
 from read_gate import ReadGateRoute, internal_key_valid
 
 # Verified reads: every GET route here carries the read gate (read_gate.py).
@@ -242,7 +242,7 @@ REGION_MODE_MIN_SHARE = 0.25
 
 
 def _kind_label(kind: Optional[str]) -> str:
-    return "Asynchronous" if kind == "async" else "Synchronized"
+    return "Async" if kind == "async" else "Sync"   # the game's own words, in every text for players
 
 
 def _dts(dt: Optional[datetime]) -> str:
@@ -468,6 +468,21 @@ async def _pick_region_for_players(db: AsyncSession, player_ids: list,
 
 # ── Helpers ───────────────────────────────────────────────────────
 
+# When a bracket series counts as REVERSED, over a ranked_series row aliased
+# `rs`: ONE condition for the four reads that hold back a place (the played
+# reset final, its last look, the completion filler and the filler's recheck).
+# A ban once voided every 'active' series of the player, a tournament's too, and
+# a match decided by a forfeit leaves its series 'active' (the bracket row owns
+# the outcome): such a void says nothing about the bracket, and reading it as a
+# reversal took the winner's place, gold and XP away. No ban writes it on a
+# series a match names any more (main._ban_void_apply); the rows stay. BOTH words
+# of the ban are asked for: a completed series an admin reversed keeps
+# 'completed' whatever reason was typed, and a void with no reason counts as
+# reversed (IS NOT TRUE).
+_SERIES_BAN_VOIDED_SQL = "(rs.status = 'abandoned' AND rs.invalidation_reason = 'member_banned')"
+_SERIES_REVERSED_SQL = "(rs.invalidated_at IS NOT NULL AND " + _SERIES_BAN_VOIDED_SQL + " IS NOT TRUE)"
+
+
 async def _player_id_banned(db: AsyncSession, player_id) -> str:
     """A non-empty answer means the caller refuses or leaves the player out:
     `banned` (an active ban) or `removed` (the account was deleted); the
@@ -618,6 +633,8 @@ async def _recompute_player_penalty(db: AsyncSession, player_id: uuid.UUID) -> f
     """Rolling 90-day show rate with linear decay.
       raw_penalty = sum(decay(age) for each miss) / sum(decay(age) for each signup)
       decay(d) = max(0, 1 - d/90)
+    A seat out by a ban (disqualified_at) is a signup, never a miss; so is a
+    seat from the waiting list whose player was not told in time.
     Upserts the cache row, returns the numeric penalty pct (0..1)."""
     # The no-show sweep sets `forfeited` on the signup object and calls this at
     # once. The count below is a text statement, and a session sends its pending
@@ -628,10 +645,30 @@ async def _recompute_player_penalty(db: AsyncSession, player_id: uuid.UUID) -> f
     await db.flush()
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=90)
+    # A seat that came from the waiting list after the lock (_tell_called_up) is a miss only when
+    # its message was sent before the end of the match that marked it: the last one that was open
+    # (started_at) and lost by a forfeit. One given up before it left no mark, and the matches of a
+    # marked seat end as they open. A refused or given-up message has delivered_at too, with
+    # undeliverable beside it. The end is written before the mark, and the flush above sent it, so
+    # a later count from the same rows agrees. Without such an end no message was in time: no miss.
     q = text("""
-        SELECT signed_up_at, forfeited
-        FROM tournament_signups
-        WHERE player_id = :pid AND signed_up_at >= :cutoff
+        SELECT ts.signed_up_at,
+               (ts.forfeited AND ts.disqualified_at IS NULL AND NOT EXISTS (
+                    SELECT 1 FROM tournament_notices tn
+                      LEFT JOIN pending_dms d
+                        ON d.id = CAST(CAST(tn.payload AS jsonb) ->> 'dm_id' AS bigint)
+                     WHERE tn.tournament_id = ts.tournament_id AND tn.player_id = ts.player_id
+                       AND tn.notice_type = 'called_up'
+                       AND (d.delivered_at IS NULL OR d.undeliverable
+                            OR d.delivered_at >= COALESCE((
+                               SELECT MAX(tm.ended_at) FROM tournament_matches tm
+                                WHERE tm.tournament_id = ts.tournament_id AND tm.started_at IS NOT NULL
+                                  AND (tm.p1_signup_id = ts.id OR tm.p2_signup_id = ts.id)
+                                  AND (tm.status = 'double_forfeit' OR (tm.status = 'forfeit'
+                                       AND tm.winner_signup_id IS DISTINCT FROM ts.id))), '-infinity'))
+               )) AS missed
+        FROM tournament_signups ts
+        WHERE ts.player_id = :pid AND ts.signed_up_at >= :cutoff
     """)
     rows = (await db.execute(q, {"pid": player_id, "cutoff": cutoff})).all()
     total_weight = 0.0
@@ -677,6 +714,175 @@ async def _recompute_player_penalty(db: AsyncSession, player_id: uuid.UUID) -> f
     )
     await db.execute(stmt)
     return pct
+
+
+async def _player_id_out(db: AsyncSession, player_id, at: datetime) -> str:
+    """_player_id_banned's two words for a match's deadline `at`: `removed` for a
+    deleted account, whenever that was; `banned` when a ban was in force AT that
+    moment. The ban's row answers it by its own start, end and lifting, which an
+    ended or lifted ban keeps, so a late tick decides as a prompt one would: a
+    ban that ended after the deadline counts, one that began after it does not."""
+    row = (await db.execute(text(
+        "SELECT p.deleted_at IS NOT NULL AS removed,"
+        " EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = p.steam_id"
+        " AND " + player_ban_active_sql("pb", "CAST(:at AS timestamptz)") + ") AS banned"
+        " FROM players p WHERE p.id = :pid"
+    ), {"pid": player_id, "at": at})).mappings().first()
+    if row is None:
+        return ""
+    return "removed" if row["removed"] else "banned" if row["banned"] else ""
+
+
+def _real_deadline(m: TournamentMatch) -> datetime:
+    """When the time of this open match is over. The Forfeit button pulls
+    ready_deadline_at to now, so that the sweep comes at once; the deadline
+    itself stays on the row. An async match has it in deadline_at (an extension
+    moves both). A match with a start time has none there: it was opened at
+    started_at for MATCH_READY_GRACE_SECONDS * 2, at both places that open one."""
+    kept = m.deadline_at
+    if kept is None and m.started_at is not None:
+        kept = m.started_at + timedelta(seconds=MATCH_READY_GRACE_SECONDS * 2)
+    return m.ready_deadline_at if kept is None else max(kept, m.ready_deadline_at)
+
+
+def _ban_moment(m: TournamentMatch) -> Optional[datetime]:
+    """The moment for which this match asks about a ban, while it is open and when
+    it gives a place: its real deadline, or its own end when it ended before that (a
+    concession). So a ban that began after that moment does not cost the place the
+    match gives. In one case a ban costs the place and not the match: who goes on by
+    a concession before the deadline while he is banned keeps the match (no ban
+    counts in it yet) and gets no place from it. A match that never had a deadline
+    has its end alone; None when it has neither. The long ask of tournament_noshow
+    asks at the end of its own stage, which comes after both."""
+    due = None if m.ready_deadline_at is None else _real_deadline(m)
+    return min((at for at in (due, m.ended_at) if at is not None), default=None)
+
+
+IN_PLAY_MINUTES = 45   # the time after a game of a match's series in which no timer decides the match
+
+
+async def _game_just_ended(db: AsyncSession, m: TournamentMatch) -> bool:
+    """A game of this match's series ended within IN_PLAY_MINUTES: the pair is
+    likely between two games. The one read of it, for the overdue sweep and for
+    tournament_noshow. It holds the TIMERS: whatever decides because time ran out
+    and somebody is away. It does not hold a concession, a ban or a removed
+    account, nor, in the short ask, an organizer's choice or two equal answers:
+    those wait for a running fight at most. A voided game holds nothing."""
+    if m.series_id is None:
+        return False
+    return (await db.execute(text(
+        "SELECT 1 FROM matches WHERE series_id = CAST(:sid AS uuid) AND invalidated_at IS NULL"
+        "   AND ended_at > clock_timestamp() - make_interval(mins => CAST(:mins AS int)) LIMIT 1"),
+        {"sid": str(m.series_id), "mins": IN_PLAY_MINUTES})).first() is not None
+
+
+def _seat_is_there(sig, now: datetime) -> bool:
+    """The seat has the game open: its last ready beat is no older than
+    READY_STALE_SECONDS. The one test of it for whoever may mark a seat as
+    absent: _resolve_overdue_match, and tournament_noshow._write_result. With a
+    match's deadline for `now` it says who was there as that went off, or came
+    later (tournament_noshow.enter_fallen_silent)."""
+    return bool(sig and sig.ready_at and (now - sig.ready_at).total_seconds() <= READY_STALE_SECONDS)
+
+
+class _Seen(NamedTuple):
+    """What the decision of a match rests on, all of it from one statement (_evidence).
+    The dict and the two sets go by the signup's id, as text."""
+    at: datetime            # the decision's one moment
+    over: bool              # the time asked about has come by then
+    words: dict             # `removed`; `banned`: a ban was in force AT the time asked about; or ""
+    banned: frozenset       # who is banned at `at`
+    kept_away: frozenset    # whom a ban keeps, or just now kept, from sending a beat
+
+    def word(self, sig) -> str:
+        return "" if sig is None else self.words.get(str(sig.id), "")
+
+
+async def _evidence(db: AsyncSession, p1, p2, due: Optional[datetime]) -> _Seen:
+    """THE ONE READING for whatever decides a match by time, by a ban or by who is
+    there: the overdue sweep, both asks (tournament_noshow._step) and a late Yes. Not a
+    game's report: a game that both were free to play counts until the match is closed.
+    One statement gives the wall clock, the ready beats and the bans, so they belong to
+    one moment, and that moment is the end the caller writes. `due` is the time asked
+    about: the match's real deadline, or the end of a long ask's stage. The bans answer
+    by their rows' own start, end and lifting, so a late tick decides as a prompt one
+    would. The caller has the match's row and asked for the accounts' keys just before
+    (_a_ban_is_being_written): then every ban dated until this moment is committed. The
+    beats go onto the signups themselves, for _seat_is_there."""
+    rows = (await db.execute(text(
+        "WITH moment AS MATERIALIZED (SELECT c.t, c.t - make_interval(secs => CAST(:beat AS double precision)) AS back"
+        " FROM (SELECT clock_timestamp() AS t) c)"
+        " SELECT moment.t, s.id, s.ready_at, p.deleted_at IS NOT NULL AS removed,"
+        " EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = p.steam_id"
+        " AND " + player_ban_active_sql("pb", "CAST(:due AS timestamptz)") + ") AS banned_due,"
+        " EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = p.steam_id"
+        " AND " + player_ban_active_sql("pb", "moment.t") + ") AS banned_now,"
+        " EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = p.steam_id AND pb.banned_at <= moment.t"
+        " AND (pb.banned_at > moment.back OR " + player_ban_active_sql("pb", "moment.back") + ")) AS kept_away"
+        " FROM moment LEFT JOIN (tournament_signups s JOIN players p ON p.id = s.player_id)"
+        " ON s.id = ANY(CAST(:ids AS uuid[]))"
+    ), {"beat": float(READY_STALE_SECONDS), "due": due,
+        "ids": [str(s.id) for s in (p1, p2) if s is not None]})).mappings().all()
+    at = rows[0]["t"]
+    over = due is not None and due <= at
+    seats = {str(r["id"]): r for r in rows if r["id"] is not None}
+    for sig in (p1, p2):
+        if isinstance(sig, TournamentSignup) and str(sig.id) in seats:
+            set_committed_value(sig, "ready_at", seats[str(sig.id)]["ready_at"])
+    return _Seen(at, over,
+                 {i: "removed" if r["removed"] else "banned" if over and r["banned_due"] else ""
+                  for i, r in seats.items()},
+                 frozenset(i for i, r in seats.items() if r["banned_now"] and not r["removed"]),
+                 frozenset(i for i, r in seats.items() if r["kept_away"] and not r["removed"]))
+
+
+def _away_by_a_later_ban(seen: _Seen, sig: TournamentSignup) -> bool:
+    """The seat is banned at the moment of the decision, or was for any part of the
+    READY_STALE_SECONDS before it, by a ban that this match's deadline did not
+    count: whoever it counted against is out before any seat is marked as absent.
+    The ban ended the account's sessions, so the game could not send a beat that
+    still counts, and being away says nothing. The seat loses this match only: no
+    mark, no miss; the deadline of its next match asks about the ban again. A
+    removed account is out by its own rule."""
+    return str(sig.id) in seen.kept_away
+
+
+async def _a_ban_is_being_written(db: AsyncSession, *sigs) -> bool:
+    """A ban of one of these seats' accounts is on its way: the caller leaves the match
+    to the next tick. A ban is dated and committed under the account's identity key,
+    held alone. Here the keys are taken shared and without a wait, and kept until this
+    transaction ends: with all of them held, every ban dated until now is in the reads
+    that follow, and the next one is dated after the decision."""
+    held = (await db.execute(text(
+        "SELECT pg_try_advisory_xact_lock_shared(hashtext(p.steam_id)) FROM players p"
+        " WHERE p.id = ANY(CAST(:ids AS uuid[]))"),
+        {"ids": [str(s.player_id) for s in sigs if s is not None]})).scalars().all()
+    return not all(held)
+
+
+def _one_banned_since(seen: _Seen, p1, p2) -> tuple:
+    """For a match that is open behind its real deadline and whose deadline found
+    neither seat out: ("later", "") or ("", "later") when exactly one of the two is
+    banned at the decision's one moment, else ("", ""): two bans that end one
+    after the other are never "one of the two". While that ban runs no game of the
+    pair is taken, so there is nothing left to wait for: the other one goes on by a
+    forfeit at the next tick, wherever he is and before the time after a game
+    (_game_just_ended). Who is banned loses this match only (_away_by_a_later_ban).
+    With both of them banned the match is decided as if neither were. The one rule
+    for the overdue sweep and for the short ask (tournament_noshow._step)."""
+    late1, late2 = str(p1.id) in seen.banned, str(p2.id) in seen.banned
+    return ("", "") if late1 == late2 else ("later", "") if late1 else ("", "later")
+
+
+def _disqualify(sig: TournamentSignup, at: datetime) -> None:
+    """Out of the tournament: the account was refused as a match's deadline went
+    off (Sid, 22 Dec 2026: any ban does, whatever its length). `forfeited` is the
+    word every later match, place and board reads, and nothing sets it back;
+    disqualified_at says that it was no no-show, so the miss count leaves it out.
+    A seat already marked as absent stays a miss."""
+    if not sig.forfeited:
+        sig.forfeited = True
+        sig.disqualified_at = at
 
 
 async def _recompute_speculation(db: AsyncSession, tournament_id: uuid.UUID) -> None:
@@ -870,10 +1076,11 @@ def _round_label(side: Optional[str], rnd) -> str:
     return f"Winners R{rnd}"
 
 
-def _compute_progress_labels(tournament: Tournament, all_matches: list) -> dict:
+def _compute_progress_labels(tournament: Tournament, all_matches: list, with_organizers=frozenset()) -> dict:
     """For each signup_id in the bracket, return a one-word label that describes
     where they are in the tournament. Called in the /current response builder
-    so it runs once per request, not per signup row."""
+    so it runs once per request, not per signup row. `with_organizers`: the ids
+    of the matches that wait for an organizer (tournament_noshow.py)."""
     # Group matches by signup (each match contributes to p1 and p2).
     by_sig: dict[uuid.UUID, list] = {}
     for m in all_matches:
@@ -899,10 +1106,11 @@ def _compute_progress_labels(tournament: Tournament, all_matches: list) -> dict:
         # player in a break would read "eliminated", and the LB champ would
         # read CHAMPION while the GF bracket-reset sat unplayed).
         next_m = next((m for m in matches
-                       if m.status in ("ready", "active", "pending", "scheduled")
+                       if m.status in ("ready", "active", "pending", "scheduled", "noshow_ask")
                        and m.winner_signup_id is None), None)
         if next_m is not None:
-            labels[sid] = f"{_bracket_tag(next_m.bracket_side)} R{next_m.round}"
+            labels[sid] = ("waiting for an organizer" if next_m.id in with_organizers
+                           else f"{_bracket_tag(next_m.bracket_side)} R{next_m.round}")
             continue
         # No pending match — either eliminated or finished in top 3. Walk
         # backward through completed matches to find their final outcome.
@@ -984,7 +1192,9 @@ async def _build_current_response(db: AsyncSession, t: Tournament, caller_player
     progress_labels: dict = {}
     if t.status in ("running", "completed"):
         allmq = select(TournamentMatch).where(TournamentMatch.tournament_id == t.id)
-        progress_labels = _compute_progress_labels(t, (await db.execute(allmq)).scalars().all())
+        import tournament_noshow as _noshow  # late: the module imports this one
+        progress_labels = _compute_progress_labels(t, (await db.execute(allmq)).scalars().all(),
+                                                   await _noshow.with_organizers(db, t.id))
 
     signups = []
     for r in rows:
@@ -1123,7 +1333,7 @@ async def _build_current_response(db: AsyncSession, t: Tournament, caller_player
     my_region = _effective_match_region(None, t.photon_region, t.kind)
     if my_signup_id is not None:
         _live = [r for r in mrows
-                 if r.status in ("active", "ready", "scheduled")
+                 if r.status in ("active", "ready", "scheduled", "noshow_ask")
                  and my_signup_id in (r.p1_signup_id, r.p2_signup_id)]
         if _live:
             # A player has at most one live match per bracket; sort anyway so
@@ -1154,6 +1364,16 @@ async def _build_current_response(db: AsyncSession, t: Tournament, caller_player
     _n_conf = sum(1 for s in signups if not s.is_speculative)
     _pg, _px = _prize_amounts(t.prize_player_count or _n_conf)
 
+    my_noshow_ask = None
+    if my_signup_id is not None:
+        import tournament_noshow as _noshow  # late: the module imports this one
+        my_noshow_ask = await _noshow.my_ask(db, t.id, my_signup_id)
+        if my_noshow_ask is not None:
+            # The caller's own match only; /my-active-matches says the same.
+            for e in matches:
+                if e.match_id == my_noshow_ask["match_id"]:
+                    e.status = _noshow.status_for_players(e.status, my_noshow_ask["state"], my_noshow_ask["short"])
+
     return TournamentCurrentResponse(
         tournament_id=t.id, status=t.status, kind=t.kind,
         default_start_ts=t.default_start_ts,
@@ -1175,6 +1395,7 @@ async def _build_current_response(db: AsyncSession, t: Tournament, caller_player
                            if s > datetime.now(timezone.utc)],
         time_slot_tallies=tallies, force_vote_count=fvc,
         photon_region=my_region,
+        my_noshow_ask=my_noshow_ask,
     )
 
 
@@ -1473,7 +1694,7 @@ async def lock_tournament(db: AsyncSession, t: Tournament, force: bool = False) 
                             "INSERT INTO pending_dms (steam_id, content) "
                             "VALUES (:sid, :c)"
                         ), {"sid": kr.steam_id, "c": (
-                            f"The Synchronized tournament locked for "
+                            f"The {_kind_label(t.kind)} tournament locked for "
                             f"{_dts(winning_slot)} — a time you didn't mark as "
                             f"available — so your signup was removed. No "
                             f"penalty. Sign up again next week!")})
@@ -1634,7 +1855,7 @@ async def lock_tournament(db: AsyncSession, t: Tournament, force: bool = False) 
     # the signup set takes the lifecycle lock this function holds, so the
     # two are equal unless a row is deleted by a path outside that lock.
     eq = text("""
-        SELECT ts.id AS signup_id, ts.player_id,
+        SELECT ts.id AS signup_id, ts.player_id, ts.penalty_at_signup, ts.signed_up_at,
                COALESCE(gr.rating, :default_rating) AS rating
         FROM tournament_signups ts
         LEFT JOIN glicko_ratings gr ON gr.player_id = ts.player_id
@@ -1646,12 +1867,12 @@ async def lock_tournament(db: AsyncSession, t: Tournament, force: bool = False) 
     })).all()
     bracket_inputs = [SignupInput(
         signup_id=r.signup_id, player_id=r.player_id, elo=r.rating,
-        penalty=0.0, signed_up_at=None,
+        penalty=r.penalty_at_signup, signed_up_at=r.signed_up_at,
     ) for r in erows]
 
     # Persist cached_elo_at_lock + seed per signup.
-    # build_bracket sorts internally; we re-derive seeds after by elo rank.
-    sorted_ins = sorted(bracket_inputs, key=lambda s: -s.elo)
+    # The builders sort by the same key, so the stored seed is the seat's own.
+    sorted_ins = sorted(bracket_inputs, key=seed_key)
     signup_by_id = {s.id: s for s in signups}
     for seed_idx, bi in enumerate(sorted_ins, start=1):
         sig = signup_by_id[bi.signup_id]
@@ -1694,6 +1915,34 @@ async def lock_tournament(db: AsyncSession, t: Tournament, force: bool = False) 
     # confirmed player drops out before the tournament starts running. The
     # bracket was already built from confirmed signups only, so they're an
     # inert pool — see _handle_leaving_signup for the promotion path.
+    # Each of them is told so, once per tournament: the notice row is the mark
+    # (UNIQUE by tournament, player and type; notified_at at once keeps it out of
+    # the bot's notice feed). It names no time, because the force path sets the
+    # start after this. A message that fails does not hold the lock.
+    try:
+        async with db.begin_nested():
+            await db.execute(text("""
+                WITH told AS (
+                    INSERT INTO tournament_notices
+                           (tournament_id, player_id, notice_type, payload, notified_at)
+                    SELECT ts.tournament_id, ts.player_id, 'waiting_list', '{}', NOW()
+                      FROM tournament_signups ts JOIN players p ON p.id = ts.player_id
+                     WHERE ts.tournament_id = CAST(:tid AS uuid) AND ts.is_speculative
+                       AND p.deleted_at IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = p.steam_id
+                                          AND """ + player_ban_active_sql("pb") + """)
+                    ON CONFLICT (tournament_id, player_id, notice_type) DO NOTHING
+                    RETURNING player_id
+                )
+                INSERT INTO pending_dms (steam_id, content)
+                SELECT p.steam_id, CAST(:c AS text) FROM told JOIN players p ON p.id = told.player_id
+            """), {"tid": t.id, "c": (
+                f"The {_kind_label(t.kind)} tournament is full, and you are on the waiting list. "
+                f"You have no match now, and there is nothing to do. If a place becomes free before "
+                f"the start, you move up and get a message here. If no message comes, the tournament "
+                f"goes on without you. That costs no penalty.")})
+    except Exception as e:
+        print(f"[TOURNAMENT] waiting-list DMs failed: {e}")
 
     # Auto-clear any ranked blocks between confirmed tournament participants. A
     # player's block prevents the normal ranked queue from pairing them, but the
@@ -1799,37 +2048,88 @@ async def _enqueue_match_ready_notices(db: AsyncSession, t: "Tournament",
         print(f"[TOURNAMENT] match-ready notices for {m.id} failed (non-fatal): {ex}")
 
 
+class _VisitDeclined(Exception):
+    """Raised inside one visit's savepoint (the scheduled flip, the legacy
+    bye repair, the activation loop) after the visit has taken its row lock
+    and decided not to write. Leaving `db.begin_nested()` by this exception
+    rolls the savepoint back, which gives back the row locks taken inside it
+    at once; the caller catches it and goes on with the next visit."""
+
+
+async def _reload_matches(db: AsyncSession, where) -> List["TournamentMatch"]:
+    """After a visit's savepoint was rolled back: load the matching match
+    rows again with populate_existing, so that no later read of those
+    objects needs IO (the rollback can leave the objects the visit changed
+    expired, and an attribute read of an expired object in an async session
+    raises). The session's own pending writes are sent first. A row that no
+    longer exists is not returned."""
+    await db.flush()
+    return list((await db.execute(
+        select(TournamentMatch).where(where)
+        .execution_options(populate_existing=True)
+    )).scalars().all())
+
+
 async def _flip_scheduled_matches(db: AsyncSession, tournament_id: uuid.UUID) -> None:
     """Promote 'scheduled' (break) matches to 'ready' once the break elapses
     OR both players pressed Play Now (early_ok_signup_ids). The ready-up
     clock starts here — 10 min for rounds 2+ — and the no-show sweep only
-    watches 'ready', so the break itself can never forfeit anyone."""
+    watches 'ready', so the break itself can never forfeit anyone.
+
+    The read below only chooses candidates. Each candidate is visited in its
+    own savepoint: one statement takes its row FOR NO KEY UPDATE SKIP LOCKED
+    while the row's latest committed status is still 'scheduled', and
+    reloads it; no row back (another transaction holds it, or it is no
+    longer scheduled) leaves it alone. The time and the early-press
+    condition are computed again from the locked row; a row that is not due
+    on it is declined, and the savepoint's rollback gives its lock back."""
     now = datetime.now(timezone.utc)
     rows = (await db.execute(select(TournamentMatch).where(and_(
         TournamentMatch.tournament_id == tournament_id,
         TournamentMatch.status == "scheduled",
     )))).scalars().all()
     t = None
+
+    def _due(match: TournamentMatch) -> bool:
+        early = set(match.early_ok_signup_ids or [])
+        both_early = (match.p1_signup_id is not None and match.p2_signup_id is not None
+                      and match.p1_signup_id in early and match.p2_signup_id in early)
+        return both_early or not (match.scheduled_ready_at and match.scheduled_ready_at > now)
+
     for m in rows:
-        early = set(m.early_ok_signup_ids or [])
-        both_early = (m.p1_signup_id is not None and m.p2_signup_id is not None
-                      and m.p1_signup_id in early and m.p2_signup_id in early)
-        if not both_early and m.scheduled_ready_at and m.scheduled_ready_at > now:
+        if not _due(m):
             continue
-        await _assert_signup_service_policy(
-            db, [m.p1_signup_id, m.p2_signup_id])
-        m.status = "ready"
-        # started_at = the ready transition (Aug 23): written nowhere before,
-        # which left the bot's async pending-match nag structurally dead (its
-        # fallback, ready_deadline_at, is a FUTURE time for async matches).
-        m.started_at = now
-        m.ready_deadline_at = now + timedelta(seconds=MATCH_READY_GRACE_SECONDS * 2)
-        # Durable readiness DM (r2 find 4) — the break-end flip is a ready
-        # transition like any other.
-        if t is None:
-            t = await _get_tournament(db, tournament_id)
-        if t is not None:
-            await _enqueue_match_ready_notices(db, t, m)
+        _mid = m.id
+        try:
+            async with db.begin_nested():
+                m = (await db.execute(
+                    select(TournamentMatch)
+                    .where(and_(TournamentMatch.id == _mid,
+                                TournamentMatch.tournament_id == tournament_id,
+                                TournamentMatch.status == "scheduled"))
+                    .with_for_update(key_share=True, skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )).scalar_one_or_none()
+                if m is None:
+                    continue
+                if not _due(m):
+                    raise _VisitDeclined()
+                await _assert_signup_service_policy(
+                    db, [m.p1_signup_id, m.p2_signup_id])
+                m.status = "ready"
+                # started_at = the ready transition (Aug 23): written nowhere before,
+                # which left the bot's async pending-match nag structurally dead (its
+                # fallback, ready_deadline_at, is a FUTURE time for async matches).
+                m.started_at = now
+                m.ready_deadline_at = now + timedelta(seconds=MATCH_READY_GRACE_SECONDS * 2)
+                # Durable readiness DM (r2 find 4) — the break-end flip is a ready
+                # transition like any other.
+                if t is None:
+                    t = await _get_tournament(db, tournament_id)
+                if t is not None:
+                    await _enqueue_match_ready_notices(db, t, m)
+        except _VisitDeclined:
+            await _reload_matches(db, TournamentMatch.id == _mid)
 
 
 async def _activate_ready_matches(db: AsyncSession, tournament_id: uuid.UUID) -> None:
@@ -1860,6 +2160,24 @@ async def _activate_ready_matches(db: AsyncSession, tournament_id: uuid.UUID) ->
     allq = select(TournamentMatch).where(TournamentMatch.tournament_id == tournament_id)
     by_id = {m.id: m for m in (await db.execute(allq)).scalars().all()}
 
+    async def _after_decline(sig_ids=()) -> None:
+        # A declined visit's savepoint was rolled back. Every object the
+        # visit changed is loaded again (populate_existing), whether or not
+        # the rollback expired it: every match of the tournament, with by_id
+        # built from that read alone (a later visit reads a declined match as
+        # its feeder in the discovery gate, and that attribute read must not
+        # need IO; a row that is gone drops out of by_id), and the signup rows
+        # whose `forfeited` the visit set. A visit changes no other object.
+        fresh = await _reload_matches(db, TournamentMatch.tournament_id == tournament_id)
+        by_id.clear()
+        by_id.update({x.id: x for x in fresh})
+        if sig_ids:
+            (await db.execute(
+                select(TournamentSignup)
+                .where(TournamentSignup.id.in_(list(sig_ids)))
+                .execution_options(populate_existing=True)
+            )).scalars().all()
+
     # Legacy-shape self-repair, BEFORE any resolution consumes it (r4
     # find 1; same normalize-at-the-resolver pattern as the GF_RESET fix
     # below): the pre-fence builder emitted a 15-player odd LB feeder as a
@@ -1879,268 +2197,400 @@ async def _activate_ready_matches(db: AsyncSession, tournament_id: uuid.UUID) ->
     # repaired row the vacancy branch had LEGITIMATELY terminalized (its
     # feeder resolved with no loser), and with a dependent snapshotted
     # ahead of the feeder the pair flapped forever.
-    for _lm in by_id.values():
-        if (_lm.bracket_side == "L" and _lm.status == "bye_auto"
-                and _lm.winner_signup_id is None
-                and _lm.ended_at is None
-                and len(list(_lm.prereq_match_ids or [])) == 1):
-            _lm.status = "pending"
-            _lm.is_bye = False
-            print(f"[TOURNAMENT] normalized legacy one-prereq LB bye {_lm.id} "
-                  f"(tournament {tournament_id})")
+    # The read above only chooses candidates. Each candidate is visited in
+    # its own savepoint: its row is locked alone FOR NO KEY UPDATE SKIP
+    # LOCKED while its latest committed status is still 'bye_auto', and
+    # reloaded; no row back leaves it alone. The whole predicate is checked
+    # again on the locked row, and only then is the row written; a row that
+    # fails it is declined and its lock given back by the rollback.
+    def _legacy_lb_bye(x: TournamentMatch) -> bool:
+        return (x.bracket_side == "L" and x.status == "bye_auto"
+                and x.winner_signup_id is None
+                and x.ended_at is None
+                and len(list(x.prereq_match_ids or [])) == 1)
+
+    for _cid in [x.id for x in by_id.values() if _legacy_lb_bye(x)]:
+        try:
+            async with db.begin_nested():
+                _lm = (await db.execute(
+                    select(TournamentMatch)
+                    .where(and_(TournamentMatch.id == _cid,
+                                TournamentMatch.tournament_id == tournament_id,
+                                TournamentMatch.status == "bye_auto"))
+                    .with_for_update(key_share=True, skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )).scalar_one_or_none()
+                if _lm is None:
+                    continue
+                if not _legacy_lb_bye(_lm):
+                    raise _VisitDeclined()
+                _lm.status = "pending"
+                _lm.is_bye = False
+                print(f"[TOURNAMENT] normalized legacy one-prereq LB bye {_cid} "
+                      f"(tournament {tournament_id})")
+        except _VisitDeclined:
+            await _after_decline()
 
     def _loser_of(pre: TournamentMatch) -> Optional[uuid.UUID]:
         if pre.winner_signup_id is None:
             return None
         return pre.p1_signup_id if pre.winner_signup_id == pre.p2_signup_id else pre.p2_signup_id
 
+    # Round-24 find 3: normalize a legacy one-prerequisite GF_RESET
+    # (prereq_match_ids=[GF], prereq_roles=["W"]) to the two-role
+    # encoding before generic resolution. The OLD API could persist
+    # that shape in the migration-183-to-deploy window (pre-183 the
+    # insert aborted on VARCHAR(4), so prod has none historically);
+    # its single "W" role resolves one value and the resolver would
+    # stamp p2=None, wedging the reset forever. Rewriting the arrays
+    # here lets the standard resolver reconstruct WB-vs-LB on the
+    # next pass — self-healing, idempotent.
+    def _prereq_shape(match: TournamentMatch):
+        normalize = (match.bracket_side == "GF_RESET"
+                     and len(list(match.prereq_match_ids or [])) == 1)
+        ids = list(match.prereq_match_ids or [])
+        rls = list(match.prereq_roles or [])
+        if normalize:
+            ids = [ids[0], ids[0]]
+            rls = ["L", "W"]
+        return normalize, ids, rls
+
+    # Wait only on prereqs that can still PRODUCE someone. A terminal
+    # prereq without a winner (a fully-vacant propagated bye, below)
+    # resolves too — it just contributes nobody to every role. Same
+    # done-tuple idiom as the podium walk (a bye can never
+    # un-terminal even though the notice path excludes it).
+    _done = _MATCH_TERMINAL_STATES + ("bye_auto",)
+
+    def _still_waiting(prereqs) -> bool:
+        return any(p.winner_signup_id is None and p.status not in _done
+                   for p in prereqs)
+
     for m in pending:
-        # Round-24 find 3: normalize a legacy one-prerequisite GF_RESET
-        # (prereq_match_ids=[GF], prereq_roles=["W"]) to the two-role
-        # encoding before generic resolution. The OLD API could persist
-        # that shape in the migration-183-to-deploy window (pre-183 the
-        # insert aborted on VARCHAR(4), so prod has none historically);
-        # its single "W" role resolves one value and the resolver would
-        # stamp p2=None, wedging the reset forever. Rewriting the arrays
-        # here lets the standard resolver reconstruct WB-vs-LB on the
-        # next pass — self-healing, idempotent.
-        _normalize_reset = (m.bracket_side == "GF_RESET"
-                            and len(list(m.prereq_match_ids or [])) == 1)
-        prereq_ids = list(m.prereq_match_ids or [])
-        roles = list(m.prereq_roles or [])
-        if _normalize_reset:
-            _gf_id = prereq_ids[0]
-            prereq_ids = [_gf_id, _gf_id]
-            roles = ["L", "W"]
-        resolved_p1 = m.p1_signup_id
-        resolved_p2 = m.p2_signup_id
-        # Break eligibility (item 2): only matches downstream of a PLAYED
-        # match get the breather. A bye-fed W R2 at tournament start (top
-        # seed's first real match) must start immediately — nobody just
-        # played, and the announced start time is the contract.
-        came_from_play = False
-        if prereq_ids:
-            prereqs = [by_id[pid] for pid in prereq_ids if pid in by_id]
-            # Wait only on prereqs that can still PRODUCE someone. A terminal
-            # prereq without a winner (a fully-vacant propagated bye, below)
-            # resolves too — it just contributes nobody to every role. Same
-            # done-tuple idiom as the podium walk (a bye can never
-            # un-terminal even though the notice path excludes it).
-            _done = _MATCH_TERMINAL_STATES + ("bye_auto",)
-            if any(p.winner_signup_id is None
-                   and p.status not in _done for p in prereqs):
-                continue
-            came_from_play = any(
-                p.status in ("completed", "forfeit", "double_forfeit") for p in prereqs)
-            # Resolve each prereq's contribution by its role tag, falling back
-            # to the legacy bracket_side defaults when prereq_roles is empty
-            # (sync tournaments built before the column existed).
-            resolved: List[Optional[uuid.UUID]] = []
-            for i, pre in enumerate(prereqs):
-                role = roles[i] if i < len(roles) else None
-                if role == "L":
-                    resolved.append(_loser_of(pre))
-                elif role == "W":
-                    resolved.append(pre.winner_signup_id)
-                else:
-                    # Legacy fallback for single-elim TP / W.
-                    if m.bracket_side == "TP":
-                        resolved.append(_loser_of(pre))
-                    else:
-                        resolved.append(pre.winner_signup_id)
-            resolved_p1 = resolved[0] if len(resolved) >= 1 else None
-            resolved_p2 = resolved[1] if len(resolved) >= 2 else None
-
-        # Forfeit detection: if either signup is forfeited, auto-advance the other.
-        p1_sig = None
-        p2_sig = None
-        if resolved_p1:
-            p1_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == resolved_p1))).scalar_one_or_none()
-        if resolved_p2:
-            p2_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == resolved_p2))).scalar_one_or_none()
-        await _assert_tournament_service_policy(
-            db, player_ids=[s.player_id for s in (p1_sig, p2_sig) if s is not None])
-        # Only persist resolved seats/legacy normalization after the full
-        # authoritative roster has passed the service-account gate.
-        if _normalize_reset:
-            m.prereq_match_ids = prereq_ids
-            m.prereq_roles = roles
-            print(f"[TOURNAMENT] normalized legacy one-prereq GF_RESET {m.id}")
-        m.p1_signup_id = resolved_p1
-        m.p2_signup_id = resolved_p2
-        # Structural-vacancy propagation (fence r2 find 1). With every prereq
-        # terminal, a None seat here is not "still waiting" — it is a bye's
-        # missing loser (a bye has no loser to send down) or a vacant match's
-        # missing winner, and it will never fill. The old defensive
-        # `continue` below parked such a match forever: one locked-phase
-        # withdrawal with an empty speculative pool wedged its losers-bracket
-        # branch and the grand final behind it. The match becomes a bye for
-        # the present seat, exactly like a builder pre-fill; with BOTH seats
-        # vacant it goes terminal winnerless and the prereq gate above lets
-        # dependents resolve it as contributing nobody, cascading the
-        # vacancy. Deliberately NO _apply_terminal_transitions and NO
-        # completion notices: like builder byes these are silent bookkeeping,
-        # and keeping vacancy-decided outcomes out of the placement/reset/
-        # betting machinery is the pay-nothing-on-non-played principle
-        # (round-34 cut). GF_RESET is excluded — its rows exist only with
-        # both seats derivable from a DECIDED grand final, and the
-        # provenance machinery (rounds 35-36) owns every path that touches
-        # it.
-        if prereq_ids and m.bracket_side != "GF_RESET" \
-                and not (resolved_p1 and resolved_p2):
-            survivor = resolved_p1 or resolved_p2
-            m.is_bye = True
-            m.status = "bye_auto"
-            m.winner_signup_id = survivor
-            m.ended_at = now
-            print(f"[TOURNAMENT] vacancy propagation: match {m.id} "
-                  f"({m.bracket_side} r{m.round}) -> bye_auto, "
-                  f"survivor={survivor}")
+        _normalize_reset, prereq_ids, roles = _prereq_shape(m)
+        # Discovery. `pending` and `by_id` come from unlocked reads (by_id is
+        # built again after a declined visit). They only choose which matches
+        # to visit: a match whose feeders are not all done here is skipped
+        # with no lock and no write. Every decision below the lock is taken
+        # from rows read under it.
+        if prereq_ids and _still_waiting(
+                [by_id[pid] for pid in prereq_ids if pid in by_id]):
             continue
-        # Round-18 find 2: a ban during the bracket phase becomes a FORFEIT
-        # right here, before this match can mint a series/sct-* room — the
-        # existing forfeit machinery then advances the opponent exactly as
-        # for a no-show. A removed account (_player_id_banned answers
-        # `removed`) is forfeited the same way; the log names the word.
-        for _sig in (p1_sig, p2_sig):
-            if _sig is None or _sig.forfeited:
-                continue
-            _left_out = await _player_id_banned(db, _sig.player_id)
-            if _left_out:
-                _sig.forfeited = True
-                print(f"[TOURNAMENT] activation: {_left_out} signup {_sig.id} forfeited")
-        p1_ff = p1_sig is not None and p1_sig.forfeited
-        p2_ff = p2_sig is not None and p2_sig.forfeited
-        if p1_ff and not p2_ff and m.p2_signup_id:
-            m.winner_signup_id = m.p2_signup_id
-            m.status = "forfeit"
-            m.ended_at = now
-            await _apply_terminal_transitions(db, m, m.winner_signup_id)
-            await _enqueue_match_completion_notices(db, m)
-            continue
-        if p2_ff and not p1_ff and m.p1_signup_id:
-            m.winner_signup_id = m.p1_signup_id
-            m.status = "forfeit"
-            m.ended_at = now
-            await _apply_terminal_transitions(db, m, m.winner_signup_id)
-            await _enqueue_match_completion_notices(db, m)
-            continue
-        if p1_ff and p2_ff:
-            # Both no-showed. Downstream matches need a winner_signup_id to
-            # keep progressing. Award to the LOWER-penalty player (more
-            # reliable historically) as a fair tiebreak; strict-alphabetical
-            # signup_id UUID as last-resort deterministic fallback if both
-            # have equal penalty. (Flag #3 / Review #5)
-            p1_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == m.p1_signup_id))).scalar_one_or_none()
-            p2_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == m.p2_signup_id))).scalar_one_or_none()
-            winner_id = m.p1_signup_id
-            if p1_sig and p2_sig:
-                if p2_sig.penalty_at_signup < p1_sig.penalty_at_signup:
-                    winner_id = m.p2_signup_id
-                elif p1_sig.penalty_at_signup == p2_sig.penalty_at_signup and str(m.p2_signup_id) < str(m.p1_signup_id):
-                    winner_id = m.p2_signup_id
-            m.status = "double_forfeit"
-            m.winner_signup_id = winner_id
-            m.ended_at = now
-            await _apply_terminal_transitions(db, m, winner_id)
-            await _enqueue_match_completion_notices(db, m)
-            continue
-
-        if not (m.p1_signup_id and m.p2_signup_id):
-            continue  # shouldn't happen — defensive
-
-        # Create ranked_series with tournament flags.
-        player_ids = [
-            (await db.execute(select(TournamentSignup.player_id).where(TournamentSignup.id == m.p1_signup_id))).scalar_one(),
-            (await db.execute(select(TournamentSignup.player_id).where(TournamentSignup.id == m.p2_signup_id))).scalar_one(),
-        ]
-        series = RankedSeries(
-            id=uuid.uuid4(),
-            player1_id=player_ids[0],
-            player2_id=player_ids[1],
-            p1_series_wins=0, p2_series_wins=0,
-            status="active",
-            tournament_id=tournament_id,
-            is_tournament=True,
-            created_at=now,
-        )
-        db.add(series)
-        m.series_id = series.id
-        # The server has just put this pair into this sitting, and it says so
-        # here for the same reason the queue, match-report and preflight paths
-        # do: the leave-report rule asks which sitting the server last put a
-        # pair into, and a series born without that record is one neither arm
-        # of the rule will accept a report against. Flushed first so the grant's
-        # foreign key has its series row to point at. Deferred import per this
-        # file's convention.
-        from main import _publish_pair_sitting, ROOM_RULES_DEFAULT  # noqa: PLC0415 — file convention
-        # Room rules (migration 306): a tournament room is formed by the
-        # bracket, not by a queue or a hosted lobby, so nobody chose a rule
-        # for it — it plays the vanilla defaults, and its history says so
-        # instead of reading as unknown. Written before the flush below.
-        series.rules = dict(ROOM_RULES_DEFAULT)
+        # LOCK ON VISIT (TOUR-ACTIVATE-RECHECK), ONE SAVEPOINT PER VISIT.
+        # Taken only on a match whose feeders the discovery read shows as
+        # done: one statement takes the match's row FOR NO KEY UPDATE (the
+        # mode the pass's own UPDATE of the row takes) SKIP LOCKED, only
+        # while the row's latest committed version is still 'pending' and in
+        # this tournament, and reloads it. SKIP LOCKED waits for no row lock;
+        # a lock on the table still makes the statement wait. No row back
+        # means another transaction holds the row or has moved it out of
+        # 'pending'; this pass does not write it, and when a plain read shows
+        # it still pending, one line says it is held. Such a match is
+        # activated by a later pass once no other transaction holds its row.
+        # A visit that declines after its lock (the tournament no longer
+        # running, a requested feeder missing from the re-read, a feeder not
+        # done on the re-read, a held signup row, a missing seat) raises
+        # _VisitDeclined: the savepoint is rolled back, which gives the
+        # match's lock back at once and drops what the visit changed, and
+        # _after_decline loads the matches again. A visit that writes leaves
+        # the block normally (also by `continue`), which releases the
+        # savepoint and keeps its lock to the commit. Any other exception
+        # (the service-account refusal among them) rolls the savepoint back
+        # and goes on up.
+        # The explicit flush sends this transaction's own pending writes
+        # before the reloads below; it keeps that order (own writes sent, then
+        # the reloads) independent of the session's autoflush setting. Each
+        # match is locked on its own visit, so a match this pass decides
+        # earlier in the loop is read here as this transaction left it.
+        _mid = m.id
+        _forfeited_now: List[uuid.UUID] = []
         await db.flush()
-        await _publish_pair_sitting(db, series)
-        # Server-issued Photon room name. Both clients pull this from
-        # /api/v1/tournaments/current rather than deriving it from match.id
-        # locally — kills the dual-derivation race that could land them
-        # in different rooms if the string-split logic ever drifted.
-        # Format kept compatible with the legacy "sct-<12hex>" convention
-        # so older clients that still derive client-side won't see a
-        # mismatch (they'll arrive at the same room name).
-        m.photon_room_name = "sct-" + str(m.id).replace("-", "")[:12]
-        # ASYNC KEEPS ITS ROOM NAME even though nothing uses it any more: a
-        # client older than this batch still reads photon_room_name for async
-        # matches, and removing it would strand those players mid-tournament
-        # with no room to join at all. Async simply stops SHOWING it. What
-        # async does NOT get is a region — see the lock-time block for why
-        # (it binds by player pair from any room, so there is nothing to
-        # converge on and #49 cannot apply to it).
-        #
-        # SYNC: resolve the region for THIS PAIR, here, in the same statement
-        # block as the room name. This is the right grain and the right
-        # moment — both signups are final, the bracket has just re-paired for
-        # this round, and it is minutes ahead of play and off the critical
-        # path. IMMUTABLE from here on: a recompute after one client has
-        # already dispatched (the client memoizes per match_id) puts the two
-        # in different rooms, which is a DOUBLE no-show forfeit. The
-        # `not m.photon_region` guard makes that structural rather than a
-        # promise — this loop only visits status='pending' rows and sets the
-        # status away from pending, so a second visit should be impossible;
-        # the guard is what makes "should be" not matter.
-        if t.kind != "async" and not m.photon_region:
-            m.photon_region = await _pick_region_for_players(
-                db, player_ids, t.photon_region, label=f"match {m.id}")
-        # Sync matches downstream of a played match: don't go straight to
-        # 'ready' — give both players a breather (item 2). The match sits in
-        # 'scheduled' with the room provisioned; _flip_scheduled_matches
-        # promotes it to 'ready' when the break elapses, or immediately once
-        # BOTH players press Play Now (early_ok_signup_ids). Start-wave
-        # matches (round 1, bye-fed round 2) have no break — players were
-        # just told the start time. Async: 7-day match deadline, unchanged.
-        if t.kind == "async":
-            m.status = "ready"
-            m.started_at = now   # ready transition - feeds the bot's 3-day nag
-            m.deadline_at = now + timedelta(days=ASYNC_MATCH_DEADLINE_DAYS)
-            m.ready_deadline_at = m.deadline_at
-            # Durable readiness DM (Codex tournament r2 find 4). The
-            # 'scheduled' branch below deliberately does NOT enqueue — its
-            # later break-end flip goes through _flip_scheduled_matches,
-            # which enqueues at the actual ready transition.
-            await _enqueue_match_ready_notices(db, t, m)
-        elif came_from_play:
-            m.status = "scheduled"
-            m.scheduled_ready_at = now + timedelta(seconds=MATCH_BREAK_SECONDS)
-        else:
-            m.status = "ready"
-            m.started_at = now   # ready transition (see the flip site's note)
-            # July 20 item 7: round 1 gets the same 600s as rounds 2+ — the
-            # lock DM promises "5-10 min grace" and a force-started tournament's
-            # only real notice window is exactly this deadline; 300s punished
-            # slow ROUNDS launches.
-            grace = MATCH_READY_GRACE_SECONDS * 2
-            m.ready_deadline_at = now + timedelta(seconds=grace)
-            await _enqueue_match_ready_notices(db, t, m)
+        try:
+            async with db.begin_nested():
+                _held = (await db.execute(
+                    select(TournamentMatch)
+                    .where(and_(TournamentMatch.id == _mid,
+                                TournamentMatch.tournament_id == tournament_id,
+                                TournamentMatch.status == "pending"))
+                    .with_for_update(key_share=True, skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )).scalar_one_or_none()
+                if _held is None:
+                    _now_status = (await db.execute(
+                        select(TournamentMatch.status).where(TournamentMatch.id == _mid)
+                    )).scalar_one_or_none()
+                    if _now_status == "pending":
+                        print(f"[TOURNAMENT] activation: match {_mid} is held by another "
+                              f"transaction; this pass leaves it pending")
+                    continue
+                m = _held
+                # The tournament's status, read again under the match lock.
+                _t_status = (await db.execute(
+                    select(Tournament.status).where(Tournament.id == tournament_id)
+                )).scalar_one_or_none()
+                if _t_status != "running":
+                    raise _VisitDeclined()
+                _normalize_reset, prereq_ids, roles = _prereq_shape(m)
+                # The feeders are read again under the lock, with
+                # populate_existing. Every decision below uses the rows of this
+                # re-read alone, held by position; a requested id it does not
+                # return declines the visit.
+                prereqs: List[TournamentMatch] = []
+                if prereq_ids:
+                    _reread = {_f.id: _f for _f in (await db.execute(
+                        select(TournamentMatch)
+                        .where(TournamentMatch.id.in_(sorted(set(prereq_ids), key=str)))
+                        .execution_options(populate_existing=True)
+                    )).scalars().all()}
+                    _missing = sorted({str(pid) for pid in prereq_ids if pid not in _reread})
+                    if _missing:
+                        print(f"[TOURNAMENT] activation: match {_mid} declined, "
+                              f"prerequisite {', '.join(_missing)} not found")
+                        raise _VisitDeclined()
+                    by_id.update(_reread)
+                    prereqs = [_reread[pid] for pid in prereq_ids]
+                resolved_p1 = m.p1_signup_id
+                resolved_p2 = m.p2_signup_id
+                # Break eligibility (item 2): only matches downstream of a PLAYED
+                # match get the breather. A bye-fed W R2 at tournament start (top
+                # seed's first real match) must start immediately — nobody just
+                # played, and the announced start time is the contract.
+                came_from_play = False
+                if prereq_ids:
+                    if _still_waiting(prereqs):
+                        raise _VisitDeclined()
+                    came_from_play = any(
+                        p.status in ("completed", "forfeit", "double_forfeit") for p in prereqs)
+                    # Resolve each prereq's contribution by its role tag, falling back
+                    # to the legacy bracket_side defaults when prereq_roles is empty
+                    # (sync tournaments built before the column existed).
+                    resolved: List[Optional[uuid.UUID]] = []
+                    for i, pre in enumerate(prereqs):
+                        role = roles[i] if i < len(roles) else None
+                        if role == "L":
+                            resolved.append(_loser_of(pre))
+                        elif role == "W":
+                            resolved.append(pre.winner_signup_id)
+                        else:
+                            # Legacy fallback for single-elim TP / W.
+                            if m.bracket_side == "TP":
+                                resolved.append(_loser_of(pre))
+                            else:
+                                resolved.append(pre.winner_signup_id)
+                    resolved_p1 = resolved[0] if len(resolved) >= 1 else None
+                    resolved_p2 = resolved[1] if len(resolved) >= 2 else None
+
+                # Forfeit detection: if either signup is forfeited, auto-advance the other.
+                p1_sig = None
+                p2_sig = None
+                if resolved_p1:
+                    p1_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == resolved_p1))).scalar_one_or_none()
+                if resolved_p2:
+                    p2_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == resolved_p2))).scalar_one_or_none()
+                await _assert_tournament_service_policy(
+                    db, player_ids=[s.player_id for s in (p1_sig, p2_sig) if s is not None])
+                # Only persist resolved seats/legacy normalization after the full
+                # authoritative roster has passed the service-account gate.
+                if _normalize_reset:
+                    m.prereq_match_ids = prereq_ids
+                    m.prereq_roles = roles
+                    print(f"[TOURNAMENT] normalized legacy one-prereq GF_RESET {m.id}")
+                m.p1_signup_id = resolved_p1
+                m.p2_signup_id = resolved_p2
+                # Structural-vacancy propagation (fence r2 find 1). With every prereq
+                # terminal, a None seat here is not "still waiting" — it is a bye's
+                # missing loser (a bye has no loser to send down) or a vacant match's
+                # missing winner, and it will never fill. The old defensive
+                # `continue` below parked such a match forever: one locked-phase
+                # withdrawal with an empty speculative pool wedged its losers-bracket
+                # branch and the grand final behind it. The match becomes a bye for
+                # the present seat, exactly like a builder pre-fill; with BOTH seats
+                # vacant it goes terminal winnerless and the prereq gate above lets
+                # dependents resolve it as contributing nobody, cascading the
+                # vacancy. Deliberately NO _apply_terminal_transitions and NO
+                # completion notices: like builder byes these are silent bookkeeping,
+                # and keeping vacancy-decided outcomes out of the placement/reset/
+                # betting machinery is the pay-nothing-on-non-played principle
+                # (round-34 cut). GF_RESET is excluded — its rows exist only with
+                # both seats derivable from a DECIDED grand final, and the
+                # provenance machinery (rounds 35-36) owns every path that touches
+                # it.
+                if prereq_ids and m.bracket_side != "GF_RESET" \
+                        and not (resolved_p1 and resolved_p2):
+                    survivor = resolved_p1 or resolved_p2
+                    m.is_bye = True
+                    m.status = "bye_auto"
+                    m.winner_signup_id = survivor
+                    m.ended_at = now
+                    print(f"[TOURNAMENT] vacancy propagation: match {m.id} "
+                          f"({m.bracket_side} r{m.round}) -> bye_auto, "
+                          f"survivor={survivor}")
+                    continue
+                # A REMOVED account is out right here, before this match can mint a
+                # series/sct-* room: it never comes back, and the forfeit machinery
+                # below advances the opponent. A BANNED one is not (Sid, 22 Dec 2026):
+                # only a ban that stands when the deadline goes off costs the match, so
+                # the match opens as for anybody and _resolve_overdue_match decides.
+                # Before it writes the signup row, the visit takes that row FOR
+                # NO KEY UPDATE SKIP LOCKED and reads `forfeited` again
+                # (populate_existing, the same object as _sig); a row another
+                # writer holds declines the visit. Only a FOR UPDATE holder makes the
+                # seats' write wait: a delete, and none runs once the tournament runs.
+                for _sig in (p1_sig, p2_sig):
+                    if _sig is None or _sig.forfeited:
+                        continue
+                    _left_out = await _player_id_banned(db, _sig.player_id)
+                    if _left_out == "removed":
+                        _sig_id = _sig.id
+                        _locked_sig = (await db.execute(
+                            select(TournamentSignup)
+                            .where(TournamentSignup.id == _sig_id)
+                            .with_for_update(key_share=True, skip_locked=True)
+                            .execution_options(populate_existing=True)
+                        )).scalar_one_or_none()
+                        if _locked_sig is None:
+                            print(f"[TOURNAMENT] activation: signup {_sig_id} is held by another "
+                                  f"transaction; match {_mid} left pending")
+                            raise _VisitDeclined()
+                        if not _locked_sig.forfeited:
+                            _locked_sig.forfeited = True
+                            _forfeited_now.append(_sig_id)
+                            print(f"[TOURNAMENT] activation: {_left_out} signup {_sig_id} forfeited")
+                now = datetime.now(timezone.utc)   # an end below is this visit's own: a place asks about a ban at it
+                p1_ff = p1_sig is not None and p1_sig.forfeited
+                p2_ff = p2_sig is not None and p2_sig.forfeited
+                if p1_ff and not p2_ff and m.p2_signup_id:
+                    m.winner_signup_id = m.p2_signup_id
+                    m.status = "forfeit"
+                    m.ended_at = now
+                    await _apply_terminal_transitions(db, m, m.winner_signup_id)
+                    await _enqueue_match_completion_notices(db, m)
+                    continue
+                if p2_ff and not p1_ff and m.p1_signup_id:
+                    m.winner_signup_id = m.p1_signup_id
+                    m.status = "forfeit"
+                    m.ended_at = now
+                    await _apply_terminal_transitions(db, m, m.winner_signup_id)
+                    await _enqueue_match_completion_notices(db, m)
+                    continue
+                if p1_ff and p2_ff:
+                    # Both no-showed. Downstream matches need a winner_signup_id to
+                    # keep progressing. Award to the LOWER-penalty player (more
+                    # reliable historically) as a fair tiebreak; strict-alphabetical
+                    # signup_id UUID as last-resort deterministic fallback if both
+                    # have equal penalty. (Flag #3 / Review #5)
+                    p1_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == m.p1_signup_id))).scalar_one_or_none()
+                    p2_sig = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == m.p2_signup_id))).scalar_one_or_none()
+                    winner_id = m.p1_signup_id
+                    if p1_sig and p2_sig:
+                        if p2_sig.penalty_at_signup < p1_sig.penalty_at_signup:
+                            winner_id = m.p2_signup_id
+                        elif p1_sig.penalty_at_signup == p2_sig.penalty_at_signup and str(m.p2_signup_id) < str(m.p1_signup_id):
+                            winner_id = m.p2_signup_id
+                    m.status = "double_forfeit"
+                    m.winner_signup_id = winner_id
+                    m.ended_at = now
+                    await _apply_terminal_transitions(db, m, winner_id)
+                    await _enqueue_match_completion_notices(db, m)
+                    continue
+
+                if not (m.p1_signup_id and m.p2_signup_id):
+                    raise _VisitDeclined()  # defensive: a match with a missing seat
+
+                # Create ranked_series with tournament flags.
+                player_ids = [
+                    (await db.execute(select(TournamentSignup.player_id).where(TournamentSignup.id == m.p1_signup_id))).scalar_one(),
+                    (await db.execute(select(TournamentSignup.player_id).where(TournamentSignup.id == m.p2_signup_id))).scalar_one(),
+                ]
+                series = RankedSeries(
+                    id=uuid.uuid4(),
+                    player1_id=player_ids[0],
+                    player2_id=player_ids[1],
+                    p1_series_wins=0, p2_series_wins=0,
+                    status="active",
+                    tournament_id=tournament_id,
+                    is_tournament=True,
+                    created_at=now,
+                )
+                db.add(series)
+                m.series_id = series.id
+                # The server has just put this pair into this sitting, and it says so
+                # here for the same reason the queue, match-report and preflight paths
+                # do: the leave-report rule asks which sitting the server last put a
+                # pair into, and a series born without that record is one neither arm
+                # of the rule will accept a report against. Flushed first so the grant's
+                # foreign key has its series row to point at. Deferred import per this
+                # file's convention.
+                from main import _publish_pair_sitting, ROOM_RULES_DEFAULT  # noqa: PLC0415 — file convention
+                # Room rules (migration 306): a tournament room is formed by the
+                # bracket, not by a queue or a hosted lobby, so nobody chose a rule
+                # for it — it plays the vanilla defaults, and its history says so
+                # instead of reading as unknown. Written before the flush below.
+                series.rules = dict(ROOM_RULES_DEFAULT)
+                await db.flush()
+                await _publish_pair_sitting(db, series)
+                # Server-issued Photon room name. Both clients pull this from
+                # /api/v1/tournaments/current rather than deriving it from match.id
+                # locally — kills the dual-derivation race that could land them
+                # in different rooms if the string-split logic ever drifted.
+                # Format kept compatible with the legacy "sct-<12hex>" convention
+                # so older clients that still derive client-side won't see a
+                # mismatch (they'll arrive at the same room name).
+                m.photon_room_name = "sct-" + str(m.id).replace("-", "")[:12]
+                # ASYNC KEEPS ITS ROOM NAME even though nothing uses it any more: a
+                # client older than this batch still reads photon_room_name for async
+                # matches, and removing it would strand those players mid-tournament
+                # with no room to join at all. Async simply stops SHOWING it. What
+                # async does NOT get is a region — see the lock-time block for why
+                # (it binds by player pair from any room, so there is nothing to
+                # converge on and #49 cannot apply to it).
+                #
+                # SYNC: resolve the region for THIS PAIR, here, in the same statement
+                # block as the room name. This is the right grain and the right
+                # moment — both signups are final, the bracket has just re-paired for
+                # this round, and it is minutes ahead of play and off the critical
+                # path. IMMUTABLE from here on: a recompute after one client has
+                # already dispatched (the client memoizes per match_id) puts the two
+                # in different rooms, which is a DOUBLE no-show forfeit. The
+                # `not m.photon_region` guard makes that structural rather than a
+                # promise — this loop only visits status='pending' rows and sets the
+                # status away from pending, so a second visit should be impossible;
+                # the guard is what makes "should be" not matter.
+                if t.kind != "async" and not m.photon_region:
+                    m.photon_region = await _pick_region_for_players(
+                        db, player_ids, t.photon_region, label=f"match {m.id}")
+                # Sync matches downstream of a played match: don't go straight to 'ready' — give both
+                # players a breather (item 2). The match sits in 'scheduled' with the room provisioned;
+                # _flip_scheduled_matches promotes it to 'ready' when the break elapses, or immediately
+                # once BOTH players press Play Now (early_ok_signup_ids). Start-wave matches (round 1,
+                # bye-fed round 2) have no break — players were just told the start time. Async: 7 days.
+                # The clock is read again behind the waits for the players' rows and the pair's key:
+                now = datetime.now(timezone.utc)   # the match opens now, and its deadline counts from here
+                if t.kind == "async":
+                    m.status = "ready"
+                    m.started_at = now   # ready transition - feeds the bot's 3-day nag
+                    m.deadline_at = now + timedelta(days=ASYNC_MATCH_DEADLINE_DAYS)
+                    m.ready_deadline_at = m.deadline_at
+                    # Durable readiness DM (Codex tournament r2 find 4). The
+                    # 'scheduled' branch below deliberately does NOT enqueue — its
+                    # later break-end flip goes through _flip_scheduled_matches,
+                    # which enqueues at the actual ready transition.
+                    await _enqueue_match_ready_notices(db, t, m)
+                elif came_from_play:
+                    m.status = "scheduled"
+                    m.scheduled_ready_at = now + timedelta(seconds=MATCH_BREAK_SECONDS)
+                else:
+                    m.status = "ready"
+                    m.started_at = now   # ready transition (see the flip site's note)
+                    # July 20 item 7: round 1 gets the same 600s as rounds 2+ — the
+                    # lock DM promises "5-10 min grace" and a force-started tournament's
+                    # only real notice window is exactly this deadline; 300s punished
+                    # slow ROUNDS launches.
+                    grace = MATCH_READY_GRACE_SECONDS * 2
+                    m.ready_deadline_at = now + timedelta(seconds=grace)
+                    await _enqueue_match_ready_notices(db, t, m)
+        except _VisitDeclined:
+            await _after_decline(_forfeited_now)
 
 
 async def _apply_terminal_transitions(db: AsyncSession, m: TournamentMatch, winner_signup_id):
@@ -2255,8 +2705,8 @@ async def _apply_terminal_transitions(db: AsyncSession, m: TournamentMatch, winn
                         TournamentMatch.id == _gf_ids[0]))).scalar_one_or_none()
                     if _gf_row is not None and _gf_row.series_id is not None:
                         _gf_inv = (await db.execute(text(
-                            "SELECT 1 FROM ranked_series WHERE id = :sid "
-                            "AND invalidated_at IS NOT NULL LIMIT 1"),
+                            "SELECT 1 FROM ranked_series rs WHERE rs.id = :sid "
+                            "AND " + _SERIES_REVERSED_SQL + " LIMIT 1"),
                             {"sid": str(_gf_row.series_id)})).first()
                         if _gf_inv:
                             _gf_ok = False
@@ -2527,6 +2977,7 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
     if ids:
         for r in (await db.execute(text(
             "SELECT ts.id::text AS sig_id, ts.player_id, ts.placed_rank, "
+            "       ts.forfeited, ts.disqualified_at, p.deleted_at, "
             "       p.steam_id, p.display_name "
             "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
             " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})).mappings().all():
@@ -2565,6 +3016,16 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
             extra["waiting_on"] = _waiting_str(wait)
         return extra
 
+    def _out(sig_id) -> str:
+        """Why this seat is out of the whole tournament, or "" while it is in it.
+        `forfeited` is the word (_disqualify): the activation gives each later match
+        of the seat to the other one. The caller's mark is read here: the ORM reads
+        above sent it to the database."""
+        r = sig_map.get(str(sig_id)) if sig_id else None
+        if r is None or not r["forfeited"]:
+            return ""
+        return "removed" if r["deleted_at"] else "ban" if r["disqualified_at"] else "absent"
+
     async def _ins(recipient_sig_id, ntype: str, extra: dict) -> None:
         row = sig_map.get(str(recipient_sig_id))
         if row is None:
@@ -2590,7 +3051,8 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
         # re-arms ONLY when this is a DIFFERENT match's notice. The conflict
         # target can only ever collide with a row of the SAME notice_type, so
         # the stored payload here is always this code's JSON — the ::jsonb
-        # cast cannot hit availability_check's rows.
+        # cast cannot hit availability_check's rows. A player who was told that
+        # he is out ("out") is told it once: his later matches end by themselves.
         await db.execute(text(
             "INSERT INTO tournament_notices (tournament_id, player_id, notice_type, payload) "
             "VALUES (:tid, :pid, :ntype, :payload) "
@@ -2598,6 +3060,7 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
             "   SET payload = EXCLUDED.payload, created_at = NOW(), notified_at = NULL "
             " WHERE COALESCE(tournament_notices.payload::jsonb ->> 'match_id', '') "
             "       IS DISTINCT FROM COALESCE(EXCLUDED.payload::jsonb ->> 'match_id', '')"
+            "   AND tournament_notices.payload::jsonb ->> 'out' IS NULL"
         ), {"tid": t.id, "pid": row["player_id"], "ntype": ntype, "payload": payload})
 
     # A terminal result supersedes THIS match's own undelivered readiness DM
@@ -2624,7 +3087,12 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
     # final/TP writes final_placement None here — the completion filler
     # repairs every still-undelivered row when it later mints (lifecycle r1
     # find 11); an already-delivered generic DM stays generic.
-    if w_next is not None:
+    # The winner of a double forfeit is a bookkeeping carrier and can be marked
+    # himself: he does not advance, he is out, and reads that.
+    if m.status == "double_forfeit" and _out(winner_id):
+        await _ins(winner_id, "match_lost_out", {"eliminated": True, "final_placement": None,
+                                                 "out": _out(winner_id)})
+    elif w_next is not None:
         if w_opp is not None:
             await _ins(winner_id, "match_won_next_ready", _next_extra(w_next, w_opp, None))
         else:
@@ -2638,8 +3106,9 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
 
     # LOSER. An onward match (LB drop, TP match, GF bracket reset) = NOT
     # eliminated; no onward match = out, with final placement when the
-    # podium minted one.
-    if l_next is not None:
+    # podium minted one. A loser who is out of the tournament has no onward match,
+    # though the bracket still seats him in one: this runs before the activation.
+    if l_next is not None and not _out(loser_id):
         extra = _next_extra(l_next, l_opp, l_wait)
         extra["eliminated"] = False
         await _ins(loser_id, "match_lost_lb", extra)
@@ -2649,6 +3118,7 @@ async def _enqueue_completion_notices_inner(db: AsyncSession, m: TournamentMatch
             "eliminated": True,
             "final_placement": (int(lrow["placed_rank"])
                                 if (lrow and lrow["placed_rank"] is not None) else None),
+            **({"out": _out(loser_id)} if _out(loser_id) else {}),
         })
 
 
@@ -2684,14 +3154,14 @@ async def advance_tournament_match(db: AsyncSession, series_id: uuid.UUID) -> No
 
     Idempotent on re-entry: if the match is already marked completed, returns
     without re-assigning placed_rank or triggering prizes a second time. This
-    protects against double-invocation from retried /matches POSTs (the
-    report hook is this function's only runtime caller since round 33)."""
+    protects against double-invocation from retried /matches POSTs. Its callers:
+    the report hook, and tournament_stuck (the tick once, and the staff)."""
     now = datetime.now(timezone.utc)
 
     # Find the match + series. with_for_update() serializes concurrent
     # advance_tournament_match invocations (retried /matches POSTs racing
-    # within the same millisecond — the report hook is this function's ONLY
-    # runtime caller since round 33 deleted the sweep-side recovery). The
+    # within the same millisecond, or tournament_stuck's for a match whose hook
+    # failed; round 33 deleted the sweep-side recovery). The
     # second caller waits for the first to commit, then sees the status
     # guard below and returns cleanly. (Review #4)
     mq = select(TournamentMatch).where(TournamentMatch.series_id == series_id).with_for_update()
@@ -2809,8 +3279,8 @@ async def _advance_terminal_phase(db: AsyncSession, m: TournamentMatch,
     # validation-after-every-wait.
     if _gf_recheck_sid is not None:
         _gf_inv2 = (await db.execute(text(
-            "SELECT 1 FROM ranked_series WHERE id = :sid "
-            "AND invalidated_at IS NOT NULL LIMIT 1"),
+            "SELECT 1 FROM ranked_series rs WHERE rs.id = :sid "
+            "AND " + _SERIES_REVERSED_SQL + " LIMIT 1"),
             {"sid": str(_gf_recheck_sid)})).first()
         if _gf_inv2:
             raise _ResetProvenanceReversed()
@@ -2869,7 +3339,13 @@ async def _mint_forfeit_decided_podium(db: AsyncSession, t: Tournament) -> list:
         forever (status quo, admin follow-up) — that costs a log line,
         while a per-path check that misses one ancestor pays a broken
         chain.
-      * Winner-seat ranks always mint (subject to the veto above).
+        A series a BAN voided is no reversal (_SERIES_REVERSED_SQL).
+      * An account that was banned at the moment at which the match that gives
+        the place asks about a ban (_ban_moment), or that is removed, gets no
+        place here, in either seat: its place stays empty and nobody moves up
+        into it. A ban that began later takes no place and no gold. Places won
+        by play are not asked about.
+      * Winner-seat ranks mint, subject to the veto and the refusal above.
         Loser-seat ranks (2nd, LB-final 3rd, TP 4th) mint only while that
         signup is NOT flagged forfeited: the flag marks no-show/ban
         (fail-closed policy — those seats never gain from the sweep),
@@ -2891,9 +3367,9 @@ async def _mint_forfeit_decided_podium(db: AsyncSession, t: Tournament) -> list:
         # series bound to this bracket is the shared serialization
         # authority the plain SELECT lacked. Every live tournament-series
         # invalidated_at writer takes a conflicting row lock (r3 audit):
-        # the admin reverse endpoint locks the series FOR UPDATE, and the
-        # anti-cheat retro-invalidation's ORM UPDATE takes the row
-        # exclusively at flush; prune's mode-1 abandon is is_tournament =
+        # the admin reverse endpoint locks the series FOR UPDATE; the rule
+        # about short games never voids a bracket's series (give_back_game);
+        # prune's mode-1 abandon is is_tournament =
         # FALSE only. So an in-flight reversal either committed before
         # this statement (visible here -> veto) or waits behind these
         # locks until the completion commits, becoming an ordinary
@@ -2909,7 +3385,7 @@ async def _mint_forfeit_decided_podium(db: AsyncSession, t: Tournament) -> list:
         if not _veto_checked:
             _veto_checked = True
             _rows = (await db.execute(text(
-                "SELECT rs.invalidated_at IS NOT NULL AS rev "
+                "SELECT " + _SERIES_REVERSED_SQL + " AS rev "
                 "FROM ranked_series rs "
                 "JOIN tournament_matches tm ON tm.series_id = rs.id "
                 "WHERE tm.tournament_id = :tid "
@@ -2941,6 +3417,14 @@ async def _mint_forfeit_decided_podium(db: AsyncSession, t: Tournament) -> list:
         return (m.p1_signup_id if m.winner_signup_id == m.p2_signup_id
                 else m.p2_signup_id)
 
+    async def _may_place(sig: TournamentSignup, m: TournamentMatch) -> bool:
+        # every writer of a forfeit stamps its end; without any moment, as of now
+        word = await _player_id_out(db, sig.player_id, _ban_moment(m) or datetime.now(timezone.utc))
+        if word:
+            print(f"[TOURNAMENT] completion filler: {word} signup {sig.id} "
+                  f"gets no place in {t.id}; it stays empty")
+        return not word
+
     async def _mint_top_two(deciding: TournamentMatch) -> None:
         winner_sig = await _signup_row(deciding.winner_signup_id)
         if winner_sig is None:
@@ -2948,20 +3432,23 @@ async def _mint_forfeit_decided_podium(db: AsyncSession, t: Tournament) -> list:
                   f"{deciding.winner_signup_id} missing for match "
                   f"{deciding.id} — podium stays unminted")
             return
-        t.winner_signup_id = winner_sig.id
-        winner_sig.placed_rank = 1
-        minted.append((winner_sig.player_id, 1))
+        if await _may_place(winner_sig, deciding):
+            t.winner_signup_id = winner_sig.id
+            winner_sig.placed_rank = 1
+            minted.append((winner_sig.player_id, 1))
         loser_sig = await _signup_row(_loser_seat_of(deciding))
-        if loser_sig is not None and not loser_sig.forfeited:
+        if (loser_sig is not None and not loser_sig.forfeited
+                and await _may_place(loser_sig, deciding)):
             t.runner_up_signup_id = loser_sig.id
             loser_sig.placed_rank = 2
             minted.append((loser_sig.player_id, 2))
         _second = ("minted" if t.runner_up_signup_id is not None
-                   else ("withheld (loser seat flagged forfeited)"
+                   else ("withheld (loser seat flagged forfeited or refused)"
                          if loser_sig is not None
                          else "withheld (loser seat missing)"))
-        print(f"[TOURNAMENT] completion filler: minted 1st from "
-              f"forfeit-decided match {deciding.id}; 2nd {_second}")
+        _first = "minted" if t.winner_signup_id is not None else "withheld (refused)"
+        print(f"[TOURNAMENT] completion filler: forfeit-decided match "
+              f"{deciding.id}: 1st {_first}; 2nd {_second}")
 
     if t.format == "double_elim_bo3":
         reset_m = (await db.execute(select(TournamentMatch).where(and_(
@@ -2994,7 +3481,8 @@ async def _mint_forfeit_decided_podium(db: AsyncSession, t: Tournament) -> list:
                     and _lb_final.winner_signup_id is not None
                     and not await _bracket_veto()):
                 loser_sig = await _signup_row(_loser_seat_of(_lb_final))
-                if loser_sig is not None and not loser_sig.forfeited:
+                if (loser_sig is not None and not loser_sig.forfeited
+                        and await _may_place(loser_sig, _lb_final)):
                     t.third_place_signup_id = loser_sig.id
                     loser_sig.placed_rank = 3
                     minted.append((loser_sig.player_id, 3))
@@ -3022,15 +3510,17 @@ async def _mint_forfeit_decided_podium(db: AsyncSession, t: Tournament) -> list:
                 and not await _bracket_veto()):
             winner_sig = await _signup_row(tp_m.winner_signup_id)
             if winner_sig is not None:
-                t.third_place_signup_id = winner_sig.id
-                winner_sig.placed_rank = 3
-                minted.append((winner_sig.player_id, 3))
+                if await _may_place(winner_sig, tp_m):
+                    t.third_place_signup_id = winner_sig.id
+                    winner_sig.placed_rank = 3
+                    minted.append((winner_sig.player_id, 3))
                 loser_sig = await _signup_row(_loser_seat_of(tp_m))
-                if loser_sig is not None and not loser_sig.forfeited:
+                if (loser_sig is not None and not loser_sig.forfeited
+                        and await _may_place(loser_sig, tp_m)):
                     loser_sig.placed_rank = 4
                     minted.append((loser_sig.player_id, 4))
-                print(f"[TOURNAMENT] completion filler: minted 3rd from "
-                      f"forfeit-decided TP match {tp_m.id}")
+                print(f"[TOURNAMENT] completion filler: places of "
+                      f"forfeit-decided TP match {tp_m.id} looked at")
     return minted
 
 
@@ -3111,38 +3601,38 @@ async def _maybe_complete_tournament(db: AsyncSession, t: Tournament) -> None:
     # non-played terminals: null fields pay nothing and are logged below.
     finished_states = _MATCH_TERMINAL_STATES + ("bye_auto",)
 
+    # ONE PICTURE of the bracket, from one statement. The Grand Final's advance
+    # commits its result and the GF_RESET row together. Read in two statements,
+    # a commit between them said "no reset" and then "final over": the
+    # tournament was completed with its reset still to be played, the third
+    # place was paid, and the first and the second never. populate_existing
+    # reads again what this session read earlier in the tick; what this
+    # transaction wrote itself is flushed first and stays.
+    bracket = (await db.execute(
+        select(TournamentMatch).where(TournamentMatch.tournament_id == t.id)
+        .execution_options(populate_existing=True))).scalars().all()
+
+    def the_one(side: str, round_no: Optional[int] = None) -> Optional[TournamentMatch]:
+        """The bracket's one match of this side (and round), or None."""
+        (only,) = [x for x in bracket if x.bracket_side == side
+                   and round_no in (None, x.round)] or [None]
+        return only
+
     if t.format == "double_elim_bo3":
         # If a GF_RESET exists and is not yet finished, wait for it.
-        rq = select(TournamentMatch).where(and_(
-            TournamentMatch.tournament_id == t.id,
-            TournamentMatch.bracket_side == "GF_RESET",
-        ))
-        reset_m = (await db.execute(rq)).scalar_one_or_none()
+        reset_m = the_one("GF_RESET")
         if reset_m is not None:
             if reset_m.status not in finished_states:
                 return
         else:
-            gfq = select(TournamentMatch).where(and_(
-                TournamentMatch.tournament_id == t.id,
-                TournamentMatch.bracket_side == "GF",
-            ))
-            gf_m = (await db.execute(gfq)).scalar_one_or_none()
+            gf_m = the_one("GF")
             if not gf_m or gf_m.status not in finished_states:
                 return
             # GF done but no reset was triggered — WB held, tournament over.
     else:
-        total_rounds = _total_rounds_for(t)
-        final_q = select(TournamentMatch).where(and_(
-            TournamentMatch.tournament_id == t.id,
-            TournamentMatch.round == total_rounds,
-            TournamentMatch.bracket_side == "W",
-        ))
-        final_m = (await db.execute(final_q)).scalar_one_or_none()
-        tp_q = select(TournamentMatch).where(and_(
-            TournamentMatch.tournament_id == t.id,
-            TournamentMatch.bracket_side == "TP",
-        ))
-        tp_m = (await db.execute(tp_q)).scalar_one_or_none()
+        # The final, and the match for the third place when the bracket has one.
+        final_m = the_one("W", _total_rounds_for(t))
+        tp_m = the_one("TP")
         if not final_m or final_m.status not in finished_states:
             return
         if tp_m and tp_m.status not in finished_states:
@@ -3290,7 +3780,7 @@ async def _maybe_complete_tournament(db: AsyncSession, t: Tournament) -> None:
                         "SELECT 1 FROM ranked_series rs "
                         "JOIN tournament_matches tm ON tm.series_id = rs.id "
                         "WHERE tm.tournament_id = :tid "
-                        "AND rs.invalidated_at IS NOT NULL LIMIT 1"),
+                        "AND " + _SERIES_REVERSED_SQL + " LIMIT 1"),
                         {"tid": str(t.id)})).first():
                     raise _FillerProvenanceReversed()
     except _FillerProvenanceReversed:
@@ -3306,7 +3796,7 @@ async def _maybe_complete_tournament(db: AsyncSession, t: Tournament) -> None:
         # that triggered it. The proven reachable case is a deadlock
         # (SQLSTATE 40P01): the FOR SHARE veto's series->player lock edges
         # can cycle against a player->series writer (the admin reversal,
-        # the anti-cheat retro-invalidation), Postgres picks this
+        # give_back_game), Postgres picks this
         # transaction as victim, and before this catch the error escaped
         # through the report hook's advance savepoint — the deciding
         # series was already durably committed by submit_match, so the
@@ -3540,6 +4030,9 @@ async def _ensure_next_tournament(db: AsyncSession) -> None:
         min_players=8,
         max_players=16,
         created_by="cron",
+        # DESIGN 12 Q6 (default): a rule set on one async tournament carries on
+        # to the next; the first one starts as 'tiebreak'.
+        noshow_policy=(last_async.noshow_policy if last_async else "tiebreak"),
     )
     db.add(at)
     print(f"[TOURNAMENT-CRON] Created async tournament, signups until {async_lock_at.isoformat()}")
@@ -3756,6 +4249,10 @@ async def tournament_tick() -> None:
                     if not t or t.status != "running":
                         return
                     await _apply_no_show_forfeits(db, _tid)
+                    # The asks after unplayed matches, before the activation: a
+                    # match decided here is followed by its next one in this tick.
+                    import tournament_noshow as _noshow  # late: the module imports this one
+                    await _noshow.advance_asks(db, _tid)
                     await _activate_ready_matches(db, _tid)
                     if t.kind == "async":
                         await _enqueue_deadline_checkin_notices(db, t)
@@ -3784,6 +4281,14 @@ async def tournament_tick() -> None:
                         await _enqueue_match_ready_notices(db, t, _rm)
                     await _maybe_complete_tournament(db, t)
                 await _safe(f"run:{tid}", _run)
+
+                # A match whose series ended and whose bracket did not move: the
+                # staff channel is told once. A unit of its own, so that it runs
+                # also when the unit above fails.
+                async def _stuck(db, _tid=tid):
+                    import tournament_stuck as _stuck_matches  # late: the module imports this one
+                    await _stuck_matches.report_stuck(db, _tid)
+                await _safe(f"stuck:{tid}", _stuck)
         except Exception as e:
             print(f"[TOURNAMENT-TICK] Outer error: {e}")
 
@@ -3806,6 +4311,52 @@ async def _decided_series_takes_precedence(db: AsyncSession, m: TournamentMatch)
         "AND invalidated_at IS NULL LIMIT 1"),
         {"sid": str(m.series_id)})).first()
     return row is not None
+
+
+async def give_back_game(db: AsyncSession, series, game, reported_id) -> bool:
+    """The rule about short games voided `game` as the game `reported_id` came in
+    (main._check_anti_cheat). False: no bracket's series, the caller voids it with
+    its game. True: a bracket's series is never voided by the rule. While it is
+    open it gives the voided game back, and the next game of the pair counts, so
+    nobody has to decide anything for the bracket to go on. A series that was
+    decided keeps its score, its winner and all that hangs on them (the bracket,
+    ratings, bets, packs): the bracket may have moved on by it, and a decided
+    series cannot be played again. So does the series of a match that has ended: a
+    forfeit leaves it 'active', and no game counts for it any more.
+
+    One record in the staff's log says which games were voided and what the series
+    did; its failure never stops the report.
+
+    The caller holds both players' rows, as every writer of a series' score does;
+    the series row is taken by the UPDATE, players before series."""
+    if not series.is_tournament:
+        return False
+    sid, pair, winner = series.id, [series.player1_id, series.player2_id], game.winner_id
+    before = f"{series.p1_series_wins}-{series.p2_series_wins}"
+    after = (await db.execute(text(
+        "UPDATE ranked_series"
+        "   SET p1_series_wins = GREATEST(0, p1_series_wins"
+        "                        - CASE WHEN player1_id = CAST(:w AS uuid) THEN 1 ELSE 0 END),"
+        "       p2_series_wins = GREATEST(0, p2_series_wins"
+        "                        - CASE WHEN player2_id = CAST(:w AS uuid) THEN 1 ELSE 0 END)"
+        " WHERE id = CAST(:sid AS uuid) AND status = 'active' AND winner_id IS NULL AND invalidated_at IS NULL"
+        "   AND NOT EXISTS (SELECT 1 FROM tournament_matches tm"
+        "                    WHERE tm.series_id = ranked_series.id AND tm.ended_at IS NOT NULL)"
+        " RETURNING p1_series_wins, p2_series_wins"),
+        {"sid": str(sid), "w": None if winner is None else str(winner)})).first()
+    await db.refresh(series, ["p1_series_wins", "p2_series_wins"])   # two of its games can be voided by one report
+    from main import _modlog_steam_ids, _modlog_write  # late: main imports this module
+    try:
+        async with db.begin_nested():
+            await _modlog_write(
+                db, actor="system", action="bracket_games_void", affected=await _modlog_steam_ids(db, pair),
+                target_match_id=game.id, target_series_id=sid, reason="short_duration_pattern",
+                details={"match_ids": [str(game.id), str(reported_id)], "open": after is not None,
+                         "score_before": before,
+                         "score_after": before if after is None else f"{after[0]}-{after[1]}"})
+    except Exception as ex:
+        print(f"[TOURNAMENT] the record of a voided game of series {sid} failed: {ex}")
+    return True
 
 
 async def _acquire_tournament_match_action_lock(
@@ -4008,6 +4559,20 @@ async def handle_tournament_checkin_response(
         return {"ok": True, "result": "match_closed", "new_deadline_epoch": None}
     if answer == "yes" and m.deadline_at is None:
         return {"ok": True, "result": "match_closed", "new_deadline_epoch": None}
+    if answer == "yes":
+        # The deadline is over and one of the two was banned at it, or the opponent is since:
+        # that decides the match at the next tick, and a later deadline would ask again.
+        # Behind the deadline a ban that is just being written could be such a one: then
+        # nothing is written, and the player presses again. The opponent's key is asked for
+        # without a wait: this transaction has the match, and a report waits for that.
+        busy = await _a_ban_is_being_written(db, caller_signup, opponent_signup)
+        seen = await _evidence(db, caller_signup, opponent_signup, m.deadline_at)
+        if seen.over and busy:
+            raise HTTPException(status_code=503, detail="Something about this match is being saved right now. "
+                                                        "Please press the button again in a moment")
+        if seen.over and (seen.word(caller_signup) or seen.word(opponent_signup)
+                          or str(opponent_signup.id) in seen.banned):
+            return {"ok": True, "result": "match_closed", "new_deadline_epoch": None}
 
     if not await _record_tournament_match_checkin(
             db, m, caller_signup.player_id, stored_answer):
@@ -4084,7 +4649,9 @@ async def _record_self_forfeit(db: AsyncSession, m: TournamentMatch,
     row and pulls ready_deadline_at to now so the sweep visits promptly.
     Callers hold the match action lock + row lock and have verified:
     tournament running, caller is a participant on THIS match, caller not
-    banned, m.status == 'ready', and no decided series takes precedence.
+    banned, m.status == 'ready' (or its short ask is open, and then
+    tournament_noshow.advance_asks reads the evidence), and no decided series
+    takes precedence.
 
     STICKY/idempotent: an already-stored concession returns
     'forfeit_recorded' again without rewriting (a replayed button or a
@@ -4120,6 +4687,20 @@ async def _record_self_forfeit(db: AsyncSession, m: TournamentMatch,
     return "forfeit_recorded"
 
 
+async def _match_kind(db: AsyncSession, m: TournamentMatch) -> Optional[str]:
+    """The kind of this match's tournament, or None when it cannot be read.
+    A caller whose next write cannot be taken back leaves the match alone on
+    None; _match_is_async keeps its own answer for that case."""
+    try:
+        async with db.begin_nested():
+            return (await db.execute(
+                text("SELECT kind FROM tournaments WHERE id = :tid"),
+                {"tid": str(m.tournament_id)})).scalar_one_or_none()
+    except Exception as ex:
+        print(f"[TOURNAMENT] kind lookup failed for match {m.id}: {ex}")
+        return None
+
+
 async def _match_is_async(db: AsyncSession, m: TournamentMatch) -> bool:
     """True when this match belongs to an ASYNC tournament.
 
@@ -4129,17 +4710,10 @@ async def _match_is_async(db: AsyncSession, m: TournamentMatch) -> bool:
     i.e. keep the old readiness behaviour — because a stalled async bracket is
     recoverable by an admin, while a wrongly-forfeited sync match is not.
     """
-    try:
-        async with db.begin_nested():
-            return (await db.execute(
-                text("SELECT kind FROM tournaments WHERE id = :tid"),
-                {"tid": str(m.tournament_id)})).scalar_one_or_none() == "async"
-    except Exception as ex:
-        print(f"[TOURNAMENT] kind lookup failed for match {m.id}: {ex}")
-        return False
+    return await _match_kind(db, m) == "async"
 
 
-async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: datetime) -> None:
+async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch) -> None:
     """Resolve ONE overdue ready match (decided-series SKIP / ban forfeit /
     no-show forfeit — the sweep never advances a series itself, see the
     detector's docstring). Extracted from the sweep loop so each match
@@ -4166,8 +4740,10 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
               f"{m.series_id} present but unadvanced (crashed hook?) — "
               f"leaving it strictly alone; admin follow-up if it stays wedged")
         return
-    p1 = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == m.p1_signup_id))).scalar_one_or_none()
-    p2 = (await db.execute(select(TournamentSignup).where(TournamentSignup.id == m.p2_signup_id))).scalar_one_or_none()
+    seats = {s.id: s for s in (await db.execute(select(TournamentSignup).where(
+        TournamentSignup.id.in_([m.p1_signup_id, m.p2_signup_id]))
+        .execution_options(populate_existing=True))).scalars().all()}
+    p1, p2 = seats.get(m.p1_signup_id), seats.get(m.p2_signup_id)
     await _assert_tournament_service_policy(
         db, player_ids=[p.player_id for p in (p1, p2) if p is not None])
     # Round-21 find 1 + round-22 find 1: an active ban is the tournament
@@ -4180,10 +4756,42 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
     # version disabled the in-play grace for BOTH seats, letting a 120s
     # heartbeat gap (crash/relaunch — the case the grace exists for)
     # double-forfeit the innocent leader.
-    # A removed account (`removed`) is treated as a banned one; bool() keeps
-    # the comparison below about refused-or-not, whichever word each seat got.
-    p1_banned = p1 is not None and bool(await _player_id_banned(db, p1.player_id))
-    p2_banned = p2 is not None and bool(await _player_id_banned(db, p2.player_id))
+    # WHO IS OUT: a removed account, and one that was banned at this match's REAL deadline, once
+    # that has come. A match the Forfeit button brought here early has it still ahead, and no ban
+    # counts in it yet. WHO LOSES THIS MATCH ONLY: the one of the two who was banned since
+    # ("later"). bool() below asks about refused-or-not, whichever word each seat got.
+    if await _a_ban_is_being_written(db, p1, p2):
+        return
+    # The keys come before the reading, as in the ask: when its moment finds the real deadline
+    # over, every ban that was in force at it is in it. It is the one moment of the decision: for
+    # the bans, for who is there, for the end, and for whether the match is due at all.
+    seen = await _evidence(db, p1, p2, _ban_moment(m))
+    now = seen.at
+    if m.ready_deadline_at is not None and m.ready_deadline_at > now:
+        return
+    p1_word, p2_word = seen.word(p1), seen.word(p2)
+    if seen.over and not (p1_word or p2_word) and p1 is not None and p2 is not None:
+        p1_word, p2_word = _one_banned_since(seen, p1, p2)
+    later = "later" in (p1_word, p2_word)
+    if (p1_word or p2_word) and p1 is not None and p2 is not None:
+        # A CONCESSION COMES BEFORE A BAN, also on a late tick: when the opponent
+        # of a banned player gave this match up, the match goes the way of any
+        # concession; the banned player goes on unmarked and is asked again at
+        # the deadline of his next match. A banned player who gave up himself
+        # gains nothing by it, and a REMOVED account never comes back: both
+        # stay refused.
+        _gave_up = await _match_checkin_answers(db, m, [p1.player_id, p2.player_id])
+        if _gave_up is None:
+            print(f"[TOURNAMENT] SWEEP SKIP match {m.id}: check-in "
+                  f"evidence unreadable beside a ban - retrying next tick")
+            return
+        _p1_gave_up = _gave_up.get(p1.player_id) == "self_forfeit"
+        _p2_gave_up = _gave_up.get(p2.player_id) == "self_forfeit"
+        if p1_word in ("banned", "later") and _p2_gave_up and not _p1_gave_up:
+            p1_word = ""
+        elif p2_word in ("banned", "later") and _p1_gave_up and not _p2_gave_up:
+            p2_word = ""
+    p1_banned, p2_banned = bool(p1_word), bool(p2_word)
     if p1_banned != p2_banned:
         # Round-24 find 1: re-check AFTER observing the ban — ban-visible
         # implies any deciding series committed first (shared identity-
@@ -4197,18 +4805,17 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
         winner_sid = m.p2_signup_id if p1_banned else m.p1_signup_id
         if winner_sid is not None:
             banned_sig = p1 if p1_banned else p2
-            if banned_sig is not None:
-                banned_sig.forfeited = True
-                await _recompute_player_penalty(db, banned_sig.player_id)
+            if banned_sig is not None and (p1_word or p2_word) != "later":
+                _disqualify(banned_sig, now)
             m.winner_signup_id = winner_sid
             m.status = "forfeit"
             m.ended_at = now
             await _apply_terminal_transitions(db, m, winner_sid)
-            await _enqueue_match_completion_notices(db, m)
+            await _enqueue_match_completion_notices(db, m, cause={"later": "nostart_ban"}.get(p1_word or p2_word))
             return
         # Defensive: no opposing seat to award — fall through; the
         # banned seat still reads as not-ready below.
-    series_started = False
+    series_started = in_play = False
     checkin_answers: dict[uuid.UUID, str] = {}
     if p1_banned and p2_banned:
         # Both banned: no in-play grace (their games no longer record);
@@ -4220,38 +4827,21 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
         p1_ready = False
         p2_ready = False
     else:
-        # Neither seat banned (the one-banned case resolved above):
-        # PRODUCTION behavior, untouched — the 45-minute in-play grace
-        # applies unconditionally.
+        # Neither seat banned (the one-banned case resolved above): the
+        # in-play grace applies. It is read here and obeyed behind the
+        # concession, which it does not hold.
         if m.series_id is not None:
-            recent = (await db.execute(
-                text("SELECT 1 FROM matches WHERE series_id = :sid "
-                     "AND ended_at > NOW() - INTERVAL '45 minutes' LIMIT 1"),
-                {"sid": str(m.series_id)})).first()
-            if recent:
-                return  # BO3 actively in progress — not a no-show
+            in_play = await _game_just_ended(db, m)
             series_started = (await db.execute(
                 text("SELECT 1 FROM matches WHERE series_id = :sid LIMIT 1"),
                 {"sid": str(m.series_id)})).first() is not None
-        # Round-23 find 4: production loaded the signup rows AFTER the
-        # grace queries, so a /ready heartbeat committing during them
-        # was observed. The rows above were loaded early for the ban
-        # check; re-read at the decision point with populate_existing
-        # (a plain re-select returns the identity-mapped object with
-        # its STALE attributes) so an irreversible forfeit never fires
-        # on a pre-grace snapshot.
-        p1 = (await db.execute(select(TournamentSignup).where(
-            TournamentSignup.id == m.p1_signup_id)
-            .execution_options(populate_existing=True))).scalar_one_or_none()
-        p2 = (await db.execute(select(TournamentSignup).where(
-            TournamentSignup.id == m.p2_signup_id)
-            .execution_options(populate_existing=True))).scalar_one_or_none()
-        p1_ready = bool(p1 and p1.ready_at and (now - p1.ready_at).total_seconds() <= READY_STALE_SECONDS) and not p1_banned
-        p2_ready = bool(p2 and p2.ready_at and (now - p2.ready_at).total_seconds() <= READY_STALE_SECONDS) and not p2_banned
-        # Check-in evidence is deliberately below the decided-series and
-        # in-play-grace returns above. It can resolve a genuinely idle match,
-        # but it cannot erase a result that committed or a live game whose
-        # report is still arriving.
+        # Both beats and the moment are of ONE statement (_evidence): of two seats
+        # that come back together neither is read as there without the other, and a
+        # beat that ran out is never counted beside one that came later.
+        p1_ready = _seat_is_there(p1, now) and not p1_banned
+        p2_ready = _seat_is_there(p2, now) and not p2_banned
+        # Check-in evidence is deliberately below the decided-series return
+        # above: it cannot erase a result that committed.
         if not p1_banned and not p2_banned and p1 is not None and p2 is not None:
             _answers = await _match_checkin_answers(
                 db, m, [p1.player_id, p2.player_id])
@@ -4266,19 +4856,37 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
                 # skip this match entirely; the next 30s tick retries. A
                 # persistently failing read wedges the deadline visibly
                 # (this line, every tick) — conservative beats a silent
-                # wrong resolution (#288). Ban branches are unaffected:
-                # they resolved above without evidence, by design.
+                # wrong resolution (#288). The read beside a ban, above,
+                # answers a failure the same way.
                 print(f"[TOURNAMENT] SWEEP SKIP match {m.id}: check-in "
                       f"evidence unreadable — no resolution under unknown "
                       f"concession state; retrying next tick")
                 return
             checkin_answers = _answers
+        # A FIGHT THAT RUNS IN THE MATCH'S ROOM comes before everything below: a
+        # concession, who is there, the lead, the ask and the tie. In a long fight
+        # no ready beat need come, and the report of it would be refused once the
+        # match is decided. It is the room of a match with a start time, the one
+        # that _fight_running reads for this match. What
+        # bounds the wait: a row of the spectator registry counts for
+        # FIGHT_FRESH_MINUTES after its last battle attest, and the attest route
+        # takes one only with exactly these two players in the room. So when the
+        # fight is over, or one of them left, the match is decided at the first
+        # tick behind those five minutes, unless the fight's own report came first.
+        # It holds no ban: one that stood at the deadline has decided above, lifted
+        # since or not, and with one of them banned since the report would be refused.
+        import tournament_noshow as _noshow  # late: the module imports this one
+        if not later and await _noshow._fight_running(db, m):
+            return
     # ── Match-scoped self-forfeit consumption (forfeit rebuild, Aug 22) ──
     # Placement contract, every clause deliberate:
-    #  * AFTER the ban branches — bans resolve first (r2-verified ordering),
-    #    and the evidence dict above is only ever loaded on the no-ban
-    #    path, so this whole branch is inert when any seat is banned;
-    #  * AFTER the in-play grace and the fresh signup re-read;
+    #  * AFTER the ban branches, which let a match pass whose banned player's
+    #    opponent conceded (see "a concession comes before a ban" above): that
+    #    seat stands here as not banned. While any other ban stands, the
+    #    evidence dict above is never loaded and this branch is inert;
+    #  * AFTER the reading of who is there, and BEFORE the in-play grace: that
+    #    holds the timers, and a concession is no timer. Only the fight above
+    #    holds it;
     #  * BEFORE the both-ready return (a both-ready sync pair with a
     #    recorded concession would otherwise spin on this expired deadline
     #    forever) and BEFORE every readiness branch (a conceder whose
@@ -4312,11 +4920,11 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
             winner_id = m.p2_signup_id if _p1_conceded else m.p1_signup_id
             m.winner_signup_id = winner_id
             m.status = "forfeit"
-            # clock_timestamp, not the sweep-start snapshot (Phase B r1
-            # find 6): this transaction can wait on the forfeit request's
-            # row lock, and the terminal stamp must not predate the very
-            # evidence that caused it. Same rule as the intent branch.
-            m.ended_at = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+            # The end is the decision's own moment, the one that the deadline and
+            # the bans were asked at: no later clock, or the end could stand behind
+            # a deadline that was not over when it was asked. The concession was
+            # written under the match's row, so it is never younger than this.
+            m.ended_at = now
             await _apply_terminal_transitions(db, m, winner_id)
             await _enqueue_match_completion_notices(db, m, cause="self_forfeit")
             print(f"[TOURNAMENT] match {m.id} resolved by self-forfeit: "
@@ -4353,16 +4961,23 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
                 winner_id = m.p2_signup_id
         m.status = "double_forfeit"
         m.winner_signup_id = winner_id
-        # Same clock_timestamp rule as the single-concession write above.
-        m.ended_at = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+        # The decision's moment, as in the single concession above.
+        m.ended_at = now
         await _apply_terminal_transitions(db, m, winner_id)
         await _enqueue_match_completion_notices(db, m, cause="mutual_concession")
         print(f"[TOURNAMENT] match {m.id} resolved by MUTUAL self-forfeit: "
               f"double_forfeit, carrier {winner_id}, no flags or penalties "
               f"(both conceded)")
         return
+    if in_play:
+        return  # BO3 actively in progress — not a no-show
     if p1_ready and p2_ready and not await _match_is_async(db, m):
-        return  # both ready, client will start match
+        # Both ready: the client will start the match. When it has not for ten
+        # minutes past the deadline, the two are asked who goes on (one of
+        # them cannot get into the room).
+        import tournament_noshow as _noshow  # late: the module imports this one
+        await _noshow.enter_both_ready(db, m, p1, p2, now)
+        return
     # ASYNC IS DEADLINE-ONLY (Codex round 3, HIGH). For a SYNC match "both
     # ready" means the pair is present at the scheduled instant and the clients
     # are about to be put in a room, so returning is right. For ASYNC it is not
@@ -4374,6 +4989,26 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
     # Hiding the Ready Up button client-side does not fix it: the heartbeat is
     # separate, and an old client keeps sending it regardless. The deadline has
     # to be resolved server-side without consulting readiness.
+    # Being there comes FIRST only for a tournament with a start time. An async
+    # match had days: a lead in its games, then an answer or being online now,
+    # decide it below, so the player who only has the game open does not pass
+    # the leader. When exactly one seat is online the kind therefore decides
+    # who goes on, and an unreadable kind leaves the match for the next tick.
+    presence_first = False
+    if p1_ready != p2_ready:
+        _kind = await _match_kind(db, m)
+        if _kind is None:
+            print(f"[TOURNAMENT] SWEEP SKIP match {m.id}: tournament kind "
+                  f"unreadable - retrying next tick")
+            return
+        presence_first = _kind != "async"
+    if p1 and p2 and not (p1_banned or p2_banned) and not (p1_ready and p2_ready):
+        # Each was there at the deadline of a match with a start time, or after it,
+        # not always at one time, and one of them, or both, fell silent since: the
+        # two are asked, and no timer puts anybody out.
+        import tournament_noshow as _noshow  # late: the module imports this one
+        if await _noshow.enter_fallen_silent(db, m, p1, p2):
+            return
     # Round-24 find 1 (tail): last-moment authority recheck before the
     # irreversible no-show writes — a deciding result that committed
     # during this iteration's queries must never be forfeited over.
@@ -4386,106 +5021,110 @@ async def _resolve_overdue_match(db: AsyncSession, m: TournamentMatch, now: date
               f"{m.series_id} present but unadvanced (crashed hook?) — "
               f"leaving it strictly alone; admin follow-up if it stays wedged")
         return
-    if p1_ready and not p2_ready:
-        if p2:
-            p2.forfeited = True
-            await _recompute_player_penalty(db, p2.player_id)
-        m.winner_signup_id = m.p1_signup_id
-        m.status = "forfeit"
-        m.ended_at = now
-        await _apply_terminal_transitions(db, m, m.winner_signup_id)
-        await _enqueue_match_completion_notices(db, m)
-    elif p2_ready and not p1_ready:
-        if p1:
-            p1.forfeited = True
-            await _recompute_player_penalty(db, p1.player_id)
-        m.winner_signup_id = m.p2_signup_id
-        m.status = "forfeit"
-        m.ended_at = now
-        await _apply_terminal_transitions(db, m, m.winner_signup_id)
-        await _enqueue_match_completion_notices(db, m)
-    else:
-        # Mutual no-show. If the BO3 was STARTED, the series-score leader
-        # advances (July 20 item 7 — enforces the async 7-day deadline by
-        # score and never punishes a mid-BO3 leader for the leaver);
-        # otherwise/at even score, the same penalty-aware tiebreak as
-        # _activate_ready_matches — bracket progresses either way.
-        winner_id = None
-        if series_started and p1 and p2:
-            # Round-34 find 1 (bracket-only half): an INVALIDATED series'
-            # preserved partial score is not carrier authority — fall to the
-            # penalty/UUID tiebreak instead. (The monetization half is closed
-            # structurally: double_forfeit never mints podium.)
-            srow = (await db.execute(
-                text("SELECT player1_id, player2_id, p1_series_wins, p2_series_wins "
-                     "FROM ranked_series WHERE id = :sid "
-                     "AND invalidated_at IS NULL"),
-                {"sid": str(m.series_id)})).first()
-            if srow is not None and srow.p1_series_wins != srow.p2_series_wins:
-                leader_pid = srow.player1_id if srow.p1_series_wins > srow.p2_series_wins else srow.player2_id
-                if p1.player_id == leader_pid:
-                    winner_id = m.p1_signup_id
-                elif p2.player_id == leader_pid:
-                    winner_id = m.p2_signup_id
-        # Check-in evidence sits immediately before the legacy penalty/UUID
-        # tiebreak. A real partial-series lead remains the stronger existing
-        # authority; otherwise exactly one intent-bearing seat wins a normal
-        # single forfeit and the silent seat receives the no-show mark.
-        if (winner_id is None and not p1_banned and not p2_banned
-                and p1 is not None and p2 is not None):
-            p1_intent = checkin_answers.get(p1.player_id) in _CHECKIN_INTENT_ANSWERS
-            p2_intent = checkin_answers.get(p2.player_id) in _CHECKIN_INTENT_ANSWERS
-            if p1_intent != p2_intent:
-                winner_id = m.p1_signup_id if p1_intent else m.p2_signup_id
-                silent = p2 if p1_intent else p1
-                silent.forfeited = True
-                await _recompute_player_penalty(db, silent.player_id)
-                m.winner_signup_id = winner_id
-                m.status = "forfeit"
-                m.ended_at = (await db.execute(select(func.clock_timestamp()))).scalar_one()
-                await _apply_terminal_transitions(db, m, winner_id)
-                await _enqueue_match_completion_notices(db, m)
-                return
-
-        # Both-or-neither intent preserves the existing mutual-no-show writes:
-        # every non-ready seat is marked and the carrier stays double_forfeit.
-        if not p1_ready and p1:
-            p1.forfeited = True
-            await _recompute_player_penalty(db, p1.player_id)
-        if not p2_ready and p2:
-            p2.forfeited = True
-            await _recompute_player_penalty(db, p2.player_id)
-        if winner_id is None:
-            winner_id = m.p1_signup_id
-            if p1 and p2:
-                if p2.penalty_at_signup < p1.penalty_at_signup:
-                    winner_id = m.p2_signup_id
-                elif p1.penalty_at_signup == p2.penalty_at_signup and str(m.p2_signup_id) < str(m.p1_signup_id):
-                    winner_id = m.p2_signup_id
-        m.status = "double_forfeit"
+    # WHO GOES ON, in this order; the first that answers decides:
+    #   1. a start time and exactly one seat online: that seat;
+    #   2. one seat leads the played games of a series that is not voided: the
+    #      leader, wherever he is now;
+    #   3. exactly one seat has something for itself - one of the three check-in
+    #      answers, or being online - and the other has nothing: that seat.
+    # He wins with status 'forfeit', never 'double_forfeit' (whose winner is a
+    # bookkeeping carrier and gets no first place), and is NEVER marked: the
+    # mark forfeits every later match of its holder at activation. The other
+    # seat is marked only when it is away, and not when a ban that began after
+    # the deadline keeps it away (_away_by_a_later_ban).
+    # Two refused seats take none of this: they go to the tie rule below, both
+    # marked, a leader among them only as the carrier.
+    refused = p1_banned or p2_banned
+    winner_id = None
+    if presence_first:
+        winner_id = m.p1_signup_id if p1_ready else m.p2_signup_id
+    if winner_id is None and series_started and p1 and p2:
+        # Round-34 find 1 (bracket-only half): an INVALIDATED series'
+        # preserved partial score is no authority for who goes on.
+        srow = (await db.execute(
+            text("SELECT player1_id, player2_id, p1_series_wins, p2_series_wins "
+                 "FROM ranked_series WHERE id = :sid "
+                 "AND invalidated_at IS NULL"),
+            {"sid": str(m.series_id)})).first()
+        if srow is not None and srow.p1_series_wins != srow.p2_series_wins:
+            leader_pid = srow.player1_id if srow.p1_series_wins > srow.p2_series_wins else srow.player2_id
+            if p1.player_id == leader_pid:
+                winner_id = m.p1_signup_id
+            elif p2.player_id == leader_pid:
+                winner_id = m.p2_signup_id
+    if winner_id is None and not refused:
+        p1_has = p1_ready or (p1 is not None and checkin_answers.get(p1.player_id) in _CHECKIN_INTENT_ANSWERS)
+        p2_has = p2_ready or (p2 is not None and checkin_answers.get(p2.player_id) in _CHECKIN_INTENT_ANSWERS)
+        if p1_has != p2_has:
+            winner_id = m.p1_signup_id if p1_has else m.p2_signup_id
+    if winner_id is not None and not refused:
+        loser, loser_ready = (p2, p2_ready) if winner_id == m.p1_signup_id else (p1, p1_ready)
+        absent = loser is not None and not loser_ready and not _away_by_a_later_ban(seen, loser)
         m.winner_signup_id = winner_id
+        m.status = "forfeit"
+        # The decision's moment, as in the concession's write above. The end stands
+        # BEFORE the miss is counted: the count asks whether a called-up player's
+        # message came before it.
         m.ended_at = now
+        if absent:
+            loser.forfeited = True
+            await _recompute_player_penalty(db, loser.player_id)
         await _apply_terminal_transitions(db, m, winner_id)
         await _enqueue_match_completion_notices(db, m)
+        return
+
+    # A tournament whose policy is 'ask' asks the two players instead of the tie
+    # rule below: each has something for himself, or neither has. Not two
+    # refused seats: neither could play on.
+    if winner_id is None and not refused and p1 and p2:
+        import tournament_noshow as _noshow  # late: the module imports this one
+        if await _noshow.enter_after_deadline(db, m, p1, p2):
+            return
+
+    # The tie: each seat has something, or neither has anything (or both are
+    # refused). Every seat that is away is marked, the carrier too - a refused
+    # one as disqualified, not as absent; one that a later ban keeps away is not
+    # marked - and the penalty, then the signup id, names the carrier.
+    out = []
+    for _sig, _there, _refused in ((p1, p1_ready, p1_banned), (p2, p2_ready, p2_banned)):
+        if _sig is not None and not _there and (_refused or not _away_by_a_later_ban(seen, _sig)):
+            out.append((_sig, _refused))
+    if winner_id is None:
+        winner_id = m.p1_signup_id
+        if p1 and p2:
+            if p2.penalty_at_signup < p1.penalty_at_signup:
+                winner_id = m.p2_signup_id
+            elif p1.penalty_at_signup == p2.penalty_at_signup and str(m.p2_signup_id) < str(m.p1_signup_id):
+                winner_id = m.p2_signup_id
+    m.status = "double_forfeit"
+    m.winner_signup_id = winner_id
+    # The decision's moment, and before the misses, as in the forfeit above.
+    m.ended_at = now
+    for _sig, _refused in out:
+        if _refused:
+            _disqualify(_sig, now)
+        else:
+            _sig.forfeited = True
+            await _recompute_player_penalty(db, _sig.player_id)
+    await _apply_terminal_transitions(db, m, winner_id)
+    await _enqueue_match_completion_notices(db, m)
 
 
 async def _apply_no_show_forfeits(db: AsyncSession, tournament_id: uuid.UUID) -> None:
-    """For every 'ready' match past ready_deadline_at, check both signups'
-    ready_at heartbeats. If a signup isn't ready, mark it forfeited; if only
-    one side is ready, the other side's match becomes a forfeit win.
+    """Decide every 'ready' match past ready_deadline_at that nobody finished:
+    _resolve_overdue_match says who goes on, and who is marked as absent.
 
     July 20 item 7: a match whose SERIES has a game reported RECENTLY is IN
     PLAY, not a no-show — matches never leave 'ready' during a live BO3, so
     this sweep used to run against players mid-game forever, and one >60s
     heartbeat gap (a crash + relaunch takes longer) forfeited the player out
     of the ENTIRE bracket via the forfeited-flag cascade. The grace is TIME-
-    BOUNDED (45 min since the last reported game): an unconditional skip
+    BOUNDED (_game_just_ended), and it holds no concession: an unconditional skip
     would wedge the bracket forever on an abandoned mid-BO3 (no 1v1 DC
     endpoint completes tournament series server-side, and this sweep is also
-    how the async 7-day deadline is enforced). Past the window the normal
-    heartbeat forfeit applies — a still-present survivor wins; if BOTH are
-    gone, the series-score LEADER advances (penalty tiebreak only at even
-    score) so a mid-BO3 leader isn't punished by the leaver."""
+    how the async 7-day deadline is enforced). Past the window
+    the match is decided: with a start time the one who is there goes on, else
+    the leader of the played games does, there or not, and is never marked."""
     now = datetime.now(timezone.utc)
     # Round-26 find 2 (#204): ONE match per transaction. The old shape
     # locked every overdue match up front and retained each advancement's
@@ -4504,11 +5143,12 @@ async def _apply_no_show_forfeits(db: AsyncSession, tournament_id: uuid.UUID) ->
              .where(TournamentMatch.id == _mid)
              .with_for_update()
              .execution_options(populate_existing=True))).scalar_one_or_none()
+        now = datetime.now(timezone.utc)   # behind the wait for the row: is it due still
         if (m is None or m.status != "ready"
                 or m.ready_deadline_at is None or m.ready_deadline_at > now):
             await db.commit()
             continue
-        await _resolve_overdue_match(db, m, now)
+        await _resolve_overdue_match_or_leave(db, m)
         await db.commit()
 
 
@@ -4696,6 +5336,14 @@ async def signup(tournament_id: uuid.UUID, req: TournamentSignupRequest,
             await _replace_time_votes(db, t, player.id, slots)
             await db.commit()
         return await _build_current_response(db, t, player)
+    # A new entry ends at lock_at itself, not at the tick that locks some time
+    # after it. Read under the lifecycle lock: a push-back moved lock_at before
+    # this line or waits for this sign-up.
+    if t.lock_at is not None and datetime.now(timezone.utc) >= t.lock_at:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Sign-ups for the {_kind_label(t.kind)} tournament closed at "
+                   f"{t.lock_at.astimezone(timezone.utc):%H:%M} UTC.")
     if t.kind == "sync":
         await _replace_time_votes(db, t, player.id, slots)
     penalty = await _recompute_player_penalty(db, player.id)
@@ -4971,6 +5619,43 @@ async def unsignup(tournament_id: uuid.UUID, req: TournamentSignupRequest,
     return await _build_current_response(db, t, player)
 
 
+def _called_up_text(t: Tournament) -> str:
+    """The message to a player who moves up from the waiting list after the lock. `then` names the order of _resolve_overdue_match."""
+    if t.kind == "async":
+        when = "It starts now, and there is no set time to be online: you get a message with your opponent and the deadline of each match."
+        then = (f"A match is open for {ASYNC_MATCH_DEADLINE_DAYS} days from the moment it is ready. If it is not finished then: the player who leads the series goes on; else the one who "
+                "answered the check-in or has the game open, if the other did neither; else you can both be asked who goes on, or the one who missed the smaller share of tournaments does.")
+    else:
+        import tournament_noshow as _noshow  # late: the module imports this one
+        when = f"It starts {_dts(t.scheduled_start_ts or t.default_start_ts)}. Have ROUNDS open at the main menu by then; the mod connects you to your matches."
+        then = (f"A match waits {MATCH_READY_GRACE_SECONDS * 2 // 60} minutes from the moment it is ready. If it is not finished then and no fight runs: you are both asked who goes on, if you "
+                f"were both there: {_noshow.SHORT_WAIT_MINUTES} minutes later, or as soon as one of you is gone. Else the one who has the game open goes on, else the player who leads the series, else the one who missed the smaller share of tournaments.")
+    more = "; after the first loss you still have one in the losers' bracket" if t.format == "double_elim_bo3" else ""  # one press of Forfeit gives up one match (forfeit_match)
+    return (f"You are in: a place in the {_kind_label(t.kind)} tournament became free, and you move up from the waiting list. {when}\n"
+            f"{then} For {IN_PLAY_MINUTES} minutes after a game of the match the time decides nothing.\n"
+            f"If you cannot play: press Forfeit in the game (F5, Tournaments) for each of your matches when it is ready{more}. That costs no penalty. If you neither play a match "
+            f"nor press Forfeit for it, you can lose it. If your game is also closed when the time for it is over, you can be out of the whole tournament, and that counts as a no-show.")
+
+
+async def _tell_called_up(db: AsyncSession, t: Tournament, player_id: uuid.UUID) -> None:
+    """Queue that message, and keep which one it was: _recompute_player_penalty
+    asks whether it was sent. Both rows stand or fall with the promotion itself.
+    The notice is only that link; notified_at is set at once, so the bot's
+    notice feed never hands it out."""
+    await db.execute(text("""
+        WITH dm AS (
+            INSERT INTO pending_dms (steam_id, content)
+            SELECT p.steam_id, CAST(:c AS text) FROM players p WHERE p.id = CAST(:pid AS uuid)
+            RETURNING id
+        )
+        INSERT INTO tournament_notices (tournament_id, player_id, notice_type, payload, notified_at)
+        SELECT CAST(:tid AS uuid), CAST(:pid AS uuid), 'called_up',
+               CAST(jsonb_build_object('dm_id', dm.id) AS text), NOW() FROM dm
+        ON CONFLICT (tournament_id, player_id, notice_type)
+            DO UPDATE SET payload = EXCLUDED.payload, notified_at = EXCLUDED.notified_at
+    """), {"c": _called_up_text(t), "pid": player_id, "tid": t.id})
+
+
 async def _handle_leaving_signup(db: AsyncSession, tournament_id: uuid.UUID, leaving_signup_id: uuid.UUID) -> None:
     """Leave-during-locked handler. A leaver holding NO bracket seat
     (demoted or lock-excluded rows) is simply deleted. Otherwise: promote
@@ -5060,6 +5745,7 @@ async def _handle_leaving_signup(db: AsyncSession, tournament_id: uuid.UUID, lea
                 m.p2_signup_id = spec.id
                 if m.winner_signup_id == leaving_signup_id:
                     m.winner_signup_id = spec.id
+        await _tell_called_up(db, await _get_tournament(db, tournament_id), spec.player_id)
         print(f"[TOURNAMENT] Promoted speculative {spec.id} into slot of {leaving_signup_id} "
               f"(tournament {tournament_id})")
     else:
@@ -5237,7 +5923,10 @@ async def forfeit_match(
     (opponent wins a normal single forfeit; the conceder keeps NO
     forfeited flag and NO penalty). Works for both kinds: sync and async
     players concede from the F5 button; async additionally has the
-    deadline DM's ff wire through the same evidence helper.
+    deadline DM's ff wire through the same evidence helper. While the short
+    ask after a match that did not begin is open, the two players read the match
+    as 'ready' and the button is shown: a press is the same concession of this
+    match, and tournament_noshow.advance_asks consumes it.
 
     Result contract (the client renders these honestly — recorded, not
     resolved): 200 {ok, result: forfeit_recorded | match_closed}; 409
@@ -5260,11 +5949,16 @@ async def forfeit_match(
     sig = await _get_signup_for(db, tournament_id, player.id)
     if sig is None or sig.id not in (m.p1_signup_id, m.p2_signup_id):
         raise HTTPException(status_code=403, detail="Not your match")
-    if m.status != "ready":
-        # Ready-only, deliberately: a 'scheduled' break flips within one
-        # tick and pending/terminal rows have nothing to concede. The
-        # bracket row stays 'ready' during a live BO3, so the server —
-        # not any client gate — arbitrates concession-vs-report races
+    short_ask = False
+    if m.status == "noshow_ask":
+        import tournament_noshow as _noshow  # late: the module imports this one
+        short_ask = await _noshow.short_ask_open(db, m.id)
+    if m.status != "ready" and not short_ask:
+        # Ready, or its short ask, and nothing else, deliberately: a
+        # 'scheduled' break flips within one tick and pending/terminal rows
+        # have nothing to concede. The bracket row stays 'ready' during a live
+        # BO3, so the server — not any client gate — arbitrates
+        # concession-vs-report races
         # (decided-series precedence below and in the sweep).
         raise HTTPException(status_code=409, detail="Tournament match is closed")
     if await _player_id_banned(db, player.id):
@@ -5574,7 +6268,8 @@ async def internal_watch(
     tq = text("""
         SELECT id, kind, status, default_start_ts, scheduled_start_ts,
                lock_at, started_at, ended_at, prize_tier, prize_player_count,
-               winner_signup_id, runner_up_signup_id, third_place_signup_id
+               winner_signup_id, runner_up_signup_id, third_place_signup_id,
+               noshow_policy
         FROM tournaments
         WHERE status IN ('voting', 'locked', 'running')
            OR (status = 'completed' AND ended_at >= :cutoff)
@@ -5598,9 +6293,11 @@ async def internal_watch(
                    m.p1_signup_id, m.p2_signup_id, m.winner_signup_id,
                    m.ready_deadline_at, m.deadline_at, m.started_at, m.ended_at,
                    m.scheduled_ready_at,
+                   na.state AS noshow_state, na.due_at AS noshow_due_at,
                    p1.display_name AS p1_name, p1.discord_id AS p1_discord_id,
                    p2.display_name AS p2_name, p2.discord_id AS p2_discord_id
             FROM tournament_matches m
+            LEFT JOIN tournament_noshow_asks na ON na.match_id = m.id
             LEFT JOIN tournament_signups s1 ON s1.id = m.p1_signup_id
             LEFT JOIN players p1 ON p1.id = s1.player_id
             LEFT JOIN tournament_signups s2 ON s2.id = m.p2_signup_id
@@ -5616,7 +6313,7 @@ async def internal_watch(
         _pg, _px = _prize_amounts(t.prize_player_count or _n_confirmed)
         result.append({
             "tournament_id": str(t.id),
-            "kind": t.kind, "status": t.status,
+            "kind": t.kind, "status": t.status, "noshow_policy": t.noshow_policy,
             "default_start_ts": t.default_start_ts.isoformat() if t.default_start_ts else None,
             "scheduled_start_ts": t.scheduled_start_ts.isoformat() if t.scheduled_start_ts else None,
             "lock_at": t.lock_at.isoformat() if t.lock_at else None,
@@ -5660,6 +6357,8 @@ async def internal_watch(
                 "scheduled_ready_at": m["scheduled_ready_at"].isoformat() if m["scheduled_ready_at"] else None,
                 "started_at": m["started_at"].isoformat() if m["started_at"] else None,
                 "ended_at": m["ended_at"].isoformat() if m["ended_at"] else None,
+                "noshow_state": m["noshow_state"],
+                "noshow_due_at": m["noshow_due_at"].isoformat() if m["noshow_due_at"] else None,
             } for m in matches],
         })
     # Latest recommended client version — the bot pairs this with each
@@ -5690,15 +6389,19 @@ async def my_active_matches(steam_id: str, db: AsyncSession = Depends(get_db)):
                t.id AS tournament_id, t.kind, t.photon_region,
                p1.steam_id AS p1_steam_id, p1.display_name AS p1_name,
                p2.steam_id AS p2_steam_id, p2.display_name AS p2_name,
-               s1.ready_at AS p1_ready_at, s2.ready_at AS p2_ready_at
+               s1.ready_at AS p1_ready_at, s2.ready_at AS p2_ready_at,
+               na.state AS ask_state, na.ask_minutes
         FROM tournament_matches m
         JOIN tournaments t ON t.id = m.tournament_id
+        LEFT JOIN tournament_noshow_asks na ON na.match_id = m.id
         LEFT JOIN tournament_signups s1 ON s1.id = m.p1_signup_id
         LEFT JOIN players p1 ON p1.id = s1.player_id
         LEFT JOIN tournament_signups s2 ON s2.id = m.p2_signup_id
         LEFT JOIN players p2 ON p2.id = s2.player_id
         WHERE t.status = 'running'
-          AND m.status IN ('ready', 'active', 'scheduled')
+          -- a match in the ask can still be played, and the client turns
+          -- Ranked on for a match it finds here
+          AND m.status IN ('ready', 'active', 'scheduled', 'noshow_ask')
           AND (p1.id = :pid OR p2.id = :pid)
         ORDER BY m.round
     """)
@@ -5708,6 +6411,7 @@ async def my_active_matches(steam_id: str, db: AsyncSession = Depends(get_db)):
     now = datetime.now(timezone.utc)
     ready_cutoff = now - timedelta(seconds=READY_STALE_SECONDS)
     result = []
+    import tournament_noshow as _noshow  # late: the module imports this one
     for r in rows:
         is_p1 = r.p1_steam_id == steam_id
         my_ready = (r.p1_ready_at if is_p1 else r.p2_ready_at)
@@ -5731,7 +6435,8 @@ async def my_active_matches(steam_id: str, db: AsyncSession = Depends(get_db)):
             "tournament_id": str(r.tournament_id),
             "kind": r.kind,
             "match_id": str(r.match_id),
-            "status": r.status,
+            "status": _noshow.status_for_players(r.status, r.ask_state,
+                                                 r.ask_minutes != _noshow.LONG_MINUTES),
             "bracket_side": r.bracket_side,
             "round": r.round,
             "opponent_steam_id": (r.p2_steam_id if is_p1 else r.p1_steam_id),
@@ -5865,3 +6570,24 @@ def _signup_region(region):
     if not v or len(v) > TournamentSignup.__table__.c.region_at_signup.type.length:
         return None
     return v
+
+
+# ── the deadline sweep: a match whose stake cannot go back ───────────────────
+# At the end of the module, so no line above it moves.
+async def _resolve_overdue_match_or_leave(db: AsyncSession, m: TournamentMatch) -> None:
+    """_resolve_overdue_match for the sweep's loop, which goes on with the next
+    match when this one's stakes are refused (StakeRefundRefused: a bettor's
+    balance does not cover the stake). Everything this match wrote is taken
+    back by the savepoint, so it stays 'ready' with every bet open, and one
+    line asks for an operator; the next tick tries again. Only that refusal
+    ends here, every other error goes to the caller. The match's row lock was
+    taken before the savepoint and stays until the caller's commit."""
+    from main import StakeRefundRefused  # noqa: PLC0415 — file convention
+    match_id, series_id = m.id, m.series_id
+    try:
+        async with db.begin_nested():
+            await _resolve_overdue_match(db, m)
+    except StakeRefundRefused:
+        # Not the exception's own text: it names the account.
+        print(f"[TOURNAMENT] match {match_id}: a bet on series {series_id} could not go back, "
+              f"the match stays open; needs an operator")

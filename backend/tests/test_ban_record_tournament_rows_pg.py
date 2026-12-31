@@ -1,5 +1,7 @@
 """BAN-RECORD-1 R7, the tournament part (ruling Q3, bar V10): the ban read of
-tournaments.py, `_player_id_banned`, and its seven callers.
+tournaments.py, `_player_id_banned`, and its seven callers. One of them, the
+overdue sweep, asks the one reading `_evidence`: the same two words for both seats
+at once, the ban's read at the match's deadline (test_tournament_ban_deadline_pg.py).
 
 The helper is handed a player id that its caller read in an earlier
 statement. The account deletion rewrites the players row in place (steam_id
@@ -23,11 +25,14 @@ On PostgreSQL (a case schema of inv_pg, CF_TEST_PG_DSN; the data invented):
     words (signup and force_vote: 404 "Player not found"; the check-in and
     forfeit_match: their closed answers; the activation, the overdue sweep
     and the leaving handler: the seat forfeited or the candidate passed
-    over), and "banned" reads as at the base;
+    over), and "banned" reads as at the base, but for the activation
+    (TOURNAMENT-SETTLE part 3): it opens a banned player's match as for
+    anybody, and the deadline decides;
   - the three scans end to end with no spy: a signup whose account was
     removed beforehand in the deletion's own shape.
 The mutant (the mark's arm dropped from the helper's statement, run on a copy
-of the tree) turns (a), (b) and the three end-to-end cases red;
+of the tree) turns (a), (b) and two of the three end-to-end cases red
+(the sweep's own statement has the same arm);
 test_the_helper_statement_reached_the_database is its reached proof and
 prints the statement as sent.
 """
@@ -76,7 +81,7 @@ async def _tournament(env, status, kind="async"):
     tid = uuid.uuid4()
     await env.conn.execute(
         "INSERT INTO tournaments (id, kind, status, default_start_ts, lock_at)"
-        " VALUES ($1, $2, $3, NOW(), NOW())", tid, kind, status)
+        " VALUES ($1, $2, $3, NOW(), NOW() + INTERVAL '1 day')", tid, kind, status)
     return tid
 
 
@@ -134,15 +139,20 @@ async def _call(env, fn):
 
 @contextlib.contextmanager
 def _spy(words):
-    """_player_id_banned replaced: records the id it is asked about and
-    answers the word `words` holds for it ("" for any other)."""
+    """_player_id_banned, and the sweep's reading, replaced: records the id it is
+    asked about and answers the word `words` holds for it ("" for any other)."""
     asked = []
 
-    async def spy(db, player_id):
+    async def spy(db, player_id, at=None):
         asked.append(str(player_id))
         return words.get(str(player_id), "")
+
+    async def seen(db, p1, p2, due):
+        said = {str(p.id): await spy(db, p.player_id) for p in (p1, p2)}
+        return tournaments._Seen(datetime.now(timezone.utc), True, said, frozenset(), frozenset())
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(tournaments, "_player_id_banned", spy)
+        mp.setattr(tournaments, "_evidence", seen)
         yield asked
 
 
@@ -237,7 +247,7 @@ async def _scan_sweep(env, words_for=None, removed=False, players=None):
     async def sweep(db):
         m = (await db.execute(select(TournamentMatch).where(TournamentMatch.id == mid)
                               .with_for_update())).scalar_one()
-        await tournaments._resolve_overdue_match(db, m, datetime.now(timezone.utc))
+        await tournaments._resolve_overdue_match(db, m)
     spy = _spy(words_for(p, q)) if words_for else contextlib.nullcontext([])
     with spy as asked:
         got, _ = await _call(env, sweep)
@@ -297,18 +307,21 @@ def got():
             out["statements"].append(statement)
 
     async def body(env):
-        real = tournaments._player_id_banned
-
-        async def marked(db, player_id):
-            out["calls"].append({"id": None if player_id is None else str(player_id), "statements": []})
-            inside[0] = True
-            try:
-                return await real(db, player_id)
-            finally:
-                inside[0] = False
+        # the overdue sweep asks _evidence, the same two words for both seats at the match's deadline: marked as well
+        def mark(real):
+            async def marked(db, player_id, *at):
+                asked, player_id = player_id, getattr(player_id, "player_id", player_id)
+                out["calls"].append({"id": None if player_id is None else str(player_id), "statements": []})
+                inside[0] = True
+                try:
+                    return await real(db, asked, *at)
+                finally:
+                    inside[0] = False
+            return marked
         # every caller reads the helper by its module name at the call, so the mark covers the direct calls
         # and the scans; _spy's own patch puts the mark back when it ends
-        env.mp.setattr(tournaments, "_player_id_banned", marked)
+        env.mp.setattr(tournaments, "_player_id_banned", mark(tournaments._player_id_banned))
+        env.mp.setattr(tournaments, "_evidence", mark(tournaments._evidence))
         event.listen(env.engine.sync_engine, "before_cursor_execute", seen)
         try:
             admin = (await env.player("R7T Admin")).sid
@@ -385,15 +398,15 @@ def test_the_helper_answers_each_case_from_one_statement(got, step):
 
 def test_the_helper_statement_reached_the_database(got):
     """The reach, end to end: the helper was called with an id for each of the five cases and for each seat
-    the three end-to-end scans ask about (2 + 2 + 1). N9: EVERY statement sent between the helper's entry
-    and its return is recorded per call, and each call with an id sent exactly ONE (printed as sent, so a
-    mutant run shows the statements it changed). Mutant: the deletion read first and the ban second, the
-    second statement carrying the first's answer: red here by the count."""
+    the end-to-end scans ask about (2 + 1), and the sweep's reading once for its two seats. N9: EVERY statement
+    sent between the helper's entry and its return is recorded per call, and each call with an id sent exactly
+    ONE (printed as sent, so a mutant run shows the statements it changed). Mutant: the deletion read first and
+    the ban second, the second statement carrying the first's answer: red here by the count."""
     calls = [c for c in got["calls"] if c["id"] is not None]
     for c in got["calls"]:
         print("[N9] call %s: %d statement(s): %s" % (
             c["id"], len(c["statements"]), [" ".join(s.split())[:100] for s in c["statements"]]))
-    assert len(calls) == 5 + 2 + 2 + 1, [c["id"] for c in got["calls"]]
+    assert len(calls) == 5 + 2 + 1 + 1, [c["id"] for c in got["calls"]]
     assert [len(c["statements"]) for c in calls] == [1] * len(calls), [
         (c["id"], c["statements"]) for c in calls if len(c["statements"]) != 1]
 
@@ -425,11 +438,15 @@ def test_each_caller_asks_about_its_row_and_goes_the_words_way(got, caller):
             assert r["answer"] == _refused(409, "Tournament match is closed") and r["rows"] == 0, r
             assert r["match"]["status"] == "ready", r
     elif caller == "_activate_ready_matches":
-        for word, r in (("removed", removed), ("banned", banned)):
-            assert r["answer"] == "ok", r
-            assert r["match"]["status"] == "forfeit" and r["match"]["winner"] == "q", r
-            assert r["match"]["forfeited"] == {"p": True, "q": False}, r
-            assert r["log"] == ["[TOURNAMENT] activation: %s signup <p> forfeited" % word], r
+        r = removed
+        assert r["answer"] == "ok", r
+        assert r["match"]["status"] == "forfeit" and r["match"]["winner"] == "q", r
+        assert r["match"]["forfeited"] == {"p": True, "q": False}, r
+        assert r["log"] == ["[TOURNAMENT] activation: removed signup <p> forfeited"], r
+        r = banned
+        assert r["answer"] == "ok", r
+        assert r["match"]["status"] == "ready" and r["match"]["winner"] is None, r
+        assert r["match"]["forfeited"] == {"p": False, "q": False} and r["log"] == [], r
     elif caller == "_resolve_overdue_match":
         for r in (removed, banned):
             assert r["answer"] == "ok", r

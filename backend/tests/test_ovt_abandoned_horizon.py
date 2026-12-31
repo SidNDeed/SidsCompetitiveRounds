@@ -1765,6 +1765,37 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # one decline at one site, _lf_sweep_release (reached from the
     # team_dc_fallback_sweep_loop root), a DELETE whose row read is FOR UPDATE
     # SKIP LOCKED; no waiter. 51 + 1, 32, 48 + 1, 29.
+    # TOUR-ACTIVATE-RECHECK: one decline at one site, no waiter: the
+    # activation pass's lock on visit (_activate_ready_matches, reached from
+    # the tournament_tick root), an ORM read FOR NO KEY UPDATE SKIP LOCKED of
+    # the one pending match it is about to write. 52 + 1, 32, 49 + 1, 29.
+    # Its mend (round 1): three declines at three sites more, no waiter, each
+    # an ORM read FOR NO KEY UPDATE SKIP LOCKED of one row: the legacy bye
+    # repair's candidate and the banned player's signup row (both in
+    # _activate_ready_matches), and the scheduled flip's candidate
+    # (_flip_scheduled_matches, reached through _activate_ready_matches).
+    # 53 + 3, 32, 50 + 3, 29.
+    # TOUR-NOSHOW-ASK: two waits at two sites, no decline: one open ask's
+    # step (advance_asks, reached from the tournament_tick root) takes the
+    # match's row FOR UPDATE (_locked) and then the ask's row FOR NO KEY
+    # UPDATE (_locked_ask), both ORM reads in tournament_noshow.py. What can
+    # hold them is a player's answer, an organizer's choice, a delivery report
+    # or a result being reported. 56, 32 + 2, 53, 29 + 2.
+    # A stuck match (tournament_stuck.report_stuck, a unit of its own under the
+    # tournament_tick root): one decline at one site, its selection's FOR UPDATE
+    # OF tm SKIP LOCKED, and one wait at one site, the FOR UPDATE of
+    # tournaments.advance_tournament_match, which the tick reaches since it runs
+    # the step of such a match once more. That lock finds its row free: it is the
+    # row the selection has just locked, in the same transaction. With FFA-POLL's
+    # two declines below: 54 + 4 + 1, 32 + 2 + 1, 51 + 4 + 1, 29 + 2 + 1.
+    assert [r["func"] for r in census["declines"]].count("report_stuck") == 1, census["declines"]
+    assert [r["func"] for r in census["waits"]].count("advance_tournament_match") == 1, census["waits"]
+    assert sorted(r["func"] for r in census["waits"] if r["module"] == "tournament_noshow") == [
+        "_locked", "_locked_ask"], census["waits"]
+    assert [r["func"] for r in census["declines"]].count("_activate_ready_matches") == 3, census["declines"]
+    assert not any(r["func"] == "_activate_ready_matches" for r in census["waits"]), census["waits"]
+    assert [r["func"] for r in census["declines"]].count("_flip_scheduled_matches") == 1, census["declines"]
+    assert not any(r["func"] == "_flip_scheduled_matches" for r in census["waits"]), census["waits"]
     assert [r["func"] for r in census["declines"]].count("_lf_sweep_release") == 1, census["declines"]
     assert not any(r["func"] == "_lf_sweep_release" for r in census["waits"]), census["waits"]
     assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
@@ -1776,15 +1807,15 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # _quarantine_on_file +2.
     assert [r["func"] for r in census["declines"]].count("_quarantine_on_file") == 2, census["declines"]
     assert not any(r["func"] == "_quarantine_on_file" for r in census["waits"]), census["waits"]
-    assert len(census["declines"]) == 58, census["declines"]   # the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 57: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 56. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
+    assert len(census["declines"]) == 63, census["declines"]   # 58 and the tournament batch's 5, computed at the join; before it the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 57: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 56. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
     # The refund of a series' bets locks them in one order before its claim
     # (_refund_series_bets, FOR NO KEY UPDATE; reached from tournament_tick
     # through a forfeit): one waiter at one site. The claim after it waited on
     # the same rows before, and a plain UPDATE is not in this census. 32 + 1, 29 + 1.
     assert [r["func"] for r in census["waits"]].count("_refund_series_bets") == 1, census["waits"]
-    assert len(census["waits"]) == 33, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 55, census["decline_sites"]   # the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 54: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 53. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
-    assert len(census["wait_sites"]) == 30, census["wait_sites"]   # 22 before: the four queue-row lock literals
+    assert len(census["waits"]) == 36, census["waits"]   # 33 and the tournament batch's 3, computed at the join; before it 25 before the queue-row lock became visible
+    assert len(census["decline_sites"]) == 60, census["decline_sites"]   # 55 and the tournament batch's 5, computed at the join; before it the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 54: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 53. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
+    assert len(census["wait_sites"]) == 33, census["wait_sites"]   # 30 and the tournament batch's 3, computed at the join; before it 22 before: the four queue-row lock literals
 
 
 def test_a_lock_taking_path_outside_the_counted_set_reds_the_census():

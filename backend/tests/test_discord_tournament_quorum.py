@@ -217,7 +217,7 @@ def test_item3_an_eighth_eligible_vote_reaches_the_quorum_on_every_surface(monke
         by_did = {str(p.discord): i for i, p in enumerate(people)}
         assert sorted(by_did.get(str(d.uid), -1) for d in rig.client.dms) == [0, 1, 2, 4, 5, 6, 7, 8],             [d.uid for d in rig.client.dms]
         assert {d.content for d in rig.client.dms} == {
-            f"Are you still available to play in the **Synchronized tournament** at <t:{unix}:F>?"}
+            f"Are you still available to play in the **Sync tournament** at <t:{unix}:F>?"}
         status, start = await lock(env, tid)
         assert status == "locked" and int(start.timestamp()) == unix, (status, start)
     e2e(monkeypatch, tmp_path, body)
@@ -259,7 +259,7 @@ def dm_view(rig, people, slot):
     by_did = {str(p.discord): p.tag for p in people}
     got = sorted(by_did.get(str(d.uid), f"?{d.uid}") for d in rig.client.dms)
     want = sorted(p.tag for i, p in enumerate(people) if i != 2)
-    line = f"Are you still available to play in the **Synchronized tournament** at <t:{int(slot.timestamp())}:F>?"
+    line = f"Are you still available to play in the **Sync tournament** at <t:{int(slot.timestamp())}:F>?"
     return got, want, {d.content for d in rig.client.dms}, line
 
 

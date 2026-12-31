@@ -49,6 +49,15 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # three tables, every step inside a guard) likewise.
 # 435 (one row on the admin roster, a data migration with no code change)
 # likewise.
+# 483 (the ask after a tournament match nobody played: one column with its
+# CHECK and one table with its indexes, plain IF NOT EXISTS statements in one
+# transaction) and 487 (when a seat was put out of its tournament, and when and
+# where a pair sat down to a bracket's series: three columns, two transactions)
+# likewise.
+# 496 (when the staff was told that a match is stuck: one column) likewise.
+# 524 (the rule 'ask' for the one tournament without a start time that runs, a
+# data migration behind the api and the bot that refuses every other state)
+# likewise.
 # 489 (the partial index of ranked games without a series) likewise: its one
 # DDL statement is built CONCURRENTLY, which cannot stand in a guard block, so
 # like 333 it guards no DDL on the catalog and is not a subject of the omission
@@ -118,13 +127,16 @@ OWNED = ("331_animal_title_ladders.sql",
          "477_movement_evidence.sql",
          "478_flag_unfound.sql",
          "479_lifetime_other_seat_from.sql",
+         "483_tournament_noshow_ask.sql",
          "485_own_test_builds.sql",
+         "487_tournament_signups_disqualified_at.sql",
          "489_matches_ranked_no_series_index.sql",
          "491_player_reports_closed.sql",
          "492_player_reports_open.sql",
          "493_rating_history_reversed.sql",
          "494_pc_trade_marks.sql",
          "495_player_and_feed_indexes.sql",
+         "496_tournament_matches_stuck_posted_at.sql",
          "501_region_detail_without_pings.sql",
          "502_indexes_once.sql",
          "507_min_version_hold.sql",
@@ -132,7 +144,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "520_blocks_strict.sql",
          "521_movement_evidence_on.sql",
          "522_team_evidence_on.sql",
-         "523_release_module_id.sql")
+         "523_release_module_id.sql",
+         "524_noshow_ask_on.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 
@@ -202,6 +215,9 @@ _LEFT_OUT_OF_RERUNS = {
     "518_deleted_account_open_series.sql":
         "test_delete_ends_pg.py runs it twice over four open series, three of "
         "them of a deleted account, and reads each",
+    "524_noshow_ask_on.sql":
+        "a second run is refused by design and writes nothing; "
+        "test_noshow_ask_on_pg.py runs it twice and reads every row",
 }
 
 
@@ -1648,7 +1664,8 @@ _FOLD_LIMITS = (
 _FOLD_FILES = ("403_report_mode_parity.sql", "rollback_403_report_mode_parity.sql",
                "406_purgatory_map_skin.sql", "rollback_406_purgatory_map_skin.sql",
                "407_player_reports.sql", "rollback_407_player_reports.sql",
-               "rollback_403_407_pair.sql")
+               "rollback_403_407_pair.sql",
+               "524_noshow_ask_on.sql", "rollback_524_noshow_ask_on.sql")
 # What else these files hold outside a DO block.
 _FOLD_DDL = re.compile(r"(?:DO|ALTER TABLE|CREATE TABLE|CREATE INDEX) ")
 

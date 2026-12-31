@@ -2120,6 +2120,12 @@ class HealthResponse(BaseModel):
     # server part). Build identity only. A code constant, equal on both roles by
     # construction; probed by the release train alone (#306). No default.
     evidence_mends_build: int
+    # tournament_build: release-train verification plumbing, not a design
+    # mechanism (main._TOURNAMENT_BUILD; 1 = this build carries the tournament
+    # batch of 22 Dec 2026, named at the constant). Build identity only. A
+    # code constant, equal on both roles by construction; probed by the
+    # release train alone (#306). No default.
+    tournament_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
@@ -2529,6 +2535,27 @@ class TournamentTimeSlotTally(BaseModel):
     votes: int
 
 
+class TournamentNoshowFacts(BaseModel):
+    last_ready_ts: int | None
+    checkin_answer: str | None
+    checkin_ts: int | None
+    extension_ts: int | None
+    series_wins: int
+
+
+class TournamentNoshowAskMine(BaseModel):
+    ask_id: UUID
+    match_id: UUID
+    state: str
+    short: bool                    # the ten-minute form of a tournament with a start time
+    ask_until: datetime
+    organizer_until: datetime | None
+    my_choice: str | None          # "self" / "opponent"
+    opponent_answered: bool        # that the opponent answered, never what
+    my_facts: TournamentNoshowFacts
+    opponent_facts: TournamentNoshowFacts
+
+
 class TournamentCurrentResponse(BaseModel):
     tournament_id: UUID | None
     status: str | None
@@ -2564,6 +2591,9 @@ class TournamentCurrentResponse(BaseModel):
     time_slot_tallies: list[TournamentTimeSlotTally]
     force_vote_count: int
     photon_region: str | None = None
+    # The caller's own open ask after an unplayed match (tournament_noshow.my_ask),
+    # else null. A shipped client ignores the key.
+    my_noshow_ask: TournamentNoshowAskMine | None = None
 
 
 class TournamentHistoryEntry(BaseModel):

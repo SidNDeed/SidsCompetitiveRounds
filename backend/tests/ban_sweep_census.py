@@ -1272,6 +1272,10 @@ BY_HAND: dict = {
     ("POST", "/api/v1/admin/team/series/{series_id}/resolve"): (
         ADMIN, ("internal_ok", "admin_ok"),
         "the internal key, or admin_ok = _is_admin (which refuses a banned admin) and the admin signature"),
+    ("POST", "/api/v1/internal/tournaments/stuck/{match_ref}/advance"): (
+        ADMIN, ("_is_admin",),
+        "the internal key first; _actor refuses a banned linked account with 409; then that account has to be on"
+        " the admin roster (_is_admin), or the answer is refused_not_staff, all before any read of a match"),
 }
 
 # Routes open to an actively banned account, one reason each. An entry no
@@ -1360,6 +1364,8 @@ INTERNAL_ONLY = {
     ("POST", "/api/v1/internal/channel-posts/ack"): "the bot's acknowledgement of channel posts",
     ("POST", "/api/v1/internal/stream-posts/ack"): "the bot's acknowledgement of stream posts",
     ("POST", "/api/v1/internal/tournament-notices/ack"): "the bot's acknowledgement of tournament notices",
+    ("POST", "/api/v1/internal/tournaments/noshow-asks/{ask_id}/delivery"): (
+        "the bot reports whether a question of the no-show ask arrived; no player account acts"),
     ("POST", "/api/v1/internal/pending-dms/ack"): "the bot's acknowledgement of sent DMs",
     ("POST", "/api/v1/internal/lfp-pings/ack"): "the bot's acknowledgement of looking-for-players pings",
     ("POST", "/api/v1/internal/bug-reports/events/ack"): "the bot's acknowledgement of bug-report events",

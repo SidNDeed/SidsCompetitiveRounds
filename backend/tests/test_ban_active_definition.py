@@ -491,7 +491,12 @@ def test_the_definition_compares_the_end_on_the_database_clock():
         "(b.banned_at <= CAST(:t AS timestamptz)"
         " AND (b.unbanned_at IS NULL OR b.unbanned_at > CAST(:t AS timestamptz))"
         " AND (b.expires_at IS NULL OR b.expires_at > CAST(:t AS timestamptz)))")
-    for bad in ("NOW()", ":t", "CAST(:t AS date)", "CAST(:t AS timestamptz) OR TRUE", "", 5):
+    # the moment that a statement reads itself (tournaments._evidence)
+    assert models.player_ban_active_sql("b", "moment.t") == (
+        "(b.banned_at <= moment.t AND (b.unbanned_at IS NULL OR b.unbanned_at > moment.t)"
+        " AND (b.expires_at IS NULL OR b.expires_at > moment.t))")
+    for bad in ("NOW()", ":t", "CAST(:t AS date)", "CAST(:t AS timestamptz) OR TRUE", "", 5,
+                "moment.t OR TRUE", "moments.t", "moment."):
         with pytest.raises(ValueError):
             models.player_ban_active_sql("b", bad)
 

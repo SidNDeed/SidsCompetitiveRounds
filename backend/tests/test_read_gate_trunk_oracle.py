@@ -145,19 +145,71 @@ INTENDED = [
      "(403 with qapply_texts.tsv's admin sentence). The released client (v1.40.3 and v1.41.0, "
      "ApiClient.FetchAdminQuarantine) puts a refused answer's body into AdminQuarantineError and "
      "shows it; no client code at either tag matches the old text."),
-    ("GET", "/api/v1/mod-version", "/reverses_void_pay", NO_KEY, 1,
-     "REVERSALS tells the client that Reverse takes the pay of a voided 2v2 series back, so the "
-     "question at a void may say so; the released client does not read the key. The lane's test: "
-     "test_void_counters_build_health_word.py::"
-     "test_the_version_answer_says_that_reverse_takes_a_voids_pay_back."),
+]
+
+# The row of v1.40.3's replay alone, beside INTENDED's. The replay of the clients from v1.41.0 on asks this route
+# with the kind "1" (a value of the running game gets a synthetic one there), both sides refuse that with a 400,
+# and a row for which every request answers without the key describes nothing.
+INTENDED_1403 = [
+    ("GET", "/api/v1/tournaments/current", "/my_noshow_ask", NO_KEY, None,
+     "The tournament answer carries the caller's own open question after an unplayed match, and null where "
+     "there is none, as here: no tournament stands. The lane's tests: test_tournament_noshow_ask_pg.py. The "
+     "released clients (v1.40.3 and v1.41.0) read no such key."),
 ]
 
 # The rows of the clients from v1.41.0 on, beside INTENDED's: an answer that
 # depends on the version which asks. A row that is SETTLED goes out of both
 # tables before a landing declares a new row for the same URL: compare() asks
 # that the paths which differ are exactly the declared ones. So went
-# /mod-version's four rows of the landing of 30 December.
+# depends on the version which asks. A row that is SETTLED goes out of both
+# tables before a landing declares a new row for the same URL: compare() asks
+# that the paths which differ are exactly the declared ones. So went
+# /mod-version's rows of the landing of 30 December, and from INTENDED the row
+# /reverses_void_pay of the landing before this one on 31 December.
+# The list of the open reads is the wire's own, written out: the landing
+# before this one added no read to it.
+OPEN_GETS = """
+    /api/v1/admin/actions /api/v1/admin/admins /api/v1/admin/alerts/list /api/v1/admin/banned-users
+    /api/v1/admin/bans/ended /api/v1/admin/bans/links /api/v1/admin/card-evidence /api/v1/admin/cheat-tab/cheats
+    /api/v1/admin/cheat-tab/findings /api/v1/admin/cheat-tab/game /api/v1/admin/cheat-tab/overview
+    /api/v1/admin/cheat-tab/play /api/v1/admin/cheat-tab/player /api/v1/admin/cheat-tab/players
+    /api/v1/admin/combat-evidence /api/v1/admin/cosmetic-frames /api/v1/admin/cosmetic-release-candidates
+    /api/v1/admin/cosmetic-submissions /api/v1/admin/flagged-matches /api/v1/admin/i18n/grants/list
+    /api/v1/admin/identity-clock-evidence /api/v1/admin/maintenance/status /api/v1/admin/missing-discord-usernames
+    /api/v1/admin/moderation-cases /api/v1/admin/modlog /api/v1/admin/operators /api/v1/admin/overview
+    /api/v1/admin/pc/trades /api/v1/admin/player-file /api/v1/admin/player-reports
+    /api/v1/admin/player-reports/{report_id}/log /api/v1/admin/quarantine /api/v1/admin/quarantine/triage
+    /api/v1/admin/quarantine/triage/{mode}/{group_id} /api/v1/admin/read-census /api/v1/admin/recent-series
+    /api/v1/admin/seat-evidence /api/v1/alerts/active /api/v1/ban/appeal /api/v1/ban/me /api/v1/broadcast/target
+    /api/v1/bug-reports /api/v1/bug-reports/{report_id} /api/v1/bug-reports/{report_id}/log
+    /api/v1/chat/moderate/mutes /api/v1/chat/moderate/spam-patterns /api/v1/ffa/queue/poll/{steam_id}
+    /api/v1/ffa/readmit/offer /api/v1/health /api/v1/i18n/approved /api/v1/i18n/contributors /api/v1/i18n/grants/mine
+    /api/v1/i18n/history /api/v1/i18n/keys /api/v1/i18n/pack/{locale} /api/v1/i18n/progress /api/v1/i18n/proposals
+    /api/v1/internal/channel-posts/pending /api/v1/internal/chat/lockdown-state /api/v1/internal/chat/mod-actions
+    /api/v1/internal/chat/since /api/v1/internal/evidence-report/game/{code} /api/v1/internal/evidence-report/pair
+    /api/v1/internal/evidence-report/player/{steam_id} /api/v1/internal/evidence-report/series/{code}
+    /api/v1/internal/janitor-selftest /api/v1/internal/lfp-pings /api/v1/internal/linked-players
+    /api/v1/internal/modlog /api/v1/internal/pc/binder /api/v1/internal/pc/binder/{owner_ref}/page/{page}/{locale}.png
+    /api/v1/internal/pc/card /api/v1/internal/pc/collection /api/v1/internal/pc/events/pending
+    /api/v1/internal/pc/face/back /api/v1/internal/pc/face/preview/{player_ref}/{locale}
+    /api/v1/internal/pc/face/print/{print_id}/{locale} /api/v1/internal/pc/lease/{lease_id}
+    /api/v1/internal/pc/motion/preview/{player_ref}/{locale}.gif /api/v1/internal/pc/packs
+    /api/v1/internal/pc/packs/{pack_id}/strip/{locale}.png /api/v1/internal/pending-dms
+    /api/v1/internal/pending-dms/{dm_id}/cancelled /api/v1/internal/quarantine/digest /api/v1/internal/recent-bans
+    /api/v1/internal/recent-flags /api/v1/internal/stream-posts/pending /api/v1/internal/tournament-notices
+    /api/v1/match/hold/mine /api/v1/mod-version /api/v1/music/ratings/mine /api/v1/ovt/lobby/resolve
+    /api/v1/ovt/lobby/state /api/v1/ovt/queue/poll/{steam_id} /api/v1/pc/face/preview /api/v1/pc/packs/result
+    /api/v1/presence/ping /api/v1/queue/poll/{steam_id} /api/v1/release-notes/full/{locale}
+    /api/v1/release-notes/{locale} /api/v1/releases/recent /api/v1/series/active /api/v1/team/lobby/resolve
+    /api/v1/team/lobby/state /api/v1/team/queue/poll/{steam_id} /api/v1/team/series/{series_id}/state
+    /api/v1/tournaments/internal/watch /api/v1/tournaments/players/{steam_id}/penalty /translate
+""".split()
 INTENDED_1410 = [
+    ("GET", "/api/v1/mod-version", "/read_gate_open",
+     OPEN_GETS, sorted(OPEN_GETS + ["/api/v1/internal/tournaments/noshow-asks/outbox"]),
+     "The bot reads the open questions of a match that nobody played (the tournament batch). An internal read "
+     "needs the bot's key and no session, so the list of such reads names it; no released client asks for it. "
+     "The lane's test: test_client_open_set.py."),
 ]
 
 # Headers a landing sets ON PURPOSE on an answer that is trunk's in every other
@@ -200,7 +252,7 @@ def test_1403_request_list_is_exhaustive():
     # A declared difference names a path that the client really asks for; the
     # replay says the same, behind its three runs.
     paths = {url.split("?")[0] for url in sent}
-    assert {row[1] for row in INTENDED + INTENDED_HEADERS} <= paths
+    assert {row[1] for row in INTENDED + INTENDED_1403 + INTENDED_HEADERS} <= paths
 
 
 def test_exhaustiveness_controls():
@@ -801,7 +853,8 @@ def three_lanes():
             lane.close()
 
 
-def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys):
+def test_1403_replay_matches_trunk_oracle(three_lanes, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "INTENDED", INTENDED + INTENDED_1403)
     _replay(three_lanes, tmp_path, capsys, "1.40.3", CALLS_AT_TAG,
             Q.request_list(WORKTREE, ME, ME2, UUID, SESSION))
 

@@ -880,6 +880,7 @@ async def on_ready():
     if not poll_stream_posts.is_running(): poll_stream_posts.start()
     if not publish_lb_loop.is_running(): publish_lb_loop.start()
     if not poll_tournament_notices.is_running(): poll_tournament_notices.start()
+    if not poll_noshow_asks.is_running(): poll_noshow_asks.start()
     if not publish_tournament_board.is_running(): publish_tournament_board.start()
     if not poll_pending_dms.is_running(): poll_pending_dms.start()
     if not poll_lfp_pings.is_running(): poll_lfp_pings.start()
@@ -1279,7 +1280,7 @@ async def _faq_tournaments(message):
         tally = None
     if tally is None:
         return answer
-    return (f"{answer}\n**Current sync tournament:** {_tsync_rule(tally['min_players'], tally)} "
+    return (f"{answer}\n**Current Sync tournament:** {_tsync_rule(tally['min_players'], tally)} "
             f"{_TSYNC_VOTE_HOW}")
 
 
@@ -1746,7 +1747,7 @@ FAQ_ENTRIES = [
                    "normal private lobby together and it records automatically; no room code from the bracket, "
                    "no Ready Up.\n"
                    "**Prizes scale with signups**: at 8 players 1st gets 1000g/5000xp, growing to double at 16. "
-                   "The final sync time locks in **2 days before the default start** (so you always get 24h+ "
+                   "The final Sync time locks in **2 days before the default start** (so you always get 24h+ "
                    "notice). Once 8 players agree on one time you'll get an availability-check DM that names "
                    "that time, before the lock (link your account with `/link` to receive it). "
                    "Live status board: the #scr-tournaments channel."),
@@ -14654,7 +14655,7 @@ def _find_active_opponent_discord_id(caller_discord_id):
         for m in t.get("matches", []):
             # 'scheduled' included (July 17 round 2): the break window is
             # exactly when players use /dm-opponent to coordinate Play Now.
-            if m.get("status") not in ("ready", "active", "pending", "scheduled"):
+            if m.get("status") not in ("ready", "active", "pending", "scheduled", "noshow_ask"):
                 continue
             p1d = str(m.get("p1_discord_id") or "")
             p2d = str(m.get("p2_discord_id") or "")
@@ -14907,7 +14908,7 @@ def _tavail_embed(kind, start_unix, lock_unix, tally=None):
             "short skippable breaks between your matches). You only need "
             "ROUNDS open at the main menu at the start time - the mod "
             "auto-connects you to each match.")
-    return discord.Embed(title="🏆 Synchronized tournament — availability check", description=desc, color=0xFAA61A)
+    return discord.Embed(title="🏆 Sync tournament — availability check", description=desc, color=0xFAA61A)
 
 
 # ── Tournament match-result notices (Aug 14 batch, shared contract item 3) ──
@@ -14917,7 +14918,7 @@ def _tavail_embed(kind, start_unix, lock_unix, tally=None):
 # still-useful copy on a missing key (#152/#329 — never crash or starve the
 # loop on a shape mismatch). Canonical payload keys, verified against the
 # server's builder (tournaments.py _ins/_next_extra, Aug 15 integration):
-#   kind (sync|async), label ("Asynchronous tournament"), match_label
+#   kind (sync|async), label ("Async tournament"), match_label
 #     ("Winners R2") — top line composes "Async Tournament - Winners R2"
 #     from kind+match_label, mirroring the preflight banner
 #   resolution (completed|forfeit|double_forfeit) — forfeit rephrasing
@@ -14928,6 +14929,8 @@ def _tavail_embed(kind, start_unix, lock_unix, tally=None):
 #   next_status (str)        — 'ready' gets go-now copy; anything else holds
 #   next_deadline_ts (epoch) — next match's concrete deadline, optional
 #   final_placement (int)    — match_lost_out / tournament_won, optional
+#   out (str)                — match_lost_out, only for a seat that is out of the
+#     whole tournament, not beaten out of it: ban | absent | removed
 _TMATCH_NOTICE_KINDS = {
     "match_won_waiting", "match_won_next_ready", "match_lost_lb", "match_lost_out",
     # Terminal win — champion / third-place winner (Codex r1 find 4: the
@@ -14996,7 +14999,7 @@ def _tmatch_notice_message(ntype, n, payload):
     kind = (n.get("kind") or payload.get("kind")
             or payload.get("tournament_kind") or "").lower()
     # The server's notice payload (tournaments.py _ins) carries label
-    # ("Asynchronous tournament") + match_label ("Winners R2") but no
+    # ("Async tournament") + match_label ("Winners R2") but no
     # composed tournament_label — mirror the preflight's composition here
     # so the DM's top line matches the in-game banner (#329 seam check).
     label = str(payload.get("tournament_label")
@@ -15041,6 +15044,31 @@ def _tmatch_notice_message(ntype, n, payload):
     _df_content = ("🏆 You advance — both players forfeited that match."
                    if _cause == "mutual_concession"
                    else "🏆 You advance on the no-show tiebreak.")
+    # A match that the ask after a no-show decided (TOUR-NOSHOW-ASK): stored
+    # as a forfeit, but nobody conceded, so it is told as what it was.
+    _ns_lead = "That match was not finished. The player who led the series goes on."
+    _ns_ban = "That match was not finished, and one of the two players is no longer in the tournament."
+    _ns_how = {
+        "noshow_agreed": "That match was not finished, and you both named the same player to go on.",
+        "noshow_organizer": "That match was not finished, and an organizer chose who goes on.",
+        # the word covers a lone answer for the opponent too, so it does not say that nobody chose
+        "noshow_effort": "That match was not finished, and the server's rule decided who goes on.",
+        "noshow_lead": _ns_lead,
+        "noshow_ban": _ns_ban,
+        # the short form: both players were there
+        "nostart_agreed": "You were both there, but that match was not finished. You both named the same player to go on.",
+        "nostart_organizer": "You were both there, but that match was not finished, and an organizer chose who goes on.",
+        "nostart_effort": "You were both there, but that match was not finished, and the server's rule decided who "
+                          "goes on.",
+        "nostart_lead": _ns_lead,
+        # a ban since the deadline, in the ask or in the overdue sweep. Who reads this one is still in the
+        # tournament: a player who is out reads why, below
+        "nostart_ban": ("Your account was banned before that match was decided, so your opponent goes on."
+                        if ntype.startswith("match_lost") else
+                        "That match was not finished, and one of the two players can no longer play it."),
+    }.get(_cause) if _res == "forfeit" else None
+    if _ns_how and _cause.startswith("nostart_") and ntype.startswith("match_lost"):
+        _ns_how += " This is a loss of that match only: it does not count as a missed tournament."
     # match_lost_lb covers every non-eliminating drop: losers bracket, the
     # single-elim Third-Place match, and the Grand Final bracket reset —
     # next_match_label names which (server warning; never hardcode "losers").
@@ -15067,6 +15095,10 @@ def _tmatch_notice_message(ntype, n, payload):
             content = _df_content
             title = f"🏆 Advanced — {_next_word}"
             lines.append(f"{_df_how}; the tiebreak advanced you.")
+        elif _ns_how:
+            content = "🏆 You go on to your next tournament match."
+            title = f"🏆 You go on — {_next_word}"
+            lines.append(_ns_how)
         elif by_forfeit:
             content = "🏆 You advance — your opponent forfeited."
             title = f"🏆 Advanced by forfeit — {_next_word}"
@@ -15084,7 +15116,7 @@ def _tmatch_notice_message(ntype, n, payload):
         # always renders go-now instructions.
         opp_s = _md_name(opponent, "your opponent")
         if kind == "async":
-            content = f"🎮 Your async tournament match vs **{opp_s}** is live!"
+            content = f"🎮 Your Async tournament match vs **{opp_s}** is live!"
             title = "🎮 Async match live — arrange and play"
             if deadline_unix:
                 lines.append(f"⏳ Deadline: <t:{deadline_unix}:F> (<t:{deadline_unix}:R>).")
@@ -15107,6 +15139,10 @@ def _tmatch_notice_message(ntype, n, payload):
             content = _df_content
             title = "🏆 Advanced — next opponent TBD"
             lines.append(f"{_df_how}; the tiebreak advanced you.")
+        elif _ns_how:
+            content = "🏆 You go on to your next tournament match."
+            title = "🏆 You go on — next opponent TBD"
+            lines.append(_ns_how)
         elif by_forfeit:
             content = "🏆 You advance — your opponent forfeited."
             title = "🏆 Advanced by forfeit — next opponent TBD"
@@ -15135,6 +15171,8 @@ def _tmatch_notice_message(ntype, n, payload):
         if by_double_forfeit:
             lines.append(f"{_df_how} and the tiebreak went the other way "
                          "— but **you're still in the tournament.**")
+        elif _ns_how:
+            lines.append(f"{_ns_how} **You're still in the tournament.**")
         elif by_forfeit:
             lines.append("That match was recorded as a forfeit — but "
                          "**you're still in the tournament.**")
@@ -15163,6 +15201,8 @@ def _tmatch_notice_message(ntype, n, payload):
             _p1 = False
         if by_double_forfeit:
             _how = f"{_df_how_final}; the tiebreak decided it in your favor."
+        elif _ns_how:
+            _how = _ns_how
         elif by_forfeit:
             _how = "Your opponent forfeited the final match."
         else:
@@ -15195,6 +15235,21 @@ def _tmatch_notice_message(ntype, n, payload):
         lines.append("Results and the final bracket are in F5 → Tournaments "
                      "(and #scr-tournaments).")
         color = 0xFFD700
+    elif payload.get("out"):
+        # match_lost_out for a player who was put out: he may not have lost a
+        # match of the losers bracket yet, so the message says what happened.
+        content = "🏁 You are out of the tournament."
+        title = "🏁 Out of the tournament"
+        why = {
+            "ban": "Your account was banned when the time for this match was over, so you are out of the tournament. "
+                   "This does not count as a missed tournament.",
+            "absent": "This match was not finished in time, and your game was not open when it was decided, so you "
+                      "are out of the tournament.",
+        }.get(str(payload["out"]))
+        if why:
+            lines.append(why)
+        lines.append("You have no more matches in it. Follow the bracket in F5 → Tournaments (or #scr-tournaments).")
+        color = 0x99AAB5
     else:  # match_lost_out — genuinely eliminated; congratulate the run.
         content = "🏁 Your tournament run is over — well played!"
         title = "🏁 Tournament run complete"
@@ -15205,6 +15260,8 @@ def _tmatch_notice_message(ntype, n, payload):
         except Exception:
             # Non-numeric placement string ("5th") — render it as sent.
             place_s = f" You finished **{_md_name(placement)}**."
+        if _ns_how:
+            lines.append(_ns_how)
         lines.append(f"You've been eliminated — congrats on the run!{place_s}")
         lines.append("Follow the rest of the bracket in F5 → Tournaments "
                      "(or #scr-tournaments).")
@@ -15421,7 +15478,7 @@ async def poll_tournament_notices():
                             print(f"[TAVAIL] availability checks for tournament {str(tid)[:8]} held until a"
                                   f" start time has {tally['min_players']} votes: {_tsync_progress(tally)}")
                         continue
-                    content = ("Are you still available to play in the **Synchronized tournament** at "
+                    content = ("Are you still available to play in the **Sync tournament** at "
                                f"{_tsync_times(tally['slots'])}?")
                     embed = _tavail_embed(kind, start_unix, lock_unix, tally)
                 view = _tavail_view(tid, steam)
@@ -16589,6 +16646,390 @@ def _tdlc_result_sentence(result, answer, new_deadline_epoch):
     return "✅ Your response was recorded."
 
 
+# ── Who goes on after a tournament match that was not finished (TOUR-NOSHOW-ASK) ──
+# The server owns the ask (api/tournament_noshow.py). This side sends the
+# question to both players and a post to the organizers, reports what became of
+# each, and hands a press on with the presser's Discord id; the server decides
+# whose press it is and whether it counts. The buttons are routed by custom_id
+# in on_interaction, so they work after a restart:
+#   tnsa:<ask id>:self | tnsa:<ask id>:opp      in the player's DM
+#   tnsa:<ask id>:org:1 | tnsa:<ask id>:org:2   in the organizers' post
+# No custom_id holds a Steam id or a Discord id.
+
+_noshow_unacked = {}     # (ask id, channel, rev) -> outcome: sent, but the server has not taken the ack yet
+_noshow_poll_ok = False  # the first good poll is logged once
+
+_NOSHOW_CHECKIN = {
+    "contacted_no_response": "wrote to the opponent and got no answer",
+    "yes_playing": "said they would play",
+    "not_yet": "said they were still arranging it",
+}
+_NOSHOW_DM = {
+    "pending": "not sent yet", "sent": "delivered",
+    "no_link": "not delivered: no linked Discord account",
+    "dm_closed": "not delivered: their DMs are closed",
+}
+_NOSHOW_HOW = {
+    "agreed": "both players named the same one",
+    "organizer": "an organizer chose",
+    "series_lead": "they led the series",
+    "effort": "the two did not agree and no organizer chose in time",
+    "ban": "the other player can no longer play this match",
+    "conceded": "the other player gave this match up",
+}
+
+
+# The short form's own order when nobody decides: tournament_noshow._alone_there, then
+# _given_way, the lead, answer_seat. The 45 minutes are tournaments.IN_PLAY_MINUTES.
+_NOSHOW_ORDER = ("the player whose game is open when the server decides (when this time ends, but not while a fight "
+                 "of this match runs and not within 45 minutes after its last game), before one whose game has been "
+                 "closed for 2 minutes (unless they alone answered and named the other); else the player the other "
+                 "one named, if nobody else answered; else the player who leads the series, else the only answer, "
+                 "else the player who missed the smaller share of tournaments, else the earlier signup")
+# The long form's: _given_way, the lead, effort_seat's keys one behind the other. The first
+# three of those are read once, as the ask opens (_snapshot).
+_NOSHOW_ORDER_LONG = ("the player the other one named, if nobody else answered; else the player who leads the series; "
+                      "else, by what each did before this question, the player whose game was open last, by at least "
+                      "30 minutes, else the stronger check-in answer (wrote and got no answer, then would play, then "
+                      "still arranging it; of two equal ones the later), else the player who asked for more time; "
+                      "else the only answer, else the player who missed the smaller share of tournaments, else the "
+                      "earlier signup")
+# How soon a choice moves the bracket: the server looks every 30 seconds. With a start time it
+# waits for a running fight only; without one, for tournaments.IN_PLAY_MINUTES after a game.
+_NOSHOW_WHEN = ("The bracket changes within a minute, or when a running fight of this match is over. In a "
+                "tournament without a start time it can take until 45 minutes after the last game.")
+
+
+def _noshow_did(facts):
+    """What one player did for the match, in words."""
+    f = facts if isinstance(facts, dict) else {}
+    ready = _unix_ts(f.get("last_ready_ts"))
+    out = [f"game last open <t:{ready}:f>" if ready else "game not open during the match"]
+    out.append(_NOSHOW_CHECKIN.get(f.get("checkin_answer"), "did not answer the check-in"))
+    if f.get("extension_ts"):
+        out.append("asked for more time")
+    if f.get("series_wins"):
+        out.append(f"won {int(f['series_wins'])} game(s)")
+    return "; ".join(out)
+
+
+def _noshow_until(ts):
+    return f"<t:{ts}:F> (<t:{ts}:R>)" if ts else "the time is over"
+
+
+def _noshow_player_message(a, seat):
+    """(content, embed, view) of the question to seat 1 or 2."""
+    me, opp = a["seats"][seat - 1], a["seats"][2 - seat]
+    opp_s = _md_name(opp.get("name"), "your opponent")
+    # A question that goes out late, in the organizers' time, can be answered until that ends.
+    until = _noshow_until(_unix_ts(a.get("organizer_until_ts") or a.get("ask_until_ts")))
+    # Words that stay true when a game is recorded between the poll and this message.
+    if a.get("short"):
+        why = f"You and **{opp_s}** were both there for **{a.get('side_label')}**, but the match was not finished."
+    else:
+        why = f"**{a.get('side_label')}** against **{opp_s}** reached its deadline and was not finished."
+        if a.get("casual_games") and not a.get("games_played"):
+            why += " The two of you played casual games while it was open."
+    rest = f"If nobody chooses in time, this decides: {_NOSHOW_ORDER if a.get('short') else _NOSHOW_ORDER_LONG}."
+    if a.get("casual_games") and not a.get("short"):
+        rest = ("You two played a casual game while this match was open, so the server sends nobody on by itself: "
+                "without your agreement the match waits for an organizer.")
+    lines = [
+        why, "",
+        f"**You:** {_noshow_did(me.get('facts'))}",
+        f"**{opp_s}:** {_noshow_did(opp.get('facts'))}", "",
+        f"**Who should go on?** You can answer until {until}. An answer cannot be changed.", "",
+        "If you both name the same player, that player goes on. If you do not, an organizer can choose. " + rest,
+        "You can still play the match until this is decided. A played result counts.",
+    ]
+    if a.get("short"):
+        lines.append("The game still connects you both to the match room. The player who does not go on loses "
+                     "this match only; it does not count as a missed tournament. The Forfeit button in the "
+                     "game gives up this match only; a later match has its own.")
+    else:
+        lines.append("If you do not go on but answered here, or your game is open when this is decided, you lose "
+                     "this match only. Otherwise you are out of the whole tournament, and it counts as a missed "
+                     "tournament (not if you came from the waiting list and the message about your place never "
+                     "reached you). A ban has its own rules.")
+    embed = discord.Embed(title="⚖️ Who should go on?", description="\n".join(lines), color=0xFAA61A)
+    view = discord.ui.View(timeout=None)
+    view.add_item(discord.ui.Button(style=discord.ButtonStyle.primary, label="I go through",
+                                    custom_id=f"tnsa:{a['ask_id']}:self"))
+    view.add_item(discord.ui.Button(style=discord.ButtonStyle.secondary, label="My opponent goes through",
+                                    custom_id=f"tnsa:{a['ask_id']}:opp"))
+    return f"⚖️ Your tournament match against **{opp_s}** was not finished. Who should go on?", embed, view
+
+
+def _noshow_organizer_message(a):
+    """(embed, view) of the post to the organizers for the ask as it is now."""
+    names = {n: _md_name(a["seats"][n - 1].get("name"), f"player {n}") for n in (1, 2)}
+    order = _NOSHOW_ORDER if a.get("short") else _NOSHOW_ORDER_LONG
+    lines = []
+    for n in (1, 2):
+        p = a["seats"][n - 1]
+        said = names.get(p.get("choice"))
+        lines.append(f"**{n}. {names[n]}**: {_noshow_did(p.get('facts'))}")
+        lines.append(f"-# question {_NOSHOW_DM.get(p.get('dm_state'), 'unknown')}; "
+                     + (f"answered: {said} goes on" if said else "no answer yet"))
+    view = None
+    if a.get("state") == "decided":
+        title = f"⚖️ Decided: {a.get('side_label')}"
+        won = names.get(a.get("decided_seat"), "?")
+        how = _NOSHOW_HOW.get(a.get("decided_by"), "decided")
+        if a.get("decided_by") == "effort":
+            # a lone answer for the opponent comes before the whole record
+            named = {(2, None): 1, (None, 1): 2}.get(tuple(p.get("choice") for p in a["seats"]))
+            how = (f"{names[named]}'s own answer decided, which names the other player; nobody else answered" if named
+                   else f"{how}; the order is {order}")
+        lines.append(f"**{won}** goes on: {how}.")
+    else:
+        may_choose = a.get("state") == "organizer" or bool(a.get("short"))
+        until = _noshow_until(_unix_ts(a.get("organizer_until_ts") or a.get("ask_until_ts")))
+        if not may_choose:
+            title = f"⚖️ Not finished: {a.get('side_label')}"
+            lines.append(f"Both players are asked who goes on, until {until}. If they do not agree, "
+                         "you can choose after that.")
+        else:
+            title = f"⚖️ Please choose who goes on: {a.get('side_label')}"
+            if a.get("short"):
+                if a.get("casual_games"):
+                    lines.append(f"⚠️ These two played {int(a['casual_games'])} casual game(s) while the match was "
+                                 "open, so it may have been played with Ranked off.")
+                lines.append(f"You can choose until {until}. After that the server sends one on: {order}.")
+            elif a.get("casual_games"):
+                lines.append(f"⚠️ These two played {int(a['casual_games'])} casual game(s) while the match was open, so "
+                             "it may have been played with Ranked off. The server sends nobody on by itself; "
+                             "please look and choose. This post comes again once a day until it is decided.")
+            else:
+                lines.append(f"You can choose until {until}. After that the server sends one on: {order}.")
+            lines.append(f"Buttons below, or `/noshow-decide {a.get('code')} 1` (or `2`).")
+            view = discord.ui.View(timeout=None)
+            for n in (1, 2):
+                view.add_item(discord.ui.Button(style=discord.ButtonStyle.primary, label=f"Player {n} goes on",
+                                                custom_id=f"tnsa:{a['ask_id']}:org:{n}"))
+    return discord.Embed(title=title, description="\n".join(lines), color=0xFAA61A), view
+
+
+async def _noshow_post(path, payload, *, of="noshow-asks"):
+    """POST to one of the ask's internal routes, or to those of `of`: (status,
+    body). Status 0: no answer from the server."""
+    if http_session is None or not API_SECRET_KEY:
+        return 0, {}
+    try:
+        async with http_session.post(
+            f"{API_BASE_URL}/api/v1/internal/tournaments/{of}/{path}", json=payload,
+            headers={"X-Internal-Key": API_SECRET_KEY},
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            try:
+                body = json.loads(await resp.text())
+            except Exception:
+                body = {}
+            return resp.status, body if isinstance(body, dict) else {}
+    except Exception as ex:
+        print(f"[NOSHOW] POST {path.split('/')[-1]} got no answer: "
+              f"{_scrub_discord_id(ex, payload.get('actor_discord_id'))}")
+        return 0, {}
+
+
+async def _noshow_ack(ask_id, channel, outcome, rev=None):
+    """Report one delivery. Kept until the server has it, so that the next tick
+    reports it again instead of sending the same message twice."""
+    key = (ask_id, channel, rev)
+    _noshow_unacked[key] = outcome
+    body = {"channel": channel, "outcome": outcome}
+    if rev is not None:
+        body["rev"] = rev
+    status, _ = await _noshow_post(f"{ask_id}/delivery", body)
+    if status in (200, 404):
+        _noshow_unacked.pop(key, None)
+
+
+async def _noshow_ask_player(a, seat):
+    """Send the question to one seat. A failure that may pass is not reported,
+    so the next tick tries again."""
+    p = a["seats"][seat - 1]
+    channel = f"dm_p{seat}"
+    outcome = _noshow_unacked.get((a["ask_id"], channel, None))
+    if outcome is None:
+        did = p.get("discord_id")
+        if not did:
+            outcome = "no_link"
+        else:
+            try:
+                user = bot.get_user(int(did)) or await bot.fetch_user(int(did))
+                content, embed, view = _noshow_player_message(a, seat)
+                await user.send(content=content, embed=embed, view=view,
+                                allowed_mentions=discord.AllowedMentions.none())
+                outcome = "sent"
+            except (discord.Forbidden, discord.NotFound):
+                outcome = "dm_closed"
+            except Exception as ex:
+                print(f"[NOSHOW] question to {_discord_tail(did)} failed, again next tick: {_scrub_discord_id(ex, did)}")
+                return
+    p["dm_state"] = outcome
+    await _noshow_ack(a["ask_id"], channel, outcome)
+    print(f"[NOSHOW] ask {a.get('code')} player {seat}: {outcome}")
+
+
+async def _noshow_tell_organizers(a):
+    """The post for the ask's newest event, in the staff channel (DESIGN 12 Q5,
+    default)."""
+    rev = int(a["org_event_rev"])
+    if (a["ask_id"], "org", rev) not in _noshow_unacked:
+        channel = bot.get_channel(ADMIN_CHANNEL_ID) or await bot.fetch_channel(ADMIN_CHANNEL_ID)
+        embed, view = _noshow_organizer_message(a)
+        kw = {"view": view} if view is not None else {}
+        await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none(), **kw)
+    await _noshow_ack(a["ask_id"], "org", "sent", rev)
+
+
+@tasks.loop(seconds=30)
+async def poll_noshow_asks():
+    """The ask's messages. The server's row is the outbox (lesson 105): what is
+    not reported is offered again."""
+    global _noshow_poll_ok
+    try:
+        data = await api_get("/internal/tournaments/noshow-asks/outbox")
+        if not isinstance(data, dict):
+            return
+        asks = [a for a in data.get("asks") or [] if isinstance(a, dict)]
+        if not _noshow_poll_ok:
+            _noshow_poll_ok = True
+            print(f"[NOSHOW] outbox poll ok n={len(asks)}")
+        for a in asks:
+            try:
+                for seat in (1, 2):
+                    if a.get("open") and a["seats"][seat - 1].get("dm_state") == "pending":
+                        await _noshow_ask_player(a, seat)
+                if int(a.get("org_posted_rev") or 0) < int(a.get("org_event_rev") or 0):
+                    await _noshow_tell_organizers(a)
+            except Exception as ex:
+                print(f"[NOSHOW] ask {a.get('code')} failed, again next tick: {type(ex).__name__}")
+            await asyncio.sleep(0.2)
+    except Exception as ex:
+        print(f"[NOSHOW] poll failed: {type(ex).__name__}")
+
+
+def _noshow_reply(status, body, *, organizer=False):
+    """The server's answer to a press, in words."""
+    if status == 0:
+        return "❌ The server did not answer. Please press again in a minute."
+    if status != 200:
+        return f"❌ Not possible: {_api_refusal_text(body.get('detail') or f'HTTP {status}', 200)}"
+    ts = _unix_ts(body.get("until_ts"))
+    by = f" until <t:{ts}:f>" if ts else ""
+    if organizer:
+        said = {
+            "recorded": f"✅ Recorded. {_NOSHOW_WHEN}",
+            "already_recorded": "You or another organizer already chose this player.",
+            "already_decided": "An organizer already chose the other player. The first choice stands.",
+            "refused_not_organizer": "❌ Only an organizer can choose. Your Discord account must be linked "
+                                     "to an account on the admin list (`/link`).",
+            "refused_own_match": "❌ This is your own match. Another organizer has to choose.",
+            "not_open_to_organizers": "The players are still being asked. You can choose when their time is over.",
+            "closed": "This match is decided already.",
+        }
+    else:
+        said = {
+            "recorded": f"✅ Recorded. Your opponent can still answer{by}.",
+            "agreed": f"✅ You both named the same player. {_NOSHOW_WHEN}",
+            "to_organizers": (f"✅ Recorded. You named different players, so an organizer can choose{by}. After "
+                              "that the server decides by the rule named in the question.") if ts else
+                             ("✅ Recorded. You named different players, and the time to answer is over. The server "
+                              "looks at the match next; if it is still open then, an organizer can choose."),
+            "already_recorded": "You already gave this answer.",
+            "already_answered": "You already answered, and an answer cannot be changed. If it was a mistake, "
+                                "please write to an organizer.",
+            "not_your_match": "❌ This is not your match.",
+            "not_linked": "❌ Your Discord account is not linked to a game account. Use `/link` first, "
+                          "then press again.",
+            "closed": "This match is decided already. The bracket is in the game under F5, Tournaments.",
+        }
+    return said.get(str(body.get("result")), "❌ The server gave an answer this bot does not know.")
+
+
+async def _noshow_click(interaction, cid):
+    """A press on one of the ask's buttons."""
+    parts = cid.split(":")
+    player = len(parts) == 3 and parts[2] in ("self", "opp")
+    organizer = len(parts) == 4 and parts[2] == "org" and parts[3] in ("1", "2")
+    if not (player or organizer) or not _modcase_uuid_ok(parts[1]):
+        await interaction.response.send_message("⚠️ Unrecognized button.", ephemeral=True)
+        return
+    # The POST can take longer than Discord's three seconds.
+    await interaction.response.defer(ephemeral=True)
+    who = str(interaction.user.id)
+    if organizer:
+        status, body = await _noshow_post(f"{parts[1]}/organizer-decision",
+                                          {"actor_discord_id": who, "advance": int(parts[3])})
+        done = ("recorded", "already_recorded", "already_decided", "closed")
+    else:
+        status, body = await _noshow_post(f"{parts[1]}/answer", {
+            "actor_discord_id": who, "choice": "self" if parts[2] == "self" else "opponent"})
+        done = ("recorded", "agreed", "to_organizers", "already_recorded", "already_answered", "closed")
+    await interaction.followup.send(_noshow_reply(status, body, organizer=organizer), ephemeral=True,
+                                    allowed_mentions=discord.AllowedMentions.none())
+    if status == 200 and body.get("result") in done:
+        try:
+            await interaction.message.edit(view=None)   # the choice is made; the buttons go
+        except Exception as ex:
+            print(f"[NOSHOW] the buttons of ask {parts[1][:8]} stay: {type(ex).__name__}")
+    print(f"[NOSHOW] ask {parts[1][:8]} press by {_discord_tail(who)}: {status} {str(body.get('result'))[:32]}")
+
+
+@bot.hybrid_command(name="noshow-decide",
+                    description="Organizers: choose who goes on after a tournament match that was not finished")
+@app_commands.describe(code="The 8 characters in the post", player="1 or 2, as numbered in the post")
+async def noshow_decide(ctx, code: str, player: int):
+    await ctx.defer(ephemeral=True)
+    code = code.strip().lower()
+    if len(code) != 8 or any(c not in "0123456789abcdef" for c in code) or player not in (1, 2):
+        await ctx.send("Use the 8 characters from the post and 1 or 2.", ephemeral=True)
+        return
+    status, body = await _noshow_post(f"{code}/organizer-decision",
+                                      {"actor_discord_id": str(ctx.author.id), "advance": player})
+    await ctx.send(_noshow_reply(status, body, organizer=True), ephemeral=True,
+                   allowed_mentions=discord.AllowedMentions.none())
+
+
+def _stuck_reply(status, body):
+    """The server's answer to /tournament-advance, in words."""
+    if status == 0:
+        return ("❌ The server did not answer. The match may have moved on all the same. Please use the command "
+                "again in a minute: it never moves a match twice.")
+    if status != 200:
+        return f"❌ Not possible: {_api_refusal_text(body.get('detail') or f'HTTP {status}', 200)}"
+    where = _md_name(str(body.get("label") or "The match"))
+    return {
+        "moved_on": f"✅ {where}: the match has moved on. The winner is the one of the stored result.",
+        "already": f"{where}: this match had moved on before. Nothing was changed.",
+        "series_void": f"❌ {where}: its series is void, so there is no result to move on with. Nothing was changed.",
+        "no_result": f"❌ {where}: its series has no result yet. Nothing was changed.",
+        "no_signup": f"❌ {where}: the winner has no seat in this tournament any more. Nothing was changed.",
+        "not_moved": f"❌ {where}: the match did not move on. The reason is in the server's log.",
+        "failed": f"❌ {where}: the step failed again and nothing was changed. The reason is in the server's log.",
+        "no_match": "❌ No tournament match has this code.",
+        "refused_not_staff": "❌ Only staff can do this. Your Discord account must be linked to an account on the "
+                             "admin list (`/link`).",
+    }.get(str(body.get("result")), "❌ The server gave an answer this bot does not know.")
+
+
+@bot.hybrid_command(name="tournament-advance",
+                    description="Staff: move a stuck tournament match on with its stored result")
+@app_commands.describe(code="The 8 characters in the post, or the match's whole id")
+async def tournament_advance(ctx, code: str):
+    """The bot passes on who asked; the server decides whether that is staff, and
+    logs every use on a match with its outcome."""
+    await ctx.defer(ephemeral=True)
+    code = code.strip().lower()
+    if not _modcase_uuid_ok(code) and (len(code) != 8 or any(c not in "0123456789abcdef" for c in code)):
+        await ctx.send("Use the 8 characters from the post.", ephemeral=True)
+        return
+    status, body = await _noshow_post(f"{code}/advance", {"actor_discord_id": str(ctx.author.id)}, of="stuck")
+    await ctx.send(_stuck_reply(status, body), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
 @bot.event
 async def on_interaction(interaction: discord.Interaction):
     """Raw component listener for tournament availability and deadline-checkin
@@ -16619,6 +17060,11 @@ async def on_interaction(interaction: discord.Interaction):
             # Mail moderation buttons (Sept 6 item b, B-2): routed to the api
             # with the clicker's Discord id; the server decides.
             await _modcase_click(interaction, cid)
+            return
+        if cid.startswith("tnsa:"):
+            # Who goes on after an unfinished match: the server decides whose press
+            # it is and whether it counts.
+            await _noshow_click(interaction, cid)
             return
         if cid.startswith("tdlc:"):
             parts = cid.split(":")
@@ -16847,10 +17293,13 @@ def _bracket_progress_lines(t, max_lines=28):
         elif st == "ready":
             if is_async:
                 _dlu = _unix_ts(m.get("deadline_at"))
-                body = (f"{p1} vs {p2} — ⏳ to be played, due <t:{_dlu}:R>" if _dlu
-                        else f"{p1} vs {p2} — ⏳ to be played")
+                body = (f"{p1} vs {p2} — ⏳ open, due <t:{_dlu}:R>" if _dlu
+                        else f"{p1} vs {p2} — ⏳ open")
             else:
-                body = f"{p1} vs {p2} — ⏳ waiting to start"
+                body = f"{p1} vs {p2} — ⏳ ready"   # 'ready' also at 1-1: no word may say that nothing was played
+        elif st == "noshow_ask":
+            body = f"{p1} vs {p2} — ⚖️ " + ("waiting for an organizer" if m.get("noshow_state") == "organizer"
+                                             else "not finished, the players are asked who goes on")
         else:
             if p1 == "TBD" and p2 == "TBD":
                 continue  # fully-unresolved future match — noise
@@ -16894,7 +17343,7 @@ def _build_tournament_board_embed(t, kind: str, tally=None) -> discord.Embed:
     if not t:
         em = discord.Embed(
             title=title,
-            description=updated + f"No active {kind_label.lower()} tournament — next one is created automatically.",
+            description=updated + f"No active {kind_label} tournament — next one is created automatically.",
             color=0x36393F,
         )
         em.add_field(name="ℹ️ How it works", value=_TOURNEY_HOW_IT_WORKS[kind], inline=False)

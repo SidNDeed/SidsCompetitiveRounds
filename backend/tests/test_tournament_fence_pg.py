@@ -218,6 +218,29 @@ def test_fourteen_players_lock_withdraw_without_a_pool_and_resolve(monkeypatch, 
     Q.e2e(monkeypatch, tmp_path, lambda env: bracket_case(env, 14, 0))
 
 
+def test_equal_ratings_are_seeded_by_misses_then_signup_and_the_seat_is_the_seeds(monkeypatch, tmp_path):
+    """Eight entrants of one rating, none of whom the database returns in the
+    wanted order: the seat with fewer misses first, then the earlier signup."""
+    async def body(env):
+        people = [await env.player(f"e{i}", rating=1500.0) for i in range(8)]
+        tid = await async_tournament(env, people)
+        early = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        for i, who in enumerate(people):            # wanted: 7, 5, 3, 1 (no miss), then 6, 4, 2, 0
+            await env.ex(f"UPDATE {SCHEMA}.tournament_signups SET penalty_at_signup = :p, signed_up_at = :at"
+                         " WHERE tournament_id = CAST(:t AS uuid) AND player_id = CAST(:w AS uuid)",
+                         {"p": 0.0 if i % 2 else 0.3, "at": early - timedelta(minutes=i), "t": tid, "w": str(who.id)})
+        assert (await lock(env, tid)) == (True, "locked")
+        got = await env.rows(f"SELECT ts.id::text AS sid, ts.player_id::text AS pid, ts.seed AS seed"
+                             f"  FROM {SCHEMA}.tournament_signups ts WHERE ts.tournament_id = CAST(:t AS uuid)"
+                             "  ORDER BY ts.seed", {"t": tid})
+        assert [r["pid"] for r in got] == [str(people[i].id) for i in (7, 5, 3, 1, 6, 4, 2, 0)]
+        first = [r for r in await env.rows(MATCHES, {"t": tid}) if r["side"] == "W" and r["round"] == 1]
+        seed = {r["sid"]: r["seed"] for r in got}
+        assert {frozenset((seed[r["p1"]], seed[r["p2"]])) for r in first} == {
+            frozenset(x) for x in ((1, 8), (4, 5), (2, 7), (3, 6))}
+    Q.e2e(monkeypatch, tmp_path, body)
+
+
 def test_unsignup_requirements_by_status_and_caller(monkeypatch, tmp_path):
     async def body(env):
         # Voting: the player's own session suffices; an internal caller's

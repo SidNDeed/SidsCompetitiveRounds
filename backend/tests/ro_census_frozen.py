@@ -4227,7 +4227,7 @@ FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
 # statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
 OBS_NOT_RECORDED_FROZEN = {
     'api/schemas.py#complete': [
-        # schemas.py:2275, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        # schemas.py:2281, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
         #  validated report model; the name comes from the model's own model_fields, never from the request body
         ('dynamic', 'getattr(model, name, None)'),
     ],
@@ -4571,3 +4571,20 @@ for _k, _sign, _kind, _text in VOID_COUNTERS_H8_MOVES:
     else:
         FROZEN[_k].append((_kind, _text))
 FROZEN_COUNT = FROZEN_COUNT + VOID_COUNTERS_H8_COUNT
+
+# The tournament match at its deadline (the tournament part, 27 Dec 2026): one coarse form of api/tournaments.py. _evidence
+# imports the ORM's set_committed_value and calls it once a seat, with the last ready beat that its one statement has just
+# read: the value takes the place of the one loaded before, on the signup object alone, and marks no change to be written.
+# The census reads every import whose root is a driver's name; this helper writes no statement, opens no connection and
+# names no database address, user or role. main.py has the same form twice (RANKED_ORDER_FROZEN, VOID_COUNTERS_MOVES).
+# Frozen by hand, not by a re-derivation; FROZEN_COUNT is 958 after this block (957 before it).
+SEEN_AT_ONCE_FROZEN = {
+    'api/tournaments.py': [
+        # _evidence: the ready beat of each seat as the one statement read it
+        ('import', 'from sqlalchemy.orm.attributes import set_committed_value'),
+    ],
+}
+SEEN_AT_ONCE_COUNT = 1
+for _k, _v in SEEN_AT_ONCE_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + SEEN_AT_ONCE_COUNT

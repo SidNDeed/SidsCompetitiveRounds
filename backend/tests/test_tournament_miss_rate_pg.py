@@ -12,10 +12,12 @@ no-show: the stored rate was one miss behind until the next recompute.
 On PostgreSQL (a case schema of inv_pg, CF_TEST_PG_DSN; the data invented).
 Every seat has one earlier signup of ten days ago, so a stored rate of one miss
 in two signups differs from both "nothing counted" and "everything missed":
-  - the five places of the sweep that mark a seat and recompute, each driven
-    through _resolve_overdue_match (both absent marks two seats);
+  - the five ways the sweep marks a seat, each driven through
+    _resolve_overdue_match (both absent marks two seats); a banned seat is marked
+    and stores no rate, because a ban is no no-show (TOURNAMENT-SETTLE part 3);
   - a player with an earlier miss: two of two;
-  - controls: two seats that are present are not marked and get no row; the
+  - controls: two seats that are present are asked who goes on (the deadline is an
+    hour old and no game began), and are not marked and get no row; the
     count itself, asked with nothing pending, answers the same numbers;
   - the mutant (the flush taken out) stores the rate without the no-show.
 """
@@ -23,7 +25,6 @@ import inspect
 import os
 import sys
 import uuid
-from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = os.path.normpath(os.path.join(HERE, "..", "api"))
@@ -97,7 +98,7 @@ async def _sweep(env, word="", ready="", answers=None, kind="async", missed_befo
     async def go(db):
         m = (await db.execute(select(TournamentMatch).where(TournamentMatch.id == mid)
                               .with_for_update())).scalar_one()
-        await tournaments._resolve_overdue_match(db, m, datetime.now(timezone.utc))
+        await tournaments._resolve_overdue_match(db, m)
     with TR._spy({str(p.id): word}):
         got, _ = await TR._call(env, go)
     state = await TR._match_state(env, mid, {"p": s1, "q": s2})
@@ -163,11 +164,11 @@ def test_the_case_sessions_flush_as_the_products_do(got):
 
 @pytest.mark.parametrize("cell", CELLS)
 def test_a_no_show_counts_in_the_rate_stored_with_it(got, cell):
-    r, (_word, _ready, _answers, marked, end) = got["cells"][cell], CELLS[cell]
+    r, (word, _ready, _answers, marked, end) = got["cells"][cell], CELLS[cell]
     assert "error" not in r and r["answer"] == "ok" and r["status"] == end, r
     assert r["marked"] == {"p": "p" in marked, "q": "q" in marked}, r
     for seat in "pq":
-        want = (1, 2, pytest.approx(ONE_NEW_MISS_OF_TWO, abs=1e-4)) if seat in marked else None
+        want = (1, 2, pytest.approx(ONE_NEW_MISS_OF_TWO, abs=1e-4)) if seat in marked and not word else None
         assert r["stored"][seat] == want, (seat, r)
 
 
@@ -179,7 +180,7 @@ def test_a_second_no_show_counts_beside_the_first(got):
 
 def test_control_two_present_seats_are_not_marked(got):
     r = got["present"]
-    assert "error" not in r and r["answer"] == "ok" and r["status"] == "ready", r
+    assert "error" not in r and r["answer"] == "ok" and r["status"] == "noshow_ask", r
     assert r["marked"] == {"p": False, "q": False} and r["stored"] == {"p": None, "q": None}, r
 
 

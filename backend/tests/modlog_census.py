@@ -279,6 +279,11 @@ CENSUS = {
     ('GET', '/api/v1/internal/tournament-notices'): (NOT, 'read', ()),  # main.internal_tournament_notices
     ('POST', '/api/v1/internal/tournament-notices/ack'): (NOT, 'service', ()),  # main.ack_tournament_notices
     ('POST', '/api/v1/internal/tournaments/checkin-response'): (NOT, 'service', ()),  # main.internal_tournament_checkin_response
+    ('GET', '/api/v1/internal/tournaments/noshow-asks/outbox'): (NOT, 'read', ()),  # tournament_noshow.noshow_outbox
+    ('POST', '/api/v1/internal/tournaments/noshow-asks/{ask_id}/delivery'): (NOT, 'service', ()),  # tournament_noshow.noshow_delivery
+    ('POST', '/api/v1/internal/tournaments/noshow-asks/{ask_id}/answer'): (NOT, 'service', ()),  # tournament_noshow.noshow_answer
+    ('POST', '/api/v1/internal/tournaments/noshow-asks/{ask_ref}/organizer-decision'): (MOD, 'results', (('tournament_noshow', 'record_organizer_choice'), )),  # tournament_noshow.noshow_organizer_decision
+    ('POST', '/api/v1/internal/tournaments/stuck/{match_ref}/advance'): (MOD, 'results', (('tournament_stuck', 'advance_stuck_match'), )),  # tournament_stuck.advance_stuck_match
     ('POST', '/api/v1/invites'): (NOT, 'gameplay', ()),  # main.invite_send
     ('GET', '/api/v1/invites/pending'): (NOT, 'read', ()),  # main.invite_pending
     ('POST', '/api/v1/invites/{invite_id}/accept'): (NOT, 'gameplay', ()),  # main.invite_accept
