@@ -908,18 +908,28 @@ def test_no_code_closes_a_tournament_by_hand():
     # migrations: 089 cancelled two empty duplicates once, by their ids, both still 'voting'
     assert [n for n, s in read(sql, ".sql").items() if closing(s)] == ["089_cleanup_duplicate_tournaments.sql"]
 
-    users = ["tournament_noshow.py", "tournaments.py"]
-    assert [n for n, s in src.items() if re.search(r"\bTournament\b *[.(),]", s)] == ["models.py"] + users
+    # main.py reads the class in one place: of a pair's open series it takes a running tournament's own first
+    users = ["main.py", "tournament_noshow.py", "tournaments.py"]
+    assert [n for n, s in src.items() if re.search(r"\bTournament\b *[.(),]", s)] == sorted(["models.py"] + users)
     wrote, made = [], []
     for name in users:
-        assert "setattr(" not in src[name] and not re.search(r"\b(?:update|insert)\(\s*Tournament\b", src[name]), name
+        assert not re.search(r"\b(?:update|insert)\(\s*Tournament\b", src[name]), name
+        by_name = []
         for top in ast.parse(src[name]).body:
             for x in ast.walk(top):
+                if isinstance(x, ast.Call) and getattr(x.func, "id", None) == "setattr":
+                    by_name.append((getattr(top, "name", None), ast.unparse(x.args[0])))
                 if isinstance(x, ast.Attribute) and x.attr == "status" and isinstance(x.ctx, ast.Store):
                     # m and _lm are matches, e is a match of the answer to /current
                     if ast.unparse(x.value) not in ("m", "_lm", "e"):
                         wrote.append((name, getattr(top, "name", None), ast.unparse(x.value)))
                 if isinstance(x, ast.Call) and getattr(x.func, "id", None) == "Tournament":
                     made += [ast.unparse(k.value) for k in x.keywords if k.arg == "status"]
-    assert wrote == [("tournaments.py", "lock_tournament", "t"), ("tournaments.py", "start_tournament", "t")]
+        # main.py sets by a name made at run time a player's worn items and the methods of a session
+        in_main = [("_set_active_cosmetic", "player")] * 2 + [("_deletion_arm_every_statement", "db")] * 2
+        assert by_name == (in_main if name == "main.py" else []), (name, by_name)
+    # in main.py `series` is a series of two players and `report` a bug report
+    assert wrote == [("main.py", "submit_match", "series"), ("main.py", "admin_change_bug_report_status", "report"),
+                     ("main.py", "_complete_series_for_the_one_who_stays", "series"),
+                     ("tournaments.py", "lock_tournament", "t"), ("tournaments.py", "start_tournament", "t")]
     assert made == ["'voting'", "'voting'"]

@@ -14,6 +14,7 @@ The second row (B7, the LEAST form):
   test_a_waited_change_under_the_cap_ends_at_the_writes_clock_plus_the_length
   test_a_waited_full_year_ends_at_its_start_plus_the_maximum
   test_a_waited_change_keeps_its_refusals (the 422 and the 409)
+  test_a_change_only_request_judges_the_ban_after_its_wait (409 no_active_ban, nothing written)
 
 MUTANTS (env.rewriting), each with its control in the same test; a mutant arm whose rewrite changed no statement is red:
   the reading is NOW(): the first test answers the hold too long (603 or more; expires_in 86400 for a year).
@@ -128,10 +129,10 @@ async def _readers(rdb, admin, sid):
             "session": None if session is None else session["seconds_left"]}
 
 
-async def _admin_ban(env, admin, target, minutes):
+async def _admin_ban(env, admin, target, minutes, **fields):
     """POST /api/v1/admin/ban's handler with a length, a real signature and a session of the case."""
     req = main._AdminBanReq(admin_steam_id=admin, target_steam_id=target, reason="clock-length",
-                            hmac_signature=_sig(admin, "ban", target), duration_minutes=minutes)
+                            hmac_signature=_sig(admin, "ban", target), duration_minutes=minutes, **fields)
     async with env.sm() as db:
         return await main.admin_ban(req, _slot=None, db=db)
 
@@ -434,3 +435,37 @@ def test_a_waited_change_keeps_its_refusals(monkeypatch, refusal):
         return
     assert (res.status_code, res.detail) == (409, "ban_changed_concurrently"), (res.status_code, res.detail)
     assert row["unbanned_at"] is not None and row["expires_at"] == before["expires_at"], (before, row)
+
+
+@pytest.mark.parametrize("while_it_waits", ["the ban is lifted", "the ban ends"])
+def test_a_change_only_request_judges_the_ban_after_its_wait(monkeypatch, while_it_waits):
+    """A change-only request sent while a writer holds the target's identity key, over a ban that is active when it
+    is sent. The writer lifts the ban, or sets its end to its own reading of the clock (so by NOW(), the waiting
+    request's transaction start, the ban still reads as active), and commits. The ban is read under the key, after
+    the wait: 409 no_active_ban, no second ban row, no moderator log row and no change of the player's cards."""
+    out = {}
+    change = {"the ban is lifted": "unbanned_at = clock_timestamp(), unbanned_by_steam_id = banned_by_steam_id",
+              "the ban ends": "expires_at = clock_timestamp()"}[while_it_waits]
+
+    async def body(env):
+        _open(env)
+        admin = await _admin(env, "Change Admin")
+        p = await env.player("Change Target")
+        planted = await env.conn.fetchrow(PLANT_SQL, p.sid, admin, 600.0)
+        cards = "SELECT pc_settings_revision FROM players WHERE steam_id = $1"
+        before = await env.conn.fetchval(cards, p.sid)
+
+        async def write(side, waiters):
+            return await side.fetchrow("UPDATE player_bans SET " + change + " WHERE id = $1 RETURNING *", planted["id"])
+        waiters, written, _w, outcome = await _held_while(
+            env, p.sid, lambda: _admin_ban(env, admin, p.sid, 30, change_only=True), write=write)
+        out.update(waiters=waiters, written=dict(written), outcome=outcome, row=await _row(env, p.sid),
+                   rows=await env.conn.fetchval("SELECT count(*) FROM player_bans WHERE steam_id = $1", p.sid),
+                   log=await env.conn.fetchval("SELECT count(*) FROM admin_actions WHERE target_steam_id = $1", p.sid),
+                   cards=(before, await env.conn.fetchval(cards, p.sid)))
+    case(monkeypatch, body, prefix="bclock")
+    res = out["outcome"]
+    assert out["waiters"], "the request did not wait on the identity key"
+    assert isinstance(res, HTTPException) and (res.status_code, res.detail) == (409, "no_active_ban"), res
+    assert (out["rows"], out["log"]) == (1, 0) and out["row"] == out["written"], out
+    assert out["cards"][0] == out["cards"][1], out["cards"]

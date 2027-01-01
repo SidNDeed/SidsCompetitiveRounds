@@ -1807,15 +1807,23 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     # _quarantine_on_file +2.
     assert [r["func"] for r in census["declines"]].count("_quarantine_on_file") == 2, census["declines"]
     assert not any(r["func"] == "_quarantine_on_file" for r in census["waits"]), census["waits"]
+    # A player's first contact (_mark_mod_seen, its players row FOR NO KEY UPDATE): one waiter at one site.
+    # The walk comes to it by queue_cleanup_loop, _report_window_janitor, _report_window_settler,
+    # _report_window_settle and _settle_team_report. (a) It waits for nobody there: that body has locked the
+    # players rows of its four members in the same transaction, and the reporter is one of the four. (b) Each
+    # transaction of that janitor opens with 3 s for a lock and 5 s for a statement (_rdm_janitor_bound); where
+    # the identity keys put the lock's limit back, the statement's stands, and the savepoint in _mark_mod_seen
+    # takes the error. 36 + 1, 33 + 1, measured.
+    assert [r["func"] for r in census["waits"]].count("_mark_mod_seen") == 1, census["waits"]
     assert len(census["declines"]) == 63, census["declines"]   # 58 and the tournament batch's 5, computed at the join; before it the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 57: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 56. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
     # The refund of a series' bets locks them in one order before its claim
     # (_refund_series_bets, FOR NO KEY UPDATE; reached from tournament_tick
     # through a forfeit): one waiter at one site. The claim after it waited on
     # the same rows before, and a plain UPDATE is not in this census. 32 + 1, 29 + 1.
     assert [r["func"] for r in census["waits"]].count("_refund_series_bets") == 1, census["waits"]
-    assert len(census["waits"]) == 36, census["waits"]   # 33 and the tournament batch's 3, computed at the join; before it 25 before the queue-row lock became visible
+    assert len(census["waits"]) == 37, census["waits"]   # _mark_mod_seen + 1; before it 33 and the tournament batch's 3, computed at the join; before it 25 before the queue-row lock became visible
     assert len(census["decline_sites"]) == 60, census["decline_sites"]   # 55 and the tournament batch's 5, computed at the join; before it the sender's name in a moderation case + 1: it passes over a held row (_mail_case_names_pass); before it 54: the minute sweep of the holds + 1: it passes over a locked hold (queue_cleanup_loop); before it 53. FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
-    assert len(census["wait_sites"]) == 33, census["wait_sites"]   # 30 and the tournament batch's 3, computed at the join; before it 22 before: the four queue-row lock literals
+    assert len(census["wait_sites"]) == 34, census["wait_sites"]   # _mark_mod_seen + 1; before it 30 and the tournament batch's 3, computed at the join; before it 22 before: the four queue-row lock literals
 
 
 def test_a_lock_taking_path_outside_the_counted_set_reds_the_census():
@@ -2498,7 +2506,7 @@ def _sink_patch(monkeypatch):
     # is put in the state the stand-in describes -- a completed read that
     # found nobody -- instead of whatever an earlier test in the process left
     # there, and monkeypatch puts every key back afterwards.
-    for key, value in (("ids", []), ("ok", True), ("at", time.monotonic()),
+    for key, value in (("ids", []), ("ok", True), ("at", time.monotonic() + 3600),
                        ("refresh_failed", False)):
         monkeypatch.setitem(main._ovt_podium_cache, key, value)
 

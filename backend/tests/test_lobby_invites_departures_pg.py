@@ -851,8 +851,14 @@ def test_a_send_held_behind_the_lobby_lock_ends_the_invite_that_expired_meanwhil
 # takes, and with no lock a send takes on the table before it.
 _SHARE_HOLD = "LOCK TABLE lobby_invites IN SHARE MODE"
 # The live-member read's table. A plain read waits only behind ACCESS
-# EXCLUSIVE, and no statement of a send before that read touches the table.
+# EXCLUSIVE, and of a send's statements before that read only the gates' look
+# (_invite_look, the same read without a lobby lock) touches the table.
 _QUEUE_HOLD = "LOCK TABLE %s IN ACCESS EXCLUSIVE MODE" % QUEUE_TABLE["team"]
+
+
+async def _no_look(db, mode, lobby_id, me):
+    """_invite_look left out: the gates' first live-member read is then the one
+    under the lobby lock."""
 
 
 def test_a_send_held_behind_a_share_lock_on_the_invites_ends_the_invite_that_expired_meanwhile(monkeypatch):
@@ -902,8 +908,10 @@ def test_a_send_held_behind_a_lock_on_the_queue_table_ends_the_invite_that_expir
     the mode's queue table (the live-member read waits on it) and the first
     invite expires during that wait, ends the first one 'expired' and is
     answered 200: the send reads its live members before its clock reading.
-    Mutant: the reading ahead of the live-member read counts the expired
-    invite as pending, already_invited."""
+    First with the gates' look, which then does the waiting; then without it,
+    so that the read under the lobby lock waits. Mutant, without the look:
+    the reading ahead of the live-member read counts the expired invite as
+    pending, already_invited."""
     async def body(env):
         async def scene():
             lid, (h,) = await env.lobby("team", 1)
@@ -913,6 +921,9 @@ def test_a_send_held_behind_a_lock_on_the_queue_table_ends_the_invite_that_expir
                                                    lambda: env.send(h, p, "team", lid))
             return ans, (await env.row(first))["state"]
 
+        ans, state = await scene()
+        assert ans.status == 200 and state == "expired", (ans, state)
+        env.mp.setattr(main, "_invite_look", _no_look)
         ans, state = await scene()
         assert ans.status == 200 and state == "expired", (ans, state)
         with monkeypatch.context() as mp:

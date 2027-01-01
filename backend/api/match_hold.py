@@ -760,9 +760,9 @@ async def _open_decide(db, req, mode, room, opener, held):
         "SELECT id, game_id, player_id FROM match_seat_holds"
         " WHERE room_name = CAST(:room AS varchar) AND closed_at IS NULL"
         " FOR NO KEY UPDATE"), {"room": room})).mappings().first()
-    allowed_hold_id = None
-    if open_room is not None and open_room["player_id"] == held:
-        allowed_hold_id = open_room["id"]
+    allowed_hold_id = open_room["id"] if open_room is not None and open_room["player_id"] == held else None
+    if (allowed_hold_id is None or open_room["game_id"] != game["id"]) and await _new_holds_off(db):
+        return "switched_off", None, row, game   # the last refusal: _NEW_HOLDS_OFF_SQL
     return None, allowed_hold_id, row, game
 
 
@@ -1460,6 +1460,21 @@ async def match_hold_entered(hold_id: uuid.UUID, req: HoldEnteredReq, request: R
     out = _state_payload(done, now)
     out["status"] = "entered"
     return out
+
+
+# The switch of new held seats: one row of runtime_settings (migration 242), key
+# hold_new_rooms. While it has exactly the value 'off', /hold/open opens no hold
+# and answers refused, switched_off, in rooms that run as in new ones. No row or
+# any other value changes nothing. _open_decide asks it last, so a wrong seat, a
+# seat that left or a stale game keeps its own word, and it asks in the request's
+# own transaction, after the series lock, with no cache. The hold that is open
+# for this seat and game already is answered as a repeat and runs to its end.
+# Game ids, the room's flag and the reports do not read the switch.
+_NEW_HOLDS_OFF_SQL = "SELECT 1 FROM runtime_settings WHERE key = 'hold_new_rooms' AND value = 'off'"
+
+
+async def _new_holds_off(db) -> bool:
+    return (await db.execute(text(_NEW_HOLDS_OFF_SQL))).first() is not None
 
 
 def _series_rules(series) -> dict:

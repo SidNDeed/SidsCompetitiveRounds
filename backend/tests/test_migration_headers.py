@@ -79,6 +79,7 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # catalog and are held to the deploy-order line, like 333.
 # 507 (one row of runtime_settings, a data migration with no code change)
 # likewise.
+# 525 (one row of runtime_settings, behind the api that reads it) likewise.
 # 495 (eight indexes, each built CONCURRENTLY in a statement of its own, and a
 # last transaction that only reads the catalog) likewise: it has no guard on
 # the catalog, so like 333 and 432 it is held to the deploy-order line and is
@@ -140,6 +141,7 @@ OWNED = ("331_animal_title_ladders.sql",
          "501_region_detail_without_pings.sql",
          "502_indexes_once.sql",
          "507_min_version_hold.sql",
+         "525_hold_new_rooms_off.sql",
          "518_deleted_account_open_series.sql",
          "520_blocks_strict.sql",
          "521_movement_evidence_on.sql",
@@ -202,6 +204,10 @@ _LEFT_OUT_OF_OWNED = {
         "line; it came with an earlier landing and its text stays as laid",
 }
 _LEFT_OUT_OF_RERUNS = {
+    "525_hold_new_rooms_off.sql":
+        "its second run refuses, for the switch is off already; "
+        "test_migration_reruns.py runs it twice in a case of its own, and "
+        "the refusal changes no row",
     "443_void_counters_repair.sql":
         "test_void_counters_pg.py runs it over the games it repairs, and a "
         "second time, which writes nothing",

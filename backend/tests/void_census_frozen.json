@@ -874,20 +874,6 @@
   "n": 1,
   "tests": 0
  },
- "backend/api/main.py | const:_HELD_SEAT_LEASE_SQL | team_series": {
-  "classes": "LIVE-STATE 1",
-  "completed": 0,
-  "filtered": 0,
-  "n": 1,
-  "tests": 0
- },
- "backend/api/main.py | const:_LEFT_ROOM_PROOF_SQL | team_series": {
-  "classes": "LIVE-STATE 1",
-  "completed": 0,
-  "filtered": 0,
-  "n": 1,
-  "tests": 0
- },
  "backend/api/main.py | const:_MAIL_FANOUT_SQL | matches,team_matches": {
   "classes": "INTERNAL 1",
   "completed": 0,
@@ -1007,6 +993,13 @@
   "n": 1,
   "tests": 0
  },
+ "backend/api/main.py | const:_RANKED_SERIES_LIVE_SQL | matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
  "backend/api/main.py | const:_RECORDS_SHOW | matches": {
   "classes": "ALREADY-FILTERED 1",
   "completed": 0,
@@ -1119,10 +1112,10 @@
   "n": 3,
   "tests": 0
  },
- "backend/api/main.py | get_active_series | matches,ranked_series": {
+ "backend/api/main.py | get_active_series | ranked_series": {
   "classes": "ALREADY-FILTERED 1",
   "completed": 0,
-  "filtered": 0,
+  "filtered": 1,
   "n": 1,
   "tests": 1
  },
@@ -1322,18 +1315,11 @@
   "n": 1,
   "tests": 1
  },
- "backend/api/main.py | place_bet | matches,ranked_series": {
-  "classes": "MONEY-OR-RATING 1",
-  "completed": 0,
-  "filtered": 0,
-  "n": 1,
-  "tests": 0
- },
  "backend/api/main.py | place_bet | ranked_series": {
-  "classes": "MONEY-OR-RATING 1",
+  "classes": "MONEY-OR-RATING 2",
   "completed": 0,
   "filtered": 0,
-  "n": 1,
+  "n": 2,
   "tests": 0
  },
  "backend/api/main.py | place_team_bet | team_series": {

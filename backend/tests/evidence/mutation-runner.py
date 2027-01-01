@@ -393,7 +393,7 @@ CONTROLS = [
     # Round 6's shape: the mode-2 call unguarded, so one refusal leaves the
     # function entirely and the mode-1 abandon loop never runs.
     ("refund-refusal-kills-the-sweep", MAIN,
-     '        n = await _refund_or_skip(sid, "refund_abandoned")\n'
+     '        n = await _refund_or_skip(sid, (player1_id, player2_id), "refund_abandoned")\n'
      '        if n is None:\n'
      '            continue\n'
      '        await db.commit()\n'
@@ -406,7 +406,7 @@ CONTROLS = [
      '            changed += 1\n'
      '            print(f"[SERIES] refunded {n} bet(s) on stalled series {sid} (series stays resumable)")\n',
      '        # (inert: a comment at the same site)\n'
-     '        n = await _refund_or_skip(sid, "refund_abandoned")\n'
+     '        n = await _refund_or_skip(sid, (player1_id, player2_id), "refund_abandoned")\n'
      '        if n is None:\n'
      '            continue\n'
      '        await db.commit()\n'
@@ -464,20 +464,26 @@ CONTROLS = [
     # that credits the skip is the test that asserts the rollback, so this is
     # what stops that credit becoming a hole in the older property.
     ("refusal-skips-without-ending-the-transaction", MAIN,
-     '        except StakeRefundRefused as _refusal:\n'
+     '                raise\n'
      '            try:\n'
      '                await db.rollback()\n'
      '            except Exception:\n'
      '                pass\n'
+     '            if isinstance(_refusal, StakeRefundRefused):\n'
+     '                _short.append(_sid)\n'
      '            print(f"[SERIES] stale-series sweep could not refund {_sid} and "\n',
-     '        except StakeRefundRefused as _refusal:\n'
+     '                raise\n'
+     '            if isinstance(_refusal, StakeRefundRefused):\n'
+     '                _short.append(_sid)\n'
      '            print(f"[SERIES] stale-series sweep could not refund {_sid} and "\n',
-     '        except StakeRefundRefused as _refusal:\n'
+     '                raise\n'
      '            # (inert: a comment at the same site)\n'
      '            try:\n'
      '                await db.rollback()\n'
      '            except Exception:\n'
      '                pass\n'
+     '            if isinstance(_refusal, StakeRefundRefused):\n'
+     '                _short.append(_sid)\n'
      '            print(f"[SERIES] stale-series sweep could not refund {_sid} and "\n',
      (os.path.join("tests", "test_report_disconnect_durability.py"),
       "test_the_prune_batch_commits_per_series_so_it_cannot_hold_the_chain")),

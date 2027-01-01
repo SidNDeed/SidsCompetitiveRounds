@@ -606,7 +606,8 @@ async def _with_a_bet_and_a_lease(sm, ids, sid, bet_on, seat):
 
 
 async def _pass(sm):
-    """One pass of the janitor of 1v1 series, by the route that runs it."""
+    """One pass of the janitor of 1v1 series, by the route that runs it (at most once a minute: it is due here)."""
+    main._series_sweep_next_mono = 0.0
     async with sm() as db:
         _answer, exc, lines = await asyncio.wait_for(live._call(main.get_active_series, db=db), 20)
     assert exc is None, (exc, lines[-4:])

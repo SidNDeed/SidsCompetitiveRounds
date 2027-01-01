@@ -870,6 +870,23 @@ COMPOSED = {
         'an internal cache, limit or room key, never shown',
     ('mode_evidence.py', 'sql', 'mode ffa'):
         'an internal cache, limit or room key, never shown',
+    # main.py, the staff line [STAKE-OPEN] (pending_channel_posts) and the read that finds an older one
+    ('main.py', 'sql', 'STAKE OPEN FFA wager'):
+        'a Discord message or admin alert, not a client surface',
+    ('main.py', 'sql', 'STAKE OPEN wager'):
+        'a Discord message or admin alert, not a client surface',
+    ('main.py', 'sql', 'STAKE OPEN'):
+        'a Discord message or admin alert, not a client surface',
+    ('main.py', 'sql', 'wager'):
+        'a Discord message or admin alert, not a client surface',
+    ('main.py', 'sql', 'stays open'):
+        'a Discord message or admin alert, not a client surface',
+    ('main.py', 'sql', 'gold the stake is due back but the bettor has less spent gold on recor'):
+        'a Discord message or admin alert, not a client surface',
+    ('main.py', 'sql', 'Once that balance is right it goes back by itself Until then one line '):
+        'a Discord message or admin alert, not a client surface',
+    ('main.py', 'line', 'STAKE OPEN Still open stake The bettor has less spent gold on record t'):
+        'a Discord message or admin alert, not a client surface',
 }
 
 

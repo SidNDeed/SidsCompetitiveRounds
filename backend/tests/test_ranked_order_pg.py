@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 from inv_pg import Req, case  # noqa: E402
 
 import main  # noqa: E402
+import schemas  # noqa: E402
 from test_mdpl_gate_reread_b_pg import BOUND, _end, _seams, _sig  # noqa: E402
 from test_mdpl_gate_reread_pg import _player  # noqa: E402
 
@@ -84,7 +85,16 @@ def test_without_a_comparable_order_the_later_arrival_holds(monkeypatch, tmp_pat
     case(monkeypatch, body, prefix="rkord")
 
 
-async def _both_wait(env, p, first, second):
+async def _standing(env, n, waits):
+    """Returns when `n` sessions stand at a lock in a statement `waits` counts."""
+    for _ in range(200):
+        if await env.conn.fetchval(waits) >= n:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("request %d does not wait at the row lock" % n)
+
+
+async def _both_wait(env, p, first, second, waits=WAITING_SQL):
     """`first`, then `second`, both standing at P's row lock; then the lock goes."""
     side = await env.side()
     await side.execute("BEGIN")
@@ -94,12 +104,7 @@ async def _both_wait(env, p, first, second):
         try:
             for n, call in enumerate((first, second), 1):
                 tasks.append(asyncio.create_task(env.call(call)))
-                for _ in range(200):
-                    if await env.conn.fetchval(WAITING_SQL) >= n:
-                        break
-                    await asyncio.sleep(0.05)
-                else:
-                    raise AssertionError("request %d does not wait at the row lock" % n)
+                await _standing(env, n, waits)
         finally:
             await side.execute("ROLLBACK")
         return [await asyncio.wait_for(t, BOUND) for t in tasks]
@@ -150,4 +155,108 @@ def test_an_older_request_of_the_run_before_a_restart_changes_nothing(monkeypatc
         await env.ok(_press(p, False, OTHER + ":1"))
         assert (await env.ok(_press(p, True, RUN + ":1"))).body == _holds(p, False)
         assert await _setting(env, p) is False
+    case(monkeypatch, body, prefix="rkord")
+
+
+# -- a first contact beside the switch: the players row first, then player_items -------------------
+
+HELD_SQL = ("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+            " AND wait_event_type = 'Lock' AND query LIKE '%players%'")
+TITLE_SQL = ("INSERT INTO player_items (player_id, item_id, purchase_price, royalty_paid, royalty_rate_pct,"
+             " royalty_resolved) VALUES ($1, $2, 0, 0, 0, TRUE) ON CONFLICT (player_id, item_id) DO NOTHING")
+
+
+def _bug_report(p):
+    """A bug report without a log: it reads its player and changes nothing on
+    the row before _mark_mod_seen, so no earlier flush takes the row for it."""
+    req = schemas.BugReportRequest(steam_id=p.sid, description="first contact beside the switch")
+    return lambda db: main.submit_bug_report(req=req, request=Req(p.sid), db=db)
+
+
+async def _first_contact(env, tmp_path, n):
+    """A player no client was seen of, and the rank title's id."""
+    p = await _seeded(env, tmp_path, n, True)
+    await env.conn.execute("UPDATE players SET mod_seen_at = NULL, active_title_id = NULL WHERE id = $1", p.id)
+    find = "SELECT id FROM shop_items WHERE sku = $1"
+    if await env.conn.fetchval(find, main.TITLE_RANK_SKU) is None:
+        await env.conn.execute(
+            "INSERT INTO shop_items (sku, kind, name, description, price, rarity, catalog_ready)"
+            " VALUES ($1, 'title', 'Current Rank', 'd', 0, 'rare', TRUE)", main.TITLE_RANK_SKU)
+    return p, await env.conn.fetchval(find, main.TITLE_RANK_SKU)
+
+
+async def _seen(env, p):
+    return tuple(await env.conn.fetchrow(
+        "SELECT mod_seen_at, active_title_id,"
+        " (SELECT count(*) FROM player_items i WHERE i.player_id = p.id)"
+        "  FROM players p WHERE p.id = $1", p.id))
+
+
+def test_a_first_contact_and_the_switch_do_not_wait_for_each_other(monkeypatch, tmp_path, capsys):
+    """Both are the player's first contact and wait at the players row, the
+    switch in front. With the title's row stored before the players row, the
+    switch then waits for the report's title and the report for the switch's
+    row, until PostgreSQL ends one of the two: the report fails, or the
+    switch's title step does, which only prints."""
+    async def body(env):
+        p, title = await _first_contact(env, tmp_path, 270)
+        a, b = await _both_wait(env, p, _press(p, False, RUN + ":1"), _bug_report(p), HELD_SQL)
+        out = capsys.readouterr().out
+        assert "mark_mod_seen failed" not in out, out
+        assert a.body == _holds(p, False) and b.status == 200, (a, b)
+        seen_at, active, items = await _seen(env, p)
+        assert seen_at is not None and (active, items) == (title, 1)
+        assert await _setting(env, p) is False
+    case(monkeypatch, body, prefix="rkord")
+
+
+def test_a_first_contact_waits_for_the_players_row_without_the_title(monkeypatch, tmp_path):
+    """The report waits at the players row; the session that holds the row can
+    store the title at once (the limit below is shorter than PostgreSQL's
+    deadlock time), marks the player seen and leaves the title off. The report
+    reads both again behind the wait and changes neither."""
+    async def body(env):
+        p, title = await _first_contact(env, tmp_path, 280)
+        side = await env.side()
+        await side.execute("BEGIN")
+        await side.execute("SELECT 1 FROM players WHERE id = $1 FOR NO KEY UPDATE", p.id)
+        task = asyncio.create_task(env.call(_bug_report(p)))
+        try:
+            try:
+                await _standing(env, 1, HELD_SQL)
+                await side.execute("SET LOCAL lock_timeout = '500ms'")
+                await side.execute(TITLE_SQL, p.id, title)
+                await side.execute("UPDATE players SET mod_seen_at = '2026-01-02 03:04:05+00' WHERE id = $1", p.id)
+                await side.execute("COMMIT")
+            finally:
+                if side.is_in_transaction():
+                    await side.execute("ROLLBACK")
+            before = await _seen(env, p)
+            assert before[1:] == (None, 1), before
+            assert (await asyncio.wait_for(task, BOUND)).status == 200
+            assert await _seen(env, p) == before
+        finally:
+            await _end(task)
+    case(monkeypatch, body, prefix="rkord")
+
+
+def test_a_player_already_seen_is_not_locked(monkeypatch, tmp_path):
+    """The report of a player seen before goes through while the row is held."""
+    async def body(env):
+        p, title = await _first_contact(env, tmp_path, 290)
+        await env.conn.execute("UPDATE players SET mod_seen_at = now() WHERE id = $1", p.id)
+        await env.conn.execute(TITLE_SQL, p.id, title)
+        side = await env.side()
+        await side.execute("BEGIN")
+        await side.execute("SELECT 1 FROM players WHERE id = $1 FOR NO KEY UPDATE", p.id)
+        task = asyncio.create_task(env.call(_bug_report(p)))
+        try:
+            try:
+                done, _ = await asyncio.wait({task}, timeout=10)
+            finally:
+                await side.execute("ROLLBACK")
+            assert done, "the report of a player already seen waited for the players row"
+            assert task.result().status == 200
+        finally:
+            await _end(task)
     case(monkeypatch, body, prefix="rkord")

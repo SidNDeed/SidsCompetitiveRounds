@@ -4,6 +4,8 @@ OLD_HISTORY is the route's code as it stood before (comments left out): two
 card questions for each game. Both run on one database here and give the same
 answer; the number of statements grows by one for each further 200 games.
 The one line added since is the later field `voided`, in the query and in the entry.
+The old text sums the gold ledger inside its query, twice for each game; the page
+reads it with one question for all its games.
 """
 import datetime as dt
 import json
@@ -290,7 +292,7 @@ def test_the_page_answers_as_before(monkeypatch):
         second = _game(a, v, v, _at(2), is_ranked=True, series_id=series["id"])       # the viewer is player 2
         bare = _game(v, gone, gone, _at(3))                                         # no card of either side
         void = _game(v, a, a, _at(4), invalidated_at=_at(3))
-        pair = [_game(v, a, v, same), _game(gone, v, v, same)]                        # equal times
+        pair = [_game(v, a, v, same, series_id=series["id"]), _game(gone, v, v, same)]  # equal times
         foreign = _game(a, other, a, _at(1))                                          # not the viewer's
         await kit.put(env, "matches", first, second, bare, void, *pair, foreign)
         await kit.put(
@@ -302,6 +304,15 @@ def test_the_page_answers_as_before(monkeypatch):
             _card(void, v, "V-VOID", 1, 1), _card(void, a, "A-VOID", 1, 1),
             _card(pair[0], v, "V-PAIR0", 1, 1), _card(pair[1], gone, "GONE-PAIR1", 1, 1),
             _card(foreign, a, "A-FOREIGN", 1, 1), _card(foreign, other, "O-FOREIGN", 1, 1))
+        await kit.put(env, "gold_transactions", *[
+            {"player_id": p.id, "amount": amount, "reason": reason, "reference_id": reference}
+            for p, amount, reason, reference in (
+                (v, 7, "xp", str(first["id"])), (v, 50, "level_reward", str(first["id"])),
+                (v, 3, "xp", str(second["id"])),
+                (v, 40, "series_win", str(series["id"])), (a, 11, "series_loss", str(series["id"])),
+                (a, 900, "xp", str(first["id"])),                                    # the other player's own
+                (v, 500, "bet_payout", str(first["id"])),                             # no reason of this page
+                (v, 600, "xp", str(foreign["id"])))])                                 # no game of this page
         await kit.delete_player(env, gone)
 
         rows, _ = await _both(env, v)
@@ -314,6 +325,13 @@ def test_the_page_answers_as_before(monkeypatch):
             str(pair[0]["id"]): (["V-PAIR0"], []),
             str(pair[1]["id"]): ([], ["GONE-PAIR1"]),
         }
+        # A game has its own gold, and each game of a series the series' bonus.
+        def gold(page):
+            return {r["match_id"]: (r["gold_gained"], r["series_gold_gained"])
+                    for r in page if r["gold_gained"] or r["series_gold_gained"]}
+        assert gold(rows) == {str(first["id"]): (57, 0), str(second["id"]): (3, 40), str(pair[0]["id"]): (0, 40)}
+        assert gold((await _both(env, a))[0]) == {
+            str(first["id"]): (900, 0), str(second["id"]): (0, 11), str(pair[0]["id"]): (0, 11)}
         assert rows[0]["cards_picked"][1] == {
             "card_name": "V-R1-P2", "card_rarity": "Common", "pick_order": 2, "round_number": 1, "rolled": False}
         assert rows[3]["match_id"] == str(void["id"]) and rows[3]["sitting_head"] is False
@@ -335,7 +353,7 @@ def test_the_page_answers_as_before(monkeypatch):
 def test_the_statements_do_not_grow_with_the_page(monkeypatch):
     async def body(env):
         v, a = await env.players(2)
-        assert await _both(env, v) == ([], (2, 2))
+        assert await _both(env, v) == ([], (2, 3))
         games = [_game(v, a, v, _at(n + 1)) for n in range(400)]
         await kit.put(env, "matches", *games)
         await kit.put(env, "match_cards", *[_card(g, p, "C%d" % n, 1, 1)
@@ -344,8 +362,9 @@ def test_the_statements_do_not_grow_with_the_page(monkeypatch):
         for limit in (1, 50, 200, 201, 400):
             rows, counts[limit] = await _both(env, v, limit=limit)
             assert [_names(r["cards_picked"]) for r in rows] == [["C%d" % n] for n in range(limit)]
-        # One question for at most 200 games: the 201st game asks a second one.
-        assert counts == {1: (4, 3), 50: (102, 3), 200: (402, 3), 201: (404, 4), 400: (802, 4)}, counts
+        # One card question for at most 200 games: the 201st game asks a second one.
+        # One gold question for the whole page, also for an empty one.
+        assert counts == {1: (4, 4), 50: (102, 4), 200: (402, 4), 201: (404, 5), 400: (802, 5)}, counts
     kit.case(monkeypatch, body)
 
 

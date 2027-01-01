@@ -238,6 +238,46 @@ def test_with_nothing_kept_a_failure_reaches_all_who_wait_and_the_next_one_tries
     _drive(world, body, gate_open=False)
 
 
+def test_a_caller_right_behind_the_last_step_of_a_failed_work_finds_its_failure(world):
+    """The next caller's turn comes when the work has just ended and before asyncio has
+    called anything for a task that has ended. Red before the change: it was given the
+    ended task and with it the work's own error, both times."""
+    late = []
+
+    async def fails(db):
+        world.runs.append("fails")
+        late.append(asyncio.create_task(world.ask()))       # stands in the loop before the task's callbacks
+        raise ValueError("planned fault")
+
+    async def body():
+        with pytest.raises(ValueError):
+            await main._shared_answer("k", fails)
+        assert await _at_once(late[0]) == "k 2", "nothing is kept: the next one tries at once"
+        world.now += 24 * 60 * MINUTE
+        with pytest.raises(ValueError):
+            await main._shared_answer("k", fails)
+        with pytest.raises(main.HTTPException) as no:
+            await _at_once(late[1])
+        assert (no.value.status_code, no.value.headers) == (503, {"Retry-After": "60"}), no.value
+        await _settle()
+        assert world.runs == ["fails", "k", "fails"] and main._shared_tasks == {}
+    _drive(world, body)
+
+
+def test_a_work_ended_before_its_first_step_leaves_no_place_taken(world):
+    """control: such a work runs nothing of its own, so the callback frees its place."""
+    async def body():
+        asker = asyncio.create_task(world.ask())
+        await asyncio.sleep(0)
+        assert world.runs == []
+        main._shared_tasks["k"].cancel()
+        await _settle()
+        assert main._shared_tasks == {} and main._shared_failed == {}
+        assert [type(x) for x in await asyncio.gather(asker, return_exceptions=True)] == [asyncio.CancelledError]
+        assert await _at_once(world.ask()) == "k 1"
+    _drive(world, body)
+
+
 def test_the_first_caller_goes_away_and_the_next_still_gets_the_answer(world):
     async def body():
         first = asyncio.create_task(world.ask())

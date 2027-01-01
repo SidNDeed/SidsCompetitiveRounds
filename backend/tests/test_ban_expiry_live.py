@@ -817,6 +817,114 @@ def test_t4_a_length_change_sets_the_end_and_touches_nothing_else(case, admin_op
     assert (sessions, queued) == (1, 1), "a length change touched the account's sessions or queue rows"
 
 
+# -- change_only: the request that changes a ban and never makes one ----------
+
+async def _change_world(sm, ban=None, recent=0):
+    """An admin, and a target with a live session and a queue row. `ban`: None, "ended" (its end
+    behind the clock, the row still open) or "active". `recent`: that many bans of other accounts
+    which the admin made just now, as the rate gate counts them."""
+    async with sm() as db:
+        admin, target = await _admin(db), _sid()
+        pid = await _player(db, target)
+        await lh._insert(db, "steam_sessions", {"steam_id": target, "token_hash": uuid.uuid4().hex,
+                                                "verified": True, "issued_at": None, "expires_at": None})
+        await lh._insert(db, "ranked_queue", {"player_id": pid, "steam_id": target, "display_name": "bx",
+                                              "rating": 1500.0, "status": "searching",
+                                              "last_polled": None, "joined_at": None})
+        for _ in range(recent):
+            await _ban_row(db, _sid(), admin, 60)
+        await db.execute(text("UPDATE player_bans SET banned_at = NOW() WHERE banned_by_steam_id = :a"),
+                         {"a": admin})
+        if ban is not None:
+            await _ban_row(db, target, admin, {"ended": -1, "active": 600}[ban])
+        await db.commit()
+    return admin, target, pid
+
+
+async def _ban_traces(sm, admin, target, pid):
+    """What a ban of `target`, its repeat or a refusal by the rate gate leaves behind."""
+    async with sm() as db:
+        async def one(sql, **params):
+            return (await db.execute(text(sql), params)).scalar()
+        return {
+            "bans": [dict(r) for r in await _rows(db, target)],
+            "log": await one("SELECT count(*) FROM admin_actions WHERE admin_steam_id = :a"
+                             " OR target_steam_id = :s", a=admin, s=target),
+            "posts": await one("SELECT count(*) FROM pending_channel_posts"),
+            "sessions": await one("SELECT count(*) FROM steam_sessions WHERE steam_id = :s", s=target),
+            "queued": await one("SELECT count(*) FROM ranked_queue WHERE player_id = :p", p=pid),
+            "cards": await one("SELECT pc_settings_revision FROM players WHERE id = :p", p=pid)}
+
+
+async def _asked(sm, admin, target, **fields):
+    """(status, the word or the answer) of one ban request."""
+    try:
+        return 200, await _admin_ban(sm, admin, target, **fields)
+    except HTTPException as ex:
+        return ex.status_code, ex.detail
+
+
+@pytest.mark.parametrize("fields", [{"duration_minutes": 30}, {"duration_minutes": None}, {}],
+                         ids=["a length", "a null length", "no length"])
+@pytest.mark.parametrize("ban", [None, "ended"])
+def test_change_only_without_an_active_ban_is_refused_and_leaves_nothing(case, admin_open, ban, fields):
+    async def body(sm):
+        world = await _change_world(sm, ban)
+        before = await _ban_traces(sm, *world)
+        got = await _asked(sm, *world[:2], change_only=True, **fields)
+        return before, got, await _ban_traces(sm, *world)
+    before, got, after = _with_sm(case, body)
+    assert got == (409, "no_active_ban"), got
+    assert after == before and (after["sessions"], after["queued"]) == (1, 1), (before, after)
+    assert len(after["bans"]) == (0 if ban is None else 1), after
+
+
+def test_change_only_is_refused_by_its_own_word_also_when_the_rate_gate_would_refuse(case, admin_open):
+    """Five bans in five minutes: a request for a new ban is 429, with a record and a post for the
+    staff (the control, asked last). A change-only request asks for no ban: it gets its own word and
+    leaves neither."""
+    async def body(sm):
+        world = await _change_world(sm, recent=5)
+        before = await _ban_traces(sm, *world)
+        got = await _asked(sm, *world[:2], change_only=True, duration_minutes=30)
+        after = await _ban_traces(sm, *world)
+        control = await _asked(sm, *world[:2], duration_minutes=30)
+        return before, got, after, control, await _ban_traces(sm, *world)
+    before, got, after, control, last = _with_sm(case, body)
+    assert got == (409, "no_active_ban") and after == before, (got, before, after)
+    assert control[0] == 429 and (last["log"], last["posts"]) == (before["log"] + 1, before["posts"] + 1), (control, last)
+
+
+def test_change_only_on_an_active_ban_answers_as_without_it(case, admin_open):
+    """With a length the end is set and nothing else is touched; without one it is the repeat."""
+    async def body(sm):
+        world = await _change_world(sm, "active")
+        before = await _ban_traces(sm, *world)
+        timed = await _asked(sm, *world[:2], change_only=True, duration_minutes=30)
+        after = await _ban_traces(sm, *world)
+        again = await _asked(sm, *world[:2], change_only=True)
+        return before, timed, after, again, await _ban_traces(sm, *world)
+    before, timed, after, again, last = _with_sm(case, body)
+    assert timed[0] == 200 and timed[1]["status"] == "length_changed", timed
+    assert 1790 <= timed[1]["seconds_left"] <= 1800, timed
+    assert [r["id"] for r in after["bans"]] == [r["id"] for r in before["bans"]] and after["bans"][0]["active"], after
+    assert (after["sessions"], after["queued"], after["log"]) == (1, 1, before["log"] + 1), after
+    assert again[0] == 200 and again[1]["status"] == "already_banned", again
+    assert again[1]["expires_at"] == timed[1]["expires_at"], (timed, again)
+    assert (last["sessions"], last["queued"]) == (0, 0) and len(last["bans"]) == 1, last
+
+
+@pytest.mark.parametrize("fields", [{}, {"change_only": False}], ids=["absent", "false"])
+def test_a_request_without_change_only_still_makes_the_ban(case, admin_open, fields):
+    async def body(sm):
+        world = await _change_world(sm, "ended")
+        return await _asked(sm, *world[:2], duration_minutes=30, **fields), await _ban_traces(sm, *world)
+    got, after = _with_sm(case, body)
+    assert got[0] == 200 and got[1]["status"] == "banned" and got[1]["seconds_left"] == 1800, got
+    assert [r["active"] for r in after["bans"]] == [False, True], after
+    assert (after["sessions"], after["queued"]) == (0, 0), after
+
+
 # -- T5 (live): old clients, and the key orders of every changed answer -----
 
 def _extract_1410(chunk, key):

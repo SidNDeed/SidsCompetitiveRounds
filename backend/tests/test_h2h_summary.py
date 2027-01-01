@@ -12,10 +12,11 @@ players lookup and the ONE facts CTE (game counters, timestamps and the
 series classification; the handler delegates to no module-level helper, so
 its route fingerprint covers every statement it issues) — and REFUSES a
 statement that lost one of the load-bearing predicates, so a query edit cannot
-pass by keeping the strings somewhere else in the module. The fake also
-refuses a facts statement that carries the stats helper's ">= 2 wins" series
-pre-filter (design r3 §1.1 MEDIUM): every completed valid pair series is
-classified here, so a completed 2-2 row is one tie and one series.
+pass by keeping the strings somewhere else in the module. The stats helper's
+series rule is one of them: a completed series counts when a side won two of
+its games, so this line and the profile count the same series, and a completed
+2-2 row is one tie and one series. test_h2h_series_count_pg.py asks both
+routes on PostgreSQL.
 Source-shape tests pin the gate order and the rate-limit prefix.
 
 The clock is FROZEN, not anchored: an autouse fixture points main._utc_now —
@@ -58,8 +59,8 @@ ROUTE_PATH = "/api/v1/h2h/{steam_id}/{opponent_steam_id}"
 # room-prefix predicates VERBATIM (test_viewer_h2h_retained.py pins them on
 # the helper; repeated here so THIS fake refuses a drift too), the caller-
 # oriented game counters, its own typed day boundary, and the series
-# classification: every completed valid pair series, wins oriented to the
-# caller, won/lost/tied split in the projection.
+# classification: every completed valid pair series with two games won on a
+# side, wins oriented to the caller, won/lost/tied split in the projection.
 FACTS_PREDICATES = (
     "SELECT m.ended_at, m.winner_id",
     "WHERE ((m.player1_id = :vid AND m.player2_id = :pid)",
@@ -75,6 +76,7 @@ FACTS_PREDICATES = (
     "rs.invalidated_at IS NULL",
     "AND ((rs.player1_id = :vid AND rs.player2_id = :pid)",
     "OR (rs.player1_id = :pid AND rs.player2_id = :vid))",
+    "AND (rs.p1_series_wins >= 2 OR rs.p2_series_wins >= 2)",
     "WHERE pm.winner_id = :vid) AS games_won",
     "WHERE pm.winner_id = :pid) AS games_lost",
     "WHERE pm.ended_at < CAST(:day_start AS TIMESTAMPTZ)) AS last_played_at",
@@ -83,9 +85,6 @@ FACTS_PREDICATES = (
     "WHERE ps.vw < ps.pw) AS series_lost",
     "WHERE ps.vw = ps.pw) AS series_tied",
 )
-# The stats helper's decided-only pre-filter must NOT reach the facts
-# statement: it would drop a level row before the tie count (r3 §1.1).
-SERIES_PREFILTER = "rs.p1_series_wins >= 2"
 
 
 class _Rows:
@@ -114,11 +113,12 @@ def _match_eligible(m, vid, pid):
 
 
 def _series_eligible(s, vid, pid):
-    """Every completed, non-invalidated series between the pair — no
-    decided-only pre-filter (r3 §1.1)."""
+    """Every completed, non-invalidated series between the pair in which a
+    side won two games."""
     return ({s["player1_id"], s["player2_id"]} == {vid, pid}
             and s["status"] == "completed"
-            and s.get("invalidated_at") is None)
+            and s.get("invalidated_at") is None
+            and max(s["p1_series_wins"], s["p2_series_wins"]) >= 2)
 
 
 def _series_oriented(s, vid):
@@ -174,7 +174,6 @@ class FakeSession:
         if "WITH pair_matches" in sql:
             for predicate in FACTS_PREDICATES:
                 assert predicate in sql, f"facts query lost predicate: {predicate}"
-            assert SERIES_PREFILTER not in sql, "facts query carries the decided-only series pre-filter"
             vid, pid, day_start = params["vid"], params["pid"], params["day_start"]
             assert isinstance(day_start, datetime) and day_start.tzinfo is not None
             self.facts_params = dict(params)
@@ -288,7 +287,7 @@ def test_gate_is_the_strict_one_and_runs_before_the_first_statement():
     # the win/loss counters come from the shared helper, not a re-derivation
     # No module-level helper is delegated to: the route fingerprint
     # (test_route_manifest_net_seat) covers every statement this handler
-    # issues, and the stats helper keeps its own decided-only series rule.
+    # issues, the series rule it shares with the stats helper included.
     assert "_viewer_h2h_counts(" not in src
     assert "WITH pair_matches AS (" in src
 
@@ -371,17 +370,16 @@ def test_counts_exclude_misroutes_and_invalidated_rows_and_ties_count_for_neithe
     ], series=[
         _series(2, 0), _series(1, 2), _series(2, 2), _series(3, 3),
         _series(2, 0, status="active"),
-        # A completed 1-0 row: the completion writer (first to 2) cannot
-        # produce it, but the rule classifies EVERY completed valid row and
-        # this one has a side ahead — decided, won.
-        _series(1, 0),
+        # Completed rows in which nobody won two games: the completion writer
+        # (first to 2) cannot produce them, and they are no decided series.
+        _series(1, 0), _series(0, 1), _series(1, 1), _series(0, 0),
         _series(2, 0, invalidated="2026-01-01"),
         _series(0, 2, p1=OPP, p2=ME),               # caller is player2 and won
         _series(2, 1, p1=OPP, p2=ME),               # caller is player2 and lost
     ])
     r = _call(session)
     assert (r.games_won, r.games_lost, r.games_total) == (5, 2, 7)
-    assert (r.series_won, r.series_lost, r.series_tied, r.series_total) == (3, 2, 2, 7)
+    assert (r.series_won, r.series_lost, r.series_tied, r.series_total) == (2, 2, 2, 6)
     assert r.opponent_display_name == "Opp Name"
     kinds = [s for s in session.statements]
     # every flat aggregate comes from the facts CTE: up to and including it,
@@ -408,14 +406,14 @@ def test_a_completed_two_two_series_is_one_tie_and_one_series():
         session = FakeSession(session_row=_good_session(), players=_players(), series=[row])
         r = _call_fresh(session)
         assert (r.series_total, r.series_tied, r.series_won, r.series_lost) == (1, 1, 0, 0)
-    # ...and a level row below the BO3 line is a tie too, never dropped
+    # ...and a level row in which nobody won two games is no series at all
     session = FakeSession(session_row=_good_session(), players=_players(), series=[_series(1, 1)])
     r = _call_fresh(session)
-    assert (r.series_total, r.series_tied, r.series_won, r.series_lost) == (1, 1, 0, 0)
-    # the handler's own source carries no decided-only pre-filter
-    assert SERIES_PREFILTER not in inspect.getsource(main.h2h_summary)
-    # ...while the stats helper keeps its rule (its own tests pin it)
-    assert SERIES_PREFILTER in inspect.getsource(main._viewer_h2h_counts)
+    assert (r.series_total, r.series_tied, r.series_won, r.series_lost) == (0, 0, 0, 0)
+    # ...by the one rule both statements carry
+    rule = "AND (rs.p1_series_wins >= 2 OR rs.p2_series_wins >= 2)"
+    assert rule in inspect.getsource(main.h2h_summary)
+    assert rule in inspect.getsource(main._viewer_h2h_counts)
 
 
 def test_last_played_excludes_today_while_played_today_sees_it():
@@ -558,8 +556,7 @@ def test_debounce_table_is_bounded_by_a_ttl_and_a_hard_cap():
 
 def test_fake_session_refuses_a_facts_statement_that_lost_a_predicate():
     """The oracle: the REAL statement the handler emits, mutated one predicate
-    at a time, is refused at execution time — and so is the statement with
-    the stats helper's decided-only pre-filter put back."""
+    at a time, is refused at execution time."""
     recorder = FakeSession(session_row=_good_session(), players=_players())
     _call(recorder)
     real = next(s for s in recorder.statements if "WITH pair_matches" in s)
@@ -572,6 +569,7 @@ def test_fake_session_refuses_a_facts_statement_that_lost_a_predicate():
         real.replace("WHERE pm.winner_id = :vid) AS games_won", "WHERE pm.winner_id = :pid) AS games_won"),
         real.replace("AND rs.invalidated_at IS NULL", ""),
         real.replace("OR (rs.player1_id = :pid AND rs.player2_id = :vid))", "OR TRUE)"),
+        real.replace("AND (rs.p1_series_wins >= 2 OR rs.p2_series_wins >= 2)", ""),
         real.replace("CASE WHEN rs.player1_id = :vid THEN rs.p1_series_wins ELSE rs.p2_series_wins END AS vw",
                      "rs.p1_series_wins AS vw"),
         real.replace("WHERE pm.ended_at < CAST(:day_start AS TIMESTAMPTZ)) AS last_played_at",
@@ -584,15 +582,6 @@ def test_fake_session_refuses_a_facts_statement_that_lost_a_predicate():
         assert mutated != real
         with pytest.raises(AssertionError, match="lost predicate"):
             asyncio.run(session.execute(text(mutated), params))
-    # negative control on the pre-filter: the statement with it put back is
-    # refused with its own message
-    with_prefilter = real.replace(
-        "OR (rs.player1_id = :pid AND rs.player2_id = :vid))",
-        "OR (rs.player1_id = :pid AND rs.player2_id = :vid))\n"
-        "               AND (rs.p1_series_wins >= 2 OR rs.p2_series_wins >= 2)")
-    assert with_prefilter != real
-    with pytest.raises(AssertionError, match="pre-filter"):
-        asyncio.run(session.execute(text(with_prefilter), params))
 
 
 # ── review r6: server-computed day distance, frozen clock, retry window ───

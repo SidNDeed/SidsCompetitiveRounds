@@ -2879,7 +2879,9 @@ def test_m53_later_migrations_keep_the_traded_value(env):
     design (431's header). So before the files run, the leg puts FAQ message
     1 back where production holds it before the first of them -- the first
     writer's earlier text, the revision less one per writer (_faq_chain) --
-    and the chain runs as production runs it. The two checks 430 widens are
+    and the chain runs as production runs it. 525 makes the row that switches
+    new kept places off and refuses one that is there: the leg takes it out
+    first, for production has none before it. The two checks 430 widens are
     a second chain (416 widens the kind check, 430 the kind and the delivery
     check, and 416 run after 430 stops at its ADD CONSTRAINT by design, 430's
     header): the leg puts both back as 297 declared them (_CHECK_CHAIN), so
@@ -2908,6 +2910,9 @@ def test_m53_later_migrations_keep_the_traded_value(env):
                         table, name)
                     assert held == now, ("430's check is not the last writer's", table, held)
                     await conn.execute(was)
+            if "525_hold_new_rooms_off.sql" in {path.name for path in later}:
+                out = await conn.execute("DELETE FROM runtime_settings WHERE key = 'hold_new_rooms'")
+                assert out == "DELETE 1", ("the build's 525 left no row, or more than one", out)
             for path in later:
                 sql = path.read_text(encoding="utf-8")
                 # An index built CONCURRENTLY (489) refuses a transaction, and one execute() of a whole file

@@ -21,6 +21,8 @@ import re
 import types
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 import main
 import qdig_fixtures as fx
 import test_quarantine_digest_bot as qb
@@ -287,6 +289,43 @@ def test_a_due_reminder_is_one_line_and_is_stamped():
         "See the Admin tab, Rejected Reports."]
     assert feed.posts == [("reminder", ["c2c2c2c2-0000-4000-8000-0000000000c2",
                                         "c3c3c3c3-0000-4000-8000-0000000000c3"], 200)]
+
+
+class StakeFeed(FakeFeed):
+    """The same feed; its totals name how many stakes are still open."""
+
+    def __init__(self, rows, stakes, **kw):
+        super().__init__(rows, **kw)
+        self.stakes = stakes
+
+    def get(self, *a, **kw):
+        resp = super().get(*a, **kw)
+        resp.body["totals"]["open_stakes"] = self.stakes
+        return resp
+
+
+@pytest.mark.parametrize("stakes, said", [
+    (None, ""), (0, ""), (1, " Wagers: 1 stake is still open"), (12, " Wagers: 12 stakes are still open")])
+def test_the_reminder_names_the_stakes_still_open(stakes, said):
+    """One sentence behind the reminder's own while a stake is open; without
+    one, or when the api could not count, the reminder is the text it was."""
+    rows = live_feed()
+    for r in rows:
+        r["posted"] = True
+
+    def reminder(change=None):
+        ns, channel, _ = new_bot(StakeFeed([dict(r) for r in rows], stakes, reminder_due=True))
+        ns.update(change or {})
+        run(ns["poll_quarantine_digest"]())
+        (msg,) = texts(channel)
+        return msg
+    plain = (f"Held game reports: 2 games still need a decision; the oldest was played <t:{C2_UNIX}:f>. "
+             "See the Admin tab, Rejected Reports.")
+    got = reminder()
+    assert got.startswith(plain + said) and (len(got) > len(plain)) == bool(said), got
+    red = reminder({"_qdig_stakes_line": lambda totals: ""})
+    print("RED reminder-without-the-stakes", red != got)
+    assert red == plain
 
 
 def test_a_failed_stamp_is_retried_and_the_message_is_not_posted_again():

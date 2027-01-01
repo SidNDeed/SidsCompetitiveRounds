@@ -199,11 +199,11 @@ class FakeQueueSession:
                 f"lease release is not fenced to the pre-room lease: {sql}")
             return _Result([])
         if "DELETE FROM issued_room_regions" in sql:
-            # Migration 292 promised rows are deleted past 30 days and nothing
-            # deleted them. The issuance path is where it happens: there is no
+            # Rows are deleted past 400 days (test_room_record_age_pg.py says
+            # why). The issuance path is where it happens: there is no
             # cron for this table, and a promised prune with no pruner is a
             # table that grows forever while the comment says it does not.
-            assert "issued_at <" in sql and "30 days" in sql, (
+            assert "issued_at <" in sql and "'400 days'" in sql, (
                 f"the prune is not bounded by age: {sql}"
             )
             # ...and it runs while the stamp UPDATE above holds both queue

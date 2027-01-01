@@ -520,6 +520,7 @@ def test_a_change_behind_a_restart_takes_no_number_of_before(case, alerts, what)
         main._alerts_cache, main._alerts_rev = None, 0
         held, shown = await _shown(sm)
         assert aid in shown and held > 1, (held, shown)
+        await asyncio.sleep(max(0.0, held + 1.01 - time.time()))      # a start takes longer than the second it began in
         main._alerts_cache, main._alerts_rev = None, 0      # the restart
         if what == "create":
             rev = (await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["rev"]
@@ -531,6 +532,27 @@ def test_a_change_behind_a_restart_takes_no_number_of_before(case, alerts, what)
         assert rev > held, (rev, held)              # red before this change: 1
         now, shown = await _shown(sm)
         assert now == rev and (aid in shown) is (what == "create"), (now, rev, shown)
+    L._with_sm(case, body)
+
+
+def test_the_first_list_behind_a_restart_shows_the_second_of_two_alerts_of_one_second(case, alerts):
+    """A client read the list behind the first of two alerts that the database made in
+    one second; the second one's number stood one ahead. The server starts again. Red
+    before the change: the first list then had the number the client held."""
+    async def body(sm):
+        admin = await _new_admin(sm)
+        held = (await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["rev"]
+        second = (await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["alert_id"]
+        async with sm() as db:      # nothing in the table is younger than the number held
+            await db.execute(text(
+                "UPDATE admin_alerts SET created_at = LEAST(created_at, to_timestamp(CAST(:h AS double precision))),"
+                " revoked_at = CASE WHEN revoked_at IS NOT NULL"
+                "   THEN LEAST(revoked_at, to_timestamp(CAST(:h AS double precision))) END"), {"h": held})
+            await db.commit()
+        await asyncio.sleep(max(0.0, held + 1.01 - time.time()))
+        main._alerts_cache, main._alerts_rev = None, 0      # the restart
+        now, shown = await _shown(sm)       # another player asks first
+        assert second in shown and now > held, (now, held, shown)
     L._with_sm(case, body)
 
 
@@ -572,7 +594,7 @@ def test_the_first_list_is_never_older_than_its_number(case, alerts):
                 made.append((await other.execute(text(
                     "INSERT INTO admin_alerts (admin_steam_id, admin_name, category, message, created_at)"
                     " SELECT :a, 'zz', 'info', :m, MAX(GREATEST(created_at, COALESCE(revoked_at, created_at)))"
-                    "        + INTERVAL '2 seconds' FROM admin_alerts"
+                    "        + INTERVAL '20 seconds' FROM admin_alerts"
                     " RETURNING id, CAST(EXTRACT(EPOCH FROM created_at) AS bigint)"),
                     {"a": admin, "m": "zz late " + uuid.uuid4().hex})).one())
                 await other.commit()

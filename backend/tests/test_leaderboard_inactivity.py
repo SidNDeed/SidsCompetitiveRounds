@@ -91,12 +91,14 @@ def test_podium_queries_bind_the_active_window_like_every_board():
         assert ":include_inactive" not in q, name
         assert "LIMIT 3" in q, name
         _no_string_interval(q, name)
-    sites = "".join(inspect.getsource(f) for f in (main._podium_player_ids, main._mode_podium_map,
-                                                   main._ovt_podium_ids))
-    assert sites.count(DAYS_BIND) == 3
-    # the mode podium map executes the clause its caller built (a text()
-    # site the self-test can inventory), and both callers build one
-    assert "db.execute(clause, {" in inspect.getsource(main._mode_podium_map)
+    # one function binds the window, and each of the three podium reads goes through it
+    assert inspect.getsource(main._podium_rows).count(DAYS_BIND) == 1
+    for f in (main._podium_player_ids, main._mode_podium_map, main._ovt_podium_ids):
+        src = inspect.getsource(f)
+        assert src.count("await _podium_rows(db, ") == 1 and "db.execute(" not in src, f.__name__
+    # it executes the clause its caller built (a text() site the self-test
+    # can inventory), and both callers of the mode podium map build one
+    assert "db.execute(clause, {" in inspect.getsource(main._podium_rows)
     assert "text(_PODIUM_2V2_QUERY)" in inspect.getsource(main._podium_map_2v2)
     assert "text(_PODIUM_FFA_QUERY)" in inspect.getsource(main._podium_map_ffa)
 

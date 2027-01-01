@@ -14,8 +14,12 @@ stronger:
   (3) the sentence names that case in the player's words when N is M - 2 or
       less (M: LEASE_TTL_INGAME in whole minutes).
 When such a ping commits is not the server's to bound, and the sentence says
-"about". Nothing else moves: the status, the detail's type (a plain string),
-every lock, every write, the lease times.
+"about". It says "within", for the away rule can free a 1v2 or 2v2 seat
+sooner, and it names the button that ends the wait at once (Leave All Queues
+in Settings). While the caller's 1v2 or 2v2 seat is HELD for him, the answer
+is another sentence (test_the_kept_seat_*): the seat is kept, and K is the
+time to the end of the hold, rounded up. Nothing else moves: the status, the
+detail's type (a plain string), every lock, every write, the lease times.
 
   B1  each changed site, on PostgreSQL: a caller holding a live game lease
       gets 409 with a string detail naming the minutes (rounded up; edges:
@@ -119,7 +123,8 @@ def locked_old(label):
 def waits(first, n):
     """The expected detail for N minutes (the literals it must equal are
     pinned in test_the_sentence_names_the_in_game_window_from_its_constant)."""
-    words = first + ". If you already left it, this clears by itself in about %d min" % n
+    words = first + (". If you already left it, press Leave All Queues in Settings,"
+                     " or this clears by itself within about %d min" % n)
     if n <= M_INGAME - 2:
         words += " (about %d if a round had just started when you left)" % M_INGAME
     return words + "."
@@ -151,31 +156,30 @@ def test_the_sentence_names_the_in_game_window_from_its_constant(monkeypatch):
     t = main._held_seat_text
     assert main.LEASE_TTL_INGAME == 15 * 60 and M_INGAME == 15
     assert t(CROSS, 13) == (
-        "You're in a live match in another mode. If you already left it, this clears by"
-        " itself in about 13 min (about 15 if a round had just started when you left).")
+        "You're in a live match in another mode. If you already left it, press Leave All"
+        " Queues in Settings, or this clears by itself within about 13 min (about 15 if a"
+        " round had just started when you left).")
     assert t(CROSS, 14) == (
-        "You're in a live match in another mode. If you already left it, this clears by"
-        " itself in about 14 min.")
+        "You're in a live match in another mode. If you already left it, press Leave All"
+        " Queues in Settings, or this clears by itself within about 14 min.")
     assert t(LOCKED_FFA, 15) == (
-        "You're locked into another FFA game. If you already left it, this clears by"
-        " itself in about 15 min.")
+        "You're locked into another FFA game. If you already left it, press Leave All"
+        " Queues in Settings, or this clears by itself within about 15 min.")
     assert t(locked("1v2"), 1) == (
-        "You're locked into another 1v2 game. If you already left it, this clears by"
-        " itself in about 1 min (about 15 if a round had just started when you left).")
+        "You're locked into another 1v2 game. If you already left it, press Leave All"
+        " Queues in Settings, or this clears by itself within about 1 min (about 15 if a"
+        " round had just started when you left).")
     for n in range(1, 16):
         assert t(CROSS, n) == waits(CROSS, n), n
-    # A 1v2 or 2v2 series seat: the minutes alone (test_left_room_free_pg.py
-    # has its cases on PostgreSQL).
-    assert t(CROSS, 3, True) == (
-        "You're in a live match in another mode. If you already left it, this clears by"
-        " itself in about 3 min.")
     monkeypatch.setattr(main, "LEASE_TTL_INGAME", 20 * 60)
-    assert t("X", 18) == ("X. If you already left it, this clears by itself in about 18 min"
-                          " (about 20 if a round had just started when you left).")
-    assert t("X", 19) == "X. If you already left it, this clears by itself in about 19 min."
+    assert t("X", 18) == ("X. If you already left it, press Leave All Queues in Settings, or this"
+                          " clears by itself within about 18 min (about 20 if a round had just"
+                          " started when you left).")
+    assert t("X", 19) == ("X. If you already left it, press Leave All Queues in Settings, or this"
+                          " clears by itself within about 19 min.")
     monkeypatch.setattr(main, "LEASE_TTL_INGAME", 10 * 60)
     assert t("X", 8).endswith(" (about 10 if a round had just started when you left).")
-    assert t("X", 9) == "X. If you already left it, this clears by itself in about 9 min."
+    assert t("X", 9).endswith(" or this clears by itself within about 9 min.")
 
 
 # ── the census of held-seat refusals (source only) ───────────────────────
@@ -349,7 +353,7 @@ def test_b5_census_turns_red_on_a_new_site_and_on_a_site_left_old():
     # A changed site left with its old text (MUTANT 4, source half).
     old_site = ('        raise HTTPException(409, await _held_seat_refusal(\n'
                 '            db, player.id, f"You\'re locked into another {cfg[\'label\']} game",'
-                ' " — finish or leave it first", request=request))\n')
+                ' " — finish or leave it first"))\n')
     assert src.count(old_site) == 1
     left = src.replace(old_site, '        raise HTTPException(\n'
                        '            409, f"You\'re locked into another {cfg[\'label\']} game'
@@ -394,26 +398,12 @@ HELPER_SQL = (
     "SELECT mode,"
     "       EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) AS left_s,"
     "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) AS window_s,"
-    "       away_pings,"
-    "       (SELECT p.steam_id FROM players p WHERE p.id = l.player_id) AS steam_id,"
-    "       ((mode = 'team' AND EXISTS (SELECT 1 FROM team_series ts WHERE ts.id = l.group_id))"
-    "        OR (mode = 'ovt' AND EXISTS (SELECT 1 FROM ovt_series os WHERE os.id = l.group_id)))"
-    "       AS in_series,"
-    "       (EXISTS (SELECT 1"
-    "          FROM (SELECT 'team' AS mode, id, hold_v2, hold_room, photon_room_id FROM team_series"
-    "                UNION ALL"
-    "                SELECT 'ovt' AS mode, id, hold_v2, hold_room, photon_room_id FROM ovt_series) _s"
-    "          JOIN match_seat_presence _b ON _b.room_name = _s.hold_room"
-    "         WHERE _s.mode = l.mode AND _s.id = l.group_id"
-    "           AND _s.hold_v2 AND _s.hold_room = _s.photon_room_id"
-    "           AND _b.player_id = l.player_id"
-    "           AND _b.present_at > l.renewed_at)"
-    " AND NOT EXISTS (SELECT 1 FROM match_seat_holds _h"
-    " WHERE _h.player_id = l.player_id AND _h.closed_at IS NULL"
-    "   AND _h.held_until > clock_timestamp())) AS left_but_age,"
-    "       EXISTS (SELECT 1 FROM match_seat_holds _h"
-    " WHERE _h.player_id = l.player_id AND _h.closed_at IS NULL"
-    "   AND _h.held_until > clock_timestamp()) AS held"
+    "       (SELECT EXTRACT(EPOCH FROM (MAX(LEAST(h.held_until,"
+    "                   h.bound_at + make_interval(secs => CAST(:entry_s AS integer))))"
+    "                                   - clock_timestamp()))"
+    "          FROM match_seat_holds h"
+    "         WHERE h.player_id = l.player_id AND h.closed_at IS NULL"
+    "           AND h.entered_at IS NULL) AS held_s"
     "  FROM queue_leases l"
     " WHERE player_id = :pid AND expires_at > clock_timestamp()")
 NO_LOCK_NO_WRITE = (
@@ -1065,10 +1055,8 @@ def test_b5_the_409_count_turns_red_on_a_new_refusal():
         for f in ("attribute", "constant", "json", "keyword", "positional")]
     planted = dict(base)
     planted["main.py"] = base["main.py"].replace(
-        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str,\n"
-        "                             *, request=None) -> str:\n",
-        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str,\n"
-        "                             *, request=None) -> str:\n"
+        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:\n",
+        "async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:\n"
         "    if first is None:\n        raise HTTPException(409, \"x\")\n", 1)
     assert planted["main.py"] != base["main.py"]
     assert _409_problems(answers_409(planted)) == [("main.py:_held_seat_refusal", 0, 1)]
@@ -1228,6 +1216,7 @@ STATUS_409 = {
     'main.py:_acquire_tournament_report_action_gate': 1,
     'main.py:_admin_cosmetic_review_impl': 2,
     'main.py:_admin_pc_trade_reverse_tx': 3,
+    'main.py:_apply_ban_core': 1,   # change_only finds no active ban: holds no seat
     'main.py:_apply_mute_for_row': 4,
     'main.py:_asm_release_work': 1,
     'main.py:_asm_report_rules': 3,
@@ -1247,6 +1236,7 @@ STATUS_409 = {
     'main.py:_invite_accept_repeat': 1,
     'main.py:_invite_invitee_or_raise': 1,
     'main.py:_invite_lobby_gates': 5,
+    'main.py:_invite_look': 1,   # the invite's lobby is closed: holds no seat
     'main.py:_invite_prior': 1,
     'main.py:_invite_refuse_ended': 2,
     'main.py:_lobby_create_core': 2,
@@ -1852,7 +1842,9 @@ TRIPWIRE_LEASE = {
     # 101 = 98, the minute sweep's DELETE, which names the table twice now, and the two statements
     # of a free-for-all member's deletion: a read that locks the leases that go, and the DELETE of
     # them. No lease is taken or renewed by the three.
-    'main.py': 101,
+    # 100 = 101 less the two statements of _left_room_free, which small batch 2 takes out (it was switched off), and one
+    # read in _ovt_join_roster: does the seat of this series still stand. No lease is taken or renewed by it.
+    'main.py': 100,
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
@@ -1869,7 +1861,9 @@ TRIPWIRE_409 = {
     # player) and submit_movement_evidence (another record is stored for this seat and game).
     # 283 = 282 and a reversal that an uncovered stake ends (_reversal_refused): no held seat.
     # 284 = 283 and the ban that a stake on a tournament's series refuses (_ban_void_apply): no held seat.
-    'main.py': 284,
+    # 286 = 284 and two of small batch 2: a ban to change that is not there (_apply_ban_core), an invite to a
+    # closed lobby (_invite_look). No held seat.
+    'main.py': 286,
     'movement_evidence.py': 1,
     'player_report_rules.py': 2,
     'player_reports.py': 1,
@@ -2046,7 +2040,7 @@ def _helper_compiled():
     return _norm(HELPER_SQL)
 
 
-async def _base_twin(db, player_id, first, tail, *, request=None):
+async def _base_twin(db, player_id, first, tail):
     """The base's text and no read (also MUTANT 3)."""
     return first + tail
 
@@ -2738,6 +2732,103 @@ def test_kind_test_by_the_code_s_own_writers(monkeypatch):
     inv_pg.case(monkeypatch, body, prefix="hsw_kind")
 
 
+# The kept seat: a hold of the caller's 1v2 or 2v2 seat that waits for him. The
+# button does not end a hold, so the answer is another sentence, and K is the
+# time to the hold's end: held_until or, once bound and not entered, the bind
+# plus the entry bound, whichever is sooner. A hold that is closed, past that
+# end, entered, or another player's gives the minutes' sentence.
+
+KEPT = "%s. Your seat there is still kept for you: rejoin it, or try again in about %d min."
+KEPT_LINE = "[HELD-SEAT] kept mode=%s minutes=%d"
+KEPT_CASES = {
+    # what: (seconds to held_until, seconds since the bind, entered, closed, his own, K or None)
+    "waiting": (100, None, False, False, True, 2),
+    "bound, not entered": (100, 10, False, False, True, 1),
+    "bound longer than the entry bound": (100, 61, False, False, True, None),
+    "past its end": (-5, None, False, False, True, None),
+    "entered": (100, 10, True, False, True, None),
+    "closed": (100, None, False, True, True, None),
+    "another player's": (100, None, False, False, False, None),
+}
+
+
+async def seat_hold(env, p, mode, sid, until, bound, entered, closed):
+    """A row of match_seat_holds for `p`'s seat of series `sid`, with its game."""
+    opener = await env.player()
+    room = "%s_%s" % (mode, uuid.uuid4().hex[:10])
+    game = await env.conn.fetchval(
+        "INSERT INTO match_games (mode, series_id, room_name, seq) VALUES ($1, $2, $3, 1) RETURNING id",
+        mode, sid, room)
+    await env.conn.execute(
+        "INSERT INTO match_seat_holds (mode, room_name, series_id, game_id, player_id, n, slot, team,"
+        "        opener_player_id, held_anchor_at, held_at, held_until, bound_at, entered_at,"
+        "        closed_at, closed_reason)"
+        " VALUES ($1, $2, $3, $4, $5, 1, 1, 1, $6,"
+        "         clock_timestamp() - INTERVAL '10 minutes', clock_timestamp() - INTERVAL '10 minutes',"
+        "         clock_timestamp() + make_interval(secs => $7),"
+        "         clock_timestamp() - make_interval(secs => $8),"
+        "         CASE WHEN $9 THEN clock_timestamp() END,"
+        "         CASE WHEN $10 THEN clock_timestamp() END, CASE WHEN $10 THEN 'lapsed' END)",
+        mode, room, sid, game, p.id, opener.id, float(until),
+        None if bound is None else float(bound), entered, closed)
+
+
+async def sc_kept_seat(env, what, mode="ovt"):
+    until, bound, entered, closed, own, k = KEPT_CASES[what]
+    p = await env.player(_marked_name())
+    sid = uuid.uuid4()
+    await game_lease(env, p, mode, sid)
+    await seat_hold(env, p if own else await env.player(), mode, sid, until, bound, entered, closed)
+    with main_lines() as lines:
+        await refusal(env, "21233 queue join", _queue_join("ranked", p), OLD_CROSS,
+                      waits(CROSS, M_INGAME) if k is None else KEPT % (CROSS, k))
+    want = HELD_LINE % (mode, M_INGAME) if k is None else KEPT_LINE % (mode, k)
+    assert held_lines(lines) == [want], (what, lines)
+    no_identity(what, lines, p)
+
+
+def test_the_kept_seat_is_named_with_the_rest_of_its_hold(monkeypatch):
+    assert main._match_hold.ENTRY_BOUND_S == 60
+
+    async def body(env):
+        for what in KEPT_CASES:
+            await sc_kept_seat(env, what)
+        await sc_kept_seat(env, "waiting", "team")
+    inv_pg.case(monkeypatch, body, prefix="hsw_kseat")
+
+
+ENTRY_BOUND_RX = re.compile(r"h\.bound_at \+ make_interval\(secs => CAST\((\$\d+) AS integer\)\)")
+KEPT_MUTANTS = (
+    # (rule taken out, old, new, the case that turns red)
+    ("the entry bound", ENTRY_BOUND_RX, r"h.held_until + make_interval(secs => CAST(\1 AS integer))",
+     "bound longer than the entry bound"),
+    ("a closed hold does not count", "AND h.closed_at IS NULL", "", "closed"),
+    ("an entered hold does not count", "AND h.entered_at IS NULL", "", "entered"),
+    ("his own hold", "h.player_id = l.player_id", "h.player_id IS NOT NULL", "another player's"),
+)
+
+
+def test_the_kept_seat_mutants_each_red_with_control_green(monkeypatch):
+    async def body(env):
+        for rule, old, new, what in KEPT_MUTANTS:
+            with env.rewriting(old, new, where="AS window_s") as hits:
+                assert await red_because("still kept for you", sc_kept_seat, env, what), ("not red", rule)
+            assert hits, ("the mutant reached no statement", rule)
+            await env.conn.execute("DELETE FROM match_seat_holds")
+            await sc_kept_seat(env, what)                            # control
+            await env.conn.execute("DELETE FROM match_seat_holds")
+        for rule, old, new, what in (
+                ("the kept seat's sentence", 'if row["held_s"] is not None and row["held_s"] > 0:',
+                 "if False:", "waiting"),
+                ("a hold past its end does not count", ' and row["held_s"] > 0:', ":", "past its end")):
+            mutant = _mutant_fn("_held_seat_refusal", old, new)
+            with pytest.MonkeyPatch.context() as m:
+                m.setattr(main, "_held_seat_refusal", mutant)
+                assert await red_because("still kept for you", sc_kept_seat, env, what), ("not red", rule)
+            await sc_kept_seat(env, what)                            # control
+    inv_pg.case(monkeypatch, body, prefix="hsw_kmut")
+
+
 # B2's record of the base: made once, on a tree whose backend/api is
 # a07b60b5's, by this same recorder; its output is B2_BASE_* above.
 
@@ -2904,7 +2995,7 @@ def test_mutants_each_red_with_control_green(monkeypatch):
             "_lobby_enroll_caller",
             'raise HTTPException(409, await _held_seat_refusal(\n'
             '            db, player.id, f"You\'re locked into another {cfg[\'label\']} game",'
-            ' " — finish or leave it first", request=request))',
+            ' " — finish or leave it first"))',
             'raise HTTPException(\n'
             '            409, f"You\'re locked into another {cfg[\'label\']} game'
             ' — finish or leave it first")')

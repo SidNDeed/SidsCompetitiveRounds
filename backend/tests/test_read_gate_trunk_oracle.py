@@ -16,12 +16,13 @@ three sides (round 2 finding M1): the app module's clock (the boards'
 `last_updated`) and its `secrets.choice` (the link code), by the runner, at
 one instant chosen per test run; and the opponent's last-seen anchor, seeded
 at a fixed instant. So every answer the control reproduces is compared
-exactly: status, every header, every body byte. The one value that still
-moves is computed by the DATABASE clock, which no process can freeze: the
-h2h card's `profile/last_seen_s`, the whole seconds from the seeded anchor to
-the database's now(). It is the only declared noisy field (NOISE), and on
-every side it must be an integer inside the window the request was in flight
-(the runner's t0..t1 measured from the same anchor). A response that varies in
+exactly: status, every header, every body byte. Two values still move
+(NOISE). One is computed by the DATABASE clock, which no process can freeze:
+the h2h card's `profile/last_seen_s`, the whole seconds from the seeded anchor
+to the database's now(); on every side it must be an integer inside the window
+the request was in flight (the runner's t0..t1 measured from the same anchor).
+The other is `rev` of /alerts/active, which starts at the second in which the
+process first reads the alerts (see _alerts_revision). A response that varies in
 any undeclared path, or a declared value outside its window, is a problem.
 
 No stage row exists in any schema, so the lane runs in `off`.
@@ -79,10 +80,27 @@ def _seconds_since_anchor(value, result) -> bool:
     return lo <= value <= hi
 
 
+def _alerts_revision(value, result) -> bool:
+    """rev of /alerts/active: an int (not a bool), and the second in which this
+    process first read the alerts: from the start of this replay (result["from"],
+    set by _replay) to the moment of the answer. Or 1, and that only in an
+    answer with no notice: what main says for an empty table up to the landing
+    of 1 January 2027; once main has that landing, the 1 goes out of here."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        return False
+    if value == 1:
+        return _decode(result).get("alerts") == []
+    return result["from"] <= value <= math.ceil(result["t1"])
+
+
 # The ONLY fields whose value may differ between two runs of the same tree:
 # (method, url prefix, JSON path, validator).
+# The released clients read rev as a whole number and compare it with the one of
+# the presence ping for "is it another one", never for its size. Each row of this
+# table stands for one route and one key.
 NOISE = [
     ("GET", "/api/v1/h2h/", "/profile/last_seen_s", _seconds_since_anchor),
+    ("GET", "/api/v1/alerts/active", "/rev", _alerts_revision),
 ]
 
 # Lists whose order among ADJACENT rows sharing a key the trunk never fixed:
@@ -145,6 +163,10 @@ INTENDED = [
      "(403 with qapply_texts.tsv's admin sentence). The released client (v1.40.3 and v1.41.0, "
      "ApiClient.FetchAdminQuarantine) puts a refused answer's body into AdminQuarantineError and "
      "shows it; no client code at either tag matches the old text."),
+    ("GET", "/api/v1/team/queue/count", "/in_lobbies", NO_KEY, 0,
+     "The 2v2 count carries, beside the players who search, the players who sit in an open hosted lobby "
+     "without a password: none here. The lane's test: test_team_queue_count_pg.py. The released clients "
+     "(v1.40.3, v1.41.0 and v1.41.1, ApiClient.UpdateTeamQueueCount) read `searching` alone."),
 ]
 
 # The row of v1.40.3's replay alone, beside INTENDED's. The replay of the clients from v1.41.0 on asks this route
@@ -879,6 +901,8 @@ def _replay(three_lanes, tmp_path, capsys, client, calls, requests):
     assert os.path.normcase(os.path.abspath(trunk)) in base["main"], base["main"]
     assert os.path.normcase(os.path.abspath(WORKTREE)) in lane["main"], lane["main"]
     assert len(base["results"]) == len(lane["results"]) == len(ctl["results"]) == len(requests)
+    for r in base["results"] + lane["results"] + ctl["results"]:
+        r["from"] = freeze             # the replay's own start (_alerts_revision)
     problems, counts = compare(requests, base["results"], lane["results"], ctl["results"])
     # Every INTENDED row is USED or SETTLED over the requests it names (see INTENDED).
     problems += intended_closing(requests, base["results"], lane["results"])
@@ -982,6 +1006,30 @@ def test_compare_control():
     bad_len = dict(card(1030, t=at + 30), headers=[["content-length", "1"],
                                                    ["content-type", "application/json"]])
     assert compare(h2h, [base], [bad_len], [ctl])[0]
+
+    # the alerts' revision: main's 1 and a second of this replay, each on its own side; nothing else, and no other path
+    act = [{"site": "s", "method": "GET", "url": "/api/v1/alerts/active", "session": False}]
+
+    def alerts(rev, more=b"[]", t=at):
+        return dict(_r(b'{"rev":' + str(rev).encode() + b',"alerts":' + more + b'}', t0=t, t1=t + 0.5), **{"from": int(at) - 20})
+    was, now, note = alerts(1), alerts(int(at)), b'[{"id":1}]'
+    assert not compare(act, [was], [now], [was])[0]
+    assert not compare(act, [now], [alerts(int(at) + 9, t=at + 9)], [alerts(int(at) + 5, t=at + 5)])[0]
+    assert not compare(act, [now], [alerts(int(at) - 20)], [now])[0]               # the first second of the replay
+    for wrong in (0, 2, int(at) - 21, int(at) + 2, '"1"', "true", "null"):
+        assert compare(act, [was], [alerts(wrong)], [was])[0], wrong
+    assert compare(act, [was], [alerts(int(at), note)], [was])[0]
+    # 1 only where there is no notice: with one, every side that says 1 is a problem, and all three saying it too
+    assert not compare(act, [alerts(int(at), note)], [alerts(int(at), note)], [alerts(int(at), note)])[0]
+    assert compare(act, [alerts(1, note)], [alerts(int(at), note)], [alerts(1, note)])[0]
+    assert compare(act, [alerts(1, note)], [alerts(1, note)], [alerts(1, note)])[0]
+    # one route and one key: the same number under another key of it, and `rev` of another route, are held exactly
+    other = _r(b'{"rev":1,"alerts":[],"n":1}'), _r(b'{"rev":1,"alerts":[],"n":2}')
+    assert compare(act, [dict(other[0], **{"from": 0})], [dict(other[1], **{"from": 0})], [dict(other[0], **{"from": 0})])[0]
+    elsewhere = [{"site": "s", "method": "GET", "url": "/api/v1/alerts/list", "session": False}]
+    assert compare(elsewhere, [was], [now], [was])[0]
+    assert [row[:3] for row in NOISE] == [("GET", "/api/v1/h2h/", "/profile/last_seen_s"),
+                                          ("GET", "/api/v1/alerts/active", "/rev")]
 
 
 def _shop(*rows):

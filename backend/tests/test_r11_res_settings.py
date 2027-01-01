@@ -16,7 +16,7 @@ sweep of every production statement that sets a setting, and, on the
 cluster CF_TEST_PG_DSN names (never skipped), the pg_settings answer itself,
 the GREEN control (a transaction-local set_config inside an ended
 transaction leaves nothing) and its session-scope counterpart. The driver
-controls (the report's case at main.py:19899 and one control per route) are
+controls (the report's case at main.py:19907 and one control per route) are
 in test_r8_ro_covered_pg.py.
 """
 
@@ -367,9 +367,13 @@ def test_r11_res_sweep_production_settings_statements():
     # statement of a session of its own, which ends at its commit or its close. In _end_team_series_of_deleted it is
     # sent anew for each series, behind the commit or rollback of the one before, and the commit behind the loop ends
     # the last. Both names have pg_settings rows and are measured, so `names` does not move.
+    # Judged, +2, from 51 to 53: main._podium_rows sets statement_timeout to 5 s for its one read and then puts back
+    # the value it read before, both for the transaction alone (SET LOCAL; set_config with is_local the literal true).
+    # It is called inside its caller's savepoint, so an error of the read takes the setting back with it. The name is
+    # a literal and already measured, so `names` does not move.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 51, got
+    assert len(got) == 53, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got

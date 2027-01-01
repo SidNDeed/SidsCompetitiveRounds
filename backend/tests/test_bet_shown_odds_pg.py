@@ -29,6 +29,8 @@ SECRET = "bet-shown-odds-secret"
 STAKE = 100
 # The three writes of a bet that is taken: the debit, the ledger row, the bet row.
 WRITES = re.compile(r"\bSET gold_spent\b|\bINTO (?:gold_transactions|bets|team_bets|ffa_bets)\b", re.I)
+# Any statement that changes data, of whatever table: a refusal stands in front of the first one.
+CHANGES = re.compile(r'\b(?:INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|UPDATE\s+(?:ONLY\s+)?[\w."]+\s+(?:(?:AS\s+)?\w+\s+)?SET)\b', re.I)
 
 
 def _sig(canonical):
@@ -116,21 +118,22 @@ def test_lower_odds_than_shown_are_refused_before_the_stake(monkeypatch, scene):
         assert got.body["odds_multiplier"] == odds, got
         assert await _holdings(env, same, table) == (STAKE, 1, 1)
 
-        wrote = []
+        wrote, changed = [], []
 
         def rec(conn, cursor, statement, parameters, context, executemany):
             wrote.extend(WRITES.findall(statement))
+            changed.extend([statement] if CHANGES.search(statement) else [])
         event.listen(env.engine.sync_engine, "before_cursor_execute", rec)
         got = await env.call(call(late, {"shown_odds": round(odds + 0.01, 2)}))
         assert (got.status, got.body) == (409, {"error": "odds_changed", "odds_multiplier": odds}), got
-        assert wrote == [], "the refusal came after a write; the rollback alone hid it"
+        assert (wrote, changed) == ([], []), "the refusal came after a write; the rollback alone hid it"
         assert await _holdings(env, late, table) == (0, 0, 0)
 
         got = await env.ok(call(late, {"shown_odds": round(odds - 0.01, 2)}))
         assert got.body["odds_multiplier"] == odds, got
         assert await _holdings(env, late, table) == (STAKE, 1, 1)
-        # control: the same look sees the three writes of the bet that is taken
-        assert len(set(wrote)) == 3, wrote
+        # control: the same looks see the three writes of the bet that is taken
+        assert len(set(wrote)) == 3 <= len(changed), (wrote, changed)
     case(monkeypatch, body, prefix="betodds")
 
 

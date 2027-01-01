@@ -1731,6 +1731,57 @@ def test_a_switch_file_writes_1_on_every_state_and_its_rollback_only_1_to_0(numb
         on, on, off, off, on, other, other, on, none, none, on]
 
 
+_SETTINGS_WITHOUT_A_KEY = ("CREATE TABLE runtime_settings (key VARCHAR(64) NOT NULL, value TEXT NOT NULL,"
+                           " updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());")
+
+
+def _525_told(table, *texts):
+    """`texts` run one after the other over `table` with a row of another key. For each: the other rows, whether
+    no row was written, and the words of the file (a refusal's, or its NOTICE)."""
+    async def steps(conn):
+        heard, out = [], []
+        conn.add_log_listener(lambda _conn, message: heard.append(message.message))
+        rows = "SELECT xmin::text AS version, key, value FROM runtime_settings ORDER BY key, value"
+        for sql in texts:
+            before = await conn.fetch(rows)
+            del heard[:]
+            refusal = await _396_attempt(conn, sql)
+            await asyncio.sleep(0)
+            now = await conn.fetch(rows)
+            out.append(([(r["key"], r["value"]) for r in now if r["key"] != "another_key"],
+                        now == before, refusal or " ".join(heard)))
+        return out
+    return _run(_396_in_schema(
+        "m525", steps, table + "\nINSERT INTO runtime_settings (key, value) VALUES ('another_key', '1');"))
+
+
+def test_525_makes_its_one_row_and_refuses_every_other_state():
+    """525 on each state its header names, and its rollback. Each says in words what it met. A refusal writes
+    nothing, and a second run is one: the switch is off already."""
+    sql, back = ((SQL_DIR / (front + "525_hold_new_rooms_off.sql")).read_text(encoding="utf-8")
+                 for front in ("", "rollback_"))
+    settings = (SQL_DIR / "242_runtime_settings.sql").read_text(encoding="utf-8")
+    key = "hold_new_rooms"
+    put = "INSERT INTO runtime_settings (key, value) VALUES ('%s', '%s');"
+    off = [(key, "off")]
+
+    told = _525_told(settings, sql, sql, back, back, sql)
+    assert [t[:2] for t in told] == [(off, False), (off, True), ([], False), ([], True), (off, False)], told
+    for (_rows, _same, words), want in zip(told, (
+            "525: done: hold_new_rooms is off, since ", "525: refused: hold_new_rooms is off already, since ",
+            "525 back: done: ", "525 back: this database holds no row hold_new_rooms", "525: done: ")):
+        assert want in words, (want, words)
+
+    told = _525_told(settings, put % (key, "on"), sql, back)
+    assert [t[:2] for t in told[1:]] == [([(key, "on")], True)] * 2, told
+    assert "525: refused: hold_new_rooms holds 'on', since " in told[1][2], told
+    assert "525 back: refused: hold_new_rooms holds 'on', since " in told[2][2], told
+
+    told = _525_told(_SETTINGS_WITHOUT_A_KEY, (put % (key, "off")) * 2, sql)
+    assert told[1][:2] == (off * 2, True), told
+    assert "525: refused: this database holds 2 rows hold_new_rooms" in told[1][2], told
+
+
 def test_377_keeps_its_statistics_object_across_a_second_run():
     """The object census above can only see a replaced statistics object if
     one exists: 377 must leave `stx_matches_pair` after its first run and the

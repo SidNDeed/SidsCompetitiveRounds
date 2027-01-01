@@ -349,6 +349,43 @@ def test_a_board_is_what_the_old_statement_gave_at_every_limit(live, board):  # 
     live(body)
 
 
+def test_a_board_of_more_than_twenty_five_players_is_given_in_full(live):  # noqa: F811
+    """The data above put thirteen players at most on a board that has one place a player, so one cut short
+    there passes. Here sixteen more hold a game each, taken away again (the accounts stay, without a game)."""
+    more = [uuid.UUID(int=2000 + n) for n in range(16)]
+    games = [uuid.UUID(int=7000 + n) for n in range(16)]
+
+    async def body(sm):
+        async with sm() as db:
+            db.add_all([models.Player(id=p, steam_id="765611904280001%02d" % n, display_name="More %02d" % n)
+                        for n, p in enumerate(more)])
+            await db.flush()
+            db.add_all([models.Match(
+                id=games[n], player1_id=p, player2_id=uuid.UUID(int=1000), winner_id=p, reported_by=p,
+                p1_rounds_won=5, p2_rounds_won=1, p1_max_single_hit=30 + n, p1_max_health=90 + n,
+                p1_best_bounce_kill=1 + n % 3, p1_damage_dealt=4000 + 10 * n, duration_seconds=400,
+                photon_room_id="records-more-%d" % n, ended_at=datetime(2026, 12, 19, 1, n, tzinfo=timezone.utc))
+                for n, p in enumerate(more)])
+            await db.flush()
+            db.add_all([models.MatchCard(match_id=games[n], player_id=p, card_name=CARDS[k], pick_order=k + 1,
+                                         round_number=k + 1, card_rarity="Common" if k else "Rare")
+                        for n, p in enumerate(more) for k in range(4)])
+            await db.commit()
+            try:
+                for board in (*SEAT, "avg_dps", "rarest_hand"):
+                    for limit in (14, 25):
+                        want = await old_board(db, board, limit)
+                        assert len(set(want["steam_ids"])) == len(want["values"]) == limit, (board, limit)
+                        assert fields(await ask(db, board, limit)) == want, (board, limit)
+            finally:
+                await db.rollback()
+                for table, key in (("match_cards", "match_id"), ("matches", "id")):
+                    await db.execute(text(f"DELETE FROM {table} WHERE {key} = ANY(CAST(:ids AS uuid[]))"),
+                                     {"ids": [str(g) for g in games]})
+                await db.commit()
+    live(body)
+
+
 @pytest.mark.parametrize("board", [*SEAT, "avg_dps", "rarest_hand"])
 def test_of_one_player_s_equal_best_games_of_one_moment_the_smallest_id_stands(live, board):  # noqa: F811
     """The holder's best game stands six times, equal in all but its id and room, the copies written in no

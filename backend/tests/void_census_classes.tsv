@@ -97,15 +97,13 @@ backend/api/main.py	const:_PC_SERIES_STANDING_SQL	ranked_series	MONEY-OR-RATING 
 backend/api/main.py	const:_PC_SERIES_STANDING_SQL	team_series	MONEY-OR-RATING 1
 backend/api/main.py	_prune_stale_series	matches,ranked_series	LIVE-STATE 3, ALREADY-FILTERED 1
 backend/api/main.py	_prune_stale_series	ranked_series	LIVE-STATE 4
-backend/api/main.py	get_active_series	matches,ranked_series	ALREADY-FILTERED 1
 backend/api/main.py	const:_TEAM_SERIES_LIVE_ARMS_SQL	team_matches	ALREADY-FILTERED 1
 backend/api/main.py	get_active_team_series	team_matches,team_series	ALREADY-FILTERED 1
 backend/api/main.py	get_active_team_series	team_series	LIVE-STATE 1
 backend/api/main.py	update_live_points	ranked_series	LIVE-STATE 1
 backend/api/main.py	update_team_live_points	team_series	LIVE-STATE 1, ALREADY-FILTERED 1
 backend/api/main.py	const:_TEAM_GAME_CROSSED_SQL	team_series	LIVE-STATE 1
-backend/api/main.py	place_bet	ranked_series	MONEY-OR-RATING 1
-backend/api/main.py	place_bet	matches,ranked_series	MONEY-OR-RATING 1
+backend/api/main.py	place_bet	ranked_series	MONEY-OR-RATING 2
 backend/api/main.py	place_team_bet	team_series	MONEY-OR-RATING 2
 backend/api/main.py	get_player_team_bets	team_series	MONEY-OR-RATING 1
 backend/api/main.py	get_player_bets	ranked_series,team_series	MONEY-OR-RATING 1
@@ -223,11 +221,11 @@ backend/api/main.py	const:_DELETED_LEFT_SERIES_SQL	ranked_series	ALREADY-FILTERE
 backend/api/main.py	const:_DELETED_LEFT_TEAM_SQL	team_series	LIVE-STATE 1
 backend/api/main.py	const:_DELETION_OPEN_TEAM_SQL	team_series	LIVE-STATE 1
 backend/api/main.py	const:_GONE_OPPONENTS_SQL	matches	INTERNAL 1
-backend/api/main.py	const:_HELD_SEAT_LEASE_SQL	team_series	LIVE-STATE 1
-backend/api/main.py	const:_LEFT_ROOM_PROOF_SQL	team_series	LIVE-STATE 1
 backend/api/main.py	const:_OTHER_MODE_SITTING_SQL	team_series	LIVE-STATE 1
+backend/api/main.py	const:_RANKED_SERIES_LIVE_SQL	matches	LIVE-STATE 1
 backend/api/main.py	const:_RECORDS_SHOW	matches	ALREADY-FILTERED 1
 backend/api/main.py	const:_TEAM_SERIES_BEGAN_SQL	team_matches	LIVE-STATE 1
+backend/api/main.py	get_active_series	ranked_series	ALREADY-FILTERED 1
 backend/api/main.py	queue_cleanup_loop	ranked_series,team_series	LIVE-STATE 1
 backend/api/tournament_noshow.py	_casual_games	matches	ALREADY-FILTERED 1
 backend/api/tournament_noshow.py	_outbox_entry	matches	ALREADY-FILTERED 1

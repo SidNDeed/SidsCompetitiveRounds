@@ -145,6 +145,38 @@ def test_a_look_at_the_list_that_fails_loses_no_place(monkeypatch):
     J.run_env(monkeypatch, body)
 
 
+def test_a_first_look_at_the_list_that_fails_keeps_the_time_of_its_pass(monkeypatch):
+    """The first look fails and a window falls due before the next pass. That pass asks with the time of the
+    failed one and finds the end; the window comes with the pass behind it. Red before the change: at once."""
+    monkeypatch.setattr(main, "_rdm_due_behind", None)
+    seen, good_sql = _looks(monkeypatch), main._RDM_DUE_WINDOWS_SQL
+
+    async def body(env):
+        stuck = await _stuck(env, 2)
+        bad_sql = good_sql.replace("SELECT w.lobby_id", "SELECT 1 / (CASE WHEN CAST(:at AS timestamptz) IS NULL"
+                                   " THEN 0 ELSE 1 END) AS one, w.lobby_id", 1)
+        assert bad_sql != good_sql
+        monkeypatch.setattr(main, "_RDM_DUE_WINDOWS_SQL", bad_sql)
+        with pytest.raises(DBAPIError):
+            await _pass(env)
+        assert seen == []
+        monkeypatch.setattr(main, "_RDM_DUE_WINDOWS_SQL", good_sql)
+        # A second goes by on the harness's clock, the one a pass asks, and the window falls due at that moment.
+        env.now = env.now + _dt.timedelta(seconds=1)
+        await env.conn.execute(
+            "INSERT INTO ffa_report_windows (lobby_id, game, opened_at, settle_after)"
+            " VALUES ($1::uuid, 10, $2::timestamptz - interval '1 hour', $2::timestamptz)", stuck.lid, env.now)
+        await env.conn.execute(
+            "INSERT INTO ffa_report_journal (lobby_id, game, reporter_id, cls, received_at, payload)"
+            " VALUES ($1::uuid, 10, $2::uuid, 'c', now(), '{}'::jsonb)", stuck.lid, stuck.pids[0])
+        assert await _pass(env) == 0
+        assert seen == [(stuck.lid, 2), (stuck.lid, 3)], seen
+        assert await _pass(env) == 0
+        assert seen[2:] == [(stuck.lid, 2), (stuck.lid, 3), (stuck.lid, 10)], seen
+        await _untouched(env, stuck, 3)
+    J.run_env(monkeypatch, body)
+
+
 def test_windows_of_one_moment_are_each_looked_at_once(monkeypatch):
     monkeypatch.setattr(main, "_rdm_due_behind", None)
     seen = _looks(monkeypatch)

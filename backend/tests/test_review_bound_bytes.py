@@ -176,8 +176,9 @@ def test_m2_the_api_entry_point_runs_no_closure_module_before_review_boot():
     of review_boot, asked for by seat_evidence.py (main.py imports flag_now
     one line before its own import of review_boot, and flag_now imports
     seat_evidence, whose first repository import is review_boot), the
-    repository modules already run are exactly main, database, flag_evidence
-    with schemas and the three modules it loads (log_redaction, sample_rule,
+    repository modules already run are exactly main, database with db_slow (the
+    log of slow statements, which database.py arms; it loads no module of the
+    repository), flag_evidence with schemas and the three modules it loads (log_redaction, sample_rule,
     storable_text), flag_now, identity_order, own_builds and the head of
     seat_evidence, and no module in the table is a closure module by name or by
     file; install() then
@@ -198,7 +199,7 @@ def test_m2_the_api_entry_point_runs_no_closure_module_before_review_boot():
     assert lines == ["prior none", "finder_first True",
                      "executed card_measures,combat_measures,identity_clock_measures,review_measures,review_rules",
                      "elsewhere none", "by seat_evidence.py",
-                     "repository database,flag_evidence,flag_now,identity_order,log_redaction,main,own_builds,"
+                     "repository database,db_slow,flag_evidence,flag_now,identity_order,log_redaction,main,own_builds,"
                      "sample_rule,schemas,seat_evidence,storable_text",
                      "closure none"]
 

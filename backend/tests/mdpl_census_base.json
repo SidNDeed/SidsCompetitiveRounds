@@ -844,7 +844,7 @@
    ]
   },
   "_mail_lock_identities | SELECT id, steam_id, deleted_at FROM players WHERE id = :pid FOR NO KEY  | 0": {
-   "class": "KEY",
+   "class": "CLEAR",
    "entries": [
     "admin_ban",
     "admin_ban_details",
@@ -864,15 +864,9 @@
     "mail_report",
     "mail_send"
    ],
-   "held": [
-    "queue_leases"
-   ],
-   "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
-   ],
-   "phases": [
-    "A"
-   ]
+   "held": [],
+   "keys": [],
+   "phases": []
   },
   "_mail_open_case | INSERT INTO moderation_cases (kind, subject_player_id, reporter_id, mess | 0": {
    "class": "KEY",
@@ -926,7 +920,6 @@
     "moderation_cases"
    ],
    "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0",
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
@@ -945,7 +938,6 @@
     "moderation_cases"
    ],
    "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0",
     "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
@@ -967,6 +959,27 @@
    "held": [],
    "keys": [],
    "phases": []
+  },
+  "_mark_mod_seen | SELECT mod_seen_at, active_title_id FROM players WHERE id = CAST(:pid AS | 0": {
+   "class": "READ",
+   "entries": [
+    "queue_join",
+    "series_preflight",
+    "submit_bug_report",
+    "submit_match",
+    "submit_team_match",
+    "team_queue_join",
+    "toggle_ranked",
+    "unlock_achievement"
+   ],
+   "held": [
+    "players",
+    "team_series"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
   },
   "_maybe_grant_level_rewards | GoldTransaction(...) | 0": {
    "class": "CLEAR",
@@ -2695,7 +2708,7 @@
     "mail_messages"
    ],
    "keys": [
-    "_enrollment_identity_gate | SELECT pg_advisory_xact_lock(hashtext(:sid)) | 0"
+    "_identity_lock_many | SELECT pg_advisory_xact_lock(hashtext(CAST(:sid AS text))) | 0"
    ],
    "phases": [
     "B"

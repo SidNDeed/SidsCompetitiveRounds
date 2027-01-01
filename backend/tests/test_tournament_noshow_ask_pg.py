@@ -1731,25 +1731,36 @@ def test_the_long_ask_never_reads_ready(monkeypatch):
 # -- M: main.py's places ---------------------------------------------------------------------
 
 def test_M_a_game_of_the_pair_binds_to_the_match_while_the_ask_is_open(monkeypatch):
+    """A match without a start time comes first in any room, also before a newer ordinary series of the pair. A match
+    with one comes first in its own room alone: in a private room the newer series does."""
     async def body(env):
-        w = await _opened(env)
-
-        async def found(room):
+        async def found(w, room):
             async with env.sm() as db:
                 s = await main._find_current_active_series(db, w.p.id, w.q.id, room_id=room)
                 return None if s is None else s.id
-        # has_open_tournament_match and the read behind it: any room of an async pair
-        assert await found("private-room") == w.sid
-        # the room's own read comes first: the match's room wins over a newer ordinary series
-        await env.conn.execute(
-            "INSERT INTO ranked_series (id, player1_id, player2_id, status, is_tournament, p1_series_wins,"
-            " p2_series_wins, live_p1_points, live_p2_points, is_private, created_at)"
-            " VALUES ($1, $2, $3, 'active', FALSE, 0, 0, 0, 0, FALSE, NOW())",
-            uuid.uuid4(), w.p.id, w.q.id)
-        assert await found("private-room") != w.sid                     # control: the newer one, by the old rule
-        assert await found((await _m(w))["photon_room_name"]) == w.sid
-        await env.conn.execute("UPDATE tournament_matches SET status = 'forfeit' WHERE id = $1", w.mid)
-        assert await found((await _m(w))["photon_room_name"]) != w.sid  # control: a decided match takes none
+
+        async def newer(w):
+            """An ordinary series of the pair, begun just now."""
+            sid = uuid.uuid4()
+            await env.conn.execute(
+                "INSERT INTO ranked_series (id, player1_id, player2_id, status, is_tournament, p1_series_wins,"
+                " p2_series_wins, live_p1_points, live_p2_points, is_private, created_at)"
+                " VALUES ($1, $2, $3, 'active', FALSE, 0, 0, 0, 0, FALSE, NOW())", sid, w.p.id, w.q.id)
+            return sid
+        for make, any_room in ((_opened, True), (_short, False)):
+            w = await make(env)
+            own = (await _m(w))["photon_room_name"]
+            assert (await _m(w))["status"] == "noshow_ask" and own
+            # has_open_tournament_match and the read behind it: any room of an async pair, else its own alone
+            assert await found(w, "private-room") == (w.sid if any_room else None)
+            assert await found(w, own) == w.sid
+            other = await newer(w)
+            assert await found(w, "private-room") == (w.sid if any_room else other)
+            # the room's own read comes first: the match's room wins over a newer ordinary series
+            assert await found(w, own) == w.sid
+            await env.conn.execute("UPDATE tournament_matches SET status = 'forfeit' WHERE id = $1", w.mid)
+            for room in ("private-room", own):
+                assert await found(w, room) == other                    # control: a decided match takes none
     _run(monkeypatch, body)
 
 

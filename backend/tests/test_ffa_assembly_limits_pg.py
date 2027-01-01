@@ -245,6 +245,30 @@ def test_a_loop_is_refused_before_the_lobby_lock(monkeypatch):
     run_env(monkeypatch, body)
 
 
+def test_an_early_answer_does_not_put_off_the_next_stored_census(monkeypatch):
+    """AL10: a census is stored; an early one 2.5 s after it is answered. The
+    refusal that follows ends 3 s after the stored one, when the next may be
+    written, and not a second after the early answer: 2.9 s after it the seat
+    is refused, 3.1 s after it its census is stored. After an answer 0.5 s
+    after a stored one the second still counts from the answer."""
+    async def body(env):
+        lob = await R._rdm_lobby(env)
+        a = await _census(env, lob, SEAT, 100.0)
+        assert a.status == 200 and (await env.seat(lob, SEAT))["census_at"] == env.now, ("AL10 stored", a)
+        await _unwritten(env, lob, SEAT, 102.5, "AL10 early")
+        await env.at(lob, 102.9)
+        await _refused(env, lob, SEAT, lambda: _census_now(env, lob, SEAT, 102.9), "AL10 still too early")
+        a = await _census(env, lob, SEAT, 103.1)
+        assert a.status == 200, ("AL10 its time has come", a.status, a.body)
+        assert (await env.seat(lob, SEAT))["census_at"] == env.now, "AL10 stored again"
+        main._ASM_LAST_ANSWERS.clear()            # as after a restart: the next goes to the lock
+        await _unwritten(env, lob, SEAT, 103.6, "AL10 soon after a stored one")
+        await env.at(lob, 104.4)
+        await _refused(env, lob, SEAT, lambda: _census_now(env, lob, SEAT, 104.4), "AL10 a second from the answer")
+        await _unwritten(env, lob, SEAT, 104.8, "AL10 a second later")
+    run_env(monkeypatch, body)
+
+
 def test_two_censuses_of_one_seat_at_the_same_moment(monkeypatch):
     """AL8: two are on their way at once and wait at the lobby lock together:
     one is written; the other is answered without a write, or refused."""

@@ -277,7 +277,8 @@ class FakeSession:
             vid, pid, day_start = params["vid"], params["pid"], params["day_start"]
             eligible = [m for m in self.matches if _match_eligible(m, vid, pid)]
             before = [m["ended_at"] for m in eligible if _aware(m["ended_at"]) < day_start]
-            oriented = [_oriented(s, vid)[:2] for s in self.series if _series_pair(s, vid, pid)]
+            oriented = [_oriented(s, vid)[:2] for s in self.series
+                        if _series_pair(s, vid, pid) and max(s["p1_series_wins"], s["p2_series_wins"]) >= 2]
             return _Rows([{"games_won": sum(1 for m in eligible if m.get("winner_id") == vid),
                            "games_lost": sum(1 for m in eligible if m.get("winner_id") == pid),
                            "last_played_at": max(before) if before else None,
@@ -595,13 +596,13 @@ def test_ranked_and_casual_blocks_are_the_helpers_answer(monkeypatch):
     assert "COUNT(*) FILTER (WHERE m.is_ranked" not in src
 
 
-def test_the_helpers_decided_only_rule_shows_beside_the_flat_series_fields():
-    # flat: every completed valid series classified (a 1-0 row is won, a 2-2
-    # row is a tie); helper: decided rows only (>= 2 on a side), a tie for neither
+def test_the_flat_series_fields_and_the_helper_count_the_same_series():
+    # both: completed valid series with two games won on a side (a 1-0 row is
+    # none); the flat fields also name a 2-2 row, as a tie
     s = FakeSession(session_row=_good_session(), players=_players(),
                     series=[_series(2, 0), _series(2, 2), _series(1, 0), _series(0, 2, p1=OPP, p2=ME)])
     r = _call(s)
-    assert (r.series_won, r.series_lost, r.series_tied, r.series_total) == (3, 0, 1, 4)
+    assert (r.series_won, r.series_lost, r.series_tied, r.series_total) == (2, 0, 1, 3)
     assert (r.modes.ranked_1v1.series_w, r.modes.ranked_1v1.series_l) == (2, 0)
 
 
