@@ -1037,7 +1037,7 @@ def test_t9_the_comparison_that_ignores_valued_keys_goes_red():
 
 def _capture_findings(src):
     """Every _quarantine_report call outside its own body passes payload=_held_report_body(report); the modes
-    captured are exactly team and ffa (1v1 and 1v2 have no held-report path). [] when all hold."""
+    captured are exactly 1v1, team and ffa (1v2 has no held-report path). [] when all hold."""
     bad, modes = [], set()
     for fn in ast.walk(ast.parse(src)):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name == "_quarantine_report":
@@ -1048,7 +1048,7 @@ def _capture_findings(src):
                 modes.add(ast.unparse(kw.get("mode")) if kw.get("mode") is not None else None)
                 if ast.unparse(kw.get("payload")) != "_held_report_body(report)":
                     bad.append((fn.name, ast.unparse(kw.get("payload"))))
-    if modes != {"'team'", "'ffa'"}:
+    if modes != {"'1v1'", "'team'", "'ffa'"}:
         bad.append(("modes", sorted(map(str, modes))))
     return bad
 

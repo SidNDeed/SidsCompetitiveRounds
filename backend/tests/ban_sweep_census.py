@@ -1308,6 +1308,9 @@ OPEN_ROUTES = {
     ("POST", "/api/v1/ranked/queue/room-exit"): (
         "an exit (BAN-R17 as extended on 2026-12-01): the ranked 1v1 room exit; the caller's own ranked"
         " lease of the named series"),
+    ("POST", "/api/v1/ffa/queue/join"): (
+        "reads nothing and writes nothing: it answers 404 to everybody, since the automatic FFA queue"
+        " it joined is gone (FFA games start from a host's lobby)"),
     ("POST", "/api/v1/ffa/queue/leave"): (
         "an exit (BAN-R4): the caller's own FFA row; a departure is recorded only from an 'active'"
         " lobby and the ban has voided every lobby the account is in, so the exit records no count"),

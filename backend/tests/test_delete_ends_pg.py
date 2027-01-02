@@ -301,7 +301,6 @@ def _joins():
         "1v1 queue": (main.queue_join, schemas.QueueJoinRequest(steam_id=P2)),
         "2v2 queue": (main.team_queue_join, main.TeamQueueJoinRequest(steam_id=P2)),
         "1v2 queue": (main.ovt_queue_join, main._OvtQueueJoinReq(steam_id=P2)),
-        "FFA queue": (main.ffa_queue_join, main._FfaQueueJoinReq(steam_id=P2)),
         "2v2 lobby": (main.team_lobby_create, main._LobbyCreateReq(steam_id=P2)),
         "1v2 lobby": (main.ovt_lobby_create, main._LobbyCreateReq(steam_id=P2)),
         "FFA lobby": (main.ffa_lobby_create, main._FfaLobbyCreateReq(steam_id=P2)),

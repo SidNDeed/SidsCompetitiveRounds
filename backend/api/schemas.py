@@ -1910,9 +1910,9 @@ class HealthResponse(BaseModel):
     roster_owner_build: int
     # leave_free_build: release-train verification plumbing, not a design
     # mechanism (main._LEAVE_FREE_BUILD; 1 = this build serves the two
-    # room-exit routes and the leave record, migration 438). It names build
-    # identity only. A code constant, equal on both roles by construction.
-    # Read by the train. No default, as above. Absent on any build before it.
+    # room-exit routes and the leave record, migration 438; 2 = also, a leave
+    # frees its own mode's place alone). A code constant that names the build,
+    # equal on both roles, read by the train. No default; absent before it.
     leave_free_build: int
     # qapply_build: release-train verification plumbing, not a design
     # mechanism (main._QAPPLY_BUILD; 1 = Accept applies a held FFA report and
@@ -2098,8 +2098,8 @@ class HealthResponse(BaseModel):
     player_reports_build: int
     # small_server_build: release-train verification plumbing, not a design
     # mechanism (main._SMALL_SERVER_BUILD; 1 = small batch 1, 2 = with the speed batch,
-    # 3 = with small batch 2). Build identity only. A code constant, equal on both roles by
-    # construction; probed by the release train alone (#306). No default.
+    # 3 = with small batch 2, 4 = with small batch 3). Build identity only. A code constant, equal
+    # on both roles by construction; probed by the release train alone (#306). No default.
     small_server_build: int
     # seen_play_build: release-train verification plumbing, not a design
     # mechanism (main._SEEN_PLAY_BUILD; 1 = this build stores a 1v1 report's
@@ -2308,17 +2308,16 @@ class BugReportRequest(BaseModel):
     @classmethod
     def _clamp_short(cls, v, info):
         # Clamp short string fields to a safe length instead of letting an
-        # over-length value trip max_length → 422. Generous ceilings (the Field
-        # max_length above is the real DB-safe bound; this just prevents a hard
-        # reject if a client somehow sends more).
+        # over-length value trip max_length → 422: a report is stored with a
+        # shortened field, never lost for it. The width is the column's
+        # (bug_reports.display_name holds 64).
         # ZERO-BYTE-2: NUL characters and lone surrogates out first, then the
         # credential rule (below), then the cut. steam_id is never cleaned: the
         # route refuses it (422) before its first bind, and a lone surrogate is a
         # NUL here so the bound above can measure it (stx_held).
         v = _schema_stx.stx_held(v) if info.field_name == "steam_id" or not isinstance(v, str) else _schema_logred.redact_credentials(_schema_stx.stx_clean(v))
-        if isinstance(v, str) and len(v) > 64:
-            return v[:64]
-        return v
+        width = 32 if info.field_name in ("mod_version", "game_version") else 64    # those two columns hold 32
+        return v[:width] if isinstance(v, str) else v
 
     # THE CREDENTIAL RULE RUNS HERE, BEFORE EACH CLAMP (log_redaction.py). This
     # is where the text of a bug report is first received, and the clamps below
@@ -2427,15 +2426,15 @@ class BugReportCommentRequest(BaseModel):
 
 
 class BugReportInternalCommentRequest(BaseModel):
-    """Internal-only POST body (no HMAC, gated to localhost) used by the
-    assistant to leave notes on triage. actor_name is free-form."""
+    """Internal-only POST body (no HMAC; the route requires X-Internal-Key,
+    from any address) for triage notes. actor_name is free-form."""
     actor_name: str
     comment: str
 
 
 class BugReportUserCommentRequest(BaseModel):
     """Bot-only POST body: a reporter replies to their OWN ticket via a Discord
-    DM. Local-network gated (only the in-cluster bot can call it); ownership is
+    DM. The route requires X-Internal-Key, which the bot holds; ownership is
     verified server-side by matching discord_id to the report's reporter."""
     discord_id: str
     comment: str

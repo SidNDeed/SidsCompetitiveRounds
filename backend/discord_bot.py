@@ -69,6 +69,7 @@ from typing import Literal
 from discord import app_commands
 from discord.ext import commands, tasks
 from datetime import datetime, timezone, timedelta
+from bot_memory import BotMemory, KeptIds   # backend/bot_memory.py, copied beside this file by Dockerfile.bot
 
 # Chart rendering (/compare) — Agg backend (headless container, must be set
 # BEFORE pyplot is imported). Guarded so the bot still boots on an image built
@@ -297,7 +298,12 @@ intents.presences = _PRESENCE_ENABLED
 bot = commands.Bot(command_prefix="!", intents=intents, chunk_guilds_at_startup=False,
                    allowed_mentions=discord.AllowedMentions.none())
 http_session = None
-seen_series = set()
+
+# What the bot has already posted, kept across a rebuild (bot_memory.py). The
+# folder is the mount docker-compose.yml gives the bot; without it the bot runs
+# as before and forgets at the next rebuild, which one [BOT-MEMORY] line says.
+_memory = BotMemory("/opt/bot-state", log=print,
+                    keep_days={"results-1v1": 7, "results-2v2": 7, "results-ffa": 7})
 
 async def api_get(path, timeout=8.0):
     try:
@@ -319,22 +325,54 @@ async def api_get(path, timeout=8.0):
             print(f"API GET {path.split('?')[0]} -> HTTP {r.status}")
             return None
     except Exception as e:
-        print(f"API GET error: {e}"); return None
+        # A timeout has no text of its own: the route and the kind say it.
+        print(f"API GET error: {path.split('?')[0]}: {type(e).__name__}: {e}"); return None
 
-async def api_post(path, params=None, timeout=None):
-    """timeout: optional per-request seconds — None keeps the session default.
-    Callers inside single-task convergence loops (the stream-post poller)
-    pass a bound so one stalled response cannot suspend the whole loop for
-    aiohttp's ~5-minute default (Aug 17 review r3f4)."""
+# What a player is told when a read was not answered. A read that was answered
+# "not there" has a sentence of its own in each command.
+API_NO_ANSWER = "❌ The server did not answer. Try again in a minute."
+
+
+async def _api_read(path, timeout=8.0):
+    """One read for a command that answers a person: (state, answer).
+
+    "found"      the answer (200)
+    "not found"  the server says it is not there (404)
+    "no answer"  everything else: a refusal, an error, a timeout, no connection
+
+    api_get gives None for the last two alike. That is right for a poller, which
+    skips its tick either way; a command that took it for "not there" told a
+    linked player to link again while the api was restarting."""
     try:
-        kw = {"params": params}
-        if timeout is not None:
-            kw["timeout"] = aiohttp.ClientTimeout(total=timeout)
-        async with http_session.post(f"{API_BASE_URL}/api/v1{path}", **kw) as r:
+        async with http_session.get(
+            f"{API_BASE_URL}/api/v1{path}",
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as r:
+            if r.status == 200:
+                return "found", await r.json()
+            if r.status == 404:
+                return "not found", None
+            print(f"API GET {path.split('?')[0]} -> HTTP {r.status}")
+            return "no answer", None
+    except Exception as e:
+        print(f"API GET error: {path.split('?')[0]}: {type(e).__name__}: {e}")
+        return "no answer", None
+
+
+async def api_post(path, params=None, timeout=8.0):
+    """The answer of a 200; {"error": text, "status": code} for any other code;
+    None when there was no answer.
+
+    timeout: seconds, 8 like api_get. A caller that names none is bounded too:
+    aiohttp's own default is about 5 minutes, for which one stalled answer held
+    a whole loop (Aug 17 review r3f4) or left a player's command waiting."""
+    try:
+        async with http_session.post(f"{API_BASE_URL}/api/v1{path}", params=params,
+                                     timeout=aiohttp.ClientTimeout(total=timeout)) as r:
             if r.status == 200: return await r.json()
             return {"error": await r.text(), "status": r.status}
     except Exception as e:
-        print(f"API POST error: {e}"); return None
+        print(f"API POST error: {path.split('?')[0]}: {type(e).__name__}: {e}"); return None
 
 
 async def _handle_ticket_dm(message):
@@ -545,6 +583,11 @@ _mailpick: dict = {}
 _MAILPICK_MAX = 500
 
 
+class _RelayThreads(list):
+    """The listed threads; `older`: there are more than the api lists."""
+    older = False
+
+
 async def _relay_threads(discord_id):
     """The threads a reply could be naming, newest first. None on failure --
     which is NOT the same as an empty list, and the callers keep them apart."""
@@ -571,7 +614,10 @@ async def _relay_threads(discord_id):
                 return None
             if r.status != 200:
                 return None
-            return ((await r.json()) or {}).get("threads") or []
+            data = (await r.json()) or {}
+            out = _RelayThreads(data.get("threads") or [])
+            out.older = bool(data.get("older"))
+            return out
     except Exception as ex:
         print(f"[MAIL-DM] relay-threads error: {ex}")
         return None
@@ -640,6 +686,8 @@ async def _ask_which_mail(message_or_ctx, body, *, discord_id, channel,
             subj = _escape_text(_mail_legacy_plain(t.get("subject")).strip() or "(no subject)",
                                 MAIL_SUBJECT_SHOWN_MAX)
         lines.append("**%s** \u2014 *%s* \u00b7 `%s`" % (who, subj, t.get("relay_code")))
+    if getattr(threads, "older", False):
+        lines.append("There are older ones too: each one\u2019s DM ends in its own code.")
     lines.append("-# Or send `SCR-XXXXXXXXXXXX your message` at any time.")
     sent = await channel.send("\n".join(lines), view=_mailpick_view(threads))
     if sent is not None:
@@ -653,8 +701,12 @@ async def _ask_which_mail(message_or_ctx, body, *, discord_id, channel,
     return "ASK"
 
 
-async def _post_mail_reply(channel, discord_id, code, body, source_message_id):
-    """POST one reply that NAMES its thread. Returns a dispatch verdict."""
+async def _post_mail_reply(channel, discord_id, code, body, source_message_id, kept=False):
+    """POST one reply that NAMES its thread. Returns a dispatch verdict.
+
+    kept: the caller still holds the player's text and offers it again. Without
+    an answer of the server (no connection, a timeout, a 5xx) the verdict is
+    then "NO_ANSWER" and the sentence says so."""
     status, data = await _mail_reply_post({
         "discord_id": str(discord_id), "relay_code": code, "body": body,
         # Idempotency across the retry boundary (#172): Discord may redeliver
@@ -672,13 +724,19 @@ async def _post_mail_reply(channel, discord_id, code, body, source_message_id):
         return "HANDLED"
     detail = (data or {}).get("detail") or "unknown"
     if status == 404 and detail == "not_linked":
-        # Unchanged: the ticket path still gets its chance at this message.
-        return "NOT_MAIL"
+        # The verdict _ask_which_mail has for it, so a caller that says why
+        # says this one only for this answer. The ticket path still gets its
+        # chance at the message.
+        return "NOT_LINKED"
     if status == 404 and detail in ("unknown_code", "target_required"):
         return await _ask_which_mail(
             None, body, discord_id=discord_id, channel=channel,
             source_message_id=source_message_id, bad_code=True)
-    if status == 0:
+    if status == 0 or status >= 500:
+        if kept:
+            await channel.send("\u26a0\ufe0f The server did not answer. Your text is kept \u2014 tap the mail "
+                               "again in a minute; it can only arrive once.")
+            return "NO_ANSWER"
         await channel.send("\u26a0\ufe0f Mail is temporarily unreachable \u2014 try again shortly.")
         return "HANDLED"
     if detail == "not_found":
@@ -699,9 +757,10 @@ async def _post_mail_reply(channel, discord_id, code, body, source_message_id):
 async def _handle_mail_dm(message):
     """Turn a DM into a reply on the mail it answers.
 
-    Returns exactly one of "HANDLED", "ASK", "NOT_MAIL". Three values and not
-    a boolean on purpose: one boolean used to mean both "not our DM" and "we
-    could not look", and those two need opposite outcomes (#430).
+    Returns exactly one of "HANDLED", "ASK", "NOT_MAIL", "NOT_LINKED"; the
+    last two both leave the message to the ticket path. No boolean on purpose:
+    one boolean used to mean both "not our DM" and "we could not look", and
+    those two need opposite outcomes (#430).
 
     The actor is never sent as a steam id -- the bot forwards the Discord id
     and the server resolves the player from players.discord_id (#545)."""
@@ -784,25 +843,60 @@ async def _mailpick_click(interaction, custom_id):
     if code not in st["codes"]:
         await interaction.response.send_message("\u26a0\ufe0f Unrecognized button.", ephemeral=True)
         return
+    if st.get("sending"):
+        await interaction.response.send_message("One moment \u2014 your reply is on its way.", ephemeral=True)
+        return
+    st["sending"] = True
     # Defer first: the internal POST is allowed 8s and the interaction window
     # is 3 (the same correction as `/mail reply`, :4996).
     try:
         await interaction.response.defer()
     except Exception:
         pass
-    # Consume BEFORE the post. A double tap must collapse onto one in-game
-    # reply; `source_message_id` already makes the server idempotent (#172),
-    # and this keeps the second tap from spending a request to find that out.
-    _mailpick.pop(key, None)
-    verdict = await _post_mail_reply(interaction.channel, st["author_id"], code,
-                                     st["body"], st["source_message_id"])
-    if verdict != "HANDLED":
-        # The post refused in a way that re-listed the threads; the buttons
-        # on THIS message are spent either way.
-        pass
+    # The buttons are off while the send runs, and the player's text is let go
+    # only AFTER the server answered: taken out before the send, one lost
+    # answer cost the text and left dead buttons. A tap in between is refused
+    # above; a repeat after a lost answer carries the same `source_message_id`,
+    # which the server takes once (#172).
+    await _mailpick_buttons(interaction, st, disabled=True)
     try:
-        await interaction.message.edit(
-            view=_mailpick_view(st["threads"], disabled=True))
+        verdict = await _post_mail_reply(interaction.channel, st["author_id"], code,
+                                         st["body"], st["source_message_id"], kept=True)
+    except Exception as ex:
+        # The confirmation could not be sent: whether the reply went is for the
+        # next tap to find out.
+        print(f"[MAIL-DM] pick failed: {type(ex).__name__}: {ex}")
+        verdict = "NO_ANSWER"
+    finally:
+        st["sending"] = False
+    if verdict == "NOT_MAIL":
+        # The server did not know the code, and then listed no mail or did not
+        # answer. It says nothing about the player's link.
+        try:
+            await interaction.channel.send(
+                "\u26a0\ufe0f I couldn\u2019t find that mail just now. Your text is kept \u2014 tap the mail "
+                "again in a minute; it can only arrive once.")
+        except Exception:
+            pass
+    if verdict == "NOT_LINKED":
+        # Not linked any more. It was refused in silence, with dead buttons.
+        try:
+            await interaction.channel.send(
+                "\u274c Your Discord isn\u2019t linked to a ROUNDS account. Link it (in game: F5 \u2192 Home tab "
+                "\u2192 **Get Link Code**, then `!link YOUR_CODE` here) and tap the mail again.")
+        except Exception:
+            pass
+    if verdict in ("NO_ANSWER", "NOT_MAIL", "NOT_LINKED"):
+        await _mailpick_buttons(interaction, st, disabled=False)
+        return
+    # Answered: sent, refused with its reason, or listed again with the text
+    # held under the new list.
+    _mailpick.pop(key, None)
+
+
+async def _mailpick_buttons(interaction, st, disabled):
+    try:
+        await interaction.message.edit(view=_mailpick_view(st["threads"], disabled=disabled))
     except Exception:
         pass
 
@@ -841,6 +935,20 @@ async def find_member(guild, discord_id):
     try: return guild.get_member(int(discord_id)) or await guild.fetch_member(int(discord_id))
     except: return None
 
+async def _sync_commands():
+    """Hand Discord the slash commands. A task of its own: Discord may ask for
+    a long wait here, and no loop has to wait with it."""
+    for pause in (30, 300, None):
+        try:
+            done = await bot.tree.sync()
+            print(f"[BOT-COMMANDS] {len(done)} slash commands registered")
+            return
+        except Exception as e:
+            print(f"Tree sync error: {type(e).__name__}: {e}")
+        if pause is not None:
+            await asyncio.sleep(pause)
+
+
 @bot.event
 async def on_ready():
     global http_session
@@ -848,9 +956,9 @@ async def on_ready():
     # bypasses the bot. (The mod sends X-Mod-Version; the bot sends X-Internal-Key. Either
     # is sufficient.) Per-call headers can still override or add to this default.
     default_headers = {"X-Internal-Key": API_SECRET_KEY} if API_SECRET_KEY else {}
-    http_session = aiohttp.ClientSession(headers=default_headers)
-    try: await bot.tree.sync()
-    except Exception as e: print(f"Tree sync error: {e}")
+    # One session per process: on_ready fires again on every new Discord session.
+    if http_session is None or getattr(http_session, "closed", False):
+        http_session = aiohttp.ClientSession(headers=default_headers)
     if not poll_recent_series.is_running(): poll_recent_series.start()
     if not sync_roles_periodic.is_running(): sync_roles_periodic.start()
     if not poll_queue_beacon.is_running(): poll_queue_beacon.start()
@@ -889,8 +997,9 @@ async def on_ready():
     # via on_message below. The poll_chat_catchup task above is a belt-and-
     # suspenders backfill in case any WS broadcast gets silently dropped (e.g.
     # the chat_manager broadcast loop skipped a subscriber due to a transient
-    # send failure that didn't propagate as an exception).
-    asyncio.create_task(chat_ws_listener())
+    # send failure that didn't propagate as an exception). It is started in the
+    # once-guarded block below: it reconnects by itself, and a second one would
+    # handle every line twice.
     # Stream-chat bridge readers (Aug 18): Twitch/YouTube viewer chat into
     # SCR chat via /internal/chat/bridge. Each supervises its own reconnects.
     # Once-guarded: on_ready re-fires on Discord session resumes, and a
@@ -899,6 +1008,8 @@ async def on_ready():
     global _bridge_readers_started
     if not _bridge_readers_started:
         _bridge_readers_started = True
+        asyncio.create_task(_sync_commands())
+        asyncio.create_task(chat_ws_listener())
         asyncio.create_task(twitch_chat_bridge())
         asyncio.create_task(youtube_chat_bridge())
         # Twitch outbound mirror (design S8) — same once-guard: a second
@@ -1213,9 +1324,9 @@ def _rank_roles_faq_answer() -> str:
 
 
 _FAQ_ACHIEVEMENTS_TEXT = (
-    "**40 achievements**, each a one-time challenge paying **100g** "
-    "(the two *Slayer* trophies pay **1000g**; some unlock exclusive titles). "
-    "Track your progress in-game: **F5 → Achievements**.\n"
+    "Achievements are one-time challenges: **100g** by default, **300g**, **500g** or **1000g** for the harder "
+    "ones; some unlock exclusive titles. "
+    "The full list and your progress are in-game: **F5 → Achievements**. Some of them:\n"
     "• **Untouchable** — win a game without taking damage\n"
     "• **Pacifist** — win a game without firing a shot\n"
     "• **Immovable Object** — win without moving or jumping\n"
@@ -1722,7 +1833,9 @@ FAQ_ENTRIES = [
                    "1. Install **Sid's Competitive Rounds** (installer from the #releases pins, or Thunderstore).\n"
                    "2. Launch ROUNDS, accept the consent prompt, press **F5** → Ranked tab → **Search Ranked**.\n"
                    "3. When a match is found you have 90s to click **Ready** — the mod auto-connects both players.\n"
-                   "Private-room games between two modded, ranked-enabled players also count as ranked."),
+                   "Private-room games between two modded, ranked-enabled players also count as ranked.\n"
+                   "If a ranked match could not be joined and the queue finds nobody, press **Leave Queue** once "
+                   "and join again."),
         "short": ("Install the mod (see the how-to-install channel on Discord), then in ROUNDS press F5 -> "
                   "Ranked tab -> Search Ranked. When matched, click Ready within 90s and it auto-connects."),
     },
@@ -1933,8 +2046,8 @@ FAQ_ENTRIES = [
         ],
         "examples": ["what are the achievements", "list the achievements"],
         "answer": _FAQ_ACHIEVEMENTS_TEXT,
-        "short": ("40 achievements, each paying 100g (the Sid/Stan Slayer trophies pay 1000g; some unlock "
-                  "exclusive titles). Full list + your progress: F5 -> Achievements."),
+        "short": ("One-time challenges: 100g by default, 300g, 500g or 1000g for the harder ones; some unlock "
+                  "exclusive titles. Full list + your progress: F5 -> Achievements."),
     },
     {
         "key": "discord_steam_lookup",
@@ -2060,9 +2173,9 @@ FAQ_ENTRIES = [
                    "• **Rage Quit %** (F5 → Compare tab) is a different, casual-only number: it tracks how "
                    "often your **casual/quickplay opponents quit on you**, not how often you leave. The "
                    "leaderboard's **Leave %** is the ranked one above — your own ranked-series DCs.\n"
-                   "• In 2v2, leaving can immediately forfeit the series when the other team was already up a "
-                   "game and the abandoned game had meaningful play. Other 2v2 DCs are marked incomplete for "
-                   "an admin to award or void; they do not silently become a loss.\n"
+                   "• In 2v2, when someone leaves, the series can go to the team that stayed; "
+                   "otherwise it ends without a result or "
+                   "an admin decides it.\n"
                    "• If a series never finishes, any bets on it auto-refund: 30 minutes when no game was "
                    "ever reported, 60 minutes when it stalls mid-series. Tournament series sit outside both "
                    "clocks — those bets settle on the bracket.\n"
@@ -3298,6 +3411,17 @@ async def cmd_faq(ctx, *, topic: str = ""):
     await ctx.send(embed=_faq_embed(entry, answer))
 
 
+async def _mark_not_relayed(message) -> None:
+    """One reaction on a chat line the api did not take, so that its author
+    sees it did not reach the game. No second try: the route does not look
+    whether the line is there already, and an answer that was lost may belong
+    to a line that did arrive -- a repeat could show it twice."""
+    try:
+        await message.add_reaction("\u26a0\ufe0f")
+    except Exception as e:
+        print(f"[CHAT] no reaction on a line that was not relayed: {e}")
+
+
 @bot.event
 async def on_message(message: discord.Message):
     # Releases-channel mirror (v1.33) — BEFORE the bot early-return, because
@@ -3366,8 +3490,11 @@ async def on_message(message: discord.Message):
                                 print(f"[CHAT-MOD] lockdown delete failed: {dex}")
                         await bot.process_commands(message)
                         return
+                if resp.status != 200:
+                    await _mark_not_relayed(message)
             except Exception as e:
                 print(f"[CHAT] Failed to relay Discord -> API: {e}")
+                await _mark_not_relayed(message)
     # Item 5, ABOVE the "!" guard on purpose. A Discord Reply aimed at a
     # relayed mail DM is the one unambiguous signal in this whole chain --
     # the player pointed at the message -- and its BODY is mail text, which
@@ -3527,15 +3654,18 @@ def _mark_delivered(msg_id: str) -> None:
 # new messages. The cursor is deliberately NOT consulted (and not advanced)
 # on the live WS path: two near-simultaneous posts can broadcast out of id
 # order, and a WS-side `id <= cursor` gate would drop the earlier one.
-# Persistence mirrors _RELEASE_STATE_FILE: survives bot restarts (container
-# FS), lost on image rebuild — acceptable: a lost file degrades to the
-# cold-start branch (seed from the feed's max_id, post nothing), so at worst
-# the rebuild gap's messages are skipped, never re-spammed. Ids are monotonic
+# Persistence: the folder that outlives the container (./bot-state), so what
+# players wrote while the bot was being rebuilt is posted; until Dec 2026 the
+# file was in /tmp and every deploy lost those lines. After a start a line
+# older than _CHAT_CATCHUP_MAX_AGE_S is passed over and counted, as the Twitch
+# mirror does. A lost file degrades to the cold-start branch (seed from the
+# feed's max_id, post nothing), never to a re-post. Ids are monotonic
 # DB sequence values stamped by the server into the WS broadcast,
 # /chat/recent, and the /internal/chat/since feed the catchup drains
 # (finding 3 — /chat/recent's capped fairness window is non-contiguous and
 # must never gate this cursor).
-_CHAT_CURSOR_FILE = "/tmp/chat_relay_cursor.json"
+_CHAT_CURSOR_FILE = "/opt/bot-state/chat_relay_cursor.json"
+_CHAT_CATCHUP_MAX_AGE_S = 300   # after a start: older lines are no longer talk, they are counted in one log line
 
 
 def _chat_cursor_load() -> tuple:
@@ -3562,15 +3692,45 @@ def _chat_cursor_load() -> tuple:
     return (0, False)
 
 
-def _chat_cursor_save(v: int) -> None:
+def _chat_posted_load(cursor: int) -> set:
+    """The ids above the cursor whose lines are in Discord already: posted
+    live since the last catchup, or by a catchup that had not come to the end
+    of its page. A list that cannot be read costs a second post, never the
+    cursor."""
     try:
-        with open(_CHAT_CURSOR_FILE, "w", encoding="utf-8") as f:
-            json.dump({"max_id": int(v)}, f)
+        with open(_CHAT_CURSOR_FILE, "r", encoding="utf-8") as f:
+            return {int(mid) for mid in json.load(f)["posted"] if int(mid) > cursor}
+    except Exception:
+        return set()
+
+
+def _chat_cursor_save(v: int) -> None:
+    # Whole or not at all (_twitch_out_cursor_save's way): a file cut short by
+    # a stop reads as a cold start, which passes over what nobody has seen.
+    _chat_posted_above.difference_update([mid for mid in _chat_posted_above if mid <= v])
+    try:
+        tmp = _CHAT_CURSOR_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"max_id": int(v), "posted": sorted(_chat_posted_above)}, f)
+        os.replace(tmp, _CHAT_CURSOR_FILE)
     except Exception as e:
         print(f"[CHAT] cursor save failed: {e}")
 
 
+def _note_chat_posted(mid) -> None:
+    """Keep a posted line's id beside the cursor until the cursor passes it,
+    so the next process does not post the line again. Nothing is written
+    before a cold start has its seed: a file without one would hold cursor 0,
+    and the next start would take the whole table for what it missed."""
+    if mid is None or mid <= _chat_relay_cursor:
+        return
+    _chat_posted_above.add(mid)
+    if _chat_cursor_restored or _catchup_primed:
+        _chat_cursor_save(_chat_relay_cursor)
+
+
 _chat_relay_cursor, _chat_cursor_restored = _chat_cursor_load()
+_chat_posted_above = _chat_posted_load(_chat_relay_cursor)
 # One catchup pass at a time (same shape as _release_send_lock): a WS-reconnect
 # catchup racing the 30s poll could otherwise watch the same in-flight claim
 # from two passes and advance the cursor past an entry whose send then failed.
@@ -3715,10 +3875,12 @@ async def _forward_ingame_to_discord(data: dict) -> str:
             # Newly more reachable now that #128 makes T-chat usable mid-combat.
             allowed_mentions=discord.AllowedMentions.none(),
             suppress_embeds=True,
+            nonce=_memory.nonce("chat", claim_key),
         )
         # Finding 4: delivery is a fact distinct from the claim above — mark
         # it only HERE, after channel.send returned without throwing.
         _mark_delivered(claim_key)
+        _note_chat_posted(_entry_db_id(data))
         # Mirror registration (design S4/D4): this Discord copy's id makes the
         # row deletable-everywhere later. Best-effort task — a miss costs only
         # future auto-delete of THIS copy, never the message; the server's
@@ -3742,7 +3904,16 @@ async def _forward_ingame_to_discord(data: dict) -> str:
 
 
 _catchup_primed = False
+_catchup_started = False        # the first drain after the start has reached the end of the feed
 _CHAT_SINCE_PAGE_LIMIT = 100
+
+
+def _chat_line_age_s(m: dict) -> float:
+    """Seconds since the line was written; 0 when it carries no readable time."""
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(str(m["timestamp"]))).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return 0.0
 
 
 async def _fetch_chat_since(after_id: int):
@@ -3784,7 +3955,7 @@ async def _catchup_ingame_since():
 
     Finding 2: the first call after bot boot decides between two cases
     instead of unconditionally priming. TRUE cold start (no valid cursor
-    file — first deploy, or image rebuild wiped /tmp): seed the cursor from
+    file — first deploy, or a lost folder): seed the cursor from
     the feed's max_id WITHOUT posting, so the bot never replays history into
     Discord. Restart WITH a valid persisted cursor: do NOT prime — ids above
     the cursor arrived while the bot was down and are exactly what this
@@ -3794,7 +3965,7 @@ async def _catchup_ingame_since():
     Finding 4: advancement halts at a send failure AND at any id claimed by
     a concurrent WS sender that has not verifiably DELIVERED — both are
     PENDING and retry next tick in order (#167 at-least-once)."""
-    global _catchup_primed, _chat_relay_cursor
+    global _catchup_primed, _catchup_started, _chat_relay_cursor
     if http_session is None:
         return
     async with _chat_catchup_lock:
@@ -3826,7 +3997,7 @@ async def _catchup_ingame_since():
             # fall through to the drain, which delivers everything above it.
             _catchup_primed = True
             print(f"[CHAT] restart with persisted cursor={_chat_relay_cursor} — delivering ids above it")
-        forwarded = 0
+        forwarded = too_old = 0
         while True:
             payload = await _fetch_chat_since(_chat_relay_cursor)
             if payload is None:
@@ -3839,12 +4010,17 @@ async def _catchup_ingame_since():
                 if mid is None or mid <= new_cursor:
                     continue  # defensive; the feed only returns id > after_id
                 key = _entry_msg_id(m)
-                if key in _delivered_ids_set:
-                    # Verifiably posted already (finding 4's delivered fact).
+                if key in _delivered_ids_set or mid in _chat_posted_above:
+                    # Verifiably posted already (finding 4's delivered fact),
+                    # by this process or the one before it.
                     # Checked BEFORE forwarding: in a flood the 300-cap claim
                     # set can evict this id while the delivered set still
                     # holds it, and re-forwarding would duplicate the post.
                     _chat_send_failures.pop(key, None)
+                    new_cursor = mid
+                    continue
+                if not _catchup_started and _chat_line_age_s(m) > _CHAT_CATCHUP_MAX_AGE_S:
+                    too_old += m.get("source") != "discord"
                     new_cursor = mid
                     continue
                 if _chat_send_failures.get(key, 0) >= _CHAT_SEND_FAIL_CAP:
@@ -3887,8 +4063,13 @@ async def _catchup_ingame_since():
             if new_cursor > _chat_relay_cursor:
                 _chat_relay_cursor = new_cursor
                 _chat_cursor_save(new_cursor)
-            if halted or len(msgs) < _CHAT_SINCE_PAGE_LIMIT:
+            if halted:
+                break
+            if len(msgs) < _CHAT_SINCE_PAGE_LIMIT:
+                _catchup_started = True
                 break  # finding 3: drain until a short page or a halt
+        if too_old:
+            print(f"[CHAT] {too_old} line(s) older than {_CHAT_CATCHUP_MAX_AGE_S} s from before this start passed over")
         if forwarded:
             print(f"[CHAT] catchup forwarded {forwarded} missed in-game messages")
 
@@ -3917,6 +4098,7 @@ async def chat_ws_listener():
                     if msg.type != aiohttp.WSMsgType.TEXT:
                         print(f"[CHAT] WS non-text: {msg.type}")
                         continue
+                    _twitch_out_wake.set()   # the Twitch copy reads its feed now
                     try:
                         data = msg.json()
                     except Exception as e:
@@ -4628,10 +4810,58 @@ async def _twitch_access_token(force: bool = False) -> str:
         return _twitch_tok["value"]
 
 
+_TWITCH_WAIT_DEFAULT_S = 30     # a 429 that names no time
+_TWITCH_WAIT_MAX_S = 900        # one answer holds the bot back this long at most; then it asks again
+_twitch_wait_until = 0.0        # time.monotonic() before which Twitch wants no request from this account
+
+
+def _twitch_wait_left() -> float:
+    return max(0.0, _twitch_wait_until - time.monotonic())
+
+
+def _twitch_note_wait(status: int, headers) -> None:
+    """Keep the wait an answer asks for: Retry-After, in seconds (429 and 5xx),
+    or Ratelimit-Reset, a unix time (429 only: Twitch sends that header with
+    every answer)."""
+    global _twitch_wait_until
+    if status != 429 and status < 500:
+        return
+    wait = None
+    try:
+        if headers.get("Retry-After"):
+            wait = float(headers.get("Retry-After"))
+        elif status == 429 and headers.get("Ratelimit-Reset"):
+            wait = float(headers.get("Ratelimit-Reset")) - time.time()
+    except (TypeError, ValueError):
+        wait = None
+    if wait is None:
+        if status != 429:
+            return
+        wait = _TWITCH_WAIT_DEFAULT_S
+    wait = min(max(wait, 1.0), _TWITCH_WAIT_MAX_S)
+    _twitch_wait_until = max(_twitch_wait_until, time.monotonic() + wait)
+    print(f"[TWITCH] HTTP {status}: no request for {wait:.0f} s, as the answer asks")
+
+
+def _twitch_verdict(status: int) -> str:
+    """What a moderation answer means: 'ok'; 'wait' (Twitch asked for time, not
+    a judgement and not a failed try); 'undeliverable' (its refusal, final);
+    'retry' (a 5xx)."""
+    if status in (200, 204):
+        return "ok"
+    if status == 429 or _twitch_wait_left() > 0:
+        return "wait"
+    return "undeliverable" if 400 <= status < 500 else "retry"
+
+
 async def _twitch_helix(method: str, path: str, *, params: dict | None = None,
                         json_body: dict | None = None) -> tuple[int, dict]:
     """One authorized Helix call. 401 → refresh once, retry once. Returns
-    (status, body-dict). Raises _TwitchAuthError only from the token layer."""
+    (status, body-dict). Raises _TwitchAuthError only from the token layer.
+    While a wait stands that Twitch asked for, nothing is sent and the answer
+    is 429."""
+    if _twitch_wait_left() > 0:
+        return 429, {}
     for attempt in (0, 1):
         token = await _twitch_access_token(force=(attempt == 1))
         async with _tw_session().request(
@@ -4643,6 +4873,7 @@ async def _twitch_helix(method: str, path: str, *, params: dict | None = None,
         ) as resp:
             if resp.status == 401 and attempt == 0:
                 continue
+            _twitch_note_wait(resp.status, resp.headers)
             try:
                 body = await resp.json()
             except Exception:
@@ -4831,6 +5062,7 @@ async def cmd_chatlockdown(ctx, state: str = ""):
     if want not in ("on", "off"):
         await ctx.reply("Usage: `/chatlockdown on` or `/chatlockdown off`", ephemeral=True)
         return
+    await _maybe_defer(ctx, private=True)
     gid = CHAT_CHAN_BY_LANG.get("global", CHAT_CHANNEL_ID)
     gchan = bot.get_channel(gid)
     if gchan is None:
@@ -4851,7 +5083,7 @@ async def cmd_chatlockdown(ctx, state: str = ""):
                   "actor_discord_id": str(ctx.author.id),
                   "actor_name": getattr(ctx.author, "display_name", "") or ctx.author.name},
             headers={"X-Internal-Key": API_SECRET_KEY},
-            timeout=aiohttp.ClientTimeout(total=10),
+            timeout=aiohttp.ClientTimeout(total=8),
         ) as resp:
             if resp.status == 200:
                 await ctx.reply(f"Chat is now **{'LOCKED' if want == 'on' else 'unlocked'}** "
@@ -4869,6 +5101,8 @@ _TWITCH_OUT_MAX_AGE_S = 300     # restart-burst guard: older rows are skipped, c
 _TWITCH_OUT_PACE_S = 1.2        # ≥1.2s between sends (~18/30s < the 20/30s floor)
 _twitch_out_skipped_old = 0
 _twitch_out_dropped = 0         # is_sent=false / AutoMod rejections (permanent)
+_TWITCH_OUT_IDLE_S = 15         # the longest pause between two reads while no line comes
+_twitch_out_wake = asyncio.Event()   # set by chat_ws_listener: a chat line was sent
 
 
 def _twitch_out_cursor_load() -> int | None:
@@ -4945,8 +5179,9 @@ def _twitch_out_format(entry: dict) -> str:
 
 async def _twitch_send_chat(text_out: str) -> tuple[str, str]:
     """One Helix send. Returns (outcome, message_id): outcome is 'sent',
-    'dropped' (permanent content rejection — advance past it), or 'fail'
-    (transport/5xx — retry without advancing)."""
+    'dropped' (permanent content rejection — advance past it), 'fail'
+    (transport/5xx — retry without advancing) or 'wait' (429: too many
+    requests, no judgement on the line — retry when the asked time is over)."""
     try:
         st, body = await _twitch_helix(
             "POST", "chat/messages",
@@ -4962,6 +5197,8 @@ async def _twitch_send_chat(text_out: str) -> tuple[str, str]:
             _twitch_out_dropped += 1
             print(f"[TW-OUT] send dropped by Twitch ({reason}) — total {_twitch_out_dropped}")
             return ("dropped", "")
+        if st == 429:
+            return ("wait", "")
         if 400 <= st < 500:
             # Bad request / banned sender / missing scope: content-or-config
             # judgement, not transport. Log + advance (retrying re-sends the
@@ -5014,6 +5251,10 @@ async def twitch_chat_outbound():
                 _twitch_out_cursor_save(cursor)
                 print(f"[TW-OUT] cold start: cursor seeded at {cursor}")
                 continue
+            # Cleared before the read: a line that comes while it runs wakes
+            # the pause at the end of this round.
+            _twitch_out_wake.clear()
+            round_start = cursor
             async with http_session.get(
                 f"{API_BASE_URL}/api/v1/internal/chat/since",
                 params={"after_id": cursor, "limit": 50},
@@ -5066,7 +5307,7 @@ async def twitch_chat_outbound():
                 if await _outbound_locked() != 0:
                     break
                 outcome, msg_id = await _twitch_send_chat(_twitch_out_format(entry))
-                if outcome == "fail":
+                if outcome in ("fail", "wait"):
                     wedged = True
                     break   # retry THIS row next tick; cursor stays put
                 if outcome == "sent" and msg_id:
@@ -5075,8 +5316,17 @@ async def twitch_chat_outbound():
                 cursor = eid
                 _twitch_out_cursor_save(cursor)
                 await asyncio.sleep(_TWITCH_OUT_PACE_S)
-            _twitch_out_cursor_save(cursor)
-            await asyncio.sleep(10 if wedged else 2)   # `paused` re-polls at the normal 2s
+            if cursor != round_start:
+                _twitch_out_cursor_save(cursor)
+            if wedged:
+                await asyncio.sleep(max(_twitch_wait_left(), 10))   # a wait Twitch asked for is kept whole
+            elif page.get("messages"):
+                await asyncio.sleep(2)   # a full page, or a stop at the lock probe: read again
+            else:
+                try:
+                    await asyncio.wait_for(_twitch_out_wake.wait(), timeout=_TWITCH_OUT_IDLE_S)
+                except asyncio.TimeoutError:
+                    pass                 # the socket may be down: read anyway
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -5087,6 +5337,9 @@ async def twitch_chat_outbound():
 # ── Moderation-action outbox consumer (design S4) ────────────────────────────
 
 seen_mod_actions: set = set()
+_MOD_ACTION_TRIES = 40          # failed tries of one action in this process (≈10 min at the 15s cadence)
+_mod_action_tries: dict = {}    # action id -> failed tries; a wait Twitch asked for is not one
+_twitch_say_due: dict = {}      # action id -> payload of an acked announcement that met a 429
 
 
 async def _ack_mod_actions(action_ids, undeliverable: bool = False) -> bool:
@@ -5152,13 +5405,14 @@ async def _do_discord_delete(payload: dict) -> str:
 
 async def _do_twitch_action(kind: str, payload: dict) -> str:
     """Execute one Twitch moderation action. Returns 'ok' | 'undeliverable'
-    | 'retry'. Requires resolved ids; 4xx = permanent judgement (too old /
-    not a mod / already banned / not banned), 5xx/transport = retry."""
+    | 'retry' | 'wait'. Requires resolved ids; 4xx = permanent judgement (too
+    old / not a mod / already banned / not banned) except 429 = wait as long
+    as Twitch asks; 5xx/transport = retry."""
     if not _twitch_creds_present():
         return "undeliverable"   # F8: don't head-of-line-block discord actions
     if not (_twitch_ids["sender_id"] and _twitch_ids["broadcaster_id"]):
         if not await _twitch_resolve_ids():
-            return "retry"
+            return "wait" if _twitch_wait_left() > 0 else "retry"
     b_id, m_id = _twitch_ids["broadcaster_id"], _twitch_ids["sender_id"]
     try:
         if kind == "twitch_delete":
@@ -5166,7 +5420,7 @@ async def _do_twitch_action(kind: str, payload: dict) -> str:
                 "DELETE", "moderation/chat",
                 params={"broadcaster_id": b_id, "moderator_id": m_id,
                         "message_id": str(payload.get("mirror_id") or "")})
-            return "ok" if st in (200, 204) else ("undeliverable" if 400 <= st < 500 else "retry")
+            return _twitch_verdict(st)
         if kind == "twitch_ban":
             body = {"data": {"user_id": str(payload.get("user_id") or "")}}
             if payload.get("duration_s"):
@@ -5177,31 +5431,29 @@ async def _do_twitch_action(kind: str, payload: dict) -> str:
                 "POST", "moderation/bans",
                 params={"broadcaster_id": b_id, "moderator_id": m_id},
                 json_body=body)
-            if st in (200, 204):
-                return "ok"
             if st == 400 and "already banned" in str(rb).lower():
                 return "ok"
-            return "undeliverable" if 400 <= st < 500 else "retry"
+            return _twitch_verdict(st)
         if kind == "twitch_unban":
             st, rb = await _twitch_helix(
                 "DELETE", "moderation/bans",
                 params={"broadcaster_id": b_id, "moderator_id": m_id,
                         "user_id": str(payload.get("user_id") or "")})
-            if st in (200, 204):
-                return "ok"
             if st == 400 and "not banned" in str(rb).lower():
                 return "ok"
-            return "undeliverable" if 400 <= st < 500 else "retry"
+            return _twitch_verdict(st)
         if kind == "twitch_settings":
             st, _ = await _twitch_helix(
                 "PATCH", "chat/settings",
                 params={"broadcaster_id": b_id, "moderator_id": m_id},
                 json_body={"emote_mode": bool(payload.get("emote_only"))})
-            return "ok" if st == 200 else ("undeliverable" if 400 <= st < 500 else "retry")
+            return _twitch_verdict(st)
         if kind == "twitch_say":
-            # AT-MOST-ONCE (D1 F13): the caller acked BEFORE this ran.
-            await _twitch_send_chat(str(payload.get("text") or "")[:450])
-            return "ok"
+            # AT-MOST-ONCE (D1 F13): the caller acked BEFORE this ran. A 429
+            # is the one outcome that surely sent nothing, so it alone is
+            # tried again.
+            outcome, _ = await _twitch_send_chat(str(payload.get("text") or "")[:450])
+            return "wait" if outcome == "wait" else "ok"
     except _TwitchAuthError as e:
         print(f"[CHAT-MOD] twitch action token failure ({e})")
         return "retry"
@@ -5219,6 +5471,10 @@ async def poll_chat_mod_actions():
     try:
         if http_session is None or not API_SECRET_KEY:
             return
+        for aid in list(_twitch_say_due):
+            if await _do_twitch_action("twitch_say", _twitch_say_due[aid]) == "wait":
+                break
+            _twitch_say_due.pop(aid, None)
         async with http_session.get(
             f"{API_BASE_URL}/api/v1/internal/chat/mod-actions",
             params={"limit": 50},
@@ -5252,9 +5508,12 @@ async def poll_chat_mod_actions():
                 # poll retries the whole ack-then-send fresh; the row can only
                 # ever be sent after a server-confirmed ack, so a restart can
                 # never replay it.
+                if _twitch_wait_left() > 0:
+                    continue             # not acked: due again when Twitch takes requests
                 if await _ack_mod_actions([aid]):
                     seen_mod_actions.add(aid)
-                    await _do_twitch_action(kind, payload)
+                    if await _do_twitch_action(kind, payload) == "wait":
+                        _twitch_say_due[aid] = payload
                 continue
             if kind == "discord_delete":
                 outcome = await _do_discord_delete(payload)
@@ -5263,22 +5522,28 @@ async def poll_chat_mod_actions():
             else:
                 print(f"[CHAT-MOD] unknown action kind {kind!r} — acking undeliverable")
                 outcome = "undeliverable"
-            # R1 M3: bounded-liveness backstop. `attempts` counts server-side
-            # FETCHES; a row still retrying after ~40 (≈10 min at the 15s
-            # cadence) is stuck on something a human must fix (revoked Twitch
+            # R1 M3: bounded-liveness backstop. A row still failing after ~40
+            # tries is stuck on something a human must fix (revoked Twitch
             # creds, unreachable channel) and would otherwise head-of-line-
             # block the oldest-50 page forever — ack it undeliverable, loudly.
-            if outcome == "retry" and int(a.get("attempts") or 0) > 40:
-                print(f"[CHAT-MOD] action {aid} ({kind}) stuck after "
-                      f"{a.get('attempts')} fetches — acking undeliverable")
-                outcome = "undeliverable"
+            # The bot counts its own FAILED tries: the server's `attempts`
+            # counts fetches, and a fetch made while Twitch asked for time
+            # ('wait') tried nothing — a long 429 ended the action by it.
+            if outcome == "retry":
+                _mod_action_tries[aid] = _mod_action_tries.get(aid, 0) + 1
+                if _mod_action_tries[aid] > _MOD_ACTION_TRIES:
+                    print(f"[CHAT-MOD] action {aid} ({kind}) stuck after "
+                          f"{_mod_action_tries[aid]} failed tries — acking undeliverable")
+                    outcome = "undeliverable"
             if outcome == "ok":
                 seen_mod_actions.add(aid)
+                _mod_action_tries.pop(aid, None)
                 ack_ok.append(aid)
             elif outcome == "undeliverable":
                 seen_mod_actions.add(aid)
+                _mod_action_tries.pop(aid, None)
                 ack_bad.append(aid)
-            # 'retry': no ack, no seen — next poll re-fetches it.
+            # 'retry' and 'wait': no ack, no seen — next poll re-fetches it.
         if ack_ok:
             await _ack_mod_actions(ack_ok)
         if ack_bad:
@@ -5312,13 +5577,18 @@ async def cmd_link(ctx, code: str = None):
     # July 22 (items 8+9): identity split — discord_username is the unique
     # @handle (user.name; Home tab "Linked as @foo"), discord_display_name is
     # the global display name (leaderboard opt-in surface).
+    await _maybe_defer(ctx)
     result = await api_post("/players/link-discord", params={
         "code": code.upper(),
         "discord_id": str(ctx.author.id),
         "discord_username": ctx.author.name,
         "discord_display_name": getattr(ctx.author, "global_name", None) or ctx.author.name,
     })
-    if not result: await ctx.send("❌ API unreachable."); return
+    if not result:
+        # The code may have been used before the answer was lost: a new code
+        # is not the next step, looking is.
+        await ctx.send("❌ The server did not answer. You may be linked already: look with `/rank` in a "
+                       "minute, before you ask for a new code."); return
     if "error" in result:
         await ctx.send("❌ Invalid or expired code." if result.get("status") == 404
                        else f"❌ {_api_refusal_text(result['error'])}"); return
@@ -5352,6 +5622,7 @@ async def cmd_mail_relay(ctx, state: str):
     if want not in ("on", "off"):
         await ctx.send("Use `/mail relay on` or `/mail relay off`.")
         return
+    await _maybe_defer(ctx)
     if http_session is None or not API_SECRET_KEY:
         await ctx.send("\u26a0\ufe0f Mail settings are temporarily unreachable \u2014 try again shortly.")
         return
@@ -5459,12 +5730,15 @@ async def cmd_rank(ctx, member: discord.Member = None):
     record + best/current streak, lb position, leave rate, sweeps. Casual and
     general clutter lives in /stats."""
     target = member or ctx.author
-    link = await api_get(f"/players/by-discord/{target.id}")
+    await _maybe_defer(ctx)
+    state, link = await _api_read(f"/players/by-discord/{target.id}")
+    if state == "no answer":
+        await ctx.send(API_NO_ANSWER); return
     if not link:
         await ctx.send("❌ Not linked. Use `/link` first." if target == ctx.author else f"❌ {_escape_md(target.display_name)} not linked."); return
     steam_id = link["steam_id"]
-    await _maybe_defer(ctx)
-    s = await api_get(f"/players/{steam_id}")
+    state, s = await _api_read(f"/players/{steam_id}")
+    if state == "no answer": await ctx.send(API_NO_ANSWER); return
     if not s: await ctx.send("❌ Could not fetch stats."); return
     rank = get_rank_name(s["rating"])
     peak = s.get("peak_rating", s["rating"])
@@ -5506,36 +5780,59 @@ async def cmd_rank(ctx, member: discord.Member = None):
     embed.set_footer(text=f"Leaderboard: #{pos}  •  Steam: {s['steam_id']}")
     await ctx.send(embed=embed)
 
+async def _lb_find(steam_id, limit, more=""):
+    """This player's row of one board, read page by page to the board's own
+    end (total_players): ("found", row), ("not found", None) for a player who
+    is not on it, ("no answer", None) when a page could not be read. The api
+    serves at most 500 rows a page, and a player below the first page was told
+    "Unranked", or the place on the other board. At most 20 pages."""
+    for page in range(20):
+        offset = page * limit
+        data = await api_get(f"/leaderboard?limit={limit}&min_matches=1{more}"
+                             + (f"&offset={offset}" if offset else ""))
+        # An empty list is an answer (round 4, finding 24): nobody meets the
+        # active or minimum-match filter.
+        if not data or data.get("entries") is None:
+            return "no answer", None
+        for e in data["entries"]:
+            if e["steam_id"] == steam_id:
+                return "found", e
+        if not data["entries"] or offset + limit >= (data.get("total_players") or 0):
+            return "not found", None
+    return "no answer", None
+
+
 async def get_lb_position(steam_id):
-    # "?" only when a read fails. An empty list is an answer (round 4,
-    # finding 24): nobody meets the active or minimum-match filter, and the
-    # lookup goes on to the full list below as it does for any player not on
-    # this one.
-    data = await api_get("/leaderboard?limit=200&min_matches=1")
-    if not data or data.get("entries") is None: return "?"
-    for e in data["entries"]:
-        if e["steam_id"] == steam_id: return str(e["rank"])
-    # Item d: the default board hides players not seen for LB_ACTIVE_DAYS days.
-    # Look once more with everyone included so a dormant player reads as
-    # "#N (inactive 90d+)" rather than as unranked; "Unranked" is kept only for
-    # a player absent from BOTH lists. The api's limit cap (500) is used here
-    # because the unfiltered list is the longer one.
-    data = await api_get("/leaderboard?limit=500&min_matches=1&include_inactive=true")
-    if not data or data.get("entries") is None: return "?"   # unknown, not "Unranked"
-    for e in data["entries"]:
-        if e["steam_id"] == steam_id:
-            if e.get("inactive"):
-                return f"{e['rank']} (inactive {LB_ACTIVE_DAYS}d+)"
-            return str(e["rank"])
-    return "Unranked"
+    # "?" only when a read fails, "Unranked" only for a player on neither board.
+    state, e = await _lb_find(steam_id, 200)
+    if state == "not found":
+        # Item d: the default board hides players not seen for LB_ACTIVE_DAYS
+        # days. Look once more with everyone included so a dormant player reads
+        # as "#N (inactive 90d+)" rather than as unranked.
+        state, e = await _lb_find(steam_id, 500, "&include_inactive=true")
+    if state == "no answer":
+        return "?"
+    if state == "not found":
+        return "Unranked"
+    if e.get("inactive"):
+        return f"{e['rank']} (inactive {LB_ACTIVE_DAYS}d+)"
+    return str(e["rank"])
 
 
-async def _maybe_defer(ctx):
+async def _maybe_defer(ctx, private=False):
     """Defer a hybrid invocation (typing indicator for !prefix, deferred
-    response for slash). Commands below stack 2-4 API calls — a slash
-    interaction hard-fails past 3s without this."""
+    response for slash). Discord gives a slash command up 3 s after it was
+    typed, and one api read alone may take 8: every command calls this BEFORE
+    the first thing it waits for (tests/test_bot_defer.py reads every command
+    of this file for that, so a new one cannot forget it).
+
+    private: only the person who typed it sees the wait, and with it the first
+    answer. For a command whose answers are private."""
     try:
-        await ctx.defer()
+        if private:
+            await ctx.defer(ephemeral=True)
+        else:
+            await ctx.defer()
     except Exception:
         pass  # already deferred / prefix edge — never block the command
 
@@ -5585,12 +5882,15 @@ async def cmd_stats(ctx, member: discord.Member = None):
     casual streak, level/XP, gold (hidden when the player toggled hide_gold),
     hit%/block%, top cards, 2v2 line, avg FPS. Ranked detail lives in /rank."""
     target = member or ctx.author
-    link = await api_get(f"/players/by-discord/{target.id}")
+    await _maybe_defer(ctx)
+    state, link = await _api_read(f"/players/by-discord/{target.id}")
+    if state == "no answer":
+        await ctx.send(API_NO_ANSWER); return
     if not link:
         await ctx.send("❌ Not linked." if target == ctx.author else f"❌ {_escape_md(target.display_name)} not linked."); return
     steam_id = link["steam_id"]
-    await _maybe_defer(ctx)
-    s = await api_get(f"/players/{steam_id}")
+    state, s = await _api_read(f"/players/{steam_id}")
+    if state == "no answer": await ctx.send(API_NO_ANSWER); return
     if not s: await ctx.send("❌ Could not fetch stats."); return
     embed = discord.Embed(title=f"📋  {_escape_md(s['display_name'])}  —  Overall Stats", color=discord.Color.blue())
     embed.set_thumbnail(url=target.display_avatar.url)
@@ -5828,14 +6128,9 @@ def _lb_line(e, rank=None):
     """One short leaderboard row. Kept terse — a 50-row page must fit inside
     Discord's 6000-chars-across-all-embeds message budget.
 
-    rank: pass the POSITION-derived rank (offset + index + 1) instead of
-    trusting e["rank"] on offset pages. The server's GET /leaderboard does
-    `rank=row["rank"] + offset` (main.py:2034) on top of a SQL ROW_NUMBER()
-    that Postgres evaluates BEFORE LIMIT/OFFSET — i.e. ROW_NUMBER is already
-    absolute, so the entry rank arrives double-offset whenever offset > 0
-    (offset 100 page rendered as #201+, Sid's /lb 2 report). Position-derived
-    ranks are correct regardless; None falls back to e["rank"] (fine at
-    offset 0, where the server's +offset adds nothing)."""
+    rank: the place to show; None shows e["rank"]. Both are the same number:
+    the server's rank is the place on the whole board on every page
+    (get_leaderboard counts before it cuts the page)."""
     if rank is None:
         rank = e["rank"]
     emoji = rank_emoji(get_rank_name(e["rating"]))
@@ -5898,6 +6193,7 @@ async def cmd_leaderboard(ctx, page: str = "1", scope: str = ""):
     per_page = 50  # match the #scr-leaderboard channel board (LB_PAGE_SIZE)
     page = max(1, page)
     offset = (page - 1) * per_page
+    await _maybe_defer(ctx)
     data = await api_get(f"/leaderboard?limit={per_page}&offset={offset}&min_matches=1"
                          + ("&include_inactive=true" if include_inactive else ""))
     # A failed read says so; an empty page is an answer (round 4, finding 24)
@@ -5906,10 +6202,7 @@ async def cmd_leaderboard(ctx, page: str = "1", scope: str = ""):
     if not data or data.get("entries") is None:
         await ctx.send("❌ Couldn't reach the leaderboard right now -- try again in a minute.")
         return
-    # Rank is derived from offset + position, NOT from entry["rank"] — the
-    # server double-adds offset to an already-absolute ROW_NUMBER (see
-    # _lb_line docstring), which made /lb 2 start at #201 instead of #101.
-    # Position math gives page 2 @ offset 50 → first rank 51. Always correct.
+    # The place is offset + position: page 2 @ offset 50 → first place 51.
     lines = [_lb_line(e, rank=offset + i + 1) for i, e in enumerate(data["entries"])]
     total = data.get("total_players", 0)
     total_pages = max(1, (total + per_page - 1) // per_page)
@@ -6016,12 +6309,15 @@ async def _fetch_rating_history(steam_id):
     """History points for one player, newest endpoint first: the lean
     /rating-history endpoint (v1.32 server contract), falling back to the
     heavy /players/{steam} recent_rating_history when it isn't there yet.
-    Returns (history_list, stats_or_none) — stats is reused for rating/peak."""
+    Returns (history_list, stats_or_none) — stats is reused for rating/peak.
+    None instead of the pair when the server did not answer for the player."""
     hist = None
-    lean = await api_get(f"/players/{steam_id}/rating-history?limit={RATING_HISTORY_FETCH}")
+    _state, lean = await _api_read(f"/players/{steam_id}/rating-history?limit={RATING_HISTORY_FETCH}")
     if isinstance(lean, dict):
         hist = lean.get("history")
-    stats = await api_get(f"/players/{steam_id}")
+    state, stats = await _api_read(f"/players/{steam_id}")
+    if state == "no answer":
+        return None
     if hist is None and isinstance(stats, dict):
         hist = stats.get("recent_rating_history") or []
     return (hist or []), stats
@@ -6508,11 +6804,14 @@ async def cmd_compare(ctx, player1: discord.Member, player2: discord.Member):
         await ctx.send("❌ Pick two different players.")
         return
     await _maybe_defer(ctx)
-    link_a = await api_get(f"/players/by-discord/{player1.id}")
+    state_a, link_a = await _api_read(f"/players/by-discord/{player1.id}")
+    state_b, link_b = await _api_read(f"/players/by-discord/{player2.id}")
+    if "no answer" in (state_a, state_b):
+        await ctx.send(API_NO_ANSWER)
+        return
     if not link_a:
         await ctx.send(f"❌ {_escape_md(player1.display_name)} not linked. They need `/link` first.")
         return
-    link_b = await api_get(f"/players/by-discord/{player2.id}")
     if not link_b:
         await ctx.send(f"❌ {_escape_md(player2.display_name)} not linked. They need `/link` first.")
         return
@@ -6523,7 +6822,10 @@ async def cmd_compare(ctx, player1: discord.Member, player2: discord.Member):
     # H2H orientation (verified in main.py:2529-2574): h2h_*_wins count games
     # where winner_id == the VIEWER (?viewer_steam_id). We view B's profile AS
     # A, so every h2h_*_wins below is an A win — matching the "A vs B" title.
-    stats_b = await api_get(f"/players/{steam_b}?viewer_steam_id={steam_a}")
+    state, stats_b = await _api_read(f"/players/{steam_b}?viewer_steam_id={steam_a}")
+    if state == "no answer":
+        await ctx.send(API_NO_ANSWER)
+        return
     if not stats_b:
         await ctx.send("❌ Could not fetch stats.")
         return
@@ -6535,7 +6837,11 @@ async def cmd_compare(ctx, player1: discord.Member, player2: discord.Member):
     # A's match history, filtered to games against B. Rows are viewer(A)-
     # relative (won / player_rounds_won / cards_picked are all A's side) and
     # newest-first (ORDER BY ended_at DESC, main.py:2652).
-    hist = await api_get(f"/players/{steam_a}/matches?limit=2000")
+    state, hist = await _api_read(f"/players/{steam_a}/matches?limit=2000")
+    if state == "no answer":
+        # Not read is not "no games between them".
+        await ctx.send(API_NO_ANSWER)
+        return
     games = [m for m in (hist or [])
              if isinstance(m, dict) and m.get("opponent_steam_id") == steam_b]
 
@@ -6609,7 +6915,10 @@ async def cmd_graph(ctx, player1: discord.Member, player2: discord.Member,
     await _maybe_defer(ctx)
     resolved, not_linked = [], []
     for m in members:
-        link = await api_get(f"/players/by-discord/{m.id}")
+        state, link = await _api_read(f"/players/by-discord/{m.id}")
+        if state == "no answer":
+            await ctx.send(API_NO_ANSWER)
+            return
         if not link:
             not_linked.append(m.display_name)
             continue
@@ -6622,7 +6931,11 @@ async def cmd_graph(ctx, player1: discord.Member, player2: discord.Member,
     if metric == "elo":
         players = []
         for m, sid, nm in resolved:
-            hist, stats = await _fetch_rating_history(sid)
+            read = await _fetch_rating_history(sid)
+            if read is None:
+                await ctx.send(API_NO_ANSWER)
+                return
+            hist, stats = read
             players.append({
                 "name": (stats or {}).get("display_name") or nm,
                 "rows": _history_to_points(hist),
@@ -6659,7 +6972,10 @@ async def cmd_graph(ctx, player1: discord.Member, player2: discord.Member,
     stats_list = []   # (name, stats_dict)
     fetch_failed = []
     for m, sid, nm in resolved:
-        s = await api_get(f"/players/{sid}")
+        state, s = await _api_read(f"/players/{sid}")
+        if state == "no answer":
+            await ctx.send(API_NO_ANSWER)
+            return
         if not isinstance(s, dict):
             fetch_failed.append(nm)
             s = {}
@@ -6696,7 +7012,7 @@ async def cmd_graph(ctx, player1: discord.Member, player2: discord.Member,
         chart_players, no_regions = [], []
         for nm, s in stats_list:
             # Server field is region_breakdown = [{region, matches}]
-            # (schemas.py:184); region_names/region_matches are the CLIENT's
+            # (schemas.py::PlayerStatsResponse `region_breakdown: list`); region_names/region_matches are the CLIENT's
             # parsed mirror of it, not wire fields.
             rows = sorted([r for r in (s.get("region_breakdown") or [])
                            if isinstance(r, dict) and (r.get("matches") or 0) > 0],
@@ -7469,7 +7785,10 @@ async def cmd_game(ctx, code: str):
         await ctx.send("❌ That doesn't look like a game code — copy it with the ID button next to a game in the F5 menu.")
         return
     await _maybe_defer(ctx)
-    game = await api_get(f"/matches/by-code/{norm[:12]}")
+    state, game = await _api_read(f"/matches/by-code/{norm[:12]}")
+    if state == "no answer":
+        await ctx.send(API_NO_ANSWER)
+        return
     if not game:
         await ctx.send(f"❌ No game found for `{norm[:12].upper()}`.")
         return
@@ -7634,12 +7953,15 @@ async def cmd_mystats(ctx, member: discord.Member = None):
     + current streaks, accuracy, sweeps, best streaks, top cards, net gold,
     2v2 line. /stats stays the lean general view; this is the full dump."""
     target = member or ctx.author
-    link = await api_get(f"/players/by-discord/{target.id}")
+    await _maybe_defer(ctx)
+    state, link = await _api_read(f"/players/by-discord/{target.id}")
+    if state == "no answer":
+        await ctx.send(API_NO_ANSWER); return
     if not link:
         await ctx.send("❌ Not linked. Use `/link` first." if target == ctx.author else f"❌ {_escape_md(target.display_name)} not linked."); return
     steam_id = link["steam_id"]
-    await _maybe_defer(ctx)
-    s = await api_get(f"/players/{steam_id}")
+    state, s = await _api_read(f"/players/{steam_id}")
+    if state == "no answer": await ctx.send(API_NO_ANSWER); return
     if not s: await ctx.send("❌ Could not fetch stats."); return
     rank = s.get("rank_name") or get_rank_name(s["rating"])
     embed = discord.Embed(title=f"{rank_emoji(rank)}  {_escape_md(s['display_name'])}  —  My Stats", color=0x9B59B6)
@@ -7739,10 +8061,14 @@ async def cmd_cards(ctx, member: discord.Member = None,
     the table is that player's picks; without one it's community-wide (the
     tab itself always passes the local steam_id — the community view is
     bot-only)."""
+    await _maybe_defer(ctx)
     q = "/cards?limit=15&sort_by=times_picked&min_picks=1"
     scope = "Community"
     if member is not None:
-        link = await api_get(f"/players/by-discord/{member.id}")
+        state, link = await _api_read(f"/players/by-discord/{member.id}")
+        if state == "no answer":
+            await ctx.send(API_NO_ANSWER)
+            return
         if not link:
             await ctx.send(f"❌ {_escape_md(member.display_name)} not linked.")
             return
@@ -7750,8 +8076,10 @@ async def cmd_cards(ctx, member: discord.Member = None,
         scope = member.display_name
     if filter in ("ranked", "casual"):
         q += f"&is_ranked={'true' if filter == 'ranked' else 'false'}"
-    await _maybe_defer(ctx)
-    data = await api_get(q)
+    state, data = await _api_read(q)
+    if state == "no answer":
+        await ctx.send(API_NO_ANSWER)
+        return
     if not isinstance(data, list) or not data:
         await ctx.send("❌ No card data for that selection.")
         return
@@ -7967,40 +8295,128 @@ async def poll_ffa_queue_beacon():
         print(f"FFA queue beacon error: {e}")
 
 
-seen_ffa_matches = set()
+# ── Finished games: posted once, whatever happens to the bot ──────
+# A result is marked in _memory AFTER Discord took it, per result and per
+# server, so a failed send is tried again on the next tick and a rebuild posts
+# what finished meanwhile. A stop between the send and its mark sends that one
+# result again, under its nonce. RESULT_LOOKBACK_MIN is the longest stop that loses
+# nothing: /team/series/recent answers no more than 60 minutes.
+RESULT_LOOKBACK_MIN = 60
+RESULT_SENDS_PER_TICK = 10      # per mode and 30 s tick; the rest waits for the next tick
+# Discord's final word on a post (its text, the channel's permissions, no such
+# channel): marked as done, or each refused post would use up a send of every
+# tick and hold back the newest result.
+_RESULT_REFUSED = (400, 403, 404)
+_FFA_PAGE = 5                   # /ffa/recent has no time filter: read back page by page,
+_FFA_PAGES = 6                  # at most this many pages
+
+
+def _result_time(row, key):
+    """The row's end as a UTC datetime, None when it cannot be read."""
+    try:
+        when = datetime.fromisoformat(str(row.get(key)).replace("Z", "+00:00"))
+        return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+async def _post_results(section, rows, id_key, time_key, post, roles=None, bets=None):
+    """Post the finished games of one feed that have no mark yet, oldest first.
+
+    `post(guild, row, nonce)` answers True when the message was sent and False
+    when this server has no results channel (nothing is marked, so a channel
+    that appears within the look back still gets the result).
+    `roles(guild, row)` may run twice for one result. `bets(row, nonce)`
+    answers True (sent), None (nobody bet) or False (no channel now); it has
+    its own mark, so a bet post that fails does not repeat the result. Each
+    message carries the nonce of its mark (BotMemory.nonce).
+
+    First start (the section is not in _memory): everything the feed shows is
+    marked and nothing is posted."""
+    rows = [r for r in rows if isinstance(r, dict) and r.get(id_key)]
+    if not _memory.known(section):
+        _memory.start(section, [str(r[id_key]) for r in rows])
+        print(f"[RESULTS] {section}: first start, {len(rows)} recent result(s) counted as posted")
+        return
+    _memory.flush()
+    last = datetime.max.replace(tzinfo=timezone.utc)
+    rows.sort(key=lambda r: _result_time(r, time_key) or last)
+    left = RESULT_SENDS_PER_TICK
+    for row in rows:
+        rid = str(row[id_key])
+        if _memory.has(section, rid):
+            continue                      # counted as posted at the first start
+        for guild in list(bot.guilds):
+            key = f"{rid}:post:{guild.id}"
+            if not _memory.has(section, key):
+                if left <= 0:
+                    return
+                try:
+                    sent = await post(guild, row, _memory.nonce(section, key))
+                except Exception as e:
+                    left -= 1
+                    if getattr(e, "status", None) in _RESULT_REFUSED:
+                        _memory.mark(section, key)
+                        print(f"[RESULTS] {section} {rid[:8]}: post refused, not sent again: {e}")
+                    else:
+                        print(f"[RESULTS] {section} {rid[:8]}: post not sent, tried again next tick: {e}")
+                else:
+                    if sent:
+                        left -= 1
+                        _memory.mark(section, key)
+            key = f"{rid}:roles:{guild.id}"
+            if roles is not None and not _memory.has(section, key):
+                try:
+                    await roles(guild, row)
+                except Exception as e:
+                    print(f"[RESULTS] {section} {rid[:8]}: rank roles: {e} (the 30 minute sync sets them)")
+                _memory.mark(section, key)
+        if bets is not None and not _memory.has(section, f"{rid}:bets"):
+            if left <= 0:
+                return
+            try:
+                sent = await bets(row, _memory.nonce(section, f"{rid}:bets"))
+            except Exception as e:
+                left -= 1
+                if getattr(e, "status", None) in _RESULT_REFUSED:
+                    _memory.mark(section, f"{rid}:bets")
+                    print(f"[RESULTS] {section} {rid[:8]}: bet outcomes refused, not sent again: {e}")
+                else:
+                    print(f"[RESULTS] {section} {rid[:8]}: bet outcomes not sent, tried again next tick: {e}")
+            else:
+                if sent:
+                    left -= 1
+                if sent is not False:
+                    _memory.mark(section, f"{rid}:bets")
+
+
+async def _ffa_recent_rows():
+    """The ranked FFAs that ended within the look back, None when a page could
+    not be read. A game that ends between two page reads moves rows to the
+    next page, so a row can be read twice, never missed."""
+    since = datetime.now(timezone.utc) - timedelta(minutes=RESULT_LOOKBACK_MIN)
+    rows = {}
+    for page in range(_FFA_PAGES):
+        data = await api_get(f"/ffa/recent?page={page}&page_size={_FFA_PAGE}")
+        if not isinstance(data, dict) or not isinstance(data.get("matches"), list):
+            return None
+        got = [m for m in data["matches"] if isinstance(m, dict) and m.get("match_id")]
+        times = [_result_time(m, "ended_at") for m in got]
+        for m, when in zip(got, times):
+            if when is None or when >= since:
+                rows.setdefault(m["match_id"], m)
+        if len(data["matches"]) < _FFA_PAGE or any(w is not None and w < since for w in times):
+            break
+    return list(rows.values())
+
 
 @tasks.loop(seconds=30)
 async def poll_ffa_recent_matches():
-    """Posts an embed in SERIES_LOG_CHANNEL for each completed ranked FFA.
-    In-memory de-dupe via seen_ffa_matches, pre-loaded in before_loop so a
-    restart doesn't spam history (same pattern as the 2v2 series log)."""
+    """Posts an embed in SERIES_LOG_CHANNEL for each completed ranked FFA."""
     try:
-        data = await api_get("/ffa/recent?page=0&page_size=5")
-        if not data or not data.get("matches"):
-            return
-        for m in data["matches"]:
-            mid = m["match_id"]
-            if mid in seen_ffa_matches:
-                continue
-            posted_any = False
-            failed_any = False
-            for guild in bot.guilds:
-                try:
-                    await log_ffa_match_result(guild, m)
-                    posted_any = True
-                except Exception as e:
-                    failed_any = True
-                    print(f"FFA match log error: {e}")
-            # Round-2 review find 17: only mark seen once delivery succeeded
-            # somewhere (a transient error retries next poll). Find 18: on
-            # overflow, rebuild the set from the current page instead of
-            # clearing (a bare clear immediately reposted the other four).
-            if posted_any and not failed_any:
-                seen_ffa_matches.add(mid)
-                if len(seen_ffa_matches) > 500:
-                    seen_ffa_matches.clear()
-                    for m2 in data["matches"]:
-                        seen_ffa_matches.add(m2["match_id"])
+        rows = await _ffa_recent_rows()
+        if rows is not None:
+            await _post_results("results-ffa", rows, "match_id", "ended_at", log_ffa_match_result)
     except Exception as ex:
         print(f"poll_ffa_recent_matches error: {ex}")
 
@@ -8008,11 +8424,6 @@ async def poll_ffa_recent_matches():
 @poll_ffa_recent_matches.before_loop
 async def before_ffa_matches_poll():
     await bot.wait_until_ready()
-    data = await api_get("/ffa/recent?page=0&page_size=10")
-    if data and data.get("matches"):
-        for m in data["matches"]:
-            seen_ffa_matches.add(m["match_id"])
-    print(f"Pre-loaded {len(seen_ffa_matches)} recent FFA matches")
 
 
 def _series_tournament_tag(row):
@@ -8069,12 +8480,13 @@ def _ffa_settings_summary(settings):
     return " · ".join(parts)
 
 
-async def log_ffa_match_result(guild, m):
+async def log_ffa_match_result(guild, m, nonce):
+    """True when the result was sent, False when this server has no results channel."""
     if SERIES_LOG_CHANNEL_ID <= 0:
-        return
+        return False
     ch = guild.get_channel(SERIES_LOG_CHANNEL_ID)
     if not ch:
-        return
+        return False
     players = m.get("players") or []
     n = m.get("player_count", len(players))
     dur = m.get("duration_seconds") or 0
@@ -8128,7 +8540,8 @@ async def log_ffa_match_result(guild, m):
             embed.timestamp = datetime.fromisoformat(m["ended_at"].replace("Z", "+00:00"))
     except Exception:
         pass
-    await ch.send(embed=embed)
+    await ch.send(embed=embed, nonce=nonce)
+    return True
 
 
 # ── Bug Report Posting ────────────────────────────────────────────
@@ -8141,12 +8554,17 @@ async def log_ffa_match_result(guild, m):
 # mid-window can no longer swallow a report. Each report also gets its own
 # THREAD under the feed message — comments/status changes are posted into
 # the thread, which gives the "organized bug category" Sid asked for.
-seen_bug_reports = set()
+# What was posted and what was relayed is marked in the bot's store, after the
+# send (sections "bug-reports" and "bug-events"): a report whose ack failed is
+# acked again, never posted again, also after a restart. A report is two
+# things, the post ("<report>": the message's id) and its thread
+# ("<report>:thread"); it is acked when both are done.
 
 
 async def _bug_thread_for(channel, bug_num: int):
     """Find the existing thread for bug #N in the feed channel (active or
-    archived). Returns None when there isn't one."""
+    archived). Returns None when there isn't one; a lookup that failed raises,
+    unless Discord does not let the bot look."""
     prefix = f"#{bug_num} "
     try:
         for th in channel.threads:
@@ -8155,8 +8573,8 @@ async def _bug_thread_for(channel, bug_num: int):
         async for th in channel.archived_threads(limit=100):
             if th.name.startswith(prefix) or th.name == f"#{bug_num}":
                 return th
-    except Exception as ex:
-        print(f"[BUG-THREAD] lookup for #{bug_num} failed: {ex}")
+    except discord.Forbidden as ex:
+        print(f"[BUG-THREAD] lookup for #{bug_num} refused: {ex}")
     return None
 
 
@@ -8177,11 +8595,13 @@ async def poll_bug_reports():
                 return
         for r in data["reports"]:
             rid = r.get("id")
-            if not rid or rid in seen_bug_reports:
+            if not rid:
                 continue
-            seen_bug_reports.add(rid)
-            if len(seen_bug_reports) > 1000:
-                seen_bug_reports.clear()
+            if _memory.has("bug-reports", f"{rid}:thread"):
+                # Posted, and its thread is done; the ack after them did not
+                # get through.
+                await _ack_bug_report(rid)
+                continue
             sev = (r.get("severity") or "medium").lower()
             cat = (r.get("category") or "other").lower()
             sev_color = {
@@ -8207,7 +8627,22 @@ async def poll_bug_reports():
             embed.add_field(name="Reporter", value=f"{_escape_md(who)} (mod v{mod})", inline=False)
             embed.set_footer(text=f"Triage in-game (F5 -> Admin -> Bug Reports) or quote as #{bug_num}.")
             try:
-                msg = await channel.send(embed=embed)
+                if _memory.has("bug-reports", rid):
+                    # The post stands already; its thread is still to be made.
+                    msg = channel.get_partial_message(_memory.get("bug-reports", rid))
+                else:
+                    try:
+                        msg = await channel.send(embed=embed, nonce=_memory.nonce("bug-reports", rid))
+                    except Exception as ex:
+                        # A 400 is Discord's final word on this text: the channel
+                        # gets the number instead, once.
+                        if getattr(ex, "status", None) != 400:
+                            raise
+                        print(f"[BUG-REPORT-POST] embed refused for #{bug_num}, posted as a bare line: {ex}")
+                        msg = await channel.send(
+                            f"bug report #{bug_num}: its text cannot be shown here, open it in the game",
+                            nonce=_memory.nonce("bug-reports", f"{rid}:bare"))
+                    _memory.put("bug-reports", rid, msg.id)
                 # One thread per bug — replies/status changes land in it.
                 try:
                     await msg.create_thread(
@@ -8215,13 +8650,25 @@ async def poll_bug_reports():
                         auto_archive_duration=10080,  # 7 days
                     )
                 except Exception as tex:
-                    print(f"[BUG-THREAD] create for #{bug_num} failed: {tex}")
+                    if getattr(tex, "status", None) not in _RESULT_REFUSED:
+                        print(f"[BUG-THREAD] create for #{bug_num} failed, tried again next tick: {tex}")
+                        continue
+                    # Not allowed, the post is gone, or it has a thread already
+                    # (the answer to the first try was lost).
+                    print(f"[BUG-THREAD] create for #{bug_num} refused, not tried again: {tex}")
+                _memory.mark("bug-reports", f"{rid}:thread")
                 # Ack only after the channel post succeeded.
-                await api_post(f"/internal/bug-reports/{rid}/channel-posted")
+                await _ack_bug_report(rid)
             except Exception as ex:
                 print(f"[BUG-REPORT-POST] send failed for #{bug_num}: {ex}")
     except Exception as e:
         print(f"Bug-report post error: {e}")
+
+
+async def _ack_bug_report(rid):
+    ack = await api_post(f"/internal/bug-reports/{rid}/channel-posted")
+    if not isinstance(ack, dict) or "acked" not in ack:
+        print(f"[BUG-REPORT-POST] ack failed for {rid} -- asked again at the next tick, not posted again")
 
 
 # ── Bug Report Event DMs ──────────────────────────────────────────
@@ -8236,7 +8683,9 @@ async def poll_bug_reports():
 # thread, or permanently undeliverable). Previously a 90s rolling window +
 # in-memory dedup dropped every event that landed while the bot was
 # restarting/deploying — which is exactly when comment sweeps happen.
-seen_bug_events = set()
+# An event is two things, the line in the bug's thread and the DM. Each has its
+# own mark ("<event>:thread", "<event>:dm"), and the event is acked when both
+# are done: one that failed is made again without the other.
 
 
 async def _ack_bug_events(event_ids):
@@ -8266,28 +8715,30 @@ async def poll_bug_report_events():
             eid = e.get("event_id")
             if not eid:
                 continue
-            if eid in seen_bug_events:
-                # Already handled this process-lifetime — the earlier ack must
-                # have failed (or raced); just re-ack, don't re-send.
-                to_ack.append(eid)
-                continue
-
             etype = e.get("event_type")
             bug_num = e.get("bug_number") or 0
             # Mirror comments + status changes into the bug's feed-channel
             # thread (v1.29, #30) regardless of DM deliverability.
-            if etype in ("comment", "status_change"):
+            thread_done = True
+            if etype in ("comment", "status_change") and not _memory.has("bug-events", f"{eid}:thread"):
                 try:
                     await _post_bug_event_to_thread(e)
+                    _memory.mark("bug-events", f"{eid}:thread")
                 except Exception as tex:
-                    print(f"[BUG-THREAD] event post for #{bug_num} failed: {tex}")
+                    print(f"[BUG-THREAD] event post for #{bug_num} failed: {tex} -- tried again")
+                    thread_done = False
+            if _memory.has("bug-events", f"{eid}:dm"):
+                # The DM is done; the thread line or the ack was not.
+                if thread_done:
+                    to_ack.append(eid)
+                continue
 
             reporter_discord = e.get("reporter_discord_id")
             if not reporter_discord:
                 # Nothing to DM — reporter unlinked. Delivered as far as
                 # possible; ack so it stops coming back.
-                seen_bug_events.add(eid)
-                to_ack.append(eid)
+                if thread_done:
+                    to_ack.append(eid)
                 continue
             reporter_steam = e.get("reporter_steam_id")
             # Don't DM someone about their OWN action (their own comment or
@@ -8295,8 +8746,8 @@ async def poll_bug_report_events():
             # carries the how-to-reply hint.
             if etype != "created" and e.get("actor_steam_id") and reporter_steam and \
                e["actor_steam_id"] == reporter_steam:
-                seen_bug_events.add(eid)
-                to_ack.append(eid)
+                if thread_done:
+                    to_ack.append(eid)
                 continue  # self-attributed; no point pinging yourself
 
             # Resolve the Discord user. fetch_user falls back to a REST call
@@ -8307,8 +8758,8 @@ async def poll_bug_report_events():
                 if not user:
                     user = await bot.fetch_user(int(reporter_discord))
             except discord.NotFound:
-                seen_bug_events.add(eid)
-                to_ack.append(eid)
+                if thread_done:
+                    to_ack.append(eid)
                 continue
             except Exception as ex:
                 print(f"[BUG-DM] fetch_user({reporter_discord}) failed: {ex}")
@@ -8354,6 +8805,8 @@ async def poll_bug_report_events():
             elif etype == "comment":
                 comment_text = (e.get("comment") or "").strip()
                 if not comment_text:
+                    if thread_done:
+                        to_ack.append(eid)
                     continue  # nothing to relay
                 embed = discord.Embed(
                     title=f"Bug report #{bug_num} — new comment",
@@ -8365,7 +8818,6 @@ async def poll_bug_report_events():
                 embed.add_field(name=f"{_escape_md(actor)} says", value=_escape_text(comment_text, 1024), inline=False)
             else:
                 # Unknown event type — nothing to send; ack so it doesn't loop.
-                seen_bug_events.add(eid)
                 to_ack.append(eid)
                 continue
 
@@ -8376,35 +8828,47 @@ async def poll_bug_report_events():
             )
             embed.set_footer(text=f"Or open the F5 menu in-game and look up #{bug_num} for the full thread.")
             try:
-                await user.send(embed=embed)
+                await user.send(embed=embed, nonce=_memory.nonce("bug-events", f"{eid}:dm"))
+                _memory.mark("bug-events", f"{eid}:dm")
                 print(f"[BUG-DM] #{bug_num} → {user} ({reporter_discord}): {etype}")
-                seen_bug_events.add(eid)
-                to_ack.append(eid)
             except discord.Forbidden:
                 # DMs closed — permanently undeliverable; ack.
+                _memory.mark("bug-events", f"{eid}:dm")
                 print(f"[BUG-DM] #{bug_num} → {reporter_discord} forbidden (DMs closed)")
-                seen_bug_events.add(eid)
-                to_ack.append(eid)
             except Exception as ex:
-                # Transient (rate limit / gateway blip) — no ack, retried next poll.
-                print(f"[BUG-DM] #{bug_num} → {reporter_discord} failed: {ex}")
-        if len(seen_bug_events) > 2000:
-            seen_bug_events.clear()
+                if getattr(ex, "status", None) != 400:
+                    # Transient (rate limit / gateway blip) — no ack, retried next poll.
+                    print(f"[BUG-DM] #{bug_num} → {reporter_discord} failed: {ex}")
+                    continue
+                # A 400 is Discord's final word on this text; ack.
+                _memory.mark("bug-events", f"{eid}:dm")
+                print(f"[BUG-DM] #{bug_num} → {reporter_discord} text refused, not sent again: {ex}")
+            if thread_done:
+                to_ack.append(eid)
         await _ack_bug_events(to_ack)
     except Exception as ex:
         print(f"poll_bug_report_events error: {ex}")
 
 
 async def _post_bug_event_to_thread(e):
-    """Mirror a comment / status change into the bug's feed-channel thread."""
+    """Mirror a comment / status change into the bug's feed-channel thread.
+    Returns when the line is posted or can never be (no channel, no thread,
+    Discord refuses it); raises when it is due again."""
     if not BUG_REPORTS_CHANNEL_ID:
         return
     channel = bot.get_channel(BUG_REPORTS_CHANNEL_ID)
     if channel is None:
-        return
+        try:
+            channel = await bot.fetch_channel(BUG_REPORTS_CHANNEL_ID)
+        except (discord.NotFound, discord.Forbidden) as ex:
+            print(f"[BUG-THREAD] feed channel not readable: {ex}")
+            return
     bug_num = e.get("bug_number") or 0
     thread = await _bug_thread_for(channel, bug_num)
     if thread is None:
+        rid = e.get("bug_report_id")
+        if _memory.has("bug-reports", rid) and not _memory.has("bug-reports", f"{rid}:thread"):
+            raise RuntimeError("the report's thread is not made yet")
         return
     actor = e.get("actor_name") or "Someone"
     if e.get("event_type") == "status_change":
@@ -8417,35 +8881,27 @@ async def _post_bug_event_to_thread(e):
     try:
         if getattr(thread, "archived", False):
             await thread.edit(archived=False)
-        await thread.send(text_out)
-    except Exception as ex:
-        print(f"[BUG-THREAD] send to #{bug_num} thread failed: {ex}")
+        try:
+            await thread.send(text_out, nonce=_memory.nonce("bug-events", f"{e['event_id']}:thread"))
+        except Exception as ex:
+            # A 400 is Discord's final word on this text.
+            if getattr(ex, "status", None) != 400:
+                raise
+            print(f"[BUG-THREAD] #{bug_num} text refused, not sent again: {ex}")
+    except (discord.NotFound, discord.Forbidden) as ex:
+        print(f"[BUG-THREAD] #{bug_num} thread refuses the line: {ex}")
 
 
 # ── 2v2 Series Result Posting ─────────────────────────────────────
-seen_team_series = set()
-
 @tasks.loop(seconds=30)
 async def poll_team_recent_series():
-    """Posts an embed in SERIES_LOG_CHANNEL when a 2v2 BO3 series completes.
-    Mirrors the 1v1 series log path. De-dupes via in-memory seen_team_series
-    set; capped at 500 entries (older ones aren't relevant after 24h)."""
+    """Posts an embed in SERIES_LOG_CHANNEL when a 2v2 BO3 series completes
+    (_post_results, as the 1v1 series log)."""
     try:
-        data = await api_get("/team/series/recent?minutes=2")
-        if not data or not data.get("series"):
-            return
-        for s in data["series"]:
-            sid = s["series_id"]
-            if sid in seen_team_series:
-                continue
-            seen_team_series.add(sid)
-            if len(seen_team_series) > 500:
-                seen_team_series.clear()
-            for guild in bot.guilds:
-                try:
-                    await log_team_series_result(guild, s)
-                except Exception as e:
-                    print(f"Team series log error: {e}")
+        data = await api_get(f"/team/series/recent?minutes={RESULT_LOOKBACK_MIN}")
+        if not isinstance(data, dict) or not isinstance(data.get("series"), list):
+            return      # not read: nothing is known
+        await _post_results("results-2v2", data["series"], "series_id", "completed_at", log_team_series_result)
     except Exception as e:
         print(f"poll_team_recent_series error: {e}")
 
@@ -8453,19 +8909,15 @@ async def poll_team_recent_series():
 @poll_team_recent_series.before_loop
 async def before_team_series_poll():
     await bot.wait_until_ready()
-    data = await api_get("/team/series/recent?minutes=10")
-    if data and data.get("series"):
-        for s in data["series"]:
-            seen_team_series.add(s["series_id"])
-    print(f"Pre-loaded {len(seen_team_series)} recent 2v2 series")
 
 
-async def log_team_series_result(guild, s):
+async def log_team_series_result(guild, s, nonce):
+    """True when the result was sent, False when this server has no results channel."""
     if SERIES_LOG_CHANNEL_ID <= 0:
-        return
+        return False
     ch = guild.get_channel(SERIES_LOG_CHANNEL_ID)
     if not ch:
-        return
+        return False
 
     winner = s["winner_team"]
     if winner == 1:
@@ -8515,48 +8967,40 @@ async def log_team_series_result(guild, s):
             embed.timestamp = datetime.fromisoformat(s["completed_at"].replace("Z", "+00:00"))
     except Exception:
         pass
-    await ch.send(embed=embed)
+    await ch.send(embed=embed, nonce=nonce)
+    return True
 
 # ── Series Polling (30s) ─────────────────────────────────────────
 
 @tasks.loop(seconds=30)
 async def poll_recent_series():
-    data = await api_get("/series/recent?minutes=2")
-    if not data or not data.get("series"): return
-    for s in data["series"]:
-        sid = s["series_id"]
-        if sid in seen_series: continue
-        seen_series.add(sid)
-        if len(seen_series) > 500: seen_series.clear()
-        for guild in bot.guilds:
-            try: await log_series_result(guild, s)
-            except Exception as e: print(f"Series log error: {e}")
-            try: await update_series_roles(guild, s)
-            except Exception as e: print(f"Series role error: {e}")
-        # Item 9 (Sid 07-11): after a series completes, tell the gambler
-        # channel who bet on it and how it went. /series/recent already
-        # carries the settled (non-refunded) bets per series.
-        try: await post_bet_outcomes(s)
-        except Exception as e: print(f"Bet outcome post error: {e}")
+    """Each completed ranked 1v1 series: the result, the two players' rank
+    roles and, for the gambler channel, who bet on it and how it went
+    (/series/recent carries the settled, non-refunded bets per series)."""
+    try:
+        data = await api_get(f"/series/recent?minutes={RESULT_LOOKBACK_MIN}&limit=200")
+        if not isinstance(data, dict) or not isinstance(data.get("series"), list):
+            return      # not read: nothing is known
+        await _post_results("results-1v1", data["series"], "series_id", "completed_at", log_series_result,
+                            roles=update_series_roles, bets=post_bet_outcomes)
+    except Exception as e:
+        print(f"poll_recent_series error: {e}")
 
 @poll_recent_series.before_loop
 async def before_poll():
     await bot.wait_until_ready()
-    data = await api_get("/series/recent?minutes=5")
-    if data and data.get("series"):
-        for s in data["series"]: seen_series.add(s["series_id"])
-    print(f"Pre-loaded {len(seen_series)} recent series")
 
-async def post_bet_outcomes(s):
+async def post_bet_outcomes(s, nonce):
     """Post settled bet outcomes for a completed series to the gambler channel
     (same channel the live-bet buttons live in). Mirrors the in-game Recent
-    Ranked Series bet rows. Skips series nobody bet on."""
+    Ranked Series bet rows. True when sent, None when there is nothing to say
+    (nobody bet, or no channel is set), False when the channel is not there."""
     bets = s.get("bets") or []
     if not bets or LIVE_BETS_CHANNEL_ID <= 0:
-        return
+        return None
     ch = bot.get_channel(LIVE_BETS_CHANNEL_ID)
     if ch is None:
-        return
+        return False
     p1_won = s["winner_steam_id"] == s["p1_steam_id"]
     score = f"{s['p1_series_wins']}-{s['p2_series_wins']}" if p1_won else f"{s['p2_series_wins']}-{s['p1_series_wins']}"
     lines = []
@@ -8578,13 +9022,15 @@ async def post_bet_outcomes(s):
     if _t_flag:
         _foot = f"🏆 {_t_label} · {_foot}" if _t_label else f"🏆 Tournament · {_foot}"
     em.set_footer(text=_foot[:2048])
-    await ch.send(embed=em)
+    await ch.send(embed=em, nonce=nonce)
+    return True
 
 
-async def log_series_result(guild, s):
-    if SERIES_LOG_CHANNEL_ID <= 0: return
+async def log_series_result(guild, s, nonce):
+    """True when the result was sent, False when this server has no results channel."""
+    if SERIES_LOG_CHANNEL_ID <= 0: return False
     ch = guild.get_channel(SERIES_LOG_CHANNEL_ID)
-    if not ch: return
+    if not ch: return False
     p1_won = s["winner_steam_id"] == s["p1_steam_id"]
     score = f"{s['p1_series_wins']}-{s['p2_series_wins']}" if p1_won else f"{s['p2_series_wins']}-{s['p1_series_wins']}"
     # Tournament marker (contract item 2): trophy title + bracket label line
@@ -8622,7 +9068,8 @@ async def log_series_result(guild, s):
         dt = datetime.fromisoformat(s["completed_at"].replace("Z", "+00:00"))
         embed.timestamp = dt
     except: pass
-    await ch.send(embed=embed)
+    await ch.send(embed=embed, nonce=nonce)
+    return True
 
 async def update_series_roles(guild, s):
     for pfx in ["p1", "p2"]:
@@ -8634,6 +9081,11 @@ async def update_series_roles(guild, s):
         except Exception as e: print(f"Role error: {e}")
 
 # ── Periodic Full Sync (30 min backup) ───────────────────────────
+
+# How long a loop waits for a server's member list. The library sets no limit
+# of its own to guild.chunk(): one lost answer held the loop for good.
+_MEMBER_LIST_WAIT_S = 60.0
+
 
 @tasks.loop(minutes=30)
 async def sync_roles_periodic():
@@ -8658,9 +9110,9 @@ async def sync_roles_periodic():
             return
         for guild in bot.guilds:
             try:
-                await guild.chunk()
+                await asyncio.wait_for(guild.chunk(), timeout=_MEMBER_LIST_WAIT_S)
             except Exception as e:
-                print(f"Guild chunk error: {e}")
+                print(f"Guild chunk error: {type(e).__name__}: {e}")
                 continue
             for member in guild.members:
                 if member.bot: continue
@@ -8849,10 +9301,14 @@ async def before_rank_colors(): await bot.wait_until_ready()
 
 # ── Discord booster monthly gold (v1.29) ──────────────────────────
 # Every boosting member with a linked account gets 2000 gold per calendar
-# month. Idempotent server-side (unique on discord_id+month), so this daily
-# sweep just re-asserts the current month. Note: Discord's API doesn't expose
+# month. What makes a second payment impossible is the api's own row:
+# booster_grants holds one row a discord_id and month (uq_booster_grant_month),
+# written in the transaction that pays, so this sweep, twice a day and at every
+# start, may ask again whenever it likes. Note: Discord's API doesn't expose
 # HOW MANY boosts a single member has — a double-booster still gets one
 # monthly grant.
+
+_BOOSTER_TOLD = "booster-told"   # _memory section: boosters without a linked account who were told how to link
 
 @tasks.loop(hours=12)
 async def grant_booster_gold():
@@ -8860,49 +9316,72 @@ async def grant_booster_gold():
         return
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     for guild in bot.guilds:
-        boosters = list(guild.premium_subscribers or [])
-        if not boosters:
-            continue
-        for member in boosters:
+        # premium_subscribers lists only members this process has loaded, and at
+        # a start it has loaded none (chunk_guilds_at_startup=False): the sweep
+        # paid whoever had happened to appear.
+        if not guild.chunked:
             try:
-                async with http_session.post(
-                    f"{API_BASE_URL}/api/v1/internal/booster-grant",
-                    params={"discord_id": str(member.id), "month": month},
-                    headers={"X-Internal-Key": API_SECRET_KEY},
-                    timeout=aiohttp.ClientTimeout(total=8),
-                ) as resp:
-                    if resp.status != 200:
-                        print(f"[BOOSTER] grant for {member} failed: {resp.status}")
-                        continue
-                    data = await resp.json()
-                status = data.get("status")
-                if status == "granted":
-                    print(f"[BOOSTER] {member} granted {data.get('amount')}g for {month}")
-                    try:
-                        await member.send(
-                            f"💜 Thanks for boosting the server! **{data.get('amount', 2000)} gold** "
-                            f"has been added to your Competitive ROUNDS account for {month}."
-                        )
-                    except Exception:
-                        pass  # DMs closed — gold still granted
-                elif status == "not_linked":
-                    # Nudge once per process lifetime so we don't nag monthly.
-                    if member.id not in _booster_nudged:
-                        _booster_nudged.add(member.id)
-                        try:
-                            await member.send(
-                                "💜 You're boosting the server — boosters get **2000 gold/month** "
-                                "in Competitive ROUNDS! Link your account to claim it: in-game "
-                                "F5 → Home tab → Get Link Code, then `!link YOUR_CODE` here."
-                            )
-                        except Exception:
-                            pass
+                await asyncio.wait_for(guild.chunk(), timeout=_MEMBER_LIST_WAIT_S)
             except Exception as ex:
-                print(f"[BOOSTER] {member}: {ex}")
+                print("[BOOSTER] the member list could not be loaded, boosters may be missing: "
+                      f"{type(ex).__name__}: {ex}")
+        boosters = list(guild.premium_subscribers or [])
+        print(f"[BOOSTER] {month}: {len(boosters)} booster(s) to ask for")
+        unanswered = []
+        for member in boosters:
+            if not await _booster_ask(member, month):
+                unanswered.append(member)
+            await asyncio.sleep(0.3)
+        for member in unanswered:     # once more now, not in twelve hours
+            await _booster_ask(member, month)
             await asyncio.sleep(0.3)
 
 
-_booster_nudged = set()
+async def _booster_ask(member, month):
+    """Ask the api for one member's grant of one month and tell the member.
+    False when the api gave no answer (a timeout, a 5xx)."""
+    try:
+        async with http_session.post(
+            f"{API_BASE_URL}/api/v1/internal/booster-grant",
+            params={"discord_id": str(member.id), "month": month},
+            headers={"X-Internal-Key": API_SECRET_KEY},
+            timeout=aiohttp.ClientTimeout(total=8),
+        ) as resp:
+            if resp.status != 200:
+                print(f"[BOOSTER] grant for {member} failed: {resp.status}")
+                return resp.status < 500
+            data = await resp.json()
+    except Exception as ex:
+        print(f"[BOOSTER] {member}: {type(ex).__name__}: {ex}")
+        return False
+    status = data.get("status")
+    if status == "granted":
+        print(f"[BOOSTER] {member} granted {data.get('amount')}g for {month}")
+        try:
+            await member.send(
+                f"💜 Thanks for boosting the server! **{data.get('amount', 2000)} gold** "
+                f"has been added to your Competitive ROUNDS account for {month}."
+            )
+        except Exception:
+            pass  # DMs closed — gold still granted
+    elif status == "not_linked":
+        # Told once, over restarts too. The mark is on disk BEFORE the message:
+        # where it cannot be kept nobody is written to, for the member list is
+        # loaded at every start now and each start would tell them all again.
+        told = _memory.has(_BOOSTER_TOLD, member.id)
+        kept = _memory.mark(_BOOSTER_TOLD, member.id)     # also holds an older mark while they still boost
+        if kept and not told:
+            try:
+                await member.send(
+                    "💜 You're boosting the server — boosters get **2000 gold/month** "
+                    "in Competitive ROUNDS! Link your account to claim it: in-game "
+                    "F5 → Home tab → Get Link Code, then `!link YOUR_CODE` here."
+                )
+            except Exception as ex:
+                kept = getattr(ex, "status", None) in _RESULT_REFUSED     # closed messages are Discord's final word
+        if not kept and not told:
+            _memory.drop(_BOOSTER_TOLD, member.id)     # nobody was told: the next sweep tries again
+    return True
 
 
 @grant_booster_gold.before_loop
@@ -8928,9 +9407,7 @@ def _build_board_embeds(board: dict, entries: list, total_players: int, page: in
     start = page * LB_PAGE_SIZE
     end = min(start + LB_PAGE_SIZE, len(entries))
     # Rank from list position (entries are one offset-0 fetch, so position
-    # IS the rank) — entry["rank"] is double-offset on offset pages server-side
-    # (see _lb_line docstring); deriving locally keeps this correct even if
-    # the fetch ever grows an offset.
+    # IS the rank).
     lines = [board["line"](e, start + i + 1) for i, e in enumerate(entries[start:end])]
     # Live relative timestamp INSIDE the embed body ("Updated 3 minutes ago",
     # ticking client-side). The embed's footer timestamp was the only recency
@@ -9872,13 +10349,25 @@ async def publish_boards():
 
 
 # ── Anti-cheat flag relay ────────────────────────────────────────
-# IDs whose Discord send succeeded but durable API acknowledgement failed.
-# Retrying the ack without reposting gives process-lifetime exactly-once
-# behavior; a crash in that tiny window may duplicate once, never lose a flag.
-_flag_posts_pending_ack: dict[str, int] = {}
+# flag id -> the evidence revision Discord has, for a post whose durable API
+# acknowledgement did not land. The ack is tried again without reposting, in
+# this process or the next one (bot_memory.py): written right after the post,
+# dropped with the ack.
+_flag_posts_pending_ack = KeptIds(_memory, "flag-posts")
 
-_last_ban_id_posted: str | None = None
-_ban_poller_initialized = False
+# The feed's place: the last ban posted, kept in the bot's store (section
+# "ban-feed": its id and the time it was given), so a ban made while the bot
+# was away is posted at the next start. Written after the send.
+_last_ban_id_posted: str | None = _memory.get("ban-feed", "id")
+_ban_poller_initialized = _last_ban_id_posted is not None
+
+
+def _ban_feed_at(ban_id, at) -> None:
+    """The feed has come as far as this ban."""
+    global _last_ban_id_posted
+    _last_ban_id_posted = ban_id
+    _memory.put("ban-feed", "id", ban_id)
+    _memory.put("ban-feed", "at", at or "")
 
 
 # The end line of a ban notice whose row carries no readable end. Every ban
@@ -9929,19 +10418,35 @@ async def poll_new_bans():
         print(f"[BANS] feed error: {e}")
         return
     bans = payload.get("bans") or []
-    if not bans:
-        return
-    # Cold start: anchor at newest, don't replay the whole ban history.
+    # Cold start: anchor at newest, don't replay the whole ban history. The
+    # feed gives the oldest first, 50 at a time: a full page is walked on, and
+    # the place is kept once the newest is reached.
     if not _ban_poller_initialized:
-        _ban_poller_initialized = True
-        _last_ban_id_posted = bans[-1]["id"]
-        print(f"[BANS] cold start, anchored at {_last_ban_id_posted[:8]}")
+        if bans:
+            _last_ban_id_posted = bans[-1]["id"]
+        if len(bans) < params["limit"]:
+            _ban_poller_initialized = True
+            _ban_feed_at(_last_ban_id_posted or "", bans[-1].get("banned_at") if bans else "")
+            print(f"[BANS] cold start, anchored at {_last_ban_id_posted[:8] or 'no ban yet'}")
         return
-    channel = bot.get_channel(ADMIN_CHANNEL_ID) or await bot.fetch_channel(ADMIN_CHANNEL_ID)
+    if not bans:
+        if _last_ban_id_posted is not None:
+            _memory.put("ban-feed", "id", _last_ban_id_posted)     # still in use: at most one write a day
+        return
+    try:
+        channel = bot.get_channel(ADMIN_CHANNEL_ID) or await bot.fetch_channel(ADMIN_CHANNEL_ID)
+    except Exception as ex:
+        print(f"[BANS] admin channel not reached: {ex}")
+        return
     if channel is None:
         print(f"[BANS] admin channel {ADMIN_CHANNEL_ID} not resolvable")
         return
     for b in bans:
+        if (b.get("banned_at") or "~") <= _memory.get("ban-feed", "at", ""):
+            # Posted before: the feed starts from its oldest row when the row
+            # it was asked to go on from is no longer there.
+            _last_ban_id_posted = b["id"]
+            continue
         try:
             name = b.get("display_name") or b["steam_id"]
             end_line = _ban_end_line(b)
@@ -9956,11 +10461,20 @@ async def poll_new_bans():
                 color=0xCC2222,
                 timestamp=datetime.fromisoformat(b["banned_at"].replace("Z", "+00:00")) if b.get("banned_at") else None,
             )
-            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-            _last_ban_id_posted = b["id"]
+            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none(),
+                               nonce=_memory.nonce("ban-feed", b["id"]))
             print(f"[BANS] posted ban {b['steam_id']}")
         except Exception as ex:
-            print(f"[BANS] post error: {ex}")
+            if isinstance(ex, (KeyError, TypeError, ValueError, AttributeError)) or getattr(ex, "status", None) == 400:
+                # The row itself cannot be posted: it must not hold back every
+                # later one.
+                print(f"[BANS] ban {b.get('id')} cannot be posted, passed over: {type(ex).__name__}: {ex}")
+            else:
+                # Due again at the next tick, in the same order: going on to the
+                # next row moved the place past this one, and it was lost.
+                print(f"[BANS] post error, tried again: {ex}")
+                return
+        _ban_feed_at(b["id"], b.get("banned_at"))
 
 
 # ── Mail moderation cases (Sept 6 item b, B-2) ───────────────────────────
@@ -10112,13 +10626,15 @@ async def _modcase_click(interaction, custom_id):
 
 
 # Sent-but-unacked memory for the generic announce queue (the #167 pattern the
-# stream-post loop already uses; Sept 6 item b review r1): post id -> the
-# Discord message id of a send whose ACK (or a later step) has not succeeded.
-# Consulted BEFORE any send, so a tick that retries an un-acked row acks
-# instead of posting the same content (and the same buttons) again. Entries
-# leave when the ack lands. A restart between send and ack can still duplicate
-# ONCE — the documented at-least-once trade-off.
-_channel_post_sent: dict = {}
+# stream-post loop already uses; Sept 6 item b review r1): post id -> [the
+# Discord message id (None when the send could not report it), the revision
+# whose text it carries] of a send whose ACK (or a later step) has not
+# succeeded. Consulted BEFORE any send, so a tick that retries an un-acked row
+# acks instead of posting the same content (and the same buttons) again, and
+# names the revision that WENT OUT, not one the row was given meanwhile.
+# Entries leave when the ack lands. Kept over a restart (bot_memory.py): a
+# stop between send and ack is that same retry, in the next process.
+_channel_post_sent = KeptIds(_memory, "channel-posts")
 
 
 # ── Player Cards (Sept 10 batch, WP-F): /daily, /collection, /card + the notable-pull drain ──
@@ -10529,7 +11045,7 @@ def _pc_upload_cap(ctx):
 
 
 async def _pc_send_face(sender, content=None, embed=None, face=None, lease=(None, None), filename="card.png",
-                        require_lease=False, receipt=None, no_face=None, art=None):
+                        require_lease=False, receipt=None, no_face=None, art=None, nonce=None):
     """ONE send under the lease: the lease is re-validated immediately before
     the send and the bytes are dropped when it is gone; the send runs under
     the lease's deadline; the lease is released afterwards, sent or not.
@@ -10542,7 +11058,8 @@ async def _pc_send_face(sender, content=None, embed=None, face=None, lease=(None
     Discord stored (_pc_receipt), or `no_face`, why no picture went (D3);
     `art` (_pc_art_note of the face answer) is appended when the picture
     went, so the line also says whether that picture carries the top card's
-    art. Returns True when the send ran."""
+    art. `nonce` (BotMemory.nonce) goes with the message when it has a mark.
+    Returns True when the send ran."""
     # `lease` is `_pc_lease`'s answer: (lease_id, deadline) and, since the
     # drain needed to know WHY a lease was refused, a third field this does
     # not use. Sliced rather than unpacked, so one caller's shape is not the
@@ -10553,6 +11070,8 @@ async def _pc_send_face(sender, content=None, embed=None, face=None, lease=(None
         kwargs["content"] = content
     if embed is not None:
         kwargs["embed"] = embed
+    if nonce:
+        kwargs["nonce"] = nonce
     # The lease is asked about INSIDE its deadline: checked before the
     # revalidation and again after it, because the revalidation is itself a
     # network call and can spend the rest of the budget. Asked only when the
@@ -11951,7 +12470,9 @@ async def cmd_pc_binder(ctx, member: discord.Member = None, page: int = 1):
             pass
 
 
-_pc_events_sent = {}   # event id -> True once posted (a failed ack never re-posts; bounded below)
+# event id -> True once posted, kept in _memory until the api has acknowledged:
+# a failed ack or a restart before it acks again and does not post again.
+_pc_events_sent = KeptIds(_memory, "pc-events")
 _pc_face_tries = {}    # first event id of a print group -> ticks spent waiting for its picture
 _PC_FACE_TRIES = 3     # ticks deferred at most: ~3 min at this loop's 60 s period, then the line posts without one
 
@@ -12013,7 +12534,7 @@ async def poll_pc_events():
     out, the bot posts, then acks what it posted; a bot restart or a failed
     ack re-drives the rows, and the send memory keeps the retry from posting
     twice. Order matters: a failed send stops the batch, nothing behind it
-    is acked."""
+    is acked. A line Discord refuses (400) is no failed send: it is done."""
     if http_session is None or not API_SECRET_KEY or not PC_EVENTS_CHANNEL_ID:
         return
     status, body = await _pc_api("GET", "/internal/pc/events/pending")
@@ -12102,7 +12623,7 @@ async def poll_pc_events():
                 if face is not None:
                     embed = discord.Embed(color=_PC_RARITY_COLOR.get(str(p.get("rarity") or ""), 0x95A5A6))
                 if not await _pc_send_face(ch.send, content=text_line[:2000], embed=embed, face=face, lease=lease,
-                                           art=_pc_art_note(fmeta, "face"),
+                                           art=_pc_art_note(fmeta, "face"), nonce=_pc_events_sent.nonce(ids),
                                            require_lease=True, receipt=f"[PC-EVENTS] line for {ids}", no_face=why):
                     # No live lease at the send: not posted, not acked, not
                     # remembered as sent -- the api's next handout resolves a
@@ -12114,6 +12635,14 @@ async def poll_pc_events():
                     _pc_events_sent[i] = True
             sent.extend(ids)
         except Exception as ex:
+            if getattr(ex, "status", None) == 400:
+                # Discord's final word on this line, whichever tick asks. It is
+                # acked like a posted one, so the lines behind it go on.
+                for i in ids:
+                    _pc_events_sent[i] = True
+                sent.extend(ids)
+                print(f"[PC-EVENTS] line for {ids} refused by Discord, not sent again: {ex}")
+                continue
             print(f"[PC-EVENTS] send failed for {ids}: {ex} — retrying next tick")
             break
     if not sent:
@@ -12126,10 +12655,8 @@ async def poll_pc_events():
         print(f"[PC-EVENTS] posted and acked {len(sent)} event(s)")
     else:
         print(f"[PC-EVENTS] ack failed ({st}) — {len(sent)} event(s) re-driven next tick")
-        if len(_pc_events_sent) > 500:
-            _pc_events_sent.clear()   # bounded memory: a clear can double-post only across a long ack outage
     if len(_pc_face_tries) > 500:
-        _pc_face_tries.clear()        # bounded the same way; a clear only grants more tries
+        _pc_face_tries.clear()        # bounded memory; a clear only grants more tries
 
 
 # How many times ONE tick may put text on Discord for ONE row: the send or
@@ -12204,12 +12731,12 @@ async def poll_channel_posts():
 
     A REFUSED ACK STILL RECORDS THE MESSAGE. The one thing this loop knows and
     the api cannot is whether a message went out, and the sent-memory that
-    holds it here is in-process: a restart drops it. So the api keeps the
-    DELIVERY half of a refused ack — posted_at, and an id for a row that has
-    none — and refuses only the revision, the fingerprint and the claim. That
-    is what stops a tick whose lease expired inside ch.send from becoming a
-    second copy of the announcement after the next bot restart (#105). The
-    answer is still a failure here, and this loop still stops: the row belongs
+    holds it here is one file: a start without it knows nothing. So the api
+    keeps the DELIVERY half of a refused ack — posted_at, and an id for a row
+    that has none — and refuses only the revision, the fingerprint and the
+    claim. That is what stops a tick whose lease expired inside ch.send from
+    becoming a second copy of the announcement after such a start (#105). The
+    answer is still a failure here, and the channel waits for it: the row belongs
     to whoever holds the claim, and it will be handed out again as a
     correction rather than as a send.
 
@@ -12255,14 +12782,23 @@ async def poll_channel_posts():
     # ownership rule is the api's `ambiguous` flag, computed over the whole
     # channel, and it is the only thing that decides whether a row may bind.
     claimed = {str(q["message_id"]) for q in data["posts"] if q.get("message_id")}
+    # The channels that took no post in this tick. The order holds within ONE
+    # channel, so a post that failed holds back the later posts of its own
+    # channel and no other. A held-back row keeps its claim: handed back, it
+    # would come out at the next poll, ahead of the failed one, whose claim
+    # still runs.
+    blocked = set()
     for p in data["posts"]:
+        if str(p.get("channel_id")) in blocked:
+            continue
         try:
             ch = bot.get_channel(int(p["channel_id"]))
             if ch is None:
                 ch = await bot.fetch_channel(int(p["channel_id"]))
             if ch is None:
                 print(f"[CHANNEL-POST] channel {p['channel_id']} not found — leaving post {p['id']} queued")
-                return  # bail — order matters, don't skip ahead
+                blocked.add(str(p["channel_id"]))   # order matters, don't skip ahead in it
+                continue
             # Explicit allowed_mentions: server-queued posts (tournament
             # signup/leave/pushback etc.) carry <@id> mentions that MUST ping
             # the user — but never let queued content ping @everyone/roles.
@@ -12289,12 +12825,10 @@ async def poll_channel_posts():
             if not first_post:
                 # ── Correction: edit the live message, or do nothing ──
                 # Memory before the stored id, for the stream loop's reason
-                # (round-2 f2): the in-process id is only ever set by our own
+                # (round-2 f2): the remembered id is only ever set by our own
                 # send or adopt, so after an ack failure it is the fresher of
                 # the two.
-                mid = _channel_post_sent.get(p["id"]) or p.get("message_id")
-                if mid is True:          # legacy marker from a send that
-                    mid = None           # could not report its id
+                mid = _channel_post_sent.get(p["id"], (None, None))[0] or p.get("message_id")
                 if not mid:
                     mid = await _adopt_channel_post_message(ch, p, claimed)
                 if not mid:
@@ -12381,7 +12915,7 @@ async def poll_channel_posts():
                     rendered = revision
                     await msg.edit(content=content[:2000],
                                    allowed_mentions=discord.AllowedMentions(users=True, everyone=False, roles=False))
-                    _channel_post_sent[p["id"]] = msg.id
+                    _channel_post_sent[p["id"]] = [msg.id, rendered]
                     print(f"[CHANNEL-POST] edited {p['id']} (rev {rendered}) in {p['channel_id']}")
                     ack = await api_post("/internal/channel-posts/ack",
                                          params=_channel_post_ack_params(
@@ -12413,7 +12947,10 @@ async def poll_channel_posts():
                     # keeps from a refused ack changes nothing on this path —
                     # a correction row already carries posted_at and its id.
                     print(f"[CHANNEL-POST] ack failed for {p['id']}: {ack} — row stays pending, edit remembered")
-                    return
+                    if ack is None:
+                        return   # the api gave no answer at all: not this channel's fault, ask again next tick
+                    blocked.add(str(p["channel_id"]))
+                    continue
                 _channel_post_sent.pop(p["id"], None)
                 continue
 
@@ -12423,11 +12960,12 @@ async def poll_channel_posts():
             # except and be printed as a transport failure.
             msg = None
             if p["id"] not in _channel_post_sent:
-                send_kw = {"allowed_mentions": discord.AllowedMentions(users=True, everyone=False, roles=False)}
+                send_kw = {"allowed_mentions": discord.AllowedMentions(users=True, everyone=False, roles=False),
+                           "nonce": _channel_post_sent.nonce([p["id"], revision])}
                 if case_id:
                     send_kw["view"] = _modcase_view(case_id)
                 msg = await ch.send(content[:2000], **send_kw)
-                _channel_post_sent[p["id"]] = getattr(msg, "id", None) or True
+                _channel_post_sent[p["id"]] = [getattr(msg, "id", None), revision]
                 print(f"[CHANNEL-POST] posted {p['id']} to {p['channel_id']}")
             if case_id:
                 # The stamp precedes the ack so a failed stamp leaves the row
@@ -12437,15 +12975,21 @@ async def poll_channel_posts():
                 stamped = await api_post(f"/internal/moderation-cases/{case_id}/notified")
                 if not stamped or stamped.get("status") != "ok":
                     print(f"[MODCASE] notified stamp failed for {case_id}: {stamped} — will retry")
-                    return
+                    if stamped is None:
+                        return
+                    blocked.add(str(p["channel_id"]))
+                    continue
             # The id rides along so the NEXT correction can edit this message
             # rather than adopting it. `revision` is None against a pre-338
             # api, which records the delivery without a rendered revision — the
-            # old fire-once ack, unchanged.
-            remembered = _channel_post_sent.get(p["id"])
+            # old fire-once ack, unchanged. On a retry it is the revision that
+            # was sent THEN: a row corrected since is answered "stale", and the
+            # next tick edits the message, where naming today's revision would
+            # record a text nobody has put on Discord.
+            remembered, sent_revision = _channel_post_sent[p["id"]]
             ack = await api_post("/internal/channel-posts/ack",
                                  params=_channel_post_ack_params(
-                                     p["id"], revision,
+                                     p["id"], sent_revision,
                                      remembered if isinstance(remembered, int) else None,
                                      claim_token=token))
             # THE SEND IS THIS TICK'S FIRST RENDER, so the corrective edits
@@ -12497,16 +13041,19 @@ async def poll_channel_posts():
                 # not edit. The SEND is not lost with it — the api records
                 # posted_at and the reported id from a refused ack too, which
                 # is what makes a lost lease cost a retry instead of a second
-                # message after the next restart clears the memory below.
+                # message after a start without the memory below.
                 print(f"[CHANNEL-POST] ack failed for {p['id']}: {ack} — row stays pending, send remembered")
-                return
+                if ack is None:
+                    return
+                blocked.add(str(p["channel_id"]))
+                continue
             _channel_post_sent.pop(p["id"], None)
         except discord.Forbidden:
             print(f"[CHANNEL-POST] forbidden in channel {p['channel_id']} — leaving post {p['id']} queued")
-            return
+            blocked.add(str(p["channel_id"]))
         except Exception as e:
             print(f"[CHANNEL-POST] send failed for {p['id']}: {e} — will retry")
-            return  # keep strict ordering; retry from this post next tick
+            blocked.add(str(p.get("channel_id")))  # keep the channel's order; retry from this post next tick
 
 
 def _channel_post_ack_params(post_id, revision, message_id, bind_only=False,
@@ -12669,9 +13216,11 @@ async def before_channel_posts():
 
 # Sent-but-unacked memory (#167 pattern; Aug 17 review F4): a successful send
 # whose ACK fails must not be re-sent next tick — the id here is consulted
-# before any send so the retry edits instead of duplicating. A crash between
-# send and ack can still duplicate ONCE (correct at-least-once tradeoff).
-_stream_post_msg_ids: dict = {}
+# before any send so the retry edits instead of duplicating. It is dropped
+# with every ack that landed, because from then on the server's row has the
+# id. Kept over a restart (bot_memory.py), so a stop between send and ack is
+# that same retry, in the next process.
+_stream_post_msg_ids = KeptIds(_memory, "stream-posts")
 
 
 @tasks.loop(seconds=20)
@@ -12682,7 +13231,7 @@ async def poll_stream_posts():
     session whose Discord message this loop keeps converged — send when no
     message exists, edit on every revision, finalize edit at stream end.
     Revision-bound acks (#175); the message id round-trips through the server
-    (#129) AND is remembered in-process (review F4). #140 rules: live relative
+    (#129) AND is remembered here until it did (review F4). #140 rules: live relative
     timestamp stamped at render time; a buried LIVE post is deleted+reposted
     at the channel bottom — and the server returns every un-finalized row so
     the bury check runs each tick, not only on content revisions (review F9)."""
@@ -12723,11 +13272,14 @@ async def poll_stream_posts():
                 color=0x666666 if finalized else 0xE91E2C,
             )
             no_ping = discord.AllowedMentions.none()
-            # MEMORY FIRST (round-2 f2): the in-process id is only ever set by
-            # our own sends, so after a re-anchor whose ack failed it is
-            # strictly fresher than the durable id — DB-first re-found the
-            # deleted predecessor and duplicated.
+            # MEMORY FIRST (round-2 f2): the id here is only ever set by our
+            # own sends and goes with the ack that lands, so while it is here
+            # (a re-anchor whose ack failed) it is strictly fresher than the
+            # server's — DB-first re-found the deleted predecessor and
+            # duplicated.
             mid = _stream_post_msg_ids.get(key) or p.get("message_id")
+            # One nonce for this text in the place of that message.
+            nonce = _stream_post_msg_ids.nonce([key, int(p["revision"]), str(mid or "")])
             msg = None
             if mid:
                 try:
@@ -12765,13 +13317,13 @@ async def poll_stream_posts():
                     except Exception as de:
                         print(f"[STREAM-POST] delete failed for {key}: {de} — editing in place")
                     if deleted:
-                        msg = await ch.send(embed=emb, allowed_mentions=no_ping)
+                        msg = await ch.send(embed=emb, allowed_mentions=no_ping, nonce=nonce)
                     else:
                         await msg.edit(embed=emb, allowed_mentions=no_ping)
                 else:
                     await msg.edit(embed=emb, allowed_mentions=no_ping)
             else:
-                msg = await ch.send(embed=emb, allowed_mentions=no_ping)
+                msg = await ch.send(embed=emb, allowed_mentions=no_ping, nonce=nonce)
             _stream_post_msg_ids[key] = msg.id
 
             ack = await api_post("/internal/stream-posts/ack", params={
@@ -12779,16 +13331,14 @@ async def poll_stream_posts():
                 "message_id": str(msg.id),
             }, timeout=10)
             if not ack or ack.get("status") != "acked":
-                # Row stays pending; the in-memory id above prevents a
+                # Row stays pending; the remembered id above prevents a
                 # duplicate send on the retry (review F4).
                 print(f"[STREAM-POST] ack failed for {key} rev {p['revision']} — will retry")
                 continue
-            if finalized:
-                # Bounded memory: the terminal ack landed (the server row now
-                # durably carries the id), so the dup guard can go. Dropping
-                # BEFORE a successful ack would reopen the duplicate window
-                # the map exists to close.
-                _stream_post_msg_ids.pop(key, None)
+            # The ack landed: the server's row carries the id now, and the
+            # next tick reads it from there. Dropping it BEFORE a successful
+            # ack would reopen the duplicate window the map exists to close.
+            _stream_post_msg_ids.pop(key, None)
             print(f"[STREAM-POST] {'finalized' if finalized else 'updated'} {key} rev {p['revision']}")
         except discord.Forbidden:
             print(f"[STREAM-POST] forbidden in {p['channel_id']} — leaving {p.get('post_key')} pending")
@@ -13620,7 +14170,8 @@ async def poll_anticheat_flags():
                 return
         try:
             if f.get("mode") in ("2v2", "ffa"):
-                await channel.send(embed=_mode_flag_embed(f), allowed_mentions=discord.AllowedMentions.none())
+                await channel.send(embed=_mode_flag_embed(f), allowed_mentions=discord.AllowedMentions.none(),
+                                   nonce=_flag_posts_pending_ack.nonce([flag_id, evidence_revision]))
                 _flag_posts_pending_ack[flag_id] = evidence_revision
                 if not await _ack_anticheat_flag(flag_id, evidence_revision):
                     return
@@ -13672,14 +14223,23 @@ async def poll_anticheat_flags():
             embed.add_field(name="Combat / input / FPS", value=_flag_embed_text(f.get("telemetry_summary"), 750), inline=False)
             embed.add_field(name="Connection evidence", value=_flag_embed_text(f.get("connection_summary"), 750), inline=False)
             embed.add_field(name="Reporter context", value=_flag_embed_text(f.get("match_context"), 400), inline=False)
-            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none(),
+                               nonce=_flag_posts_pending_ack.nonce([flag_id, evidence_revision]))
             _flag_posts_pending_ack[flag_id] = evidence_revision
             if not await _ack_anticheat_flag(flag_id, evidence_revision):
                 return
             _flag_posts_pending_ack.pop(flag_id, None)
-        except Exception as ex:
-            print(f"[ANTICHEAT] post error for flag {f.get('id')}: {ex}")
+        except (discord.Forbidden, discord.NotFound, discord.DiscordServerError,
+                aiohttp.ClientError, asyncio.TimeoutError, OSError) as ex:
+            # The channel or the connection: the next flag would meet the same.
+            print(f"[ANTICHEAT] post error for flag {f.get('id')}, pass ends: {type(ex).__name__}: {ex}")
             return
+        except Exception as ex:
+            # This flag alone. It stays unacknowledged and is tried again on
+            # the next pass; the feed is oldest first, so ending the pass here
+            # would hold back every flag behind it.
+            print(f"[ANTICHEAT] post error for flag {f.get('id')}, skipped: {type(ex).__name__}: {ex}")
+            continue
 
 
 # ── GitHub release announcements ───────────────────────────────────────────
@@ -14081,6 +14641,7 @@ async def announce_release(ctx):
     if not perms or not perms.manage_messages:
         await ctx.reply("This command requires Manage Messages.", ephemeral=True)
         return
+    await _maybe_defer(ctx, private=True)
     try:
         async with aiohttp.ClientSession() as s:
             async with s.get(
@@ -14117,11 +14678,19 @@ async def announce_release(ctx):
 # ── Tournaments ────────────────────────────────────────────────────────────
 #
 # Polls /api/v1/tournaments/internal/watch and DMs players on state
-# transitions. All state is in-memory (_tournament_state) — on bot restart we
-# re-establish the snapshot and skip notifications for events already past.
-# This prevents a restart from spamming old events but means a transition
-# happening DURING restart won't be announced; the /tournaments tab in-game
-# still shows the correct state.
+# transitions. Which steps have been TOLD is kept in _memory's "tournaments"
+# section (bot_memory.py), so a rebuild neither repeats a step nor skips one
+# that happened meanwhile: a step is told when the tournament's status has
+# reached it and its mark is missing, and marked after the send. Keys:
+#   <tournament>:status                             the status seen last
+#   <tournament>:open|locked|started|complete:post  the channel was told
+#   <tournament>:soon                               ... the 15-minute reminder
+#   <tournament>:locked:<signup>, :soon:<signup>    that player's message
+#   <match>:next:p1|p2                              the "next up" message
+#   <tournament>:role:<guild>:<slot>:<discord id>   that player's trophy role
+#   <tournament>:complete                           nothing left to do
+#   <tournament>:before    it was over before this memory could watch it end
+#   polled                 unix time of the last good poll, kept to 5 minutes
 #
 # /dm-opponent: rate-limited (8/min per caller) message relay to your
 # current tournament opponent's DM.
@@ -14129,37 +14698,69 @@ async def announce_release(ctx):
 import collections as _coll
 from datetime import timedelta as _td
 
-_tournament_state = {}          # tournament_id -> last seen status
+_TOURNAMENTS = "tournaments"          # _memory section, keys above
+_TOURNAMENT_NAGS = "tournament-nags"   # _memory section: "<match>:<UTC day>" of each "still pending" reminder
+_STEP_TRIES = 10                # attempts of one message per process; a restart tries again
+_dm_tries = {}                  # mark key -> failed attempts of that direct message in this process
+_trophy_next = {}               # mark key -> time.monotonic() before which that role is not tried again
 # (_notified_match_ready removed Aug 15 — the initial-ready DM moved to the
 # durable 'match_ready' notice queue; see the comment at its old send site.)
-_notified_match_scheduled = set()  # match_ids we've already DM'd the break/next-opponent notice for
-_notified_completed = set()     # tournament_ids we've already paid trophies for
-_notified_prestart = set()      # tournament_ids we've sent the T-15min "get in ROUNDS" reminder for (item 3)
 _match_nag_at = {}              # match_id -> monotonic ts of the last sync last-call/stall nag (item 3)
-_notified_nag_date = {}         # match_id -> YYYY-MM-DD last day we sent a "still pending" nag
 _dm_opponent_history = _coll.defaultdict(_coll.deque)  # discord_id -> deque[datetime]
 _DM_OPPONENT_LIMIT = 8
 _DM_OPPONENT_WINDOW_SECS = 60
-_watch_cache = {"tournaments": []}  # most recent /internal/watch payload
+_watch_cache = {}               # last good /internal/watch answer; no "tournaments" key until there was one
+
+def _told(key):
+    return _memory.has(_TOURNAMENTS, key)
+
+def _dm_due(key):
+    """Whether the direct message behind this mark is still to be sent."""
+    return not _told(key) and _dm_tries.get(key, 0) < _STEP_TRIES
+
+def _dm_done(key, outcome):
+    """After one attempt, with _dm_user's answer: sent (True) or impossible to
+    deliver (False) is marked; a failure (None) stays due for the next tick,
+    _STEP_TRIES times in this process."""
+    if outcome is None:
+        _dm_tries[key] = _dm_tries.get(key, 0) + 1
+        return
+    _dm_tries.pop(key, None)
+    _memory.mark(_TOURNAMENTS, key)
+
+# The steps a tournament has behind it when this memory begins: told, or not
+# told by anybody, but old either way.
+_STEPS_BEHIND = {
+    "voting": ("open",),
+    "locked": ("open", "locked", "locked:dms"),
+    "running": ("open", "locked", "locked:dms", "started"),
+    "completed": ("open", "locked", "locked:dms", "started", "complete:post"),
+}
 
 def _resolve_trophy_role(guild: discord.Guild, name: str):
     return discord.utils.get(guild.roles, name=name)
 
-async def _dm_user(discord_id, text_content):
+async def _dm_user(discord_id, text_content, key=None):
+    """True when sent, False when it can never be delivered (no Discord id, no
+    such user, closed messages), None when this attempt failed. `key` is the
+    message's mark: with it a second attempt carries the first one's nonce."""
     if not discord_id:
         return False
     try:
         user = bot.get_user(int(discord_id)) or await bot.fetch_user(int(discord_id))
         if user is None:
             return False
-        await user.send(text_content)
+        await user.send(text_content, nonce=_memory.nonce(_TOURNAMENTS, key) if key else None)
         return True
     except discord.Forbidden:
         print(f"[TOURNAMENT-DM] {discord_id} has DMs closed")
         return False
+    except discord.NotFound:
+        print(f"[TOURNAMENT-DM] {discord_id}: no such user")
+        return False
     except Exception as e:
         print(f"[TOURNAMENT-DM] {discord_id}: {e}")
-        return False
+        return None
 
 
 async def _dm_all_signups(t, body):
@@ -14173,15 +14774,20 @@ async def _dm_all_signups(t, body):
     print(f"[TOURNAMENT-DM] Sent '{body[:40]}...' to {count} players")
 
 
-async def _announce_in_channel(text_content):
+async def _announce_in_channel(text_content, key):
+    """True when the channel was told, or when no channel is set and there is
+    nobody to tell; False when the send failed and is still owed. `key` is the
+    step's mark: each attempt carries its nonce."""
     if not TOURNAMENT_CHANNEL_ID:
-        return
+        return True
     try:
         ch = bot.get_channel(TOURNAMENT_CHANNEL_ID) or await bot.fetch_channel(TOURNAMENT_CHANNEL_ID)
         if ch:
-            await ch.send(text_content)
+            await ch.send(text_content, nonce=_memory.nonce(_TOURNAMENTS, key))
+            return True
     except Exception as e:
         print(f"[TOURNAMENT-ANNOUNCE] {e}")
+    return False
 
 
 def _fmt_pt(iso_str):
@@ -14298,65 +14904,95 @@ def _tsync_signups_open_text(t, tally):
             f"Signups close {_fmt_pt(t.get('lock_at'))}.")
 
 
-async def _promote_role(member, base_name, x2_name):
-    """Grant base_name on first placement; on repeat placements, swap base -> x2.
-    Idempotent: if member already has x2_name, nothing changes."""
-    guild = member.guild
-    base = _resolve_trophy_role(guild, base_name)
-    x2 = _resolve_trophy_role(guild, x2_name)
+async def _settle_trophy(tid, guild, slot, discord_id, base_name, x2_name, before):
+    """One player's role for one place of one tournament. True when nothing is
+    left to do for it.
+
+    base_name on a first placement, x2_name in its stead on a repeat. Which of
+    the two is decided ONCE, from the roles the player holds before this
+    tournament's own grant, and written to _memory before Discord is touched;
+    from then on every attempt works towards that written goal. So one
+    tournament moves a player up at most one tier, however often the step
+    runs: a stop after the grant finds the goal reached, not a second win.
+
+    `before`: it was over before this memory could watch it end, so another
+    process may have granted the role already. The goal is then the
+    plain role for a player who holds neither, never x2_name.
+
+    A role of an earlier win that is still owed counts as held: its goal is
+    written and open. What failed is tried again after five minutes, as long
+    as the feed carries the tournament."""
+    who = f":role:{guild.id}:{slot}:{discord_id}"
+    key = f"{tid}{who}"
+    goal = _memory.get(_TOURNAMENTS, key)
+    if goal == "done":
+        return True
+    if time.monotonic() < _trophy_next.get(key, 0):
+        return False
+    base, x2 = _resolve_trophy_role(guild, base_name), _resolve_trophy_role(guild, x2_name)
     if not base:
-        print(f"[TOURNAMENT-TROPHY] role '{base_name}' not in guild {guild.name}")
-        return
-    has_base = any(r.name == base_name for r in member.roles)
-    has_x2 = x2 is not None and any(r.name == x2_name for r in member.roles)
+        if key not in _trophy_next:
+            print(f"[TOURNAMENT-TROPHY] role '{base_name}' not in guild {guild.name}")
+        _trophy_next[key] = time.monotonic() + 300
+        return False
     try:
-        if has_x2:
-            return  # already at the x2 tier; no further promotion in Phase 1
-        if has_base and x2:
-            await member.remove_roles(base, reason="Tournament x2 promotion")
-            await member.add_roles(x2, reason="Tournament x2 promotion")
-            print(f"[TOURNAMENT-TROPHY] {member.display_name} promoted to {x2_name}")
-        elif not has_base:
+        try:
+            member = guild.get_member(int(discord_id)) or await guild.fetch_member(int(discord_id))
+        except discord.NotFound:    # not on this server (any more): nothing to give
+            _memory.put(_TOURNAMENTS, key, "done")
+            return True
+        has_base = any(r.name == base_name for r in member.roles)
+        has_x2 = any(r.name == x2_name for r in member.roles)
+        if goal is None:
+            owed = any(v == "base" and k.endswith(who) for k, v in _memory.items(_TOURNAMENTS))
+            goal = "x2" if (has_base or owed) and not has_x2 and x2 is not None and not before else "base"
+            _memory.put(_TOURNAMENTS, key, goal)
+        if _memory.durable and not _memory.flush():
+            return False            # the goal is not on disk: a stop now would forget it; next tick
+        if goal == "x2" and x2 is not None:
+            # The new role first: a stop in between leaves both, never neither.
+            if not has_x2:
+                await member.add_roles(x2, reason="Tournament x2 promotion")
+                print(f"[TOURNAMENT-TROPHY] {member.display_name} promoted to {x2_name}")
+            if has_base:
+                await member.remove_roles(base, reason="Tournament x2 promotion")
+        elif not has_base and not has_x2:
             await member.add_roles(base, reason="Tournament placement")
             print(f"[TOURNAMENT-TROPHY] {member.display_name} granted {base_name}")
     except Exception as e:
-        print(f"[TOURNAMENT-TROPHY] {member.display_name} ({base_name}): {e}")
+        _trophy_next[key] = time.monotonic() + 300
+        print(f"[TOURNAMENT-TROPHY] {discord_id} ({base_name}), tried again in 5 minutes: {e}")
+        return False
+    _memory.put(_TOURNAMENTS, key, "done")
+    return True
 
 
-async def _grant_trophy(tournament, signup_id, base_role_name):
-    if not signup_id or not base_role_name:
-        return
-    did = None
-    for s in tournament.get("signups", []):
-        if s.get("signup_id") == signup_id:
-            did = s.get("discord_id")
-            break
-    if not did:
-        return
-    x2_name = base_role_name + TROPHY_X2_SUFFIX
-    for guild in bot.guilds:
-        member = await find_member(guild, did)
-        if not member:
-            continue
-        await _promote_role(member, base_role_name, x2_name)
-
-
-async def _grant_participant(tournament):
-    """Grant SCR Tournament Participant on first-ever participation; promote to
-    Participant 2 on the second+ participation. Applied to confirmed signups
-    only (is_speculative=False) at tournament completion time."""
-    for s in tournament.get("signups", []):
-        if s.get("is_speculative"):
-            continue
-        did = s.get("discord_id")
+async def _settle_tournament_roles(t):
+    """The podium's roles and the participant role of a completed tournament;
+    confirmed signups only for the latter. Returns how many are still owed."""
+    tid = t["tournament_id"]
+    before = _told(f"{tid}:before")
+    signups = t.get("signups", [])
+    steps = []
+    for slot, place, base_name in (("1st", "winner_signup_id", TROPHY_ROLE_1),
+                                   ("2nd", "runner_up_signup_id", TROPHY_ROLE_2),
+                                   ("3rd", "third_place_signup_id", TROPHY_ROLE_3)):
+        for s in signups:
+            if t.get(place) and base_name and s.get("signup_id") == t[place]:
+                steps.append((slot, s.get("discord_id"), base_name, base_name + TROPHY_X2_SUFFIX))
+    steps += [("part", s.get("discord_id"), TROPHY_ROLE_PART, TROPHY_ROLE_PART2)
+              for s in signups if not s.get("is_speculative")]
+    owed = 0
+    for slot, did, base_name, x2_name in steps:
         if not did:
             continue
-        for guild in bot.guilds:
-            member = await find_member(guild, did)
-            if not member:
+        for guild in list(bot.guilds):
+            if _memory.get(_TOURNAMENTS, f"{tid}:role:{guild.id}:{slot}:{did}") == "done":
                 continue
-            await _promote_role(member, TROPHY_ROLE_PART, TROPHY_ROLE_PART2)
+            if not await _settle_trophy(tid, guild, slot, did, base_name, x2_name, before):
+                owed += 1
             await asyncio.sleep(0.1)
+    return owed
 
 
 @tasks.loop(seconds=30)
@@ -14378,25 +15014,76 @@ async def poll_tournaments():
         print(f"[TOURNAMENT-POLL] {e}")
         return
 
+    if not isinstance(payload, dict) or not isinstance(payload.get("tournaments"), list):
+        print("[TOURNAMENT-POLL] the watch answer carries no tournament list")
+        return
     _watch_cache = payload
-    for t in payload.get("tournaments", []):
+    tournaments = [t for t in payload["tournaments"]
+                   if isinstance(t, dict) and t.get("tournament_id") and t.get("status")]
+    if len(tournaments) < len(payload["tournaments"]):
+        print(f"[TOURNAMENT-POLL] {len(payload['tournaments']) - len(tournaments)} row(s) without an id or a status")
+    if not _memory.known(_TOURNAMENTS):
+        # First start: what is behind each tournament is marked, not told.
+        _memory.start(_TOURNAMENTS, [f"{t['tournament_id']}:{step}" for t in tournaments
+                                     for step in _STEPS_BEHIND.get(t["status"], ())])
+        print(f"[TOURNAMENT-POLL] first start: {len(tournaments)} tournament(s), nothing old is posted")
+    _memory.flush()
+    # Ten minutes without a poll of this memory (or none on record): another
+    # bot may have run meanwhile and given the roles of what is over now. Those
+    # tournaments get plain roles only. The new time is written after their
+    # marks; where it cannot be written, the next start finds the old one and
+    # comes out here again.
+    polled = _memory.get(_TOURNAMENTS, "polled")
+    if polled is None or not 0 <= time.time() - polled <= 600:
+        for t in tournaments:
+            tid = t["tournament_id"]
+            if (t["status"] == "completed" and _told(f"{tid}:status")       # one never seen: below
+                    and not _told(f"{tid}:complete") and not _told(f"{tid}:before")):
+                _memory.mark(_TOURNAMENTS, f"{tid}:before")
+                print(f"[TOURNAMENT-POLL] {tid} may have ended under another bot: plain trophy roles only, "
+                      f"for players without one; a repeat winner's (x2) is a check by hand")
+    if polled is None or not 0 <= time.time() - polled < 300:
+        _memory.put(_TOURNAMENTS, "polled", int(time.time()))
+
+    async def tell(t):
+        # What is due for one tournament.
         tid = t["tournament_id"]
         status = t["status"]
         kind = t.get("kind") or "sync"
-        prev = _tournament_state.get(tid)
-        _tournament_state[tid] = status
+        if status != "voting" and _memory.get(_TOURNAMENTS, f"{tid}:status") is None:
+            # This memory never saw it, and it is past the signups: another
+            # process has told what is behind it (the bot moved to a machine
+            # whose folder is older). The rule of the first start, for one
+            # tournament. A tournament in 'voting' is new, and is told.
+            for step in _STEPS_BEHIND.get(status, ()):
+                _memory.mark(_TOURNAMENTS, f"{tid}:{step}")
+            print(f"[TOURNAMENT-POLL] {tid} is new to this memory and already {status}: what is behind it is not told")
+            if status == "completed":
+                _memory.mark(_TOURNAMENTS, f"{tid}:before")
+                print(f"[TOURNAMENT-POLL] {tid} was over before this memory saw it: plain trophy roles only, "
+                      f"for players without one; a repeat winner's (x2) is a check by hand")
+        _memory.put(_TOURNAMENTS, f"{tid}:status", status)
+        # An async bracket can run longer than the store keeps an entry: what is
+        # known about a tournament stays as long as the feed carries it.
+        _memory.keep(_TOURNAMENTS, f"{tid}:")
 
-        # Transition: new tournament in voting state -> channel announce
-        if prev is None and status == "voting":
+        # Signups are open and the channel has not been told -> announce
+        if status == "voting" and not _told(f"{tid}:open"):
             if kind == "async":
-                await _announce_in_channel(
+                sent = await _announce_in_channel(
                     f"**Async tournament signups open.** Double-elim BO3, {ASYNC_DEADLINE_DAYS}-day match deadlines, self-paced. "
-                    f"Signups close {_fmt_pt(t['lock_at'])}. Sign up in-game via the Tournaments → ASYNC tab."
-                )
+                    f"Signups close {_fmt_pt(t['lock_at'])}. Sign up in-game via the Tournaments → ASYNC tab.",
+                    f"{tid}:open")
             else:
                 # Row 32: the start rule, the live tally and how to vote.
-                await _announce_in_channel(_tsync_signups_open_text(t, await _tsync_tally_for(t)))
-        # voting -> locked -> DM every signup what actually happens next.
+                sent = await _announce_in_channel(_tsync_signups_open_text(t, await _tsync_tally_for(t)),
+                                                  f"{tid}:open")
+            if sent:
+                _memory.mark(_TOURNAMENTS, f"{tid}:open")
+        # Locked -> tell the channel, and DM every signup what happens next.
+        # Also when the poll first sees it running: an async tournament is
+        # 'locked' for about one server tick (30 s), and these messages are the
+        # ones that explain how an async match is played.
         #
         # This MUST branch on kind. Until Aug 2026 it did not, and every async
         # signup was sent the sync body ("have ROUNDS open at that time", "the
@@ -14408,20 +15095,24 @@ async def poll_tournaments():
         # (main.py:744 skips the sct- prefix requirement for kind != 'sync').
         # So the true async instruction is "agree a time between yourselves and
         # play a private lobby" — nothing else.
-        if prev == "voting" and status == "locked":
+        if status in ("locked", "running") and not _told(f"{tid}:locked"):
             confirmed = [s for s in t["signups"] if not s["is_speculative"]]
-            latest_ver = payload.get("latest_mod_version")
             if kind == "async":
-                await _announce_in_channel(
+                sent = await _announce_in_channel(
                     f"**Async tournament locked.** {len(confirmed)} players confirmed. "
                     f"Bracket is live in-game — each match has a "
-                    f"{ASYNC_DEADLINE_DAYS}-day deadline, play it whenever both players can."
-                )
+                    f"{ASYNC_DEADLINE_DAYS}-day deadline, play it whenever both players can.",
+                    f"{tid}:locked")
             else:
-                await _announce_in_channel(
+                sent = await _announce_in_channel(
                     f"**Tournament locked.** {len(confirmed)} players confirmed. "
-                    f"Start time: {_fmt_pt_rel(t.get('scheduled_start_ts'))}. Bracket visible in-game."
-                )
+                    + ("" if status == "running" else f"Start time: {_fmt_pt_rel(t.get('scheduled_start_ts'))}. ")
+                    + "Bracket visible in-game.",
+                    f"{tid}:locked")
+            if sent:
+                _memory.mark(_TOURNAMENTS, f"{tid}:locked")
+        if status in ("locked", "running") and not _told(f"{tid}:locked:dms"):
+            latest_ver = payload.get("latest_mod_version")
             # Individual DMs. Wording matters (item 3): since v1.24 the mod
             # heartbeats automatically while ROUNDS is running — players do NOT
             # need to sit in the Tournaments tab. What actually matters is
@@ -14437,7 +15128,8 @@ async def poll_tournaments():
             # so this loop cannot tell the two apart: say "if it's below the
             # minimum", never "the server rejects you".
             for s in t.get("signups", []):
-                if s.get("is_speculative"):
+                dm_key = f"{tid}:locked:{s.get('signup_id')}"
+                if s.get("is_speculative") or not _dm_due(dm_key):
                     continue
                 if kind == "async":
                     body = (f"Async tournament locked — you're in! **There is no start time to "
@@ -14456,9 +15148,12 @@ async def poll_tournaments():
                             f"Both of you need SCR running with **Ranked enabled** for the match to "
                             f"record. Miss the deadline and you forfeit that match.")
                 else:
-                    body = (f"Tournament locked — you're in! **Start time: "
-                            f"{_fmt_pt_rel(t.get('scheduled_start_ts'))}.**\n"
-                            f"**All you need to do: have ROUNDS open (main menu) at that time.** "
+                    if status == "running":      # it started while the bot was away: no time to name
+                        when = "**It has started.**\n**All you need to do: have ROUNDS open (main menu).** "
+                    else:
+                        when = (f"**Start time: {_fmt_pt_rel(t.get('scheduled_start_ts'))}.**\n"
+                                f"**All you need to do: have ROUNDS open (main menu) at that time.** ")
+                    body = (f"Tournament locked — you're in! {when}"
                             f"The mod connects you to your opponent automatically each round, with a "
                             f"short breather between your matches (skippable when both players press "
                             f"Play Now). Plan to be around for **a couple of hours** — double-elim "
@@ -14471,46 +15166,52 @@ async def poll_tournaments():
                     body += (f"\n⚠️ **Your mod is v{sv}, latest is v{latest_ver}.** "
                              f"Update before you play (launch ROUNDS, quit, launch again) — "
                              f"if your version is below the server's minimum, {tail}")
-                await _dm_user(s.get("discord_id"), body)
+                _dm_done(dm_key, await _dm_user(s.get("discord_id"), body, dm_key))
                 await asyncio.sleep(0.1)
         # locked: pre-start reminder DM ~15 min out (item 3 — "players not
         # knowing they have a tournament"). Once per tournament. SYNC ONLY:
         # every line here ("get ROUNDS open to the main menu") assumes a start
         # instant, and async has none — lock_tournament sets an async
         # scheduled_start_ts to `now` purely so the tick's locked->running
-        # transition fires immediately (tournaments.py:940). Today that value
+        # transition fires immediately (tournaments.py::lock_tournament `t.scheduled_start_ts = now`). Today that value
         # is already in the past by the time this 30s poll sees it, so the
         # `0 < mins_out` test happens to exclude async; the explicit kind gate
         # is what keeps it excluded if that timing ever changes.
-        if kind != "async" and status == "locked" and tid not in _notified_prestart and t.get("scheduled_start_ts"):
+        if kind != "async" and status == "locked" and t.get("scheduled_start_ts"):
             try:
                 from datetime import datetime as _dt
                 st = _dt.fromisoformat(t["scheduled_start_ts"].replace("Z", "+00:00"))
                 mins_out = (st - _dt.now(st.tzinfo)).total_seconds() / 60.0
                 if 0 < mins_out <= 15:
-                    _notified_prestart.add(tid)
-                    await _announce_in_channel(f"**Tournament starts in {int(mins_out)} minutes.** Signed-up players: get ROUNDS open to the main menu!")
+                    if not _told(f"{tid}:soon") and await _announce_in_channel(
+                            f"**Tournament starts in {int(mins_out)} minutes.** "
+                            f"Signed-up players: get ROUNDS open to the main menu!", f"{tid}:soon"):
+                        _memory.mark(_TOURNAMENTS, f"{tid}:soon")
                     for s in t.get("signups", []):
-                        if s.get("is_speculative") or s.get("forfeited"):
+                        dm_key = f"{tid}:soon:{s.get('signup_id')}"
+                        if s.get("is_speculative") or s.get("forfeited") or not _dm_due(dm_key):
                             continue
-                        await _dm_user(s.get("discord_id"),
-                                       f"⏰ **Your tournament starts in ~{int(mins_out)} minutes.** "
-                                       f"Open ROUNDS now and sit at the main menu — the mod does the rest.")
+                        _dm_done(dm_key, await _dm_user(
+                            s.get("discord_id"),
+                            f"⏰ **Your tournament starts in ~{int(mins_out)} minutes.** "
+                            f"Open ROUNDS now and sit at the main menu — the mod does the rest.", dm_key))
                         await asyncio.sleep(0.1)
             except Exception as e:
                 print(f"[TOURNAMENT-POLL] prestart parse: {e}")
         # locked -> running -> channel announce. "Round 1 is live" reads as
         # "being played right now" for sync; for async it only means the round-1
         # pairings exist and their deadlines have started counting.
-        if prev == "locked" and status == "running":
+        if status == "running" and _told(f"{tid}:locked") and not _told(f"{tid}:started"):
             if kind == "async":
-                await _announce_in_channel(
+                sent = await _announce_in_channel(
                     f"**Async tournament started.** Round 1 pairings are up — each match has "
                     f"{ASYNC_DEADLINE_DAYS} days. Players: check your DMs for your opponent, "
-                    f"agree a time, and play a private lobby together."
-                )
+                    f"agree a time, and play a private lobby together.",
+                    f"{tid}:started")
             else:
-                await _announce_in_channel("**Tournament started.** Round 1 is live.")
+                sent = await _announce_in_channel("**Tournament started.** Round 1 is live.", f"{tid}:started")
+            if sent:
+                _memory.mark(_TOURNAMENTS, f"{tid}:started")
         # Any state: DM players whose match just became scheduled/ready
         if status == "running":
             for m in t.get("matches", []):
@@ -14519,22 +15220,28 @@ async def poll_tournaments():
                 # next + a live Discord countdown, and how to skip the break.
                 if m.get("status") == "scheduled" and kind != "async":
                     mid_s = m["match_id"]
-                    if mid_s not in _notified_match_scheduled:
-                        _notified_match_scheduled.add(mid_s)
+                    p1_due, p2_due = _dm_due(f"{mid_s}:next:p1"), _dm_due(f"{mid_s}:next:p2")
+                    if p1_due or p2_due:
                         sr_unix = _unix_ts(m.get("scheduled_ready_at"))
                         when = f"<t:{sr_unix}:R>" if sr_unix else "in a few minutes"
                         rd = m.get("round") or "?"
                         sp1d = m.get("p1_discord_id"); sp2d = m.get("p2_discord_id")
                         sp1n = m.get("p1_name") or "opponent"
                         sp2n = m.get("p2_name") or "opponent"
-                        await _dm_user(sp1d,
-                                       f"🕐 **Next up: vs {_escape_md(sp2n)}** (round {rd}). Your match starts {when} — "
-                                       f"short breather, no rush. Want to play right away? You BOTH press "
-                                       f"**Play Now** in F5 → Tournaments and it starts immediately.")
-                        await _dm_user(sp2d,
-                                       f"🕐 **Next up: vs {_escape_md(sp1n)}** (round {rd}). Your match starts {when} — "
-                                       f"short breather, no rush. Want to play right away? You BOTH press "
-                                       f"**Play Now** in F5 → Tournaments and it starts immediately.")
+                        if p1_due:
+                            _dm_done(f"{mid_s}:next:p1", await _dm_user(
+                                sp1d,
+                                f"🕐 **Next up: vs {_escape_md(sp2n)}** (round {rd}). Your match starts {when} — "
+                                f"short breather, no rush. Want to play right away? You BOTH press "
+                                f"**Play Now** in F5 → Tournaments and it starts immediately.",
+                                f"{mid_s}:next:p1"))
+                        if p2_due:
+                            _dm_done(f"{mid_s}:next:p2", await _dm_user(
+                                sp2d,
+                                f"🕐 **Next up: vs {_escape_md(sp1n)}** (round {rd}). Your match starts {when} — "
+                                f"short breather, no rush. Want to play right away? You BOTH press "
+                                f"**Play Now** in F5 → Tournaments and it starts immediately.",
+                                f"{mid_s}:next:p2"))
                     continue
                 if m.get("status") != "ready":
                     continue
@@ -14576,8 +15283,7 @@ async def poll_tournaments():
                     except Exception as e:
                         print(f"[TOURNAMENT-POLL] nag parse: {e}")
         # Completion: grant trophies + announce
-        if status == "completed" and tid not in _notified_completed:
-            _notified_completed.add(tid)
+        if status == "completed" and not _told(f"{tid}:complete"):
             # Aug 31 (Sid): Discord ROLE rewards only for tournaments with 16+
             # players — smaller brackets keep prizes, achievements and the
             # announcement, but hand out no roles (winner/runner-up/third AND
@@ -14590,14 +15296,16 @@ async def poll_tournaments():
                 _role_n = sum(1 for s in t.get("signups", [])
                               if not s.get("is_speculative"))
             _roles_granted = _role_n >= 16
+            _roles_owed = 0
             if _roles_granted:
-                await _grant_trophy(t, t.get("winner_signup_id"), TROPHY_ROLE_1)
-                await _grant_trophy(t, t.get("runner_up_signup_id"), TROPHY_ROLE_2)
-                await _grant_trophy(t, t.get("third_place_signup_id"), TROPHY_ROLE_3)
-                await _grant_participant(t)
+                _roles_owed = await _settle_tournament_roles(t)
             else:
                 print(f"[TOURNAMENT-POLL] {tid}: {_role_n} players (<16) — "
                       f"no trophy/participant roles for this bracket")
+            if _told(f"{tid}:complete:post"):
+                if not _roles_owed:
+                    _memory.mark(_TOURNAMENTS, f"{tid}:complete")
+                return
             # Build podium announcement: PRESENT ranks only (fence r3 find
             # 8). A forfeit- or bye-decided final can complete with a partial
             # or empty podium, and the server pays nothing for a missing
@@ -14631,16 +15339,28 @@ async def poll_tournaments():
             if ranks:
                 tail = (f"  (at {pp} players{_roles_txt})" if amounts_known
                         else f"  (prizes{_roles_txt}; amounts unavailable from this API version)")
-                await _announce_in_channel(
-                    "**Tournament complete.**  " + " · ".join(ranks) + tail)
+                sent = await _announce_in_channel(
+                    "**Tournament complete.**  " + " · ".join(ranks) + tail, f"{tid}:complete:post")
             else:
                 # Neutral copy (fence r4 find 5): a null podium has several
                 # causes (withdrawal- or forfeit-decided finals, flagged
                 # seats, provenance vetoes) and this surface cannot tell them
                 # apart, so it names none of them.
-                await _announce_in_channel(
+                sent = await _announce_in_channel(
                     "**Tournament complete.** No podium was awarded, so no "
-                    "prizes were paid.")
+                    "prizes were paid.", f"{tid}:complete:post")
+            if sent:
+                _memory.mark(_TOURNAMENTS, f"{tid}:complete:post")
+                if not _roles_owed:
+                    _memory.mark(_TOURNAMENTS, f"{tid}:complete")
+
+    for t in tournaments:
+        # One that cannot be read holds back no other. What it has been told is
+        # marked step by step, so the next tick goes on where it stopped.
+        try:
+            await tell(t)
+        except Exception as e:
+            print(f"[TOURNAMENT-POLL] {t['tournament_id']} skipped this tick: {type(e).__name__}: {e}")
 
 
 def _dm_opponent_rate_ok(discord_id):
@@ -14717,6 +15437,7 @@ async def dm_opponent(ctx, *, message: str):
         return
     sender = getattr(ctx.author, "global_name", None) or ctx.author.name
     body = f"**[Tournament Relay from {_escape_md(sender)}]** {_escape_text(message, 1500)}"
+    await _maybe_defer(ctx, private=True)
     ok = await _dm_user(opp_id, body)
     if ok:
         await ctx.reply(f"Relayed to {_escape_md(opp_name)}.", ephemeral=True)
@@ -14727,12 +15448,11 @@ async def dm_opponent(ctx, *, message: str):
 @tasks.loop(hours=1)
 async def nag_pending_async_matches():
     """DM players whose async tournament match has been 'ready' for more than
-    3 days without completing — at most once per match per UTC day (the
-    _notified_nag_date dedup). Hourly cadence, not daily (Codex fix-batch
-    find 3): a 24h loop's first tick raced the empty watch cache at startup
-    and could sleep straight past a match's final day. HONEST LIMIT: the
-    dedup is process memory, so a bot restart mid-day can repeat that day's
-    nag once — accepted; deploys are occasional and the cost is one DM."""
+    3 days without completing — at most once per match per UTC day (marked in
+    _memory after the two messages, so a stop between them can repeat one).
+    Hourly cadence, not daily (Codex fix-batch find 3): a 24h loop's first
+    tick raced the empty watch cache at startup and could sleep straight past
+    a match's final day."""
     if not _watch_cache:
         return
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -14756,19 +15476,19 @@ async def nag_pending_async_matches():
             if (now - ready_since).total_seconds() < 3 * 86400:
                 continue
             # Dedup per day
-            if _notified_nag_date.get(mid) == today:
+            if _memory.has(_TOURNAMENT_NAGS, f"{mid}:{today}"):
                 continue
-            _notified_nag_date[mid] = today
             p1d, p2d = m.get("p1_discord_id"), m.get("p2_discord_id")
             p1n = m.get("p1_name") or "opponent"
             p2n = m.get("p2_name") or "opponent"
             dl_str = _fmt_pt_rel(m.get("deadline_at"))
             await _dm_user(p1d, f"**Async match still pending**: vs **{_escape_md(p2n)}**. Deadline: {dl_str}. "
                                  f"Use `/dm-opponent` to agree a time, then just play a private "
-                                 f"lobby together — it records automatically.")
+                                 f"lobby together — it records automatically.", f"nag:{mid}:{today}:p1")
             await _dm_user(p2d, f"**Async match still pending**: vs **{_escape_md(p1n)}**. Deadline: {dl_str}. "
                                  f"Use `/dm-opponent` to agree a time, then just play a private "
-                                 f"lobby together — it records automatically.")
+                                 f"lobby together — it records automatically.", f"nag:{mid}:{today}:p2")
+            _memory.mark(_TOURNAMENT_NAGS, f"{mid}:{today}")
             nagged += 1
             await asyncio.sleep(0.2)
     if nagged:
@@ -14786,7 +15506,13 @@ async def nag_pending_async_matches():
 # NOT by live View callbacks — a View object dies with the process, the
 # custom_id in the message does not.
 
-_tavail_seen_notice_ids = set()  # process-lifetime re-ack guard
+# "<notice id>:<revision>" -> True for a notice that was sent (or refused by
+# Discord) and whose ack has not landed, kept over a restart (bot_memory.py):
+# written right after the message, dropped with the ack, which goes out once
+# for a page of up to twenty. A notice nothing was sent for is not kept: the
+# next tick finds the same again, and a newer bot may know the kind this one
+# skips.
+_tavail_seen_notice_ids = KeptIds(_memory, "tournament-notices")
 _tavail_held = {}  # sync tournament id -> the tally its held availability checks were last logged at (row 32)
 
 
@@ -15286,9 +16012,12 @@ async def _ack_tournament_notices(entries):
     their acks carry the payload match_id the bot actually rendered and the
     server acks via compare-and-set: a stale ack against a re-armed row fails
     and the new payload is re-fetched next tick. revision None = legacy
-    id-only ack (availability_check rows never re-arm)."""
-    if not entries or http_session is None or not API_SECRET_KEY:
-        return
+    id-only ack (availability_check rows never re-arm).
+    True when the server took the ack (also when there was nothing to say)."""
+    if not entries:
+        return True
+    if http_session is None or not API_SECRET_KEY:
+        return False
     try:
         ids, revs = [], {}
         for nid, rev in entries:
@@ -15304,10 +16033,12 @@ async def _ack_tournament_notices(entries):
             headers={"X-Internal-Key": API_SECRET_KEY},
             timeout=aiohttp.ClientTimeout(total=8),
         ) as resp:
-            if resp.status != 200:
-                print(f"[TAVAIL] ack failed: {resp.status} {(await resp.text())[:120]}")
+            if resp.status == 200:
+                return True
+            print(f"[TAVAIL] ack failed: {resp.status} {(await resp.text())[:120]}")
     except Exception as ex:
         print(f"[TAVAIL] ack error: {ex}")
+    return False
 
 
 async def _tavail_still_live(nid):
@@ -15415,8 +16146,8 @@ async def poll_tournament_notices():
                 _seen_rev = f"{rev}:{payload.get('deadline_epoch') or ''}"
             skey = f"{nid}:{_seen_rev}"
             if skey in _tavail_seen_notice_ids:
-                # Handled this process-lifetime — earlier ack must have failed;
-                # re-ack (same revision), don't re-DM.
+                # Sent already, in this process or in one before it: its ack did
+                # not land. Re-ack (same revision), don't re-DM.
                 to_ack.append((nid, rev))
                 continue
             if (ntype != "availability_check" and not _is_match_kind
@@ -15425,7 +16156,6 @@ async def poll_tournament_notices():
                 # Contract: skip-and-log (never crash the loop), and ack so it
                 # doesn't come back every 30s forever.
                 print(f"[TNOTICE] unknown notice kind '{ntype}' (id {nid}) — ack-skipping")
-                _tavail_seen_notice_ids.add(skey)
                 to_ack.append((nid, rev))
                 continue
             # deadline_checkin also carries these in its payload, but the
@@ -15451,7 +16181,6 @@ async def poll_tournament_notices():
                 _deliverable = bool(did)
             if not _deliverable:
                 # Unlinked player / malformed row — permanently undeliverable.
-                _tavail_seen_notice_ids.add(skey)
                 to_ack.append((nid, rev))
                 continue
             view = None
@@ -15478,7 +16207,6 @@ async def poll_tournament_notices():
                     if tally["tournament_id"] != str(tid) or tally["status"] != "voting":
                         print(f"[TAVAIL] availability check {nid} for tournament {str(tid)[:8]} dropped:"
                               " it is no longer the sync tournament in voting")
-                        _tavail_seen_notice_ids.add(skey)
                         to_ack.append((nid, rev))
                         continue
                     if tally["votes"] < tally["min_players"]:
@@ -15516,7 +16244,6 @@ async def poll_tournament_notices():
             try:
                 user = bot.get_user(int(did)) or await bot.fetch_user(int(did))
             except discord.NotFound:
-                _tavail_seen_notice_ids.add(skey)
                 to_ack.append((nid, rev))
                 continue
             except Exception as ex:
@@ -15543,7 +16270,10 @@ async def poll_tournament_notices():
                 # allowed_mentions on every send (#261) — the match-result
                 # embeds carry player-authored names.
                 await user.send(content=content, embed=embed, view=view,
-                                allowed_mentions=discord.AllowedMentions.none())
+                                allowed_mentions=discord.AllowedMentions.none(),
+                                nonce=_tavail_seen_notice_ids.nonce(skey))
+                _tavail_seen_notice_ids[skey] = True
+                to_ack.append((nid, rev))
                 if ntype == "availability_check":
                     # A FRESH prompt starts a fresh decision: reset the
                     # withdrawal memo, but only one stamped before this
@@ -15555,8 +16285,6 @@ async def poll_tournament_notices():
                     print(f"[TDLC] deadline check-in → {user} for match {str(match_id)[:8]}")
                 else:
                     print(f"[TNOTICE] {ntype} → {user} for tournament {str(tid)[:8]}")
-                _tavail_seen_notice_ids.add(skey)
-                to_ack.append((nid, rev))
             except (discord.Forbidden, discord.NotFound):
                 # DMs closed / account deleted between fetch and send —
                 # permanently undeliverable; ack (Codex r1 find 10: NotFound
@@ -15564,15 +16292,18 @@ async def poll_tournament_notices():
                 # retry every 30s forever and its stuck row helps fill the
                 # feed's LIMIT 20 page against newer notices).
                 print(f"[TAVAIL] {did} undeliverable (DMs closed or account gone) — acking")
-                _tavail_seen_notice_ids.add(skey)
+                _tavail_seen_notice_ids[skey] = True
                 to_ack.append((nid, rev))
             except Exception as ex:
                 # Transient (rate limit / gateway blip) — no ack, retried next poll.
                 print(f"[TAVAIL] DM to {did} failed: {ex}")
             await asyncio.sleep(0.15)
-        if len(_tavail_seen_notice_ids) > 2000:
-            _tavail_seen_notice_ids.clear()
-        await _ack_tournament_notices(to_ack)
+        # An id goes only with an ack the server took (every revision of it:
+        # the server hands out a notice's newest alone), so the map holds what
+        # is unacked and nothing else, and needs no limit.
+        if await _ack_tournament_notices(to_ack):
+            acked = {str(nid) for nid, _rev in to_ack}
+            _tavail_seen_notice_ids.forget([k for k in _tavail_seen_notice_ids if k.partition(":")[0] in acked])
     except Exception as ex:
         print(f"poll_tournament_notices error: {ex}")
 
@@ -15586,20 +16317,17 @@ async def before_tournament_notices():
 # Rows are inserted by migrations/admin SQL; this loop DMs the linked player.
 # Durable ack pattern (learning #105); the server serializes the pk as
 # "dm_id" and this reads the same key (learning #152).
-# dm_id -> (undeliverable, discord_message_id or None). A SET was not
-# enough (H4): a re-ack after a failed ack has to reproduce the SAME outcome
-# and the SAME message id, or a row whose DM was refused gets re-acked as
-# delivered, and a relay loses the mapping its "Reply to this message"
-# footer depends on.
-_pdm_seen: dict = {}
-
-# dm_ids whose most recent ack did NOT land. The >2000 trim used to run
-# unconditionally, so a rollover that coincided with a failing ack forgot a
-# just-delivered row while the server still had it queued -- and the next
-# poll DMed it again. A duplicate with no crash involved is wider than the
-# at-least-once window this queue documents, so the trim keeps exactly the
-# rows still waiting to be acked.
-_pdm_unacked: set = set()
+# dm_id -> undeliverable. A SET was not enough (H4): a re-ack after a failed
+# ack has to reproduce the SAME outcome, or a row whose DM was refused gets
+# re-acked as delivered.
+#
+# It holds the rows whose ack has not landed, over a restart as well
+# (bot_memory.py): written right after the DM, dropped with the ack, which
+# goes out once for a page of up to twenty. A row forgotten while the server
+# still has it queued is a second DM, and a row the server has acked is never
+# handed out again, so an ack that landed is the one thing that ends an entry
+# and the map needs no limit of its own.
+_pdm_seen = KeptIds(_memory, "pending-dms")
 
 # NO process map from Discord message id to mail. There used to be two --
 # one keyed by message id, one by Discord id -- because the server could only
@@ -15696,8 +16424,8 @@ async def poll_pending_dms():
                     continue
                 reached.add(str(did_key))
                 if did_key in _pdm_seen:
-                    # Handled this process-lifetime — earlier ack must have
-                    # failed; re-ack, don't re-DM.
+                    # Handled already, in this process or in one before it: its
+                    # ack did not land. Re-ack, don't re-DM.
                     (dead if _pdm_seen[did_key] else delivered).append(did_key)
                     continue
                 discord_id = d.get("discord_id")
@@ -15753,13 +16481,14 @@ async def poll_pending_dms():
                           f"not sent; it and the rest of this batch go back uncharged")
                     break
                 try:
-                    sent = await user.send(content[:2000])
-                    print(f"[PDM] dm {did_key} → {user} ({d.get('display_name') or d.get('steam_id')})")
+                    sent = await user.send(content[:2000], nonce=_pdm_seen.nonce(did_key))
                     # The DM text carries its own thread code, so nothing
-                    # about the message that just went out needs recording:
-                    # a reply to it resolves from what the player can see.
+                    # about the message that just went out needs recording
+                    # but that it went out: a reply to it resolves from what
+                    # the player can see.
                     _pdm_seen[did_key] = False
                     delivered.append(did_key)
+                    print(f"[PDM] dm {did_key} → {user} ({d.get('display_name') or d.get('steam_id')})")
                 except discord.Forbidden:
                     print(f"[PDM] {discord_id} has DMs closed — flagging undeliverable")
                     _pdm_seen[did_key] = True
@@ -15784,7 +16513,7 @@ async def poll_pending_dms():
             # made the credit-back unreachable, not merely rare.
             print(f"[PDM] batch cut short after {len(reached)} of "
                   f"{len(handed)} row(s): {ex}")
-        # Ack FIRST, then trim. Clearing before the ack meant a failed ack
+        # Ack FIRST, then forget. Clearing before the ack meant a failed ack
         # right after a clear reposted the whole batch -- a duplicate with
         # no crash involved, which is wider than the at-least-once window
         # this queue documents.
@@ -15811,24 +16540,11 @@ async def poll_pending_dms():
             await _ack_pending_dms([], not_attempted_ids=unreached,
                                    claims=claim_of)
         for keys, landed in ((delivered, ok_live), (dead, ok_dead)):
-            for k in keys:
-                if landed:
-                    _pdm_unacked.discard(k)
-                else:
-                    _pdm_unacked.add(k)
-        # An unacked id the server has stopped handing back is retired --
-        # it hit the cap, or another path acked it. Nothing will ever
-        # mention it again, so keeping it would grow this set until
-        # restart. Anything still queued reappears in `handed`.
-        _pdm_unacked.intersection_update(set(handed) | set(_pdm_unacked) & reached)
-        if len(_pdm_seen) > 2000:
             # Forget only what the server has confirmed. Anything still
-            # unacked is a row the next poll will hand back, and its
-            # recorded outcome is the only thing stopping a second DM.
-            keep = {k: v for k, v in _pdm_seen.items() if k in _pdm_unacked}
-            _pdm_seen.clear()
-            _pdm_seen.update(keep)
-            _pdm_unacked.intersection_update(set(_pdm_seen))
+            # unacked is a row a later poll will hand back, and its recorded
+            # outcome is the only thing stopping a second DM.
+            if landed:
+                _pdm_seen.forget(keys)
     except Exception as ex:
         print(f"poll_pending_dms error: {ex}")
 
@@ -15840,12 +16556,19 @@ async def poll_pending_dms():
 # precomputed "expires_unix" — this reads the exact same keys (learning
 # #152). Own fully-guarded loop (learning #129): one bad row / one Discord
 # hiccup can never kill the loop or another output.
-_lfp_seen_ids: set = set()
+# ping_id -> True for a ping that was posted and whose ack has not landed, kept
+# over a restart (bot_memory.py): written right after the post, dropped with
+# the ack. The ack goes out once, after a page of up to twenty posts, so a stop
+# before it would ping a role again for each of them.
+_lfp_seen_ids = KeptIds(_memory, "lfp-pings")
 
 
 async def _ack_lfp_pings(ping_ids, undeliverable=False):
-    if not ping_ids or http_session is None or not API_SECRET_KEY:
-        return
+    """True when the server took the ack (also when there was nothing to say)."""
+    if not ping_ids:
+        return True
+    if http_session is None or not API_SECRET_KEY:
+        return False
     try:
         async with http_session.post(
             f"{API_BASE_URL}/api/v1/internal/lfp-pings/ack",
@@ -15853,10 +16576,12 @@ async def _ack_lfp_pings(ping_ids, undeliverable=False):
             headers={"X-Internal-Key": API_SECRET_KEY},
             timeout=aiohttp.ClientTimeout(total=8),
         ) as resp:
-            if resp.status != 200:
-                print(f"[LFP] ack failed: {resp.status} {(await resp.text())[:120]}")
+            if resp.status == 200:
+                return True
+            print(f"[LFP] ack failed: {resp.status} {(await resp.text())[:120]}")
     except Exception as ex:
         print(f"[LFP] ack error: {ex}")
+    return False
 
 
 # ── Role pings: did they notify anyone? (LFP-PING-1) ──────────────────────────
@@ -16345,15 +17070,16 @@ async def poll_lfp_pings():
             if ping_id is None:
                 continue
             if ping_id in _lfp_seen_ids:
-                # Handled this process-lifetime — an earlier ack must have
-                # failed; re-ack, don't re-post.
+                # Posted already, in this process or in one before it: its ack
+                # did not land. Re-ack, don't re-post.
                 posted.append(ping_id)
                 continue
             discord_id = ping.get("discord_id")
             if not discord_id:
                 # Unlinked player (the POST gate normally blocks this) —
                 # permanently undeliverable so the LIMIT-20 window can't starve.
-                _lfp_seen_ids.add(ping_id)
+                # Nothing was posted, so nothing is remembered: a tick after a
+                # failed ack finds the same again.
                 dead.append(ping_id)
                 continue
             if channel is None:
@@ -16439,8 +17165,9 @@ async def poll_lfp_pings():
                     suppress_embeds=True,
                     allowed_mentions=discord.AllowedMentions(
                         everyone=False, roles=list(ping_roles) if ping_roles else False, users=False),
+                    nonce=_lfp_seen_ids.nonce(ping_id),
                 )
-                _lfp_seen_ids.add(ping_id)
+                _lfp_seen_ids[ping_id] = True
                 posted.append(ping_id)
                 print(f"[LFP] posted ping {ping_id} for {display_name}")
             except discord.Forbidden:
@@ -16457,16 +17184,11 @@ async def poll_lfp_pings():
                 for kind, configured, roles_k, word_k, dv_k in kinds:
                     await _ping_after_send(kind, ping_id, configured, roles_k, word_k, dv_k, channel, sent)
             await asyncio.sleep(0.2)
-        if len(_lfp_seen_ids) > 2000:
-            # Overflow prune must RETAIN this tick's ids: an unconditional
-            # clear() drops posted-but-unacked ids, so if the ack below then
-            # fails the server re-serves them next tick and they'd re-post as
-            # duplicate role pings. Every re-servable id is in this tick's
-            # posted/dead lists (a prior-tick failed ack is re-served and
-            # re-appended to posted above), so intersecting bounds the set
-            # without evicting anything at risk.
-            _lfp_seen_ids.intersection_update(set(posted) | set(dead))
-        await _ack_lfp_pings(posted, undeliverable=False)
+        # An id goes only with an ack the server took: until then the row is
+        # served again, and a forgotten id would ping its role a second time.
+        # So the map holds what is unacked and nothing else, and needs no limit.
+        if await _ack_lfp_pings(posted, undeliverable=False):
+            _lfp_seen_ids.forget(posted)
         await _ack_lfp_pings(dead, undeliverable=True)
     except Exception as ex:
         print(f"poll_lfp_pings error: {ex}")
@@ -17381,7 +18103,7 @@ def _build_tournament_board_embed(t, kind: str, tally=None) -> discord.Embed:
     elif status == "locked":
         # An async lock has no start instant to show: lock_tournament sets
         # scheduled_start_ts = now purely to make the next tick flip
-        # locked->running (tournaments.py:940), so rendering it as "starts X"
+        # locked->running (tournaments.py::lock_tournament `t.scheduled_start_ts = now`), so rendering it as "starts X"
         # tells players to be somewhere at a time that has already passed.
         if kind == "sync":
             lines.append(f"**Status: Locked** — starts {_fmt_pt(t.get('scheduled_start_ts'))}")
@@ -17514,10 +18236,10 @@ async def _publish_tournament_board():
         except Exception as e:
             print(f"[TBOARD] channel {SCR_TOURNAMENTS_CHANNEL} unreachable: {e}")
             return
-    tournaments = (_watch_cache or {}).get("tournaments") or []
-    if not tournaments and http_session is not None and API_SECRET_KEY:
-        # Cold cache (fresh restart, before poll_tournaments' first tick) is
-        # indistinguishable from "no tournaments" — fetch directly to be sure.
+    watch = _watch_cache
+    if "tournaments" not in (watch or {}) and http_session is not None and API_SECRET_KEY:
+        # Nothing read yet (fresh restart, before poll_tournaments' first good
+        # answer): fetch directly.
         try:
             async with http_session.get(
                 f"{API_BASE_URL}/api/v1/tournaments/internal/watch",
@@ -17525,9 +18247,14 @@ async def _publish_tournament_board():
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as resp:
                 if resp.status == 200:
-                    tournaments = (await resp.json()).get("tournaments") or []
+                    watch = await resp.json()
         except Exception as e:
             print(f"[TBOARD] direct watch fetch failed: {e}")
+    tournaments = watch.get("tournaments") if isinstance(watch, dict) else None
+    if not isinstance(tournaments, list):
+        # Not read is not "no active tournament": say nothing about it.
+        print("[TBOARD] the tournaments could not be read -- board left as it is until they can")
+        return
 
     def pick(kind):
         # At most one active tournament per kind exists; prefer it, else show
@@ -17651,7 +18378,12 @@ async def before_tournament_board():
 # Bet buttons fire /api/v1/discord-bets which requires the user's Discord
 # account to be linked via !link first. Mirrors the in-game live-bets panel
 # but visible to anyone in the Discord (no mod required to bet).
-live_bet_messages = {}  # series_id -> message_id (in LIVE_BETS_CHANNEL)
+# Which message shows which game is kept in _memory (KeptIds), here and in the
+# 2v2, FFA and lobby maps below: after a restart the first poll edits the post
+# that is there instead of sending a second one, and that edit gives it the
+# buttons of this process, which answer from then on (discord.py ties a view to
+# the message it was sent or edited with).
+live_bet_messages = KeptIds(_memory, "bet-posts-1v1")  # series_id -> message_id (in LIVE_BETS_CHANNEL)
 LIVE_BET_AMOUNTS = (100, 500, 2000)
 
 # Bug 226 companion: last content signature per posted board message, one map
@@ -17661,8 +18393,12 @@ LIVE_BET_AMOUNTS = (100, 500, 2000)
 # lines in 6 min of bot log) even when nothing on any board had changed.
 # Fix: skip the fetch+PATCH entirely when the rendered embed + view inputs
 # are identical to the last SUCCESSFUL edit, and stagger the loop cadences
-# (15/20/25s). In-memory like the message maps — a restart posts fresh
-# messages anyway.
+# (15/20/25s). In-memory, unlike the message maps: after a restart every post
+# must be edited once, for its buttons.
+# A send stores no signature, so the next poll edits every new post once: when
+# the first try's answer was lost, the second one is answered with the first
+# post (BotMemory.nonce), whose buttons are those of a view nobody holds. The
+# nonce names the post it replaces too, so one deleted by hand is made anew.
 live_bet_last_sig = {}
 team_live_bet_last_sig = {}
 ffa_live_bet_last_sig = {}
@@ -17697,6 +18433,20 @@ def _bet_board_sig(embed: discord.Embed, view_bits) -> str:
             + "|" + repr(view_bits)
     except Exception:
         return ""
+
+
+def _bet_post_closed(msg) -> dict:
+    """The edit for a bet post whose game has left the feed: no buttons, and
+    the post's own text with its betting line replaced, so that it does not go
+    on saying "bets open" with nothing to press."""
+    change = {"view": None}
+    if getattr(msg, "embeds", None):
+        em = msg.embeds[0].copy()
+        lines = [ln for ln in (em.description or "").split("\n") if not ln.startswith(("🔒", "🟢", "⏳", "_Bet "))]
+        em.description = "\n".join(lines).strip() + "\n\n🔒 Betting closed"
+        em.color = 0x666666
+        change["embed"] = em
+    return change
 
 
 class LiveBetView(discord.ui.View):
@@ -17761,28 +18511,19 @@ async def _place_discord_bet(interaction: discord.Interaction, series_id: str,
                              bet_on_steam: str, side_name: str, amount: int,
                              vs_name: str = "", tour_tag: str = ""):
     """Shared bet-placement path for preset buttons + the custom modal."""
-    await _bet_ack(interaction)
-    try:
-        result = await api_post(
-            "/discord-bets",
-            params={
-                "discord_user_id": str(interaction.user.id),
-                "series_id": series_id,
-                "bet_on_steam_id": bet_on_steam,
-                "amount": amount,
-            },
-        )
-    except Exception as e:
-        await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
+    if not await _bet_ack(interaction):
         return
-    if not result:
-        await _bet_reply(interaction, "Bet failed: backend unreachable.")
-        return
-    # r2 find 2: these two used interaction.response.* AFTER the defer above,
-    # which raises InteractionResponded and swallowed the error entirely.
-    err = _discord_bet_error(result)
-    if err:
-        await _bet_reply(interaction, f"❌ {err}")
+    instead = await _bet_place(
+        "/discord-bets",
+        {
+            "discord_user_id": str(interaction.user.id),
+            "series_id": series_id,
+            "bet_on_steam_id": bet_on_steam,
+            "amount": amount,
+        },
+        board=series_id)
+    if instead:
+        await _bet_reply(interaction, instead)
         return
     vs_part = f" (vs {_escape_md(vs_name)}, series `{series_id[:8]}`)" if vs_name else f" (series `{series_id[:8]}`)"
     _tour = f" — 🏆 {tour_tag}" if tour_tag else ""
@@ -17814,15 +18555,79 @@ def _discord_bet_error(result) -> str | None:
     return None
 
 
-async def _bet_ack(interaction: discord.Interaction):
+async def _bet_ack(interaction: discord.Interaction) -> bool:
     """Acknowledge within Discord's 3s window so a slow backend cannot turn a
-    COMMITTED wager into "interaction failed" (review find 8). Safe to call
-    twice — a second defer on an already-acknowledged interaction raises and
-    is swallowed."""
+    COMMITTED wager into "interaction failed" (review find 8).
+
+    True when Discord has the acknowledgement, from this call or an earlier
+    one. False when it did not take it: the player then sees "interaction
+    failed" and can be told nothing more, so the caller places NO bet -- it
+    would be gold spent on a bet that looks refused."""
     try:
-        await interaction.response.defer(ephemeral=True, thinking=False)
-    except Exception:
-        pass
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True, thinking=False)
+        return True
+    except Exception as e:
+        print(f"[BETS] not acknowledged, no bet was sent: {type(e).__name__}: {e}")
+        return False
+
+
+# The player is told this only when neither an answer nor the server's record
+# could be had. It must not read like a refusal: the gold may be staked.
+BET_UNKNOWN = "Your bet may have gone through. Look at your bets in the game before you try again."
+
+
+def _bet_answered(result) -> bool:
+    """Whether api_post brought the server's own word on a bet. No answer at
+    all, or an error of the server (5xx), leaves open whether it was placed."""
+    if not result:
+        return False
+    status = result.get("status") if isinstance(result, dict) else None
+    return not (isinstance(status, int) and status >= 500)
+
+
+async def _bet_on_record(discord_user_id: str, board: str, game=None):
+    """(state, bet) of this player's bet on one board, as the server has it:
+    "found" with the row, "not found" when the list was read and holds none,
+    "no answer" when it could not be read. `game` is the FFA game number, the
+    list's "game N"."""
+    state, link = await _api_read(f"/players/by-discord/{discord_user_id}")
+    if state != "found":
+        return state, None      # not linked: no bet either
+    state, answer = await _api_read(f"/players/{link['steam_id']}/bets?limit=100")
+    if state != "found" or not isinstance(answer.get("bets"), list):
+        return "no answer", None
+    for bet in answer["bets"]:
+        if bet.get("series_id") == str(board) and (game is None or bet.get("series_score") == f"game {game}"):
+            return "found", bet
+    return "not found", None
+
+
+def _bet_recorded_text(bet) -> str:
+    return (f"✅ The server has your bet on record: **{int(bet.get('amount') or 0):,}g** on "
+            f"**{_escape_md(bet.get('bet_on_name') or '?')}**. One bet counts here, so there is nothing to try again.")
+
+
+async def _bet_place(path: str, params: dict, board: str = "", game=None):
+    """Place one bet. None when the request was answered "placed", else the
+    sentence to show instead.
+
+    An answer that was lost decides nothing: the bet may stand. So the server's
+    record is read, and a bet that it shows is named. The request is never sent
+    a second time from here. Between two requests the player can link another
+    account, or take a lobby bet back in the game, and the second one would
+    stake gold for a press that has had its bet. The player decides anew.
+
+    `board` is the series or lobby as the player's bet list names it; empty for
+    a lobby bet, which that list does not show before the host starts."""
+    result = await api_post(path, params=params)
+    if _bet_answered(result):
+        err = _discord_bet_error(result)
+        return f"❌ {err}" if err else None
+    print(f"[BETS] {path}: no answer, reading what the server has on record")
+    # A list without the bet proves nothing: the request may still be at work.
+    state, bet = await _bet_on_record(params["discord_user_id"], board, game) if board else ("no answer", None)
+    return _bet_recorded_text(bet) if state == "found" else BET_UNKNOWN
 
 
 async def _bet_reply(interaction: discord.Interaction, msg: str):
@@ -18041,25 +18846,21 @@ class TeamLiveBetModal(discord.ui.Modal):
 async def _place_discord_team_bet(interaction: discord.Interaction,
                                   parent: TeamLiveBetView, bet_on_team: int, amount: int):
     """Shared 2v2 placement path for preset buttons + the custom modal."""
-    await _bet_ack(interaction)
+    if not await _bet_ack(interaction):
+        return
     side_name = parent.t1_label if bet_on_team == 1 else parent.t2_label
     vs_name = parent.t2_label if bet_on_team == 1 else parent.t1_label
-    try:
-        result = await api_post(
-            "/discord-team-bets",
-            params={
-                "discord_user_id": str(interaction.user.id),
-                "team_series_id": parent.series_id,
-                "bet_on_team": bet_on_team,
-                "amount": amount,
-            },
-        )
-    except Exception as e:
-        await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
-        return
-    err = _discord_bet_error(result)
-    if err:
-        await _bet_reply(interaction, f"❌ {err}")
+    instead = await _bet_place(
+        "/discord-team-bets",
+        {
+            "discord_user_id": str(interaction.user.id),
+            "team_series_id": parent.series_id,
+            "bet_on_team": bet_on_team,
+            "amount": amount,
+        },
+        board=parent.series_id)
+    if instead:
+        await _bet_reply(interaction, instead)
         return
     # Name the MATCHUP, not just the side — the same reason the 1v1 path does
     # (bug #53): a player can be in more than one live series.
@@ -18105,10 +18906,10 @@ def _format_team_live_bet_embed(s: dict) -> discord.Embed:
 
 
 # series_id -> message_id for the 2v2 live-bets posts (separate map from 1v1).
-team_live_bet_messages = {}
+team_live_bet_messages = KeptIds(_memory, "bet-posts-2v2")
 
 
-ffa_live_bet_messages = {}
+ffa_live_bet_messages = KeptIds(_memory, "bet-posts-ffa")  # (lobby_id, game_number) -> message_id
 
 
 class FfaLiveBetView(discord.ui.View):
@@ -18175,31 +18976,31 @@ class FfaBetModal(discord.ui.Modal):
         if err:
             await _bet_reply(interaction, f"❌ {err}")
             return
-        params = {
-            "discord_user_id": str(interaction.user.id),
-            "lobby_id": self.lobby_id,
-            "bet_on_steam_id": self.bet_on_steam,
-            "amount": amount,
-        }
-        # The listing's game_number is what makes the bet land on the game the
-        # embed is showing. If it is absent the server picks the next unreported
-        # game itself — omitting is strictly safer than guessing a number that
-        # would bind the wager to the wrong game.
-        if self.game_number:
-            params["game_number"] = int(self.game_number)
-        await _bet_ack(interaction)
-        try:
-            result = await api_post("/discord-ffa-bets", params=params)
-        except Exception as e:
-            await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
+        # The game number binds the bet to the game the board shows. The api
+        # requires it (game_number, 1 or more) and picks no game by itself, so
+        # a board that carries none sends nothing.
+        if not self.game_number:
+            await _bet_reply(interaction, "❌ No bet was sent: this board does not say which game it is for. "
+                                          "Use the newest board, or bet in the game: F5 → Leaderboard.")
             return
-        perr = _discord_bet_error(result)
-        if perr:
-            await _bet_reply(interaction, f"❌ {perr}")
+        game_number = int(self.game_number)
+        if not await _bet_ack(interaction):
             return
-        game_part = f" (game {int(self.game_number)})" if self.game_number else ""
+        instead = await _bet_place(
+            "/discord-ffa-bets",
+            {
+                "discord_user_id": str(interaction.user.id),
+                "lobby_id": self.lobby_id,
+                "bet_on_steam_id": self.bet_on_steam,
+                "amount": amount,
+                "game_number": game_number,
+            },
+            board=self.lobby_id, game=game_number)
+        if instead:
+            await _bet_reply(interaction, instead)
+            return
         await _bet_reply(interaction,
-            f"✅ Bet placed: **{amount:,}g** on **{_escape_md(self.name)}**{game_part} "
+            f"✅ Bet placed: **{amount:,}g** on **{_escape_md(self.name)}** (game {game_number}) "
             f"in FFA lobby `{str(self.lobby_id)[:8]}`.",)
 
 
@@ -18308,21 +19109,20 @@ async def _poll_ffa_live_bets_once():
         ffa_live_bet_skip_counts[key] = 0
         try:
             if msg_id is None:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=ffa_live_bet_messages.nonce([key, msg_id]))
                 ffa_live_bet_messages[key] = msg.id
             else:
                 msg = await channel.fetch_message(msg_id)
                 await msg.edit(embed=embed, view=view)
-            ffa_live_bet_last_sig[key] = sig
+                ffa_live_bet_last_sig[key] = sig
         except discord.NotFound:
             # Finding 5: observed deletion — invalidate the cached signature
             # FIRST, so a failed repost below can't be signature-skipped for
             # another verify cycle.
             ffa_live_bet_last_sig.pop(key, None)
             try:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=ffa_live_bet_messages.nonce([key, msg_id]))
                 ffa_live_bet_messages[key] = msg.id
-                ffa_live_bet_last_sig[key] = sig
             except Exception as e:
                 print(f"[FFA-LIVE-BETS] re-post failed for {lid}: {e}")
         except Exception as e:
@@ -18334,7 +19134,7 @@ async def _poll_ffa_live_bets_once():
         try:
             if mid is not None:
                 msg = await channel.fetch_message(mid)
-                await msg.edit(view=None)
+                await msg.edit(**_bet_post_closed(msg))
             ffa_live_bet_messages.pop(key, None)
             ffa_live_bet_last_sig.pop(key, None)
             ffa_live_bet_skip_counts.pop(key, None)
@@ -18400,21 +19200,20 @@ async def _poll_team_live_bets_once():
         team_live_bet_skip_counts[sid] = 0
         try:
             if msg_id is None:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=team_live_bet_messages.nonce([sid, msg_id]))
                 team_live_bet_messages[sid] = msg.id
             else:
                 msg = await channel.fetch_message(msg_id)
                 await msg.edit(embed=embed, view=view)
-            team_live_bet_last_sig[sid] = sig
+                team_live_bet_last_sig[sid] = sig
         except discord.NotFound:
             # Finding 5: observed deletion — invalidate the cached signature
             # FIRST, so a failed repost below can't be signature-skipped for
             # another verify cycle.
             team_live_bet_last_sig.pop(sid, None)
             try:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=team_live_bet_messages.nonce([sid, msg_id]))
                 team_live_bet_messages[sid] = msg.id
-                team_live_bet_last_sig[sid] = sig
             except Exception as e:
                 print(f"[TEAM-LIVE-BETS] re-post failed for {sid}: {e}")
         except Exception as e:
@@ -18427,7 +19226,7 @@ async def _poll_team_live_bets_once():
         try:
             if mid is not None:
                 msg = await channel.fetch_message(mid)
-                await msg.edit(view=None)
+                await msg.edit(**_bet_post_closed(msg))
             team_live_bet_messages.pop(sid, None)
             team_live_bet_last_sig.pop(sid, None)
             team_live_bet_skip_counts.pop(sid, None)
@@ -18503,21 +19302,20 @@ async def _poll_live_bets_once():
         live_bet_skip_counts[sid] = 0
         try:
             if msg_id is None:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=live_bet_messages.nonce([sid, msg_id]))
                 live_bet_messages[sid] = msg.id
             else:
                 msg = await channel.fetch_message(msg_id)
                 await msg.edit(embed=embed, view=view)
-            live_bet_last_sig[sid] = sig
+                live_bet_last_sig[sid] = sig
         except discord.NotFound:
             # Message was deleted by hand — repost. Finding 5: invalidate the
             # cached signature FIRST, so a failed repost below can't be
             # signature-skipped for another verify cycle.
             live_bet_last_sig.pop(sid, None)
             try:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=live_bet_messages.nonce([sid, msg_id]))
                 live_bet_messages[sid] = msg.id
-                live_bet_last_sig[sid] = sig
             except Exception as e:
                 print(f"[LIVE-BETS] re-post failed for {sid}: {e}")
         except Exception as e:
@@ -18533,7 +19331,7 @@ async def _poll_live_bets_once():
         try:
             if mid is not None:
                 msg = await channel.fetch_message(mid)
-                await msg.edit(view=None)
+                await msg.edit(**_bet_post_closed(msg))
             live_bet_messages.pop(sid, None)
             live_bet_last_sig.pop(sid, None)
             live_bet_skip_counts.pop(sid, None)
@@ -18550,7 +19348,7 @@ async def _poll_live_bets_once():
 # a target (a 2v2 team pair, or one FFA player) and the odds are priced when
 # the host presses Start. This section posts one embed per bettable open
 # lobby with a target Select + amount Modal.
-lobby_bet_messages = {}   # (mode, lobby_id) -> message_id
+lobby_bet_messages = KeptIds(_memory, "bet-posts-lobby")   # (mode, lobby_id) -> message_id
 _LOBBY_BET_MODE_LABEL = {"team": "2v2", "ffa": "FFA", "ovt": "1v2"}
 
 
@@ -18787,24 +19585,19 @@ class LobbyBetModal(discord.ui.Modal):
         if err:
             await _bet_reply(interaction, f"❌ {err}")
             return
-        await _bet_ack(interaction)
-        try:
-            result = await api_post(
-                "/discord-lobby-bets",
-                params={
-                    "discord_user_id": str(interaction.user.id),
-                    "mode": self.mode,
-                    "lobby_id": self.lobby_id,
-                    "target_steams": self.target_steams,
-                    "amount": amount,
-                },
-            )
-        except Exception as e:
-            await _bet_reply(interaction, f"Bet failed: {_escape_text(str(e), 300)}")
+        if not await _bet_ack(interaction):
             return
-        perr = _discord_bet_error(result)
-        if perr:
-            await _bet_reply(interaction, f"❌ {perr}")
+        instead = await _bet_place(
+            "/discord-lobby-bets",
+            {
+                "discord_user_id": str(interaction.user.id),
+                "mode": self.mode,
+                "lobby_id": self.lobby_id,
+                "target_steams": self.target_steams,
+                "amount": amount,
+            })
+        if instead:
+            await _bet_reply(interaction, instead)
             return
         label = _LOBBY_BET_MODE_LABEL.get(self.mode, self.mode.upper())
         # The label is players' names: literal in this Markdown (round 5, F26).
@@ -18843,14 +19636,14 @@ async def _poll_lobby_bets_once():
         msg_id = lobby_bet_messages.get(key)
         try:
             if msg_id is None:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=lobby_bet_messages.nonce([key, msg_id]))
                 lobby_bet_messages[key] = msg.id
             else:
                 msg = await channel.fetch_message(msg_id)
                 await msg.edit(embed=embed, view=view)
         except discord.NotFound:
             try:
-                msg = await channel.send(embed=embed, view=view)
+                msg = await channel.send(embed=embed, view=view, nonce=lobby_bet_messages.nonce([key, msg_id]))
                 lobby_bet_messages[key] = msg.id
             except Exception as e:
                 print(f"[LOBBY-BETS] re-post failed for {key}: {e}")
@@ -18889,21 +19682,50 @@ async def _poll_lobby_bets_once():
 _gambler_pinged = set()
 _gambler_seeded = False
 _gambler_signup_checked = False
+_gambler_signup_due = 0.0       # time.monotonic() of the next check while none has worked
 _gambler_msg_id = None
+# The series the role was pinged for, and the signup message's id, kept across
+# a restart (bot_memory.py).
+_GAMBLER_PINGS = "gambler-pings"
+_GAMBLER_LOST_MAX = 2           # pings of one series that no answer of Discord's settled, over restarts too
+_GAMBLER_SIGNUP = "gambler-signup"
+
+
+def _gambler_roles(guild):
+    """The Gambler role(s) of this server, the oldest first, by the ONE lookup
+    the ping uses: a role the ping mentions is the role a reaction and
+    /gambler give and take."""
+    return _ping_role_resolve(guild.roles, GAMBLER_ROLE_NAME)[0]
 
 
 async def _ensure_gambler_signup_message():
-    """Find (after a restart) or post the 🎲 reaction-role signup message."""
+    """Find (after a restart) or post the 🎲 reaction-role signup message.
+    True when it stands; False = could not be found out or posted, ask again.
+    It posts only when the channel was READ and holds none: a read that failed
+    is not "there is none"."""
     global _gambler_msg_id
     if not GAMBLER_SIGNUP_CHANNEL_ID:
-        return
+        return True
     channel = bot.get_channel(GAMBLER_SIGNUP_CHANNEL_ID)
     if channel is None:
         try:
             channel = await bot.fetch_channel(GAMBLER_SIGNUP_CHANNEL_ID)
         except Exception as e:
             print(f"[GAMBLER] signup channel unavailable: {e}")
-            return
+            return False
+    # The message this bot remembers, however far up the channel it is by now.
+    kept = _memory.get(_GAMBLER_SIGNUP, GAMBLER_SIGNUP_CHANNEL_ID)
+    if kept:
+        try:
+            msg = await channel.fetch_message(int(kept))
+            _gambler_msg_id = msg.id
+            print(f"[GAMBLER] re-using signup message {msg.id}")
+            return True
+        except discord.NotFound:
+            pass                       # deleted: look for another, else post one
+        except Exception as e:
+            print(f"[GAMBLER] signup message not read: {e}")
+            return False
     # Re-find our own message so we don't post duplicates every restart.
     try:
         async for msg in channel.history(limit=50):
@@ -18911,14 +19733,16 @@ async def _ensure_gambler_signup_message():
                 ft = msg.embeds[0].footer.text if msg.embeds[0].footer else None
                 if ft and GAMBLER_SIGNUP_MARKER in ft:
                     _gambler_msg_id = msg.id
+                    _memory.put(_GAMBLER_SIGNUP, GAMBLER_SIGNUP_CHANNEL_ID, str(msg.id))
                     try:
                         await msg.add_reaction(GAMBLER_EMOJI)
                     except Exception:
                         pass
                     print(f"[GAMBLER] re-using signup message {msg.id}")
-                    return
+                    return True
     except Exception as e:
         print(f"[GAMBLER] history scan failed: {e}")
+        return False
     embed = discord.Embed(
         title="🎲 Gambler Role",
         description=(
@@ -18929,28 +19753,40 @@ async def _ensure_gambler_signup_message():
     )
     embed.set_footer(text=GAMBLER_SIGNUP_MARKER)
     try:
-        msg = await channel.send(embed=embed)
-        await msg.add_reaction(GAMBLER_EMOJI)
-        _gambler_msg_id = msg.id
-        print(f"[GAMBLER] posted signup message {msg.id} in {GAMBLER_SIGNUP_CHANNEL_ID}")
+        msg = await channel.send(
+            embed=embed, nonce=_memory.nonce(_GAMBLER_SIGNUP, f"{GAMBLER_SIGNUP_CHANNEL_ID}:{kept}"))
     except Exception as e:
         print(f"[GAMBLER] failed to post signup message: {e}")
+        return False
+    _gambler_msg_id = msg.id           # it stands, with or without the bot's own reaction
+    _memory.put(_GAMBLER_SIGNUP, GAMBLER_SIGNUP_CHANNEL_ID, str(msg.id))
+    print(f"[GAMBLER] posted signup message {msg.id} in {GAMBLER_SIGNUP_CHANNEL_ID}")
+    try:
+        await msg.add_reaction(GAMBLER_EMOJI)
+    except Exception as e:
+        print(f"[GAMBLER] no reaction on the signup message: {e}")
+    return True
 
 
 @tasks.loop(seconds=10)
 async def poll_gambler_pings():
     """Ping the Gambler role when a new match opens for betting."""
-    global _gambler_seeded, _gambler_signup_checked
-    if not _gambler_signup_checked:
-        _gambler_signup_checked = True
-        await _ensure_gambler_signup_message()
+    global _gambler_seeded, _gambler_signup_checked, _gambler_signup_due
+    if not _gambler_signup_checked and time.monotonic() >= _gambler_signup_due:
+        _gambler_signup_checked = await _ensure_gambler_signup_message()
+        _gambler_signup_due = time.monotonic() + 60
+    if _gambler_msg_id is not None:
+        _memory.put(_GAMBLER_SIGNUP, GAMBLER_SIGNUP_CHANNEL_ID, str(_gambler_msg_id))   # one write a day
     data = await api_get("/series/active")
-    if isinstance(data, list):
-        items = data
-    elif isinstance(data, dict):
-        items = data.get("series", []) or data.get("active", [])
-    else:
-        items = []
+    items = data
+    if isinstance(data, dict):
+        items = data.get("series", data.get("active"))
+    if not isinstance(items, list):
+        # Not read (api_get answers None), or an answer without the list: that
+        # is not "nothing is open". Change nothing: no seeding, no pruning, no
+        # ping. Read as an empty list, it made the next good read ping the role
+        # again for every open series, at each restart of the api.
+        return
     open_now = {}
     # Every series still live, INCLUDING ones whose bets are momentarily locked
     # while a game is being played. Used only for pruning the pinged-set below.
@@ -18965,15 +19801,22 @@ async def poll_gambler_pings():
         if s.get("bets_locked", False):
             continue
         open_now[str(sid)] = s
-    # First pass after startup seeds the seen-set WITHOUT pinging, so a bot
-    # restart doesn't mass-ping every match already in progress.
+    # First pass after startup: the bot remembers which of the live series it
+    # pinged for, so one that opened while it was away is pinged now and no
+    # other is. Without that memory (the first start of all, no durable folder)
+    # the pass seeds the seen-set WITHOUT pinging, so a restart doesn't
+    # mass-ping every match already in progress.
     if not _gambler_seeded:
         _gambler_seeded = True
-        # Seed with every LIVE series, not just the currently-bettable ones:
-        # restarting mid-game (bets locked) would otherwise leave the series
-        # unseeded and ping it the moment betting re-opened.
-        _gambler_pinged.update(live_now)
-        return
+        if _memory.known(_GAMBLER_PINGS):
+            _gambler_pinged.update(sid for sid in live_now if _memory.has(_GAMBLER_PINGS, sid))
+        else:
+            # Seed with every LIVE series, not just the currently-bettable ones:
+            # restarting mid-game (bets locked) would otherwise leave the series
+            # unseeded and ping it the moment betting re-opened.
+            _gambler_pinged.update(live_now)
+            _memory.start(_GAMBLER_PINGS, live_now)
+            return
     channel = bot.get_channel(LIVE_BETS_CHANNEL_ID)
     if channel is None:
         try:
@@ -18981,11 +19824,13 @@ async def poll_gambler_pings():
         except Exception:
             channel = None
     for sid, s in open_now.items():
-        if sid in _gambler_pinged:
+        # The store is asked too: it still knows a series that was missing from
+        # one good read and is back.
+        if sid in _gambler_pinged or _memory.has(_GAMBLER_PINGS, sid):
             continue
-        _gambler_pinged.add(sid)
         if channel is None:
-            continue
+            continue                          # still due: the next tick asks for the channel again
+        _gambler_pinged.add(sid)
         # LFP-PING-1 R5: the process's first Gambler ping waits for the gambler
         # startup line, at most PING_STARTUP_WAIT_S, then posts all the same.
         await _ping_startup_wait("gambler")
@@ -19021,9 +19866,25 @@ async def poll_gambler_pings():
                 allowed_mentions=discord.AllowedMentions(
                     everyone=False, users=False,
                     roles=list(ping_roles) if ping_roles else False),
+                nonce=_memory.nonce(_GAMBLER_PINGS, sid),
             )
         except Exception as e:
             print(f"[GAMBLER] ping failed for {sid}: {e}")
+            status = getattr(e, "status", None)
+            again = status not in (400, 403, 404)
+            if status is None or status >= 500:
+                # No answer, or a server error, which does not say what became
+                # of the message: the ping may stand in the channel, and each
+                # further try would mention the role again. Two tries, then done.
+                lost = _memory.get(_GAMBLER_PINGS, f"{sid}:lost", 0) + 1
+                _memory.put(_GAMBLER_PINGS, f"{sid}:lost", lost)
+                again = lost < _GAMBLER_LOST_MAX
+                if not again:
+                    print(f"[GAMBLER] {sid}: {lost} pings without an answer, not sent again")
+            if again:
+                _gambler_pinged.discard(sid)  # no refusal of Discord: due again at the next tick
+                continue
+        _memory.mark(_GAMBLER_PINGS, sid)     # after the send
         if sent is not None:
             # R3 and R4 (LFP-PING-1): what Discord's answer says, after the send.
             await _ping_after_send("gambler", sid, GAMBLER_ROLE_NAME, ping_roles, role_word, deliverable,
@@ -19050,8 +19911,8 @@ async def on_raw_reaction_add(payload):
     guild = bot.get_guild(payload.guild_id) if payload.guild_id else None
     if guild is None:
         return
-    role = discord.utils.get(guild.roles, name=GAMBLER_ROLE_NAME)
-    if role is None:
+    roles = _gambler_roles(guild)
+    if not roles:
         return
     member = payload.member or guild.get_member(payload.user_id)
     if member is None:
@@ -19060,7 +19921,7 @@ async def on_raw_reaction_add(payload):
         except Exception:
             return
     try:
-        await member.add_roles(role, reason="Gambler opt-in via reaction")
+        await member.add_roles(roles[0], reason="Gambler opt-in via reaction")
     except Exception as e:
         print(f"[GAMBLER] add_roles failed: {e}")
 
@@ -19074,8 +19935,8 @@ async def on_raw_reaction_remove(payload):
     guild = bot.get_guild(payload.guild_id) if payload.guild_id else None
     if guild is None:
         return
-    role = discord.utils.get(guild.roles, name=GAMBLER_ROLE_NAME)
-    if role is None:
+    roles = _gambler_roles(guild)
+    if not roles:
         return
     member = guild.get_member(payload.user_id)
     if member is None:
@@ -19084,7 +19945,7 @@ async def on_raw_reaction_remove(payload):
         except Exception:
             return
     try:
-        await member.remove_roles(role, reason="Gambler opt-out via reaction")
+        await member.remove_roles(*roles, reason="Gambler opt-out via reaction")
     except Exception as e:
         print(f"[GAMBLER] remove_roles failed: {e}")
 
@@ -19095,20 +19956,22 @@ async def cmd_gambler(ctx):
     if guild is None:
         await ctx.send("Use this in the server.", ephemeral=True)
         return
-    role = discord.utils.get(guild.roles, name=GAMBLER_ROLE_NAME)
-    if role is None:
+    roles = _gambler_roles(guild)
+    if not roles:
         await ctx.send(f"The '{GAMBLER_ROLE_NAME}' role doesn't exist in this server yet.", ephemeral=True)
         return
     member = ctx.author if isinstance(ctx.author, discord.Member) else guild.get_member(ctx.author.id)
     if member is None:
         await ctx.send("Couldn't resolve your membership.", ephemeral=True)
         return
+    await _maybe_defer(ctx, private=True)
     try:
-        if role in member.roles:
-            await member.remove_roles(role, reason="Gambler opt-out via /gambler")
+        held = [r for r in roles if r in member.roles]
+        if held:
+            await member.remove_roles(*held, reason="Gambler opt-out via /gambler")
             await ctx.send(f"🎲 Removed **{GAMBLER_ROLE_NAME}** — you won't be pinged on new bets.", ephemeral=True)
         else:
-            await member.add_roles(role, reason="Gambler opt-in via /gambler")
+            await member.add_roles(roles[0], reason="Gambler opt-in via /gambler")
             await ctx.send(f"🎲 You now have **{GAMBLER_ROLE_NAME}** — you'll be pinged when a bet opens.", ephemeral=True)
     except discord.Forbidden:
         await ctx.send("I can't manage that role — make sure my bot role is above the Gambler role.", ephemeral=True)
@@ -20614,8 +21477,52 @@ async def modlog_command(interaction: discord.Interaction, player: str,
                           sort.value if sort else "n")
 
 
+# ── One guard round every loop ───────────────────────────────────────────
+# A tasks.loop whose tick raises anything but a connection error stops for good:
+# nothing starts it again before the next deploy, and nothing says so but one
+# traceback. Many bodies guard themselves; this guards the ones that do not, and
+# every loop written from here on, in one place.
+_loop_failures = {}     # loop name -> ticks ended by an error since the start
+
+
+def _guarded_tick(coro):
+    """The loop body `coro` with one rule round it: an exception ends this tick,
+    with one line in the log, and the next tick runs at its usual time. That
+    goes for a connection error as well, which tasks.loop would have tried again
+    after a few seconds. A cancel is not an Exception and passes."""
+    import functools
+
+    @functools.wraps(coro)
+    async def tick(*args, **kwargs):
+        try:
+            return await coro(*args, **kwargs)
+        except Exception as ex:
+            name = coro.__name__
+            _loop_failures[name] = _loop_failures.get(name, 0) + 1
+            line, tb = 0, ex.__traceback__
+            while tb is not None:
+                if tb.tb_frame.f_code.co_filename == coro.__code__.co_filename:
+                    line = tb.tb_lineno         # the last frame of this file
+                tb = tb.tb_next
+            what = " ".join(str(ex).split())[:200]
+            print(f"[LOOP] {name}: tick ended by {type(ex).__name__}: {what} (line {line}); "
+                  f"error {_loop_failures[name]} since the start, the next tick runs as usual")
+    return tick
+
+
+def _guard_loops(names):
+    """Put the body of every tasks.loop among `names` (a module's globals)
+    behind _guarded_tick, once. Returns the names of the loops."""
+    found = {name: loop for name, loop in list(names.items()) if isinstance(loop, tasks.Loop)}
+    for loop in found.values():
+        if not hasattr(loop.coro, "__wrapped__"):
+            loop.coro = _guarded_tick(loop.coro)
+    return sorted(found)
+
+
 if __name__ == "__main__":
     if not DISCORD_TOKEN: print("ERROR: Set DISCORD_TOKEN"); exit(1)
+    print(f"[LOOP] {len(_guard_loops(globals()))} loops guarded")
     # The ROOT logger's handler (not only discord.py's own) with the one-line
     # formatter, so nothing logged by any library reaches the container's
     # stderr as more than one line (r10 M4).

@@ -1091,6 +1091,40 @@ class AutoLogRequest(BaseModel):
         return v
 
 
+def _read_upload(raw: bytes) -> "AutoLogRequest":
+    """The upload's body as its model, or the refusal it is answered with.
+    Runs on a worker thread: it touches no session and no module state."""
+    try:
+        payload = json.loads(_al_stx.stx_decoded(raw))  # ZERO-BYTE-2: raw.decode("utf-8", errors="replace"), but the three raw bytes of a lone surrogate are that character, so the model's cleaning takes it out before the credential rule
+    except ValueError as ex:
+        # LOUD, because this is the refusal the client half is most likely to
+        # hit first. Python's decoder is strict about raw control characters
+        # inside a string, and the client builds this JSON by hand: bug #31
+        # was exactly this on the bug-report path -- a raw TAB/NUL/ESC
+        # anywhere in an attached log made the whole submit 422 before any
+        # validator ran, and the fix was ApiClient.JsonEscapeFull escaping
+        # every char below 0x20 (#100). The ceiling is NOT relaxed here to
+        # compensate: the two paths must accept the same bundle, and a server
+        # that quietly tolerated unescaped logs would hide the client defect
+        # on one of them.
+        print(f"[AUTO-LOG] malformed body ({len(raw)} bytes) from a caller with a session token: {ex}")
+        raise HTTPException(status_code=400, detail="malformed body")
+    if not isinstance(payload, dict):
+        print(f"[AUTO-LOG] refused 400: body parsed as {type(payload).__name__}, not an object")
+        raise HTTPException(status_code=400, detail="malformed body")
+    try:
+        req = AutoLogRequest.model_validate(payload)
+    except ValidationError as ex:
+        # A ValidationError raised INSIDE a handler is not the one FastAPI's
+        # dependency system turns into a 422 -- uncaught it is a 500, which
+        # tells a client to retry a body that will never be accepted. The only
+        # way to reach this is a missing or non-string steam_id, since every
+        # other field is optional and every over-long one is truncated.
+        print(f"[AUTO-LOG] refused 422: {ex.error_count()} invalid field(s), most likely a missing steam_id")
+        raise HTTPException(status_code=422, detail=f"invalid body: {ex.error_count()} field(s)")
+    return req
+
+
 def _context_block(req: "AutoLogRequest") -> str | None:
     """The match context, as the labelled text block that goes in repro_steps."""
     parts = []
@@ -2180,34 +2214,17 @@ async def upload_auto_log(request: Request, db: AsyncSession = Depends(get_db)):
     await _end_transaction(db)
 
     raw = await _read_capped_body(request, AUTO_LOG_MAX_BODY_BYTES)
+    # OFF THE EVENT LOOP, as the scrub and the gzip below: up to fourteen MiB
+    # decoded, parsed and read once by the credential rule. The parser and the
+    # rule's scan hold the interpreter for part of it, so this shortens the
+    # loop's pause and does not end it. The body is refused in there with the
+    # answers it always had; T0 is over, so nobody's connection waits.
     try:
-        payload = json.loads(_al_stx.stx_decoded(raw))  # ZERO-BYTE-2: raw.decode("utf-8", errors="replace"), but the three raw bytes of a lone surrogate are that character, so the model's cleaning takes it out before the credential rule
-    except ValueError as ex:
-        # LOUD, because this is the refusal the client half is most likely to
-        # hit first. Python's decoder is strict about raw control characters
-        # inside a string, and the client builds this JSON by hand: bug #31
-        # was exactly this on the bug-report path -- a raw TAB/NUL/ESC
-        # anywhere in an attached log made the whole submit 422 before any
-        # validator ran, and the fix was ApiClient.JsonEscapeFull escaping
-        # every char below 0x20 (#100). The ceiling is NOT relaxed here to
-        # compensate: the two paths must accept the same bundle, and a server
-        # that quietly tolerated unescaped logs would hide the client defect
-        # on one of them.
-        print(f"[AUTO-LOG] malformed body ({len(raw)} bytes) from a caller with a session token: {ex}")
-        raise HTTPException(status_code=400, detail="malformed body")
-    if not isinstance(payload, dict):
-        print(f"[AUTO-LOG] refused 400: body parsed as {type(payload).__name__}, not an object")
-        raise HTTPException(status_code=400, detail="malformed body")
-    try:
-        req = AutoLogRequest.model_validate(payload)
-    except ValidationError as ex:
-        # A ValidationError raised INSIDE a handler is not the one FastAPI's
-        # dependency system turns into a 422 -- uncaught it is a 500, which
-        # tells a client to retry a body that will never be accepted. The only
-        # way to reach this is a missing or non-string steam_id, since every
-        # other field is optional and every over-long one is truncated.
-        print(f"[AUTO-LOG] refused 422: {ex.error_count()} invalid field(s), most likely a missing steam_id")
-        raise HTTPException(status_code=422, detail=f"invalid body: {ex.error_count()} field(s)")
+        req = await _hop(_CPU_POOL, AUTO_LOG_CPU_WAIT_S, _read_upload, raw)
+    except (asyncio.TimeoutError, TimeoutError):
+        print(f"[AUTO-LOG] refused 503: a body of {len(raw)} bytes was not "
+              f"read within {AUTO_LOG_CPU_WAIT_S}s; nothing was written")
+        raise HTTPException(status_code=503, detail="log storage unavailable")
 
     if not await _strict_steam_session_ok(request, req.steam_id, db):
         # The loudest of the refusals, because it is the one a healthy
@@ -3313,6 +3330,9 @@ def _marker_candidates(base, cutoff: float, live: set,
     whose window next holds it asks again. It is COUNTED, as `unreadable`,
     because the window's three terms have to sum to `examined` for the
     caller's line to close (#304).
+
+    A FOLDER THAT IS THERE AND CANNOT BE OPENED RAISES: "no marker" would be
+    an answer nobody read. The retention loop counts it as a failed sweep.
     """
     parked = held or set()
     bound = int(_ORPHAN_SCAN_BOUND if scan_bound is None else scan_bound)
@@ -3324,7 +3344,7 @@ def _marker_candidates(base, cutoff: float, live: set,
     unreadable = 0
     try:
         entries = os.scandir(str(base))
-    except OSError:
+    except FileNotFoundError:      # not made yet: the first stored log makes it
         return [], 0, 0, 0, 0, 0, cursor, 0
 
     def _keys(stream):

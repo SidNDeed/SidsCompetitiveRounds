@@ -648,8 +648,10 @@ class FakeDb:
             return _Res([(1,)] if gone else [])
         # censor ledger
         if "INSERT INTO mail_censor_hits" in sql:
-            self.censor_hits.append({"sender_id": params["sid"], "created_at": NOW})
-            return _Res()
+            if any((h["sender_id"], h.get("key")) == (params["sid"], params["key"]) for h in self.censor_hits):
+                return _Res()                      # the same text again under its key: no second hit
+            self.censor_hits.append({"sender_id": params["sid"], "key": params["key"], "created_at": NOW})
+            return _Res([(len(self.censor_hits),)])
         # spam evaluation (before the bare censor count: it embeds the same text).
         # Migration 415's change: ONE statement counting the sender's send
         # receipts. The same-body key is computed on the Python side ONLY
@@ -923,7 +925,7 @@ class FakeDb:
                 c = existing[0]
                 if "DO UPDATE" in sql:
                     ev = dict(c["evidence"])
-                    ev.update(json.loads(params["ev"]))
+                    ev.update({k: v for k, v in json.loads(params["ev"]).items() if v is not None and v != 0})
                     ev["hits"] = int(c["evidence"].get("hits", 1)) + 1
                     c["evidence"] = ev
                     if params["mid"] is not None:
@@ -955,10 +957,13 @@ class FakeDb:
             row = dict(c)
             row.update({"subject_steam_id": p["steam_id"], "subject_name": p["display_name"]})
             return _Res([row])
+        if sql == "SELECT COUNT(*) FROM moderation_cases WHERE status = :st":
+            return _Res([(sum(1 for c in self.cases.values() if c["status"] == params["st"]),)])
         if "FROM moderation_cases c" in sql and "WHERE c.status = :st" in sql:
             out = []
-            for c in sorted(self.cases.values(), key=lambda c: c["created_at"], reverse=True):
-                if c["status"] != params["st"]:
+            after = (params["c_at"], params["c_id"]) if params["c_at"] is not None else None
+            for c in sorted(self.cases.values(), key=lambda c: (c["created_at"], c["id"]), reverse=True):
+                if c["status"] != params["st"] or (after is not None and (c["created_at"], c["id"]) >= after):
                     continue
                 p = self.players[c["subject_player_id"]]
                 rp = self.players.get(c["reporter_id"]) if c["reporter_id"] else None
@@ -1244,7 +1249,7 @@ class FakeDb:
             keep = [h for h in self.censor_hits if h["created_at"] >= NOW - timedelta(days=int(params["days"]))]
             n = len(self.censor_hits) - len(keep)
             self.censor_hits = keep
-            return _Res([(1,)] * n)
+            return _Res(rowcount=n)
         if "FROM rank_role_colors" in sql:
             return _Res([])
         # the ban asks, before it ends a series and again behind the refunds, for a stake that its bettor's balance does
@@ -2450,7 +2455,7 @@ def test_delete_account_handles_every_new_table_by_name():
     def _shape(sql):
         return re.sub(r"(?<!:):[A-Za-z_]\w*", ":?", " ".join(sql.split()))
     assert _shape(main._ERASE_RELAY_DMS_TO_SQL) == (
-        "DELETE FROM pending_dms WHERE relay_code IS NOT NULL AND steam_id = :?"), (
+        "DELETE FROM pending_dms WHERE steam_id = :?"), (        # LETTER-GONE-1: the bot's letters too
         main._ERASE_RELAY_DMS_TO_SQL)
     assert _shape(main._ERASE_RELAY_DMS_FROM_SQL) == (
         "DELETE FROM pending_dms WHERE sender_steam_id = :?"

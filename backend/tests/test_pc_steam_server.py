@@ -192,6 +192,8 @@ def test_the_writer_backs_off_keeps_the_picture_and_stores_the_plate_answer():
 # ── the process loop ───────────────────────────────────────────────────
 
 def test_the_process_loop_downloads_every_reference_and_never_the_default(monkeypatch):
+    monkeypatch.setenv("STEAM_WEB_API_KEY", "k")   # the keyed path: one call answers for the batch
+    monkeypatch.setitem(main._pc_steam_xml, "forced", False)
     fetched, writes, asked = [], [], []
 
     async def refs(ids, priority=False, deadlines=None):
@@ -268,6 +270,60 @@ def test_the_process_loop_downloads_every_reference_and_never_the_default(monkey
     assert _run(main._pc_steam_process([_claimed(steam_id=S2)])) == {"moved": 1}
     assert main._PC_STEAM_SWEEP_STATE["clean_at"] is None
     assert "ref" not in _claimed(), "v4: the claim hands the writer no reference; every reference is downloaded"
+
+
+def _without_a_key(monkeypatch, process):
+    """A batch of four without a key, on a clock that each request moves by
+    four seconds: a token's wait and a slow answer."""
+    clock, urls, wrote = [1000.0], [], []
+    monkeypatch.delenv("STEAM_WEB_API_KEY", raising=False)
+    monkeypatch.setitem(main._pc_steam_xml, "forced", False)
+    monkeypatch.setattr(main, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    monkeypatch.setattr(main._pc_steam_breaker, "paused", lambda now=None: False)
+    monkeypatch.setattr(main._pc_steam_breaker, "record", lambda *a, **k: None)
+
+    async def wait(priority=False, deadline=None):
+        if deadline is not None and clock[0] + 4.0 > deadline:
+            return False                       # _pc_steam_wait's own rule
+        clock[0] += 4.0
+        return True
+
+    def get(url, *, max_bytes, deadline=None, **kw):
+        assert deadline is None or clock[0] <= deadline, "LATE"
+        urls.append(url)
+        if "?xml=1" not in url:
+            return b"picture"
+        ref = "%040x" % int(url.split("/profiles/")[1].split("?")[0])
+        return f"<profile><avatarFull>https://avatars.steamstatic.com/{ref}_full.jpg</avatarFull></profile>".encode()
+
+    async def write(db, claimed, outcome, *, ref=None, png=None):
+        wrote.append((claimed["steam_id"], outcome, ref))
+        return "applied" if outcome == "changed" else "backoff"
+    monkeypatch.setattr(main, "_pc_steam_wait", wait)
+    monkeypatch.setattr(pc_steam, "http_get", get)
+    monkeypatch.setattr(pc_steam, "canonical_picture", lambda raw: b"png")
+    monkeypatch.setattr(main, "_pc_steam_write", write)
+    monkeypatch.setattr(database, "async_session", lambda: Scripted({}))
+    monkeypatch.setitem(main._PC_STEAM_SWEEP_STATE, "clean_at", None)
+    ids = [STEAM, S2, S3, S4]
+    counts = _run(process([_claimed(steam_id=s) for s in ids]))
+    assert counts == {"applied": 4}, ("A6X-REACHED", counts)
+    assert wrote == [(s, "changed", "%040x" % int(s)) for s in ids], "EACH-HIS-OWN"
+    want = [u for s in ids for u in (pc_steam.profile_xml_url(s), pc_steam.avatar_url("%040x" % int(s)))]
+    assert urls == want, "PROFILE-THEN-PICTURE"
+
+
+def test_without_a_key_each_picture_follows_its_own_profile(monkeypatch):
+    """A player's profile and picture share twelve seconds. The profiles of the
+    whole batch were read first, so the time of the first players ran out under
+    the profiles of the last ones: their pictures were never asked for, and the
+    rows waited for the next claim, where the same happened to them. Mutant: a
+    batch without a key asked for at once, as it was."""
+    from pc_pictures_kit import mutant, red
+    _without_a_key(monkeypatch, main._pc_steam_process)
+    monkeypatch.undo()
+    batch = mutant(main._pc_steam_process, "keyed = bool(", "keyed = True or bool(")
+    red("A6X-REACHED", lambda: _without_a_key(monkeypatch, batch))
 
 
 def test_the_default_references_are_steams_no_picture_answers():

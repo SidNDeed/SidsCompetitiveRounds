@@ -41,6 +41,9 @@ COPY api/sample_rule.py .
 # The admin evidence report's PNG render worker, started by the bot as its own
 # process (design 5.2).
 COPY aer_render_worker.py .
+# What the bot has already posted, kept on the mounted folder: imported by
+# discord_bot.py at its first lines, so the bot does not start without it.
+COPY bot_memory.py .
 # The boot line comes from this shell, before python starts (r9 M4): the deploy
 # train binds the bot's ready line to the generation the boot line names, and a
 # replacement that stalls anywhere in python still leaves its boot line in the

@@ -228,7 +228,7 @@ def check_frame(png, index):
     except Exception:
         raise _frame_refusal("motion_frame_invalid", index) from None
     if len(canonical) > FRAME_MAX_BYTES:
-        raise _frame_refusal("motion_frame_invalid", index, reason="canonical_too_large")
+        raise _frame_refusal("motion_frame_invalid", index, cause="canonical_too_large")
     return canonical, frame
 
 
@@ -590,27 +590,41 @@ def size_digest(row):
                              str(row.cell), str(row.columns), str(row.cap), encoder_params())
 
 
+def _window_over(render, spec, labels, face, window):
+    """portrait PNG -> the window of the face drawn over it, as RGBA. Without
+    a `render` the parts that stand still are drawn HERE, once for all frames
+    (pc_face.FaceWindow); a given `render` draws the whole face each time."""
+    if render is not None:
+        return lambda png: _motion_rgba(render(spec, labels, png, face)).crop(window)
+    still = _face.FaceWindow(spec, labels, face, window)
+    edge = _face.PORTRAIT_CARD if face == "card" else _face.PORTRAIT_TILE
+    return lambda png: still.draw(_face._portrait_image(png, edge))
+
+
 def _derive(names, spec, labels, container, deadline, clock, render):
     """The atlases of `names` from one container (S4.4): for every frame k,
-    R_k = render_face(spec, labels, U_k, face) once per face size, its window
-    LANCZOS-resized into cell k of each row's row-major atlas; each atlas
+    the window of R_k = render_face(spec, labels, U_k, face) once per face
+    size, LANCZOS-resized into cell k of each row's row-major atlas; each atlas
     encoded as canonical PNG, None where it is above its row's cap. The
     deadline is checked after every frame render and every encode step."""
-    render = _face.render_face if render is None else render
     table = atlas_table()
     sizes = [table[n] for n in names]
     _header, frames = parse_container(container)
     atlases = [_Image.new("RGBA", atlas_dims(r.name, len(frames)), (0, 0, 0, 0)) for r in sizes]   # the one rule
+    over = {}
+    for r in sizes:
+        if (r.face, r.window) not in over:
+            over[r.face, r.window] = _window_over(render, spec, labels, r.face, r.window)
     for k, png in enumerate(frames):
         portrait = frame_portrait(png)
         _check_deadline(deadline, clock)
-        faces = {}
+        drawn = {}
         for r, atlas in zip(sizes, atlases):
-            if r.face not in faces:
-                faces[r.face] = _motion_rgba(render(spec, labels, portrait, r.face))
+            if (r.face, r.window) not in drawn:
+                drawn[r.face, r.window] = over[r.face, r.window](portrait)
                 _check_deadline(deadline, clock)
             col, row = k % r.columns, k // r.columns
-            atlas.paste(faces[r.face].crop(r.window).resize((r.cell, r.cell), _Image.Resampling.LANCZOS),
+            atlas.paste(drawn[r.face, r.window].resize((r.cell, r.cell), _Image.Resampling.LANCZOS),
                         (col * r.cell, row * r.cell))
     out = []
     for r, atlas in zip(sizes, atlases):
@@ -622,8 +636,8 @@ def _derive(names, spec, labels, container, deadline, clock, render):
 
 def derive_atlases(spec, labels, container, *, deadline=None, clock=_time.monotonic, render=None):
     """The print atlas job of the released pair, both sizes in one job
-    (S4.4): for every frame k, R_k = render_face(spec, labels, U_k, size) at
-    card and at tile, its window LANCZOS-resized into cell k of an
+    (S4.4): for every frame k, the window of R_k = render_face(spec, labels,
+    U_k, size) at card and at tile, LANCZOS-resized into cell k of an
     eight-column, row-major atlas; each atlas encoded as canonical PNG.
     Returns (card PNG or None, tile PNG or None): None where the encoded
     atlas is above its cap -- that key answers 404 motion_too_large. The

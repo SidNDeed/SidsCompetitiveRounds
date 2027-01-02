@@ -186,3 +186,10 @@ async def player_reads(c, p, ids):
         r = await c.get(path, headers=sh(p))
         reads[path] = (r.status_code, r.text)
     return templates, reads
+
+
+async def revision(env, *mids):
+    """The appeal_rev of a page that shows exactly these messages: the newest one's microsecond plus their number."""
+    return len(mids) + await env.conn.fetchval(
+        "SELECT CAST(EXTRACT(EPOCH FROM MAX(created_at)) * 1000000 AS bigint) FROM mail_messages WHERE id = ANY($1::uuid[])",
+        list(mids))

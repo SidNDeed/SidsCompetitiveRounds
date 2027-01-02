@@ -430,12 +430,10 @@ _ENDTXN = _re.compile(r"await db\.(commit|rollback)\(\)")
 # _lobby_start_common is listed rather than team_lobby_start/ovt_lobby_start:
 # the two routes share it, and it is where the locking actually happens, so
 # checking the routes would pass trivially and prove nothing.
-# v1.41.0 merge pass 4 (c): main's connect-failure landing runs the FFA poll's
-# body as _ffa_queue_poll_inner (ffa_queue_poll wraps it and gathers nothing),
-# so every FFA gather site below names the body.
+# The FFA poll is not one: it forms no lobby. A host's Start does
+# (ffa_lobby_start).
 WIRED_SITES = ["queue_poll", "queue_ready", "_lobby_start_common",
-               "ffa_lobby_start", "team_queue_poll", "ovt_queue_poll",
-               "_ffa_queue_poll_inner"]
+               "ffa_lobby_start", "team_queue_poll", "ovt_queue_poll"]
 
 # The gather paths. A FRESH automatic roster, so the gate must be called with
 # no `allow` at all -- the exact mirror of HOSTED_STARTS, and the same one-word
@@ -445,7 +443,7 @@ WIRED_SITES = ["queue_poll", "queue_ready", "_lobby_start_common",
 # issuance, with a different policy. A handler with two policies belongs in a
 # test that pins both -- see test_ranked_poll_gates_its_two_branches_
 # differently -- not in one that counts to one.
-FRESH_ROSTER_SITES = ["ovt_queue_poll", "_ffa_queue_poll_inner"]
+FRESH_ROSTER_SITES = ["ovt_queue_poll"]
 
 # The two hosted-Start paths and the `allow` expression each must pass.
 HOSTED_STARTS = {
@@ -850,11 +848,6 @@ _N_TABLE = (
      ((main, "_group_region", main._group_region),
       (main, "_region_current", main._region_current)),
      (("main._region_current", "return"),)),
-    ("N5 current ffa", main._ffa_queue_poll_inner, "arg", main._group_region,
-     "current", "_region_current(me['player_id'], _cur_pings)", "deep",
-     ((main, "_group_region", main._group_region),
-      (main, "_region_current", main._region_current)),
-     (("main._region_current", "return"),)),
 )
 _N_OWNERS = {"main": main, "main._group_region": main._group_region,
              "main._region_volumes": main._region_volumes,
@@ -966,7 +959,9 @@ _PURE_CALLS = {
     "all": (_a1_builtins.all,), "any": (_a1_builtins.any,),
     "bool": (_a1_builtins.bool,),
     "datetime.now": (_a1_datetime.datetime, _a1_datetime.datetime.now),
-    "dict": (_a1_builtins.dict,), "enumerate": (_a1_builtins.enumerate,),
+    "dict": (_a1_builtins.dict,),
+    "dict.fromkeys": (_a1_builtins.dict, _a1_builtins.dict.fromkeys),
+    "enumerate": (_a1_builtins.enumerate,),
     "float": (_a1_builtins.float,), "int": (_a1_builtins.int,),
     "isinstance": (_a1_builtins.isinstance,), "len": (_a1_builtins.len,),
     "list": (_a1_builtins.list,), "min": (_a1_builtins.min,),
@@ -1225,7 +1220,7 @@ def formation_loop_exits(fn_src, form="return", shapes=None, scope=None):
 
     form "return" (queue_poll): the success exit commits and returns inside
     the loop, and nothing may await on a path after it ended the transaction.
-    form "gather" (ovt_queue_poll, _ffa_queue_poll_inner): the success exit
+    form "gather" (ovt_queue_poll): the success exit
     is a `break` that carries the open transaction, barrier held, to the
     formation writes after the loop, so the statements after the loop are
     walked from that state through the one that holds the _lease_acquire_many
@@ -2260,12 +2255,10 @@ def test_a_committed_peer_ends_the_resume_instead_of_rediscovering():
 
 
 # How many times each handler EXECUTES its predicate. Two is discovery plus
-# revalidation; the FFA gather runs a third, its post-drift rediscovery, which
-# re-elects the decider because the decider is a property of the roster.
+# revalidation.
 @pytest.mark.parametrize("site,const,runs", [
     ("queue_poll", "_RANKED_CANDIDATE_SQL", 2),
     ("ovt_queue_poll", "_OVT_CANDIDATE_SQL", 2),
-    ("_ffa_queue_poll_inner", "_FFA_CANDIDATE_SQL", 3),
 ])
 def test_gather_predicates_are_one_statement_run_more_than_once(site, const, runs):
     src = _inspect.getsource(getattr(main, site))
@@ -2296,7 +2289,7 @@ def test_team_predicate_is_one_template_built_once():
         assert ":only" in sql, name
 
 
-@pytest.mark.parametrize("const", ["_OVT_CANDIDATE_SQL", "_FFA_CANDIDATE_SQL",
+@pytest.mark.parametrize("const", ["_OVT_CANDIDATE_SQL",
                                    "_TEAM_CANDIDATE_SQL_TMPL"])
 def test_fresh_predicates_exclude_an_already_committed_seat(const):
     """The gate alone would head-of-line block: one leased row at the front of
@@ -2313,19 +2306,6 @@ def test_the_resume_predicate_is_deliberately_not_lease_filtered():
     what makes it a resume. Filtering them out at discovery would refuse every
     healthy resume; the sticky `allow` is what handles them instead."""
     assert "queue_leases" not in main._TEAM_RESUME_CONSENT_SQL
-
-
-def test_ffa_rediscovery_re_elects_the_decider():
-    """The decider is a property of the ROSTER (the ovt review HIGH: a lower-ID
-    4th player who elects itself over a lobby it is not in locks a room for
-    the other three and strands itself in it). The post-drift rediscovery
-    therefore has to re-run the election, not reuse the old winner.
-
-    Counted rather than grepped for presence: three uses is the election, the
-    re-election and the slot ordering, so dropping any one of them fails here
-    instead of passing on the other two (#432)."""
-    src = _inspect.getsource(main._ffa_queue_poll_inner)
-    assert src.count("_ffa_sort_key") == 3, src.count("_ffa_sort_key")
 
 
 def _attempt_budgets(fn_src):
@@ -2359,8 +2339,7 @@ def _attempt_budgets(fn_src):
     return openings, counters, loops
 
 
-@pytest.mark.parametrize("site", ["ovt_queue_poll", "_ffa_queue_poll_inner",
-                                  "team_queue_poll"])
+@pytest.mark.parametrize("site", ["ovt_queue_poll", "team_queue_poll"])
 def test_gather_loops_are_bounded_and_end_in_a_refusal(site):
     """Bounded on purpose: identity locks stabilise only the identities
     already discovered, so a rediscovery can always turn up a new contender
@@ -2396,7 +2375,7 @@ def test_gather_loops_are_bounded_and_end_in_a_refusal(site):
     assert 'raise HTTPException(status_code=503, detail="queue_contended")' in src, site
 
 
-@pytest.mark.parametrize("site", ["ovt_queue_poll", "_ffa_queue_poll_inner"])
+@pytest.mark.parametrize("site", ["ovt_queue_poll"])
 def test_gather_drift_rolls_back_and_never_commits(site):
     """A1-BRIEF.md, 'Drift restarts are bounded': every drift does
     rollback(), never commit(); after the third, rollback and 503
@@ -2413,9 +2392,8 @@ def test_gather_drift_rolls_back_and_never_commits(site):
     the one success `break` ends nothing and carries the barrier through the
     formation writes to the lease acquisition, every exit on that way rolls
     back, and nothing ends the transaction before the acquisition. A gather
-    site rediscovers after its rollback (_ffa_queue_poll_inner: "The
-    rollback above is what makes the rediscovery legal"), so a plain read
-    may follow a rollback there, and nothing else may."""
+    site may rediscover after its rollback, so a plain read may follow a
+    rollback there, and nothing else may."""
     src = _inspect.getsource(getattr(main, site))
     bad = formation_exit_violations(src, "gather")
     assert bad == [], (
@@ -3213,7 +3191,7 @@ def test_the_lease_gate_is_never_wrapped_in_a_swallowing_scope(site):
 # commitment point by definition, whether or not anyone remembered to list it.
 #
 # The walk is interprocedural because the code is: team_lobby_start and
-# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:67401, ovt_lobby_start's at main.py:67545) while the gate
+# ovt_lobby_start acquire in their OWN bodies (team_lobby_start's one _lease_acquire_many call at main.py:67251, ovt_lobby_start's at main.py:67395) while the gate
 # that covers them lives in _lobby_start_common, which they call. A per-function
 # pass calls those two ungated and is simply wrong, which is the kind of
 # false positive that gets a test deleted rather than fixed.
@@ -3489,7 +3467,6 @@ _RELEASE = _re.compile(r"queue_leases|_lease_release")
 # there rather than taking the name on trust.
 _RESET_NO_LEASE = {
     "ovt_queue_join": "husk clearance, guarded by an already-expired lease",
-    "ffa_queue_join": "husk clearance, guarded by an already-expired lease",
     "_lobby_enroll_caller": "husk clearance, guarded by an already-expired lease",
     "_ffa_lobby_enroll_caller": "husk clearance, guarded by an already-expired lease",
     # The two ranked reset helpers were briefly exempted here on the theory
@@ -3627,7 +3604,7 @@ def test_every_dissolution_releases_the_lease_that_fenced_it():
         + "\n".join(f"  {fn} at line {ln}" for ln, fn in missing))
 
 
-# ── Round 2 part 4: the caller row, the ready clock, FFA's gather, the wait ──
+# ── Round 2 part 4: the caller row, the ready clock, the wait ──
 
 
 def test_the_team_formation_writes_from_the_locked_caller_row():
@@ -3707,68 +3684,6 @@ def test_a_repeat_ready_moves_nobody_s_timeout_clock():
     # to 'ready' for all four on the first ready, so it can never answer
     # whether THIS caller was already ready.
     assert "SELECT ready FROM team_queue WHERE player_id = :pid" in tsrc
-
-
-def test_the_ffa_gather_decision_is_pure_and_asked_twice():
-    """r1 :46810 / :46869. A FULL pool releases the gather immediately,
-    waiting for nothing. If that roster shrank under the identity barrier, the
-    rediscovery re-checked only the MINIMUM — so a lobby released because it
-    was full could be locked with three seats, while the window that governs a
-    three-seat start had not opened. The players were told it was full.
-
-    The decision is asked again of the rediscovered roster, which is only safe
-    because it touches none of the window's module state: re-stamping that is
-    what the old comment was protecting against, and it is a different thing
-    from re-asking the question.
-
-    EXECUTED (#441): the releases are pinned by calling the function, not by
-    reading it."""
-    assert main.FFA_MIN_PLAYERS < main.FFA_MAX_PLAYERS
-    src = _inspect.getsource(main._ffa_queue_poll_inner)
-    # Structure, not a substring count. Two asks can both APPEAR while
-    # only one can run: `x = (a, b) or f(...)` short-circuits on a truthy
-    # tuple and never asks again, and a count of "_ffa_gather_decide("
-    # reads that as compliant (#441). Require each call to BE the value
-    # assigned, which is the only form that cannot be skipped.
-    import ast as _ast, textwrap as _tw
-    _fn = _ast.parse(_tw.dedent(src)).body[0]
-    _asks = [n for n in _ast.walk(_fn) if isinstance(n, _ast.Call)
-             and getattr(n.func, "id", None) == "_ffa_gather_decide"]
-    assert len(_asks) == 2, len(_asks)
-    _assigned = [n.value for n in _ast.walk(_fn)
-                 if isinstance(n, _ast.Assign)]
-    for _c in _asks:
-        assert any(_c is _d for _d in _assigned), (
-            "a gather ask that is not the assigned value can be short-"
-            "circuited away while still reading as present")
-    dsrc = _inspect.getsource(main._ffa_gather_decide)
-    for name in ("_ffa_gather_started_mono", "_ffa_gather_last_join_mono",
-                 "_ffa_gather_pool_seen_mono", "global"):
-        assert name not in dsrc, (name, "the decision touches window state")
-
-    go, left = main._ffa_gather_decide(main.FFA_MAX_PLAYERS, 0.0, 0.0)
-    assert go and left == 0
-    go, left = main._ffa_gather_decide(main.FFA_MIN_PLAYERS, 0.0, 0.0)
-    assert not go and left > 0, (go, left)
-    assert main._ffa_gather_decide(
-        main.FFA_MIN_PLAYERS, main.FFA_GATHER_CAP_SECONDS, 0.0)[0]
-    assert main._ffa_gather_decide(
-        main.FFA_MIN_PLAYERS, main.FFA_GATHER_SECONDS,
-        main.FFA_GATHER_EXTEND_SECONDS)[0]
-    assert not main._ffa_gather_decide(
-        main.FFA_MIN_PLAYERS, main.FFA_GATHER_SECONDS, 0.0)[0], (
-        "the base window alone does not release; the quiet period must "
-        "have run too")
-    for w in (0.0, 5.0, float(main.FFA_GATHER_SECONDS) - 1):
-        go, left = main._ffa_gather_decide(main.FFA_MIN_PLAYERS, w, 0.0)
-        assert not go and 0 <= left <= main.FFA_GATHER_CAP_SECONDS, (w, left)
-
-    assert '"gather_seconds_left": _left' in src, (
-        "the failed-attempt return still reports a hardcoded window")
-    # P under the grammar (ruling REHEARSAL-FOUR-R6 (1)(b)): the decision's
-    # body is admitted by the a1 grammar, then walked whole by the shared
-    # visitor as a plain function, and takes no effect.
-    assert _cw.plain_effects(main._ffa_gather_decide, _policy()) == frozenset()
 
 
 class _LockTimeoutSession(FakeSession):
@@ -3884,18 +3799,6 @@ def test_fix1b_r1_hosted_lock_freezes_the_queue_floor_once():
     assert src.index("RETURNING is_ranked") < src.index("_bind_lobby_bets")
 
 
-def test_fix1b_r1_automatic_lock_freezes_the_queue_floor_once():
-    calls = _fix1b_calls("_ffa_queue_poll_inner", "_ffa_roster_clears_proximity_floor")
-    assert len(calls) == 1
-    assert _ast.unparse(calls[0]) == \
-        "_ffa_roster_clears_proximity_floor(_kt_vals, len(ordered))"
-    src = " ".join(_inspect.getsource(main._ffa_queue_poll_inner).split())
-    assert "kills_tiebreak, is_ranked, assembly_v1" in src
-    assert ":proximity_capable, FALSE, FALSE" in src
-    assert '"proximity_capable": _proximity_capable' in src
-    assert src.index("_ffa_roster_clears_proximity_floor") < src.index("INSERT INTO ffa_lobbies")
-
-
 def test_fix1b_r1_locked_payload_names_only_an_unranked_refusal():
     src = _inspect.getsource(main._ffa_poll_locked_payload)
     assert '"lobby_ranked": _lobby_ranked' in src
@@ -3926,29 +3829,7 @@ def test_fix1b_r2_reform_copy_ands_rating_and_gates_the_wager_move():
         ("is_ranked", "kills_tiebreak", "sudden_death")
 
 
-def test_fix1b_r3_locked_rejoin_rechecks_under_locks_before_any_write():
-    src = _inspect.getsource(main.ffa_queue_join)
-    compact = " ".join(src.split())
-    assert src.count("_current_mod_version.get()") == 1
-    assert '"mv": _join_mv' in src
-    calls = _fix1b_calls("ffa_queue_join", "_ffa_roster_clears_proximity_floor")
-    assert len(calls) == 1
-    assert _ast.unparse(calls[0]) == \
-        "_ffa_roster_clears_proximity_floor([_join_mv], 1)"
-
-    identity = src.index("_enrollment_identity_gate")
-    lobby_lock = src.index("FROM ffa_lobbies")
-    queue_lock = src.index("FROM ffa_queue", lobby_lock)
-    guard = src.index("_ffa_roster_clears_proximity_floor")
-    husk = src.index("_lease_live_mode")
-    upsert = src.index("INSERT INTO ffa_queue")
-    assert identity < lobby_lock < queue_lock < guard < husk < upsert
-    assert compact.count("FOR NO KEY UPDATE") == 2
-    assert '_locked_queue["status"] == "ready_join"' in src
-    assert '_locked_queue["series_id"] != _locked_hint["series_id"]' in src
-    assert '_locked_lobby["status"] == "active"' in src
-    refusal = "You're locked into another FFA game — finish or leave it first"
-    assert src.count(refusal) == 2
+def test_fix1b_r3_the_enrolment_refuses_a_row_locked_into_another_game():
     # OVT-LEAVE-S1: the FFA lobby's own-row refusal is built by
     # _held_seat_refusal (its first part and its old tail), which answers
     # exactly this text unless the caller holds a game lease; the census in
@@ -3963,8 +3844,6 @@ def test_fix1b_r4_null_stays_below_every_floor_consumer():
     assert not main._ffa_roster_clears_proximity_floor(["not-a-version"], 1)
     expected = {
         "_ffa_lock_roster": "_ffa_roster_clears_proximity_floor(_kt_vals, len(ordered))",
-        "_ffa_queue_poll_inner": "_ffa_roster_clears_proximity_floor(_kt_vals, len(ordered))",
-        "ffa_queue_join": "_ffa_roster_clears_proximity_floor([_join_mv], 1)",
     }
     for function_name, expression in expected.items():
         calls = _fix1b_calls(function_name, "_ffa_roster_clears_proximity_floor")
@@ -4814,13 +4693,11 @@ def _a1_real_walks():
     both call this. [(walk, problems)]; every problems list is empty when
     the grammar admits every span and the walks' structural rules hold."""
     src = {n: _inspect.getsource(getattr(main, n)) for n in (
-        "queue_poll", "ovt_queue_poll", "_ffa_queue_poll_inner",
-        "team_queue_poll") + _REAL_TEAM_RELOCK}
+        "queue_poll", "ovt_queue_poll", "team_queue_poll") + _REAL_TEAM_RELOCK}
     out = [("queue_poll return", formation_exit_violations(src["queue_poll"]))]
-    for site in ("ovt_queue_poll", "_ffa_queue_poll_inner"):
-        out.append((f"{site} gather",
-                    formation_exit_violations(src[site], "gather")))
-    for site in ("ovt_queue_poll", "_ffa_queue_poll_inner", "team_queue_poll"):
+    out.append(("ovt_queue_poll gather",
+                formation_exit_violations(src["ovt_queue_poll"], "gather")))
+    for site in ("ovt_queue_poll", "team_queue_poll"):
         try:
             openings, _c, _l = _attempt_budgets(src[site])
             out.append((f"{site} budget", [] if len(openings) == 1
@@ -4831,12 +4708,6 @@ def _a1_real_walks():
                 formation_exit_violations(src["team_queue_poll"], "team")))
     out.append(("relock", _relock_outcome_problems(
         *(src[n] for n in _REAL_TEAM_RELOCK))))
-    # P: the FFA gather decision, walked whole as a plain function
-    try:
-        eff = _cw.plain_effects(main._ffa_gather_decide, _policy())
-        out.append(("_ffa_gather_decide plain", sorted(eff)))
-    except Unclassified as e:
-        out.append(("_ffa_gather_decide plain", [e.args[0]]))
     return out
 
 
@@ -4944,7 +4815,7 @@ def _r7_src(name):
     return _textwrap.dedent(_inspect.getsource(getattr(main, name)))
 
 
-# Round 9 (G2, G3): queue_poll's admission refusal (main.py:23876), its
+# Round 9 (G2, G3): queue_poll's admission refusal (main.py:23852), its
 # success commit (:23878) and the lease acquire both stand under.
 _R9_Q_ADMISSION = ("            await db.rollback()\n"
                    "            raise HTTPException(status_code=503, "
@@ -5069,7 +4940,7 @@ def _r7_programs():
              "        return None\n\n\n"
              "class Evil(tuple, metaclass=Meta):\n    __new__ = _Nt.__new__\n",))),
         # round 9 (ruling REHEARSAL-R8-A1, G2): the reviewer's live mutant, a
-        # commit in place of the admission refusal's rollback (main.py:23876)
+        # commit in place of the admission refusal's rollback (main.py:23852)
         ("r8 grammar_shapes_a1:2106 a commit in place of the admission "
          "refusal's rollback", "return",
          _r7_put(q, _R9_Q_ADMISSION, _R9_Q_ADMISSION.replace(
@@ -5476,7 +5347,7 @@ def test_r9_the_gate_receiver_chain_is_checked():
 def test_r9_queue_poll_refusals_roll_back():
     """Production conformation (round 9, ruling REHEARSAL-R8-A1, G2; finding
     grammar_shapes_a1:2106). queue_poll's two committing refusals, the
-    pair-inversion give-up (main.py:23383) and the formation loop's
+    pair-inversion give-up (main.py:23359) and the formation loop's
     status re-read (:23770), each `await db.commit()` then `raise
     HTTPException(503, "queue_contended")`, now roll back: their
     transactions hold only reads and locks since the last end (the
@@ -5486,7 +5357,14 @@ def test_r9_queue_poll_refusals_roll_back():
     Every `raise` in queue_poll whose block ends a transaction first ends
     it by a rollback; the two conformed sites are among them; and the
     committing-refusal anchors are gone from the frozen anchors, which are
-    the round-8 set less exactly those two (69, pinned by digest), the
+    the round-8 set less exactly those two and the four of
+    _ffa_queue_poll_inner (65, pinned by digest). That poll puts nobody into
+    a lobby any more: it forms nothing under the barrier, so it is walked no
+    longer (test_a_poll_under_the_barrier_is_walked_or_forms_nothing holds
+    that). Two of its four ends went with the formation (the rollback of a
+    roster that changed under the barrier, the rollback of one that fell
+    below the minimum); two stand in it as they stood (the commit behind the
+    row of a closed lobby, the commit behind a lapsed lease). Beside them the
     position rule's 2351 positions pinned beside them (2322 at round 9;
     MDPL class C, by hand: 2322 - 34 + 40 + 23 = 2351, the 34 positions
     the lane's insertions vacated removed, its 40 added, and the 23 of the
@@ -5521,8 +5399,8 @@ def test_r9_queue_poll_refusals_roll_back():
     anchors = frozenset(b for b in _gs.A1_BINDINGS
                         if b not in pos and b != _cw.POSITIONED
                         and b not in _gs.A1_ORDERS and b != _cw.ORDERED)
-    for lit, size, want in ((anchors, 69, "419ade3900e75191"),
-                            (pos, 2348, "fba9ceb0c111a63f")):
+    for lit, size, want in ((anchors, 65, "a58a59d40a9f4f7b"),
+                            (pos, 1923, "6f3b4601ef9ffec9")):
         digest = hashlib.sha256(repr(sorted(lit, key=repr)).encode(
             "utf-8")).hexdigest()[:16]
         assert (len(lit), digest) == (size, want), (len(lit), digest)
@@ -5554,7 +5432,7 @@ def test_r9_statement_order_is_bound():
     import shape_grammar as _sg
     orders = sorted(_gs.A1_ORDERS)
     digest = hashlib.sha256(repr(orders).encode("utf-8")).hexdigest()[:16]
-    assert (len(orders), digest) == (1573, "728e0c3824c1b3a3"), (len(orders), digest)
+    assert (len(orders), digest) == (1382, "7edefb64efb728b7"), (len(orders), digest)
     assert _cw.ORDERED in _gs.A1_BINDINGS
     assert _gs.A1_ORDERS <= _gs.A1_BINDINGS
     on = _gs.A1_BINDINGS
@@ -5606,12 +5484,14 @@ def test_r9_statement_order_is_bound():
     # the head of _credit_bet_fighter_tax, the service-subject check then
     # the party row's lock. The other 57 are pinned by their digest, as
     # measured on class C's final tree; a 59th pair, or a different one,
-    # refuses.
+    # refuses. Small batch 3 (26 December 2026): the FFA poll is walked no
+    # longer, so its four pairs and _ffa_gather_decide's one are gone and
+    # none is new: 53, and 52 in the digest.
     new = ("_credit_bet_fighter_tax", ("body[2]",))
     rest = sorted(p for p in pairs if p != new)
     digest = hashlib.sha256(repr(rest).encode("utf-8")).hexdigest()[:16]
     got = (swapped, len(set(pairs)), pairs.count(new), len(rest), digest)
-    assert got == (58, 58, 1, 57, "c57332d5134568f2"), got
+    assert got == (53, 53, 1, 52, "d0406c88f28efc6e"), got
     d = copy.deepcopy(_span_def(*next(
         (f, ln, name) for f, ln, name, _n in _gs.A1_SPANS
         if name == "_team_resolve_live_family")))
@@ -5621,6 +5501,56 @@ def test_r9_statement_order_is_bound():
     assert refusals(d, off) == []
     got = refusals(d, on)
     assert got and all("outside its frozen order" in w for w in got), got[:3]
+
+
+_A1_POLL_WALKED_NO_LONGER = "_ffa_queue_poll_inner"
+_A1_FORMS = ("_ffa_lock_roster", "_lease_acquire", "_lease_acquire_many")
+
+
+def _a1_what_forms(d):
+    """What function `d`'s own statements hold of a formation: an INSERT, a
+    status set to anything but 'searching' (in SQL, with the table's name, or
+    on a loaded row), a call that locks a roster or takes a lease. Its
+    docstring is no statement."""
+    body = d.body[1:] if _ast.get_docstring(d) is not None else d.body
+    got = []
+    for n in (x for s in body for x in _ast.walk(s)):
+        if isinstance(n, _ast.Constant) and isinstance(n.value, str):
+            if _re.search(r"\bINSERT\s+INTO\b", n.value, _re.I):
+                got.append("INSERT")
+            for table, put in _re.findall(r"\bUPDATE\s+(\w+)\b.*?\bSET\b(.*?)(?=\bWHERE\b|\bRETURNING\b|\Z)", n.value, _re.I | _re.S):
+                got += [table + ".status = " + v for v in _re.findall(r"(?<![\w.])status\s*=\s*([^\s,)]+)", put)
+                        if v != "'searching'"]
+        elif isinstance(n, _ast.Call) and _ast.unparse(n.func).split(".")[-1] in _A1_FORMS:
+            got.append(_ast.unparse(n.func))
+        elif isinstance(n, _ast.Attribute) and n.attr == "status" and isinstance(n.ctx, _ast.Store):
+            got.append(_ast.unparse(n) + " set")
+    return got
+
+
+def test_a_poll_under_the_barrier_is_walked_or_forms_nothing():
+    """_lock_group_snapshot takes the identity barrier for a formation. Its
+    callers in main.py are the three polls named here, and each is a span of
+    A1_SPANS but one: the free-for-all's. That one takes the barrier as they
+    do and forms nothing under it: no INSERT, no roster locked, no lease
+    taken, no queue row's status but 'searching', and of a lobby the two ends
+    of a dead one alone (a host's Start forms the lobby). A fourth caller, or
+    a poll that forms again, stops here.
+
+    Control: a statement that puts the caller into a lobby is seen."""
+    tree = _ast.parse(_inspect.getsource(main))
+    defs = [d for d in tree.body if isinstance(d, (_ast.FunctionDef, _ast.AsyncFunctionDef))]
+    callers = {d.name: d for d in defs if any(
+        isinstance(c, _ast.Call) and _ast.unparse(c.func) == "_lock_group_snapshot" for c in _ast.walk(d))}
+    assert set(callers) == {"team_queue_poll", "ovt_queue_poll", _A1_POLL_WALKED_NO_LONGER}, sorted(callers)
+    walked = {name for f, _ln, name, _n in _gs.A1_SPANS if f == "main.py"}
+    assert set(callers) - walked == {_A1_POLL_WALKED_NO_LONGER}, sorted(set(callers) - walked)
+    poll = callers[_A1_POLL_WALKED_NO_LONGER]
+    ends = ["ffa_lobbies.status = 'completed'", "ffa_lobbies.status = 'canceled'"]
+    assert _a1_what_forms(poll) == ends, _a1_what_forms(poll)
+    poll.body.append(_ast.parse(
+        "db.execute(text(\"UPDATE ffa_queue SET status = 'lobby', series_id = :l WHERE steam_id = :s\"), {})").body[0])
+    assert _a1_what_forms(poll) == ends + ["ffa_queue.status = 'lobby'"]
 
 
 def test_r8_the_callee_table_is_the_frozen_one():
@@ -5749,7 +5679,7 @@ def test_r8_frozen_callee_picks_one_name_of_a_frozen_statement():
 # --- round 8, M1: the static S analysis retired; a frozen execute lookup ----
 # Ruling REHEARSAL-FOUR-R7-A1 M1 and W30b's rulings (a) and (b): an execute
 # is 'read' only at a ro_covered.COVERED position whose OUTCOME is 'ok';
-# WRITERS (main.py:19918 and :59614 included: grammar/lookup writers, not
+# WRITERS (main.py:19917 and :59614 included: grammar/lookup writers, not
 # role-bound), the covered positions the role did not reach, and every
 # position in neither table are 'write'.
 
@@ -5764,8 +5694,8 @@ _SR_RETIRED = ("SqlLists", "_SQL_END_WORDS", "_SQL_OTHER_COMMANDS", "_DML",
 def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     """The lookup, position by position (ruling R-A): every COVERED
     position whose OUTCOME is green reads; every WRITERS position locks
-    (main.py:19918 and :59614 named: 'ok' under the role, so the walk's lock
-    rule alone bounds them); every other COVERED position (the reads the
+    (the first of _lease_admission_gate and the one of _team_quartet_lock
+    named: 'ok' under the role, so the walk's lock rule alone bounds them); every other COVERED position (the reads the
     role did not reach) and a real execute in no table is a write; the key
     holds the file (a WRITERS line under another file's name is a write)."""
     def _sr_modules():
@@ -5791,16 +5721,16 @@ def test_r8_sr_the_lookup_reads_only_the_covered_ok_positions():
     ok = {e[1:4] for e in _ro.COVERED if _ro.green(_ro.OUTCOME[e])}
     assert _A1_READS == ok, sorted(_A1_READS ^ ok)
     locks = {e[1:4] for e in _ro.WRITERS}
-    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:50286)
-    # and its identity-key try-lock (main.py:50294)
+    # 14, and MDPL class C's no-wait lock of a bet party's row (main.py:50274)
+    # and its identity-key try-lock (main.py:50282)
     assert len(locks) == 16 and {k for p, k in _A1_TABLE.items() if p in locks} == {"lock"}
     assert set(_A1_TABLE) == ok | locks
     for e in _ro.COVERED + _ro.WRITERS:
         b, c = _sr_placed(e)
         want = "read" if e[1:4] in ok else "lock" if e[1:4] in locks else "write"
         assert b.execute_kind(c, _A1_TABLE) == want, (e, want)
-    for ln in (19918, 59614):
-        e = [w for w in _ro.WRITERS if w[1] == "main.py" and w[2] == ln][0]
+    for span in ("_lease_admission_gate", "_team_quartet_lock"):
+        e = [w for w in _ro.WRITERS if w[1] == "main.py" and w[4] == span][0]
         b, c = _sr_placed(e)
         assert b.execute_kind(c, _A1_TABLE) == "lock", e
         # the key holds the file: the same line and end under another file
@@ -6048,30 +5978,38 @@ def test_r10_comparison_arity_and_none_exemption():
         assert (got == ["spelling"]) is counted, (cmp, got)
 
 
+# A plain function for the three walker tests that need one whose effects are
+# empty and that calls `int`. It stands in a module of the test's own
+# (_r11_planted), so no function of main has to be kept for it.
+_PLANTED_WINDOW_SRC = '''def planted_window(seats, waited):
+    if seats >= 10 or waited >= 25.0:
+        return True, 0
+    return False, int(25.0 - waited)
+'''
+
+
 def test_r10_n_closed_walk_859_int_rebound_by_the_module(monkeypatch):
     """Finding 10 (closed_walk:859), the report's case: a module binding
-    `int = writer` in main, where writer changes observable state before
-    returning builtins.int, under the unchanged `_ffa_gather_decide`.
-    Round 9 kept its purity claim (the frozen span admitted, no effect
-    reported): `int` was accepted by its spelling. Now the walk refuses:
-    the scope's binding of `int` is not its frozen provider
-    (closed_walk.Bindings.listed, the a1 table bound to builtins.int)."""
+    `int = writer`, where writer changes observable state before returning
+    builtins.int, under an unchanged plain function that calls `int`
+    (planted_window). Round 9 kept its purity claim: `int` was accepted by
+    its spelling. Now the walk refuses: the scope's binding of `int` is not
+    its frozen provider (closed_walk.Bindings.listed, the a1 table bound to
+    builtins.int)."""
     import builtins
     marks = []
 
     def writer(x=0, *rest):
         marks.append(x)
         return builtins.int(x, *rest)
-    fresh = _cw.Policy(main, _PURE_CALLS, _PURE_METHODS, _PURE_AWAITS, _A1_TABLE)
-    fresh.grammar = _A1_GRAMMAR
-    assert _cw.plain_effects(main._ffa_gather_decide, fresh) == frozenset()
-    monkeypatch.setattr(main, "int", writer, raising=False)
-    main._ffa_gather_decide(main.FFA_MIN_PLAYERS, 0.0, 0.0)
+    mod = _r11_planted("window859", _PLANTED_WINDOW_SRC)
+    assert _cw.plain_effects(mod.planted_window,
+                             _r11_policy(mod, grammar=False)) == frozenset()
+    monkeypatch.setattr(mod, "int", writer, raising=False)
+    mod.planted_window(3, 0.0)
     assert marks, "the planted writer changed no state"
-    again = _cw.Policy(main, _PURE_CALLS, _PURE_METHODS, _PURE_AWAITS, _A1_TABLE)
-    again.grammar = _A1_GRAMMAR
     with pytest.raises(Unclassified) as e:
-        _cw.plain_effects(main._ffa_gather_decide, again)
+        _cw.plain_effects(mod.planted_window, _r11_policy(mod, grammar=False))
     assert "a call of int, whose int is not its frozen provider" in e.value.args[0][1], e.value.args
 
 
@@ -6221,53 +6159,56 @@ def _r11_planted(tag, text):
 
 
 def test_r11_n_closed_walk_1949_int_rebound_after_the_cache_is_warm(monkeypatch):
-    """F8: the SAME policy, its cache warm with _ffa_gather_decide's empty
-    effects, then `main.int = writer` (a writer that changes state): the
-    cache hit is revalidated by the binder's Deps and dropped, and the walk
-    refuses. Round 10 returned the cached empty effects."""
+    """F8: the SAME policy, its cache warm with planted_window's empty
+    effects, then `int = writer` in its module (a writer that changes
+    state): the cache hit is revalidated by the binder's Deps and dropped,
+    and the walk refuses. Round 10 returned the cached empty effects."""
     import builtins
     marks = []
 
     def writer(x=0, *rest):
         marks.append(x)
         return builtins.int(x, *rest)
-    p = _r11_policy()
-    assert _cw.plain_effects(main._ffa_gather_decide, p) == frozenset()
-    assert _cw.plain_effects(main._ffa_gather_decide, p) == frozenset()
-    monkeypatch.setattr(main, "int", writer, raising=False)
-    main._ffa_gather_decide(main.FFA_MIN_PLAYERS, 0.0, 0.0)
+    mod = _r11_planted("window1949", _PLANTED_WINDOW_SRC)
+    p = _r11_policy(mod, grammar=False)
+    assert _cw.plain_effects(mod.planted_window, p) == frozenset()
+    assert _cw.plain_effects(mod.planted_window, p) == frozenset()
+    monkeypatch.setattr(mod, "int", writer, raising=False)
+    mod.planted_window(3, 0.0)
     assert marks, "the planted writer changed no state"
     with pytest.raises(Unclassified) as e:
-        _cw.plain_effects(main._ffa_gather_decide, p)
+        _cw.plain_effects(mod.planted_window, p)
     assert "int" in e.value.args[0][1], e.value.args
 
 
 def test_r11_n_closed_walk_1125_a_wraps_wrapper_over_the_callee(monkeypatch):
-    """F9: `_ffa_gather_decide` replaced by a functools.wraps wrapper whose
-    own body changes state: the callee route reads the ACTUAL callable and
+    """F9: planted_window replaced by a functools.wraps wrapper whose own
+    body changes state: the callee route reads the ACTUAL callable and
     refuses it (a __wrapped__ layer), and the a1 source reader refuses to
     read the wrapped body in its place. Unchanged, both admit."""
     marks = []
-    orig = main._ffa_gather_decide
+    mod = _r11_planted("window1125", _PLANTED_WINDOW_SRC)
+    orig = mod.planted_window
 
     @_functools.wraps(orig)
     def wrapper(*a, **k):
         marks.append(a)
         return orig(*a, **k)
-    d = _ast.parse("def f(n, a, b):\n    return _ffa_gather_decide(n, a, b)\n").body[0]
+    d = _ast.parse("def f(n, a):\n    return planted_window(n, a)\n").body[0]
     node = d.body[0].value
-    b = _cw.Bindings(main, d, grammar=_A1_GRAMMAR)
-    assert _cw.expr_effects(node, _r11_policy(), bindings=b) == [("call", "pure")]
-    assert "def _ffa_gather_decide" in _inspect.getsource(main._ffa_gather_decide)
-    monkeypatch.setattr(main, "_ffa_gather_decide", wrapper)
-    main._ffa_gather_decide(main.FFA_MIN_PLAYERS, 0.0, 0.0)
+    b = _cw.Bindings(mod, d, grammar=None)
+    assert _cw.expr_effects(node, _r11_policy(mod, grammar=False), bindings=b) == [
+        ("call", "pure")]
+    assert "def planted_window" in _inspect.getsource(mod.planted_window)
+    monkeypatch.setattr(mod, "planted_window", wrapper)
+    mod.planted_window(3, 0.0)
     assert marks, "the wrapper changed no state"
-    b = _cw.Bindings(main, d, grammar=_A1_GRAMMAR)
+    b = _cw.Bindings(mod, d, grammar=None)
     with pytest.raises(Unclassified) as e:
-        _cw.expr_effects(node, _r11_policy(), bindings=b)
-    assert "_ffa_gather_decide" in e.value.args[0][1], e.value.args
+        _cw.expr_effects(node, _r11_policy(mod, grammar=False), bindings=b)
+    assert "planted_window" in e.value.args[0][1], e.value.args
     with pytest.raises(Unclassified):
-        _inspect.getsource(main._ffa_gather_decide)
+        _inspect.getsource(mod.planted_window)
 
 
 _R11_F10_SRC = '''class WriterDict(dict):

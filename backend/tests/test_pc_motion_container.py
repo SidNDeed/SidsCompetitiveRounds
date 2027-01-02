@@ -16,6 +16,7 @@ from PIL import Image
 
 import pc_motion as pcm
 import pc_motion_fixtures as fx
+from pc_pictures_kit import mutant
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DANCE_EMOTES = os.path.join(HERE, "..", "..", "plugin", "DanceEmotes.cs")
@@ -92,6 +93,25 @@ def test_motion_frame_header_refusals():
 
 
 # -- T3 ------------------------------------------------------------------------
+def test_motion_frame_that_grows_over_the_cap_says_so(monkeypatch):
+    """A frame is under the cap as it was sent and over it as the server
+    encodes it: 422 motion_frame_invalid with the frame and the cause. The
+    refusal named its cause under the name of its own first parameter, so the
+    call raised TypeError, and the route answered 503 motion_busy: the client
+    kept sending a clip that can never be taken, a try each time. Control: at
+    exactly the cap the frame passes. Mutant: the cause under that name again."""
+    png = fx.png_bytes(fx.figure(0.0))
+    canonical, _frame = pcm.check_frame(png, 0)
+    monkeypatch.setattr(pcm, "FRAME_MAX_BYTES", len(canonical))
+    assert pcm.check_frame(png, 0)[0] == canonical
+    monkeypatch.setattr(pcm, "FRAME_MAX_BYTES", len(canonical) - 1)
+    refusal = _refusal(pcm.check_frame, png, 7)
+    assert (refusal.status, refusal.detail) == (422, {
+        "error": "motion_frame_invalid", "frame": 7, "cause": "canonical_too_large"})
+    with pytest.raises(TypeError):
+        mutant(pcm.check_frame, 'cause="canonical_too_large"', 'reason="canonical_too_large"')(png, 7)
+
+
 def test_motion_shape_from_server_table():
     """Frame count, period and sku come from the server's table: a header
     that disagrees with its row is 422 motion_shape; each row is accepted."""

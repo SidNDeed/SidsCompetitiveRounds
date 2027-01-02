@@ -649,6 +649,12 @@ def _code_lines(src: str) -> str:
                       if not ln.strip().startswith("#"))
 
 
+def _calls(src: str) -> set:
+    """The names `src` calls, bare or as an attribute: what the code does, whatever its comments and its docstring say."""
+    return {c.func.id if isinstance(c.func, ast.Name) else c.func.attr for c in ast.walk(ast.parse(src))
+            if isinstance(c, ast.Call) and isinstance(c.func, (ast.Name, ast.Attribute))}
+
+
 def _endpoint_src():
     return inspect.getsource(main.submit_ffa_match)
 
@@ -3942,9 +3948,9 @@ def test_one_wager_past_the_bound_still_refuses():
 def test_the_strict_refund_does_not_inherit_a_guard_it_cannot_afford():
     """Control: strict-refund-asserts-service (r5).
 
-    #412 in the other direction. _refund_ffa_lobby_bets asserts no service
-    account is among the subjects and swallows the 403 in its own savepoint —
-    a skipped batch, which that caller can afford. The strict helper has no
+    #412 in the other direction. _refund_ffa_lobby_bets asks the question for
+    its 503 alone (_refused_bettors, GROUP-ENDS 7: a 403 no longer stops a
+    refund) and has a savepoint for it. The strict helper has no
     savepoint and its failure is the report's answer, so the same assertion
     reached the reporter as a bare HTTPException(403): no progress fields, no
     captured payload, terminal by the client's rule, and identical on every
@@ -3956,12 +3962,13 @@ def test_the_strict_refund_does_not_inherit_a_guard_it_cannot_afford():
     The route keeps its own guard, which is what the service-policy gate
     measures: submit_ffa_match asserts on the reported roster before any of
     this runs."""
-    src = inspect.getsource(main._refund_ffa_game_bets_strict)
-    assert "_assert_no_service_subject" not in _code_lines(src)
-    # The fail-soft sweep still has it — the two polarities are the point, and
+    calls = _calls(inspect.getsource(main._refund_ffa_game_bets_strict))
+    assert "execute" in calls and not calls & {"_assert_no_service_subject", "_refused_bettors"}, calls
+    # The fail-soft sweep still asks — the two polarities are the point, and
     # a sweep that lost it would be a different defect.
-    assert "_assert_no_service_subject" in _code_lines(
+    assert "_refused_bettors(" in _code_lines(
         inspect.getsource(main._refund_ffa_lobby_bets))
+    assert "_assert_no_service_subject(" in _code_lines(inspect.getsource(main._refused_bettors))
     # ...and the endpoint's own guard, on the roster it is about to rate.
     assert "_assert_no_service_subject(db, affected_steam_ids=steams)" in _endpoint_src()
 

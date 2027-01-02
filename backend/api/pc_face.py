@@ -261,8 +261,7 @@ def prepare_portrait(data: bytes) -> tuple[bytes, dict]:
     try:
         hidden = alpha.point(lambda value: 255 if value == 0 else 0)
         portrait.paste((0, 0, 0, 0), (0, 0, PORTRAIT_SRC, PORTRAIT_SRC), hidden)
-        first_pass = _encode_rgba(portrait)
-        canonical = canonical_png(first_pass, (PORTRAIT_SRC, PORTRAIT_SRC))
+        canonical = _encode_rgba(portrait)          # what canonical_png makes of these pixels
     except Exception:
         raise ValueError("portrait_invalid") from None
     if len(canonical) > _PORTRAIT_MAX_BYTES:
@@ -1230,6 +1229,17 @@ def _clip_rounded(image: Image.Image, radius: int) -> Image.Image:
     return output
 
 
+def _fill_rounded(image, box, radius: int, fill: tuple[int, int, int, int]) -> None:
+    """An OPAQUE rounded box drawn into the body. For a window it is drawn into
+    an empty layer: at full alpha the layer laid over gives the same pixels."""
+    if not isinstance(image, FaceWindow):
+        ImageDraw.Draw(image).rounded_rectangle(box, radius=radius, fill=fill)
+        return
+    layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).rounded_rectangle(box, radius=radius, fill=fill)
+    image.alpha_composite(layer)
+
+
 def _scale_value(value: float, scale: float) -> int:
     return int(math.floor(value * scale + 0.5))
 
@@ -1332,6 +1342,12 @@ def _emblem_plate(colour: Sequence[int], edge: int) -> Image.Image:
 def _foil(body: Image.Image, size: str) -> Image.Image:
     overlay = _asset("FoilOverlay.png", size).convert("RGBA")
     mask = _asset("FoilMask.png", size).convert("L")
+    if isinstance(body, FaceWindow):
+        return body.foil(overlay, mask)
+    return _foil_over(body, overlay, mask)
+
+
+def _foil_over(body: Image.Image, overlay: Image.Image, mask: Image.Image) -> Image.Image:
     screened = ImageChops.screen(body.convert("RGB"), overlay.convert("RGB"))
     strength = ImageChops.multiply(overlay.getchannel("A"), mask)
     opacity = float(LAYOUT["materials"]["foil_global_opacity"])
@@ -1404,12 +1420,7 @@ def _draw_chip(image: Image.Image, x_right: int, y: int, full: str, short: str,
     the name's budget is measured against."""
     height = _scale_value(44, scale)
     label, font_size, width = _chip_label(full, short, scale, tile)
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle(
-        (x_right - width, y, x_right, y + height),
-        radius=_scale_value(22, scale),
-        fill=_rgba(colour),
-    )
+    _fill_rounded(image, (x_right - width, y, x_right, y + height), _scale_value(22, scale), _rgba(colour))
     _draw_text(image, (x_right - width / 2, y + height / 2 + _scale_value(1, scale)),
                label, font_size, _rgba(text_colour), "mm", "bold")
     return x_right - width
@@ -2060,11 +2071,7 @@ def _draw_badge(image: Image.Image, band_colour: tuple[int, int, int], name: str
     paints an opaque panel matched to `colours.card` over part of the area.
     """
     badge = _scale_rect(LAYOUT["rects"]["badge"], scale)
-    ImageDraw.Draw(image).rounded_rectangle(
-        badge,
-        radius=_scale_value(20, scale),
-        fill=_rgba(LAYOUT["colours"]["card"]),
-    )
+    _fill_rounded(image, badge, _scale_value(20, scale), _rgba(LAYOUT["colours"]["card"]))
     neutral = _asset("BadgeFrame.png", size).convert("RGBA")
     tint = Image.new("RGBA", neutral.size, _rgba(band_colour))
     tinted = ImageChops.multiply(neutral, tint)
@@ -2107,11 +2114,33 @@ def _sign_case(name: str, style) -> str:
     return name
 
 
+# A piece of a spaced line: a word of a script whose letters hold together
+# along the line (Arabic's joined forms, the headline of Devanagari and
+# Bengali: a gap inside such a word tears it), or one grapheme. By the letters
+# and not by the font: the script face draws Devanagari itself.
+_SIGN_PIECE_RE = regex.compile(
+    r"(?:(?=[\p{Script=Arabic}\u0640\p{Script=Devanagari}\p{Script=Bengali}])\X)+|\X")
+
+
+def _sign_spaced(text: str) -> list[str]:
+    """The pieces of a spaced line from left to right. The LINE is ordered
+    first and spaced after: each piece is drawn alone, so nobody else reverses
+    the pieces of a right-to-left run or mirrors a bracket among them
+    (`_runs` has done both for a run without a strong letter)."""
+    line: list[str] = []
+    for _role, value, level in _visual(_runs(text, "script")):
+        pieces = _SIGN_PIECE_RE.findall(value)
+        if level % 2 and any(_bidi_class(char) in ("R", "AL") for char in value):
+            pieces = [piece.translate(_BIDI_MIRROR) for piece in reversed(pieces)]
+        line.extend(pieces)
+    return line
+
+
 def _sign_pieces(text: str, size: int, style) -> tuple[list[tuple[str, int]], float]:
     """The line as (text, font px) pieces on one baseline, and the gap laid
     after each piece but the last: one piece for a plain line; for small
     caps, stretches of lower-case letters upper-cased at the small size; for
-    the spaced font, one piece per grapheme with the spacing between."""
+    the spaced font, `_sign_spaced`'s pieces with the spacing between."""
     style = _sign_style(style)
     case = style.get("case") if style else None
     if case == "smallcaps":
@@ -2126,7 +2155,7 @@ def _sign_pieces(text: str, size: int, style) -> tuple[list[tuple[str, int]], fl
                 pieces.append(piece)
         return pieces, 0.0
     if case == "spaced":
-        return [(cluster, size) for cluster in graphemes(text)], size * _SIGN_SPACING_EM
+        return [(piece, size) for piece in _sign_spaced(text)], size * _SIGN_SPACING_EM
     return [(text, size)], 0.0
 
 
@@ -2398,32 +2427,42 @@ def _draw_stats(image: Image.Image, spec: dict, labels: dict[str, str], scale: f
                      white, anchor, "black")
 
 
-def render_face(spec: dict, labels: dict, portrait_png: bytes | None, size: str) -> bytes:
-    """Render one Player Card face as canonical RGBA PNG bytes."""
+def _face_ground(spec: dict, size: str):
+    """(the band's empty body, the portrait's rect in it, the portrait's
+    rounded mask): what `_face_over` is drawn over, but for the portrait."""
     if size not in ("card", "tile"):
         raise ValueError("size")
     if not isinstance(spec, dict) or spec.get("band") not in BANDS:
         raise ValueError("band")
     scale = 1.0 if size == "card" else 0.5
-    output_size = (CARD_W, CARD_H) if size == "card" else (TILE_W, TILE_H)
+    edge = PORTRAIT_CARD if size == "card" else PORTRAIT_TILE
+    body = _asset(f"Base_{spec['band']}.png", size).convert("RGBA").copy()
+    if body.size != ((CARD_W, CARD_H) if size == "card" else (TILE_W, TILE_H)):
+        raise ValueError("asset_size")
+    return body, _scale_rect(LAYOUT["rects"]["portrait"], scale), _rounded_mask(edge, edge, _scale_value(28, scale))
+
+
+def _layer_over(body, layer: Image.Image):
+    """One of the kit's whole layers over the body; its size is the body's."""
+    if isinstance(body, FaceWindow):
+        return body.whole(layer)
+    return Image.alpha_composite(body, layer)
+
+
+def _face_over(body, spec: dict, labels: dict, size: str):
+    """Everything of a face that lies over its portrait, in its order. The
+    ONE statement of it: `render_face` runs it on the whole body, FaceWindow
+    keeps its steps for a window. A step reads the body only through
+    `_layer_over`, `_foil`, `_fill_rounded` and `alpha_composite`."""
+    scale = 1.0 if size == "card" else 0.5
     band = str(spec["band"])
     colour = tuple(int(value) for value in LAYOUT["colours"]["bands"][band])
     effective = _effective_labels(labels)
     raw_name = "" if spec.get("name") is None else str(spec.get("name"))
     display_name = raw_name or effective["pc.unnamed"]
 
-    body = _asset(f"Base_{band}.png", size).convert("RGBA").copy()
-
-    portrait_rect = _scale_rect(LAYOUT["rects"]["portrait"], scale)
-    portrait_edge = PORTRAIT_CARD if size == "card" else PORTRAIT_TILE
-    # No picture = the emblem plate, never a letter or a figure (2026-09-12).
-    portrait = (_portrait_image(portrait_png, portrait_edge) if portrait_png is not None
-                else _emblem_plate(colour, portrait_edge))
-    portrait_mask = _rounded_mask(portrait_edge, portrait_edge, _scale_value(28, scale))
-    body.paste(portrait, portrait_rect[:2], portrait_mask)
-
-    body = Image.alpha_composite(body, _asset(f"Frame_{band}.png", size).convert("RGBA"))
-    body = Image.alpha_composite(body, _asset(f"Plates_{band}.png", size).convert("RGBA"))
+    body = _layer_over(body, _asset(f"Frame_{band}.png", size).convert("RGBA"))
+    body = _layer_over(body, _asset(f"Plates_{band}.png", size).convert("RGBA"))
     if bool(spec.get("foil")):
         body = _foil(body, size)
 
@@ -2480,10 +2519,78 @@ def render_face(spec: dict, labels: dict, portrait_png: bytes | None, size: str)
                      footer_fill, "lm", "bold")
         _draw_fitted(body, right_xy, footer_right, 150, 22, 14, 1.0,
                      footer_fill, "rm", "bold")
+    return body
 
-    body = _clip_rounded(body, _scale_value(40, scale))
-    if body.size != output_size:
-        raise ValueError("asset_size")
+
+class FaceWindow:
+    """One window of a face, drawn over one portrait after another.
+
+    A dance card's atlas shows the portrait's window of the face in 80 to 120
+    frames, and only the portrait moves. `_face_over` runs ONCE here, on this
+    object in the body's place, and each of its steps is kept, cut to the
+    window; `draw` runs them over a portrait. The steps stay apart and in their
+    order: compositing in eight bits is not associative, and layers merged
+    beforehand would move pixels by one. What it draws is the window of
+    `render_face`, byte for byte."""
+
+    def __init__(self, spec: dict, labels: dict, size: str, window: tuple[int, int, int, int]):
+        ground, rect, self._mask = _face_ground(spec, size)
+        self.size, self._window, self._steps = ground.size, tuple(window), []
+        self._ground = ground.crop(self._window)
+        self._at = (rect[0] - self._window[0], rect[1] - self._window[1])
+        _face_over(self, spec, labels, size)
+        clip = _rounded_mask(*self.size, _scale_value(40, 1.0 if size == "card" else 0.5)).crop(self._window)
+        if clip.getextrema() != (255, 255):
+            self._steps.append(lambda body: Image.composite(body, Image.new("RGBA", body.size, (0, 0, 0, 0)), clip))
+
+    def alpha_composite(self, layer: Image.Image, dest: tuple[int, int] = (0, 0)) -> None:
+        if min(dest) < 0:                           # as Image.alpha_composite refuses it on the whole body
+            raise ValueError("Destination must be non-negative")
+        x0, y0, x1, y1 = self._window
+        piece = layer.crop((x0 - dest[0], y0 - dest[1], x1 - dest[0], y1 - dest[1]))
+        drawn = piece.getchannel("A").getbbox()
+        if drawn is None:                           # nothing of it in the window: nothing to lay
+            return
+        piece = piece.crop(drawn)
+
+        def lay(body: Image.Image) -> Image.Image:
+            body.alpha_composite(piece, drawn[:2])
+            return body
+        self._steps.append(lay)
+
+    def whole(self, layer: Image.Image) -> "FaceWindow":
+        if layer.size != self.size:
+            raise ValueError("asset_size")
+        self.alpha_composite(layer)
+        return self
+
+    def foil(self, overlay: Image.Image, mask: Image.Image) -> "FaceWindow":
+        if overlay.size != self.size or mask.size != self.size:
+            raise ValueError("asset_size")
+        overlay, mask = overlay.crop(self._window), mask.crop(self._window)
+        self._steps.append(lambda body: _foil_over(body, overlay, mask))
+        return self
+
+    def draw(self, portrait: Image.Image) -> Image.Image:
+        """The window over `portrait`, the opaque square `_portrait_image`
+        gives for this size."""
+        body = self._ground.copy()
+        body.paste(portrait, self._at, self._mask)
+        for step in self._steps:
+            body = step(body)
+        return body
+
+
+def render_face(spec: dict, labels: dict, portrait_png: bytes | None, size: str) -> bytes:
+    """Render one Player Card face as canonical RGBA PNG bytes."""
+    body, portrait_rect, portrait_mask = _face_ground(spec, size)
+    scale, portrait_edge = (1.0 if size == "card" else 0.5), portrait_mask.width
+    # No picture = the emblem plate, never a letter or a figure (2026-09-12).
+    portrait = (_portrait_image(portrait_png, portrait_edge) if portrait_png is not None
+                else _emblem_plate(tuple(int(value) for value in LAYOUT["colours"]["bands"][spec["band"]]),
+                                   portrait_edge))
+    body.paste(portrait, portrait_rect[:2], portrait_mask)
+    body = _clip_rounded(_face_over(body, spec, labels, size), _scale_value(40, scale))
     output = _encode_rgba(body)
     ceiling = 4 << 20 if size == "card" else 1 << 20
     if len(output) > ceiling:

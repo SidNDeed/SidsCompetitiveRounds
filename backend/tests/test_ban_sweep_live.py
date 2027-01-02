@@ -416,7 +416,7 @@ def _report(p1, p2, reporter, ranked):
     return schemas.MatchReport(
         player1=schemas.PlayerMatchData(steam_id=p1, display_name="p1"),
         player2=schemas.PlayerMatchData(steam_id=p2, display_name="p2"),
-        p1_rounds_won=3, p2_rounds_won=1, is_ranked=ranked, reported_by_steam_id=reporter,
+        p1_rounds_won=5, p2_rounds_won=1, is_ranked=ranked, reported_by_steam_id=reporter,
         photon_room_id="bs_room_" + uuid.uuid4().hex[:8])
 
 

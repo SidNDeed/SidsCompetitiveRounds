@@ -396,8 +396,8 @@ def test_a_module_level_match_capture_rebinds_by_name_string():
 
 
 def test_a_constant_key_namespace_store_of_another_name_leaves_the_constant_resolvable():
-    # negative control (#391): main.py stores globals()["_ffa_gather_*"]; the
-    # live inventory must stay green
+    # negative control (#391): a store of ANOTHER name through globals() or
+    # setattr leaves Q resolvable
     sqls, dyn = _sqls('''
     Q = "SELECT 1"
     def flip():

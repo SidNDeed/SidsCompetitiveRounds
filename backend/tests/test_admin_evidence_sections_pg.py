@@ -364,6 +364,7 @@ def test_p2_every_section_statement_is_typed_bounded_and_lateral_free():
             assert sql.rstrip().endswith("LIMIT CAST(:n AS integer)"), (src, name)
             assert " WHERE " in sql, (src, name)
     assert seen == sum(len(v) for v in ae.SECTION_SQL.values()) and seen >= 15
+    assert not re.findall(r"(?:JOIN|,)\s+LATERAL\b.*", open(ae.__file__, encoding="utf-8").read().upper()), "the module's own text"
     print("GATE p2-4 static: %d statements, every bind CAST, every one LIMITed, no LATERAL"
           % seen)
 

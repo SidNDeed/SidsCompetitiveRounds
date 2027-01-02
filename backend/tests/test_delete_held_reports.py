@@ -25,6 +25,7 @@ import textwrap
 import time
 import types
 import typing
+import uuid
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -635,6 +636,9 @@ def test_every_send_of_the_qdig_functions_goes_through_the_bounded_helper():
 HELD_OUTPUT_ROUTES = {"admin_list_quarantine", "admin_quarantine_triage", "admin_quarantine_triage_group",
                       "internal_quarantine_digest"}
 HELD_ACTION_ROUTES = {"admin_accept_quarantine", "admin_credit_quarantine"}
+# A route that puts a body among the held ones and reads none: a ranked 1v1 game that nobody finished is kept for
+# the staff. What it answers holds nothing of the body (_said_behind_the_store).
+HELD_STORE_ROUTES = {"submit_match"}
 
 
 def _held_body_texts():
@@ -648,7 +652,7 @@ def _held_body_texts():
 def test_every_route_that_reads_a_held_body_is_an_output_that_begins_with_the_snapshot_helper():
     """Method A's census. A route of main.py reads a held body when it, or a module function it calls,
     names a module string or holds a literal that selects the held table's payload. That set is exactly
-    the four outputs and the two actions written above; a route outside them is refused. Each output's own
+    the four outputs and the two actions written above and the one route that stores; a route outside them is refused. Each output's own
     body issues no statement of its own: the only use of its session is the call of _triage_read_txn, the
     one repeatable-read, read-only snapshot, and that call is what it returns."""
     import ast
@@ -676,7 +680,8 @@ def test_every_route_that_reads_a_held_body_is_an_output_that_begins_with_the_sn
               if any(isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
                      and isinstance(d.func.value, ast.Name) and d.func.value.id == "app" for d in n.decorator_list)}
     found = {name for name, fn in routes.items() if reads(fn)}
-    assert found == HELD_OUTPUT_ROUTES | HELD_ACTION_ROUTES, sorted(found ^ (HELD_OUTPUT_ROUTES | HELD_ACTION_ROUTES))
+    named = HELD_OUTPUT_ROUTES | HELD_ACTION_ROUTES | HELD_STORE_ROUTES
+    assert found == named, sorted(found ^ named)
     for name in sorted(HELD_OUTPUT_ROUTES):
         fn = routes[name]
         uses = []
@@ -695,6 +700,49 @@ def test_every_route_that_reads_a_held_body_is_an_output_that_begins_with_the_sn
         assert isinstance(fn.body[-1], ast.Return) and len(helper) == 1, (name, "does not return the helper's call")
         assert len(uses) == 1 and uses[0] is helper[0].args[0], (name, "uses its session outside the helper",
                                                                   [u.lineno for u in uses])
+
+
+def _said_behind_the_store(fn):
+    """What `fn` can answer once it has put a report among the held ones: [(status, words)], and what is wrong. The block
+    that stores ends in a refusal; each refusal of it is a status and fixed words, and nothing is returned there."""
+    import ast
+    blocks = [v for n in ast.walk(fn) for v in vars(n).values() if isinstance(v, list) and v and isinstance(v[0], ast.stmt)]
+    stores = [(b, i) for b in blocks for i, st in enumerate(b)
+              if not isinstance(st, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try))
+              and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "_quarantine_report"
+                      for c in ast.walk(st))]
+    said, wrong = [], [] if len(stores) == 1 else ["%d places store" % len(stores)]
+    for block, i in stores:
+        behind = block[i + 1:]
+        if not behind or not isinstance(behind[-1], ast.Raise):
+            wrong.append("the request goes on behind the store")
+        for st in behind:
+            for n in ast.walk(st):
+                if isinstance(n, (ast.Return, ast.Yield)):
+                    wrong.append("line %d: returned" % n.lineno)
+                if isinstance(n, ast.Raise):
+                    given = [*n.exc.args, *(k.value for k in n.exc.keywords)]
+                    if ast.unparse(n.exc.func) == "HTTPException" and all(isinstance(a, ast.Constant) for a in given):
+                        said.append(tuple(a.value for a in given))
+                    else:
+                        wrong.append("line %d: not fixed words" % n.lineno)
+    return said, wrong
+
+
+def test_the_route_that_stores_a_held_body_answers_in_fixed_words():
+    """Nothing of the body, and not even the word under which it was kept, goes into the answer; the statuses and words
+    themselves are held by test_finished_ranked_score_pg.py. Planted: words made of the report are seen."""
+    import ast
+    import copy
+    funcs = {n.name: n for n in _main_tree().body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for name in sorted(HELD_STORE_ROUTES):
+        said, wrong = _said_behind_the_store(funcs[name])
+        assert wrong == [] and sorted(status for status, _words in said) == [409, 503], (name, said, wrong)
+        planted = copy.deepcopy(funcs[name])
+        (last,) = [n for n in ast.walk(planted) if isinstance(n, ast.Raise) and n.exc is not None
+                   and "The report is kept for the staff" in ast.unparse(n)]
+        last.exc.keywords[-1].value = ast.parse("f'kept: {report}'", mode="eval").body
+        assert _said_behind_the_store(planted)[1] != [], name
 
 
 # -- method B: markers outside the id grammar, ownership in the record ---------------------------------
@@ -856,7 +904,7 @@ def _label(path):
 def green(mode, names=None):
     """A body of `mode` built from its model that the models and the readers take (the green control):
     participant k carries IDS[k] and names[k] (TOKENS by default), FFA slot k; the reference fields name
-    participant 0; every other string is "x", every whole number 1, every fraction 1.5, the time one ISO text."""
+    participant 0; every other string is "x", every whole number 1, every fraction 1.5, the time one ISO text, a uuid the sample's."""
     names = list(TOKENS if names is None else names)
 
     def build(model, prefix):
@@ -881,6 +929,8 @@ def green(mode, names=None):
             return 1.5
         if ann is datetime.datetime:
             return "2026-11-22T00:00:00+00:00"
+        if ann is uuid.UUID:
+            return KIND_SAMPLES["uuid"]
         return "x"
 
     body = build(MODELS[mode], ())

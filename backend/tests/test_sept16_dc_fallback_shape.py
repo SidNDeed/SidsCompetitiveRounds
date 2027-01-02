@@ -1515,7 +1515,7 @@ def test_the_liveness_helper_doc_matches_its_fresh_process_branch():
     assert re.search(r"for a NAMED group", doc[:m.start()], re.I), doc
     # ...and the exit that makes the qualifier necessary is stated, with the
     # direction it answers in.
-    assert re.search(r"empty group id is answered FALSE", doc), doc
+    assert re.search(r"empty\s+group id is answered FALSE", doc), doc
     # THE ORDER, read off the AST rather than off a line number: the first
     # statement of the body is the falsy-id return, and the age veto is later.
     body = node.body[1:] if (node.body and isinstance(node.body[0], ast.Expr)

@@ -37,10 +37,11 @@ from types import SimpleNamespace
 
 import pytest
 
+import bot_restart_rig as B
 import discord_collection_harness as H
 
 FUNCS = {
-    "api_get", "_announce_in_channel", "_fmt_pt", "_unix_ts", "_escape_md",
+    "api_get", "_announce_in_channel", "_fmt_pt", "_unix_ts", "_escape_md", "_told",
     "_tsync_tally", "_tsync_tally_for", "_tsync_times", "_tsync_progress", "_tsync_rule",
     "_tsync_signups_open_text", "poll_tournaments", "_tavail_embed", "_ack_tournament_notices",
     "poll_tournament_notices", "_build_tournament_board_embed", "_publish_tournament_board",
@@ -48,8 +49,8 @@ FUNCS = {
     "_faq_tournaments", "_faq_resolve_answer", "_tavail_still_live", "_tavail_reset_memo",
 }
 ASSIGNS = {
-    "ASYNC_DEADLINE_DAYS", "_TSYNC_VOTE_HOW", "_tournament_state", "_notified_completed",
-    "_notified_prestart", "_watch_cache", "_tavail_seen_notice_ids", "_tavail_held",
+    "ASYNC_DEADLINE_DAYS", "_TSYNC_VOTE_HOW", "_TOURNAMENTS", "_STEPS_BEHIND",
+    "_watch_cache", "_tavail_seen_notice_ids", "_tavail_held",
     "_TMATCH_NOTICE_KINDS", "_TOURNEY_HOW_IT_WORKS", "_tournament_board_ids", "_tb_swept",
     "_tavail_withdrawn", "_tavail_locks",
 }
@@ -157,7 +158,7 @@ class Client:
     def get_user(self, uid):
         client = self
 
-        async def send(content=None, embed=None, view=None, allowed_mentions=None):
+        async def send(content=None, embed=None, view=None, allowed_mentions=None, nonce=None):
             client.dms.append(SimpleNamespace(uid=uid, content=content, embed=embed, view=view))
         return SimpleNamespace(id=uid, send=send)
 
@@ -173,7 +174,12 @@ def rig_for(api):
     fake_discord = SimpleNamespace(Embed=Embed, NotFound=NotFound, Forbidden=Forbidden,
                                    HTTPException=Exception,
                                    AllowedMentions=SimpleNamespace(none=lambda: "none"))
-    extra = {"discord": fake_discord, "bot": client, "urllib": urllib,
+    # A bot that was running before the tournament opened: its memory has begun
+    # and holds nothing about it (in this process only, no folder).
+    memory = B.Memory("no folder", mounted=False)
+    memory.start("tournaments")
+    extra = {"discord": fake_discord, "bot": client, "urllib": urllib, "_memory": memory,
+             "KeptIds": B.bot_memory.KeptIds,
              "TOURNAMENT_CHANNEL_ID": ANNOUNCE, "SCR_TOURNAMENTS_CHANNEL": BOARD,
              "_tavail_view": lambda tid, steam: ("view", str(tid), str(steam))}
     rig = H.BotRig(api, funcs=FUNCS, assigns=ASSIGNS, extra=extra)

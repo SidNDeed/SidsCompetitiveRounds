@@ -76,13 +76,13 @@ def _game_fields(body, s, reporter, g):
 
 
 def team_report(s, i, g=None, token="123456"):
-    room = "%s_%s_r4" % (s.room, token)
+    room = "%s_%s_r6" % (s.room, token)
     rep = s.steam(i)
     body = {"series_id": str(s.sid), "t1a": _pmd(s, 0), "t1b": _pmd(s, 1),
-            "t2a": _pmd(s, 2), "t2b": _pmd(s, 3), "t1_rounds_won": 3, "t2_rounds_won": 1,
+            "t2a": _pmd(s, 2), "t2b": _pmd(s, 3), "t1_rounds_won": 5, "t2_rounds_won": 1,
             "winner_team": 1, "photon_room_id": room, "is_ranked": True,
             "reported_by_steam_id": rep}
-    body["hmac_signature"] = _sig("%s:%s:%s:%s:3:1:true:%s:%s:1:%s" % (
+    body["hmac_signature"] = _sig("%s:%s:%s:%s:5:1:true:%s:%s:1:%s" % (
         s.steam(0), s.steam(1), s.steam(2), s.steam(3), rep, room, s.sid))
     _game_fields(body, s, rep, g)
     return body
@@ -573,7 +573,7 @@ def _with_a_seat_twice(mode, s, i, g):
     body[slots[i]] = dict(body[slots[i - 1]])
     body["hmac_signature"] = _sig("%s:%s:%s:%s:1:%s" % (
         ":".join(body[k]["steam_id"] for k in slots),
-        "3:1:true" if mode == "team" else "2:1:false",
+        "5:1:true" if mode == "team" else "2:1:false",
         s.steam(i), body["photon_room_id"], s.sid))
     return body
 
@@ -1014,7 +1014,7 @@ def test_merged_fix1_h3_two_janitors_keep_only_their_attempt(monkeypatch):
                 if i == bad_i:
                     if mode == "team":
                         report["winner_team"] = 2
-                        canonical = "%s:%s:%s:%s:3:1:true:%s:%s:2:%s" % (
+                        canonical = "%s:%s:%s:%s:5:1:true:%s:%s:2:%s" % (
                             s.steam(0), s.steam(1), s.steam(2), s.steam(3),
                             s.steam(i), report["photon_room_id"], s.sid)
                     else:
@@ -1111,7 +1111,7 @@ async def _fix1b_r1_held_pair(env, mode):
         if i == bad_i:
             if mode == "team":
                 report["winner_team"] = 2
-                canonical = "%s:%s:%s:%s:3:1:true:%s:%s:2:%s" % (
+                canonical = "%s:%s:%s:%s:5:1:true:%s:%s:2:%s" % (
                     s.steam(0), s.steam(1), s.steam(2), s.steam(3),
                     s.steam(i), report["photon_room_id"], s.sid)
             else:

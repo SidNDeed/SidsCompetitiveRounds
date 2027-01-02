@@ -886,6 +886,7 @@ async def heap_to(env, owner, want, tries=32):
 def test_the_binder_page_orders_a_tie_by_print_id(monkeypatch, tmp_path):
     async def body(env):
         owner, lo, hi = await tied_pair(env)
+        H.binder_in_heap_order(env, monkeypatch)
         await heap_to(env, owner, [hi, lo])
         ids = [p["print_id"] for p in (await binder_prints(env, owner))["prints"]]
         assert ids[0] == lo and ids[1] == hi, ids
@@ -895,6 +896,7 @@ def test_the_binder_page_orders_a_tie_by_print_id(monkeypatch, tmp_path):
 def test_c14k_the_key_order_survives_the_other_heap_order(monkeypatch, tmp_path):
     async def body(env):
         owner, lo, hi = await tied_pair(env)
+        H.binder_in_heap_order(env, monkeypatch)
         await heap_to(env, owner, [lo, hi])
         ids = [p["print_id"] for p in (await binder_prints(env, owner))["prints"]]
         assert ids == [lo, hi], ids

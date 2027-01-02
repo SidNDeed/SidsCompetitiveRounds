@@ -70,8 +70,8 @@ def _reattached(src, a, b):
     attached (K, A, B) to M9 and stored the contributions derived from A's
     record (A's `self`, and A's `meas` of B), then B's record selected the
     earlier-scored M8 and a derivation fault kept those contributions while
-    moving the games row to M8 (card_evidence.py:796-821,
-    combat_evidence.py:391-437)."""
+    moving the games row to M8 (card_evidence.py::evaluate_card_game `cm.card_view,`,
+    combat_evidence.py::evaluate_game `if findings is None:`)."""
     m9, m8 = _g(a, b, "r9", ENDED9), _g(a, b, "r8", ENDED8)
     cols = {"hands": 5} if src == "card" else {"sums": '{"a1s": [1, 2, 3]}'}
     contrib = [_row(src, "K", a, b, a, match_id=m9["id"], **cols),

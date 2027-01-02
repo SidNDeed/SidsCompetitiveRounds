@@ -577,6 +577,8 @@ def test_both_forms_of_the_refund_hold_every_bet_before_a_balance_is_written(cas
 @pytest.mark.parametrize("form", ["ban", "refund"])
 def test_a_service_account_newer_than_the_hourly_list_is_met_by_its_steam_id(
         case, soft, monkeypatch, form):  # noqa: F811
+    """The ban is refused whole. A refund of the series refuses nobody: it only gives
+    back what was the bettor's own (_refund_series_bets), so both stakes go back."""
     async def body(sm):
         w = await _world(sm, ((20, 120), (30, 130)))
         held = (await _rows(sm, "SELECT steam_id FROM players WHERE id = :p", p=w.pids[1]))[0][0]
@@ -585,15 +587,19 @@ def test_a_service_account_newer_than_the_hourly_list_is_met_by_its_steam_id(
         monkeypatch.setattr(main, "_service_player_uuid_cache", {str(uuid.uuid4())})
         monkeypatch.setattr(main, "_service_uuid_cache_monotonic", time.monotonic())
         monkeypatch.setattr(main, "_service_uuid_cache_filled_monotonic", time.monotonic())
+        if form == "refund":
+            async with sm() as db:
+                n = await main._refund_series_bets(db, w.series)
+                await db.commit()
+            return n, await _seen(sm, w)
         with pytest.raises(HTTPException) as refused:
-            if form == "ban":
-                await _ban(sm, w, "admin_ban")
-            else:
-                async with sm() as db:
-                    await main._refund_series_bets(db, w.series)
-                    await db.commit()
+            await _ban(sm, w, "admin_ban")
         return refused.value, await _seen(sm, w)
     refused, seen = L._with_sm(case, body)
+    if form == "refund":
+        assert refused == 2 and seen.bets == [(True, "refunded", 20), (True, "refunded", 30)], (refused, vars(seen))
+        assert seen.gold == [(1000, 100), (1000, 100)], seen.gold
+        return
     assert (refused.status_code, refused.detail) == (403, "service_account_forbidden")
     assert seen.bans == [] and seen.series == [("active", None)], vars(seen)
     assert seen.bets == [OPEN, OPEN] and seen.ledger == [[], []], vars(seen)

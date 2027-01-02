@@ -25,6 +25,7 @@ import dance_pg_harness as dp  # noqa: E402
 import main  # noqa: E402
 import pc_motion as pcm  # noqa: E402
 import pc_motion_fixtures as fx  # noqa: E402
+from pc_pictures_kit import mutant, red  # noqa: E402
 
 try:
     import asyncpg
@@ -243,6 +244,40 @@ def test_motion_same_before_pacing(lane, env):
     assert status == 409 and detail["error"] == "retry_after" and 1 <= detail["retry_after"] <= 31
 
 
+def _sent_again(lane, env, monkeypatch):
+    steam, pid, still = player(lane, env)
+    status, answer = up(lane, steam, body_for(still))
+    assert status == 200 and answer["applied"] is True
+    first = motion_row(lane, pid)
+    same = {"applied": False, "reason": "same", "motion_hash": first["motion_hash"]}
+    age_pacing(lane, pid)
+    calls = spy_decode(monkeypatch)
+    other = body_for(still, "smooth9")               # other bytes, the same frames
+    assert up(lane, steam, other) == (200, same) and len(calls) == 1
+    charged, n = state(lane, pid), dp.nonce()
+    got = up(lane, steam, other, nonce_value=n)
+    assert got == (200, same) and len(calls) == 1, ("A4-SECOND", got, len(calls))
+    assert state(lane, pid) == charged and not nonce_used(lane, pid, n), "CHARGED"
+    assert motion_row(lane, pid) == dict(first, source_sha256=hashlib.sha256(other).hexdigest()), "ROW"
+
+
+def test_motion_the_same_file_sent_twice_is_known_the_second_time(lane, env, monkeypatch):
+    """The frames are stored already, but this file is another encoding of them:
+    phase C answers same, after a decode and a charge. That answer stores the
+    file's hash now, under an unchanged descriptor too, so the same file sent
+    again -- inside the 30 s even -- is known in phase A: no decode, no charge,
+    its nonce unused. Nothing else of the row moves (stored_at, the frames)."""
+    _sent_again(lane, env, monkeypatch)
+
+
+def test_motion_same_file_mutant_the_hash_is_not_stored(lane, env, monkeypatch):
+    """The write only for another descriptor, as it was: the second time is a
+    pacing refusal."""
+    monkeypatch.setattr(main, "_pc_motion_same", mutant(
+        main._pc_motion_same, 'if not rebound and row["m_source"] == source:', "if not rebound:"))
+    red("A4-SECOND", lambda: _sent_again(lane, env, monkeypatch))
+
+
 def test_motion_day_cap_survives_reselect(lane, env):
     """T12: eight charged decode attempts in one UTC day, then a selection
     change (the motion row goes, as S2.10 does it): the ninth is 409
@@ -455,6 +490,28 @@ def test_motion_charge_before_decode(lane, env, monkeypatch):
     assert pcm.DECODE_ADMISSION.held() == 0
 
 
+def test_motion_frame_over_the_cap_is_a_422_with_its_cause(lane, env, monkeypatch):
+    """A frame that fits as it was sent and grows over the cap as the server
+    encodes it (level-9 frames grow at the canonical level): 422, which the
+    client remembers and does not send again. It was 503 motion_busy, which the
+    client sends again at its next visit. Charged like every refusal of the
+    decode. Control: under the module's own cap the same clip is applied."""
+    steam, pid, still = player(lane, env)
+    sent = frames("smooth9")
+    cap = max(len(f) for f in sent)
+    over = [k for k, f in enumerate(sent) if len(pcm.check_frame(f, k)[0]) > cap]
+    assert over, "no frame grows over the cap: this case would say nothing"
+    with monkeypatch.context() as mp:
+        mp.setattr(pcm, "FRAME_MAX_BYTES", cap)
+        status, detail = up(lane, steam, body_for(still, "smooth9"))
+    assert (status, detail) == (422, {"error": "motion_frame_invalid", "frame": over[0],
+                                      "cause": "canonical_too_large"}), ("A3-CAUSE", status, detail)
+    assert state(lane, pid)["pc_motion_day_count"] == 1 and motion_row(lane, pid) is None
+    age_pacing(lane, pid)
+    status, answer = up(lane, steam, body_for(still, "smooth9"))
+    assert status == 200 and answer["applied"] is True
+
+
 def test_motion_hmac_unconfigured_is_503_first(lane, env, monkeypatch):
     """T55 (M3, the upload half): with no HMAC key the writer answers 503
     before any nonce, decode slot or charge. Control: key configured, the
@@ -569,8 +626,8 @@ def test_motion_same_repairs_the_descriptor(lane, env):
     status, answer = up(lane, steam, body_for(still, "smooth9"), descriptor=d3)
     assert status == 200 and answer["reason"] == "same" and answer.get("rebound") is True
     assert motion_row(lane, pid)["static_descriptor"] == d3
-    stored = motion_row(lane, pid)["stored_at"]
-    status, answer = up(lane, steam, body, descriptor=d3)
-    assert status == 200 and answer == {"applied": False, "reason": "same",
-                                        "motion_hash": motion_row(lane, pid)["motion_hash"]}
-    assert motion_row(lane, pid)["stored_at"] == stored
+    stored = motion_row(lane, pid)
+    assert stored["source_sha256"] == hashlib.sha256(body_for(still, "smooth9")).hexdigest()
+    status, answer = up(lane, steam, body_for(still, "smooth9"), descriptor=d3)
+    assert status == 200 and answer == {"applied": False, "reason": "same", "motion_hash": stored["motion_hash"]}
+    assert motion_row(lane, pid) == stored

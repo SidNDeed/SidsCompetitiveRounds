@@ -802,11 +802,12 @@ def _lobby_bet_confirmation(label, text=None):
     """(messages sent, API posts) when a bettor submits 1,250 gold on `label`
     in a 2v2 lobby: LobbyBetModal.on_submit lifted out of `text` (the bot's
     source by default) with every helper it calls -- _parse_bet_amount,
-    _bet_ack, _discord_bet_error, _bet_reply, _escape_md and
+    _bet_ack, _bet_place, _bet_answered, _discord_bet_error, _bet_reply, _escape_md and
     _LOBBY_BET_MODE_LABEL, all the bot's own -- run against a fake
     interaction and an api_post that accepts the bet."""
     tree = TREE if text is None else ast.parse(text)
-    helpers = {"_parse_bet_amount", "_bet_ack", "_discord_bet_error", "_bet_reply", "_escape_md"}
+    helpers = {"_parse_bet_amount", "_bet_ack", "_bet_place", "_bet_answered", "_discord_bet_error", "_bet_reply",
+               "_escape_md"}
     picked, seen = [], set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in helpers:

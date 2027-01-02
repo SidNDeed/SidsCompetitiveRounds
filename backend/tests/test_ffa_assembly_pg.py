@@ -1708,47 +1708,7 @@ async def _start(env, module, lob):
     return await env._call(go)
 
 
-async def _fix1b_auto_lock(env, versions):
-    """Form one automatic room through the public poll route."""
-    env.serial += 1
-    n = len(versions)
-    base = cf_asm.STEAM_BASE + env.serial * 20
-    sids = [str(base + i) for i in range(n)]
-    pids = []
-    for i, sid in enumerate(sids):
-        pid = await env.conn.fetchval(
-            "INSERT INTO players (id, steam_id, display_name, mod_version)"
-            " VALUES ($3, $1, $2, '1.41.0') RETURNING id",
-            sid, "cf auto%d-%d" % (env.serial, i), cf_asm.fixture_uuid("player", sid))
-        pids.append(pid)
-        await env.conn.execute(
-            "INSERT INTO ffa_queue (player_id, steam_id, display_name, status, region,"
-            " joined_at, last_polled, caps, mod_version)"
-            " VALUES ($1, $2, $3, 'searching', 'eu', clock_timestamp(),"
-            " clock_timestamp(), '', $4)", pid, sid, "cf auto%d-%d" % (env.serial, i),
-            versions[i])
-    env.mp.setattr(main, "_ffa_gather_started_mono",
-                   env.mono - main.FFA_GATHER_CAP_SECONDS)
-    env.mp.setattr(main, "_ffa_gather_last_join_mono",
-                   env.mono - main.FFA_GATHER_CAP_SECONDS)
-    env.mp.setattr(main, "_ffa_gather_pool_seen_mono", env.mono)
-
-    async def go():
-        async with env.sm() as db:
-            return await main.ffa_queue_poll(sids[0], cf_asm.FakeRequest(), db=db)
-
-    answer = await env._call(go)
-    assert answer.status == 200 and answer["status"] == "ready_join", answer
-    lid = uuid.UUID(answer["lobby_id"])
-    locked = await env.conn.fetch(
-        "SELECT player_id, steam_id FROM ffa_queue WHERE series_id = $1 ORDER BY slot", lid)
-    lob = cf_asm.Lob(lid, [r["steam_id"] for r in locked],
-                     [r["player_id"] for r in locked], answer["room_region"], False, False)
-    env.lobbies.append(lob)
-    return lob, answer
-
-
-def test_fix1b_r1_hosted_and_automatic_locks_freeze_rating_floor(monkeypatch):
+def test_fix1b_r1_the_hosted_lock_freezes_the_rating_floor(monkeypatch):
     async def settled(env, lob, answer, rated, tag):
         row = await env.lobby_row(lob)
         assert row["is_ranked"] is rated, (tag, row["is_ranked"])
@@ -1769,11 +1729,6 @@ def test_fix1b_r1_hosted_and_automatic_locks_freeze_rating_floor(monkeypatch):
         await settled(env, hosted_ok, await _start(env, main, hosted_ok), True, "hosted floor")
         hosted_low = await _open_lobby(env, 3, caps, [floor, "1.38.6", floor])
         await settled(env, hosted_low, await _start(env, main, hosted_low), False, "hosted mixed")
-
-        auto_ok, answer = await _fix1b_auto_lock(env, [floor] * 3)
-        await settled(env, auto_ok, answer, True, "automatic floor")
-        auto_low, answer = await _fix1b_auto_lock(env, [floor, "1.38.6", floor])
-        await settled(env, auto_low, answer, False, "automatic mixed")
     run_env(monkeypatch, body, prefix="cf_f1b_r1")
 
 
@@ -1843,62 +1798,13 @@ def test_fix1b_r2_floor_unrated_reform_refunds_parent_wagers(monkeypatch):
     run_env(monkeypatch, body, prefix="cf_f1b_r2")
 
 
-async def _fix1b_rejoin(env, lob, slot, version):
-    token = main._current_mod_version.set(version)
-    try:
-        req = main._FfaQueueJoinReq(
-            steam_id=lob.sids[slot], display_name="cf rejoin", region=lob.region)
-
-        async def go():
-            async with env.sm() as db:
-                return await main.ffa_queue_join(req, cf_asm.FakeRequest(), db=db)
-
-        return await env._call(go)
-    finally:
-        main._current_mod_version.reset(token)
-
-
-def test_fix1b_r3_locked_rated_rejoin_refuses_only_below_floor(monkeypatch):
-    async def body(env):
-        refusal = "You're locked into another FFA game — finish or leave it first"
-        rated = await env.lobby(3, ranked=True)
-        before = await env.queue_row(rated, 0)
-        answer = await _fix1b_rejoin(env, rated, 0, "1.38.6")
-        assert answer.status == 409 and answer.body == refusal
-        assert await env.queue_row(rated, 0) == before
-
-        answer = await _fix1b_rejoin(env, rated, 0, main.FFA_PROXIMITY_VICTIM_MIN_VERSION)
-        assert answer.status == 200, answer
-        at_floor = await env.queue_row(rated, 0)
-        assert at_floor["mod_version"] == main.FFA_PROXIMITY_VICTIM_MIN_VERSION
-        assert at_floor["status"] == "ready_join" and at_floor["series_id"] == rated.lid
-
-        casual = await env.lobby(3, ranked=False)
-        answer = await _fix1b_rejoin(env, casual, 0, "1.38.6")
-        assert answer.status == 200, answer
-        assert (await env.queue_row(casual, 0))["mod_version"] == "1.38.6"
-    run_env(monkeypatch, body, prefix="cf_f1b_r3")
-
-
-def test_fix1b_r4_null_is_unrated_at_both_locks_and_refused_on_rejoin(monkeypatch):
+def test_fix1b_r4_null_is_unrated_at_the_hosted_lock(monkeypatch):
     async def body(env):
         floor = main.FFA_PROXIMITY_VICTIM_MIN_VERSION
         hosted = await _open_lobby(env, 3, [""] * 3, [floor, None, floor])
         answer = await _start(env, main, hosted)
         assert answer.status == 200 and answer["ranked_refusal"] == "unranked"
         assert (await env.lobby_row(hosted))["is_ranked"] is False
-
-        automatic, answer = await _fix1b_auto_lock(env, [floor, None, floor])
-        assert answer["ranked_refusal"] == "unranked"
-        assert (await env.lobby_row(automatic))["is_ranked"] is False
-
-        rated = await env.lobby(3, ranked=True)
-        before = await env.queue_row(rated, 0)
-        answer = await _fix1b_rejoin(env, rated, 0, None)
-        assert answer.status == 409
-        assert answer.body == \
-            "You're locked into another FFA game — finish or leave it first"
-        assert await env.queue_row(rated, 0) == before
     run_env(monkeypatch, body, prefix="cf_f1b_r4")
 
 
@@ -2851,11 +2757,11 @@ def test_s35_dissolve_releases_the_pending_seats(monkeypatch):
 
 
 def test_s35b_dissolve_releases_the_ready_seats_leases(monkeypatch):
-    """v1.41.0 merge pass 4 (c): the beta lane's A1 keeps a seat holding a
-    live lease out of FFA discovery (_FFA_CANDIDATE_SQL), so a READY seat the
-    DISSOLVE puts back to 'searching' must not keep this lobby's lease, or it
-    cannot be matched until LEASE_TTL_ASSEMBLY lapses. The leave dissolve
-    releases the same leases (A1 r2); this is the assembly's dissolve."""
+    """v1.41.0 merge pass 4 (c): a live lease holds its player out of every
+    other queue and lobby, so a READY seat the DISSOLVE puts back to
+    'searching' must not keep this lobby's lease, or it can enter none until
+    LEASE_TTL_ASSEMBLY lapses. The leave dissolve releases the same leases
+    (A1 r2); this is the assembly's dissolve."""
     async def body(env):
         lob = await env.lobby(4, t=40.0)
         for s in (0, 1):
@@ -2878,8 +2784,9 @@ def test_s36_every_closer_on_a_started_lobby(monkeypatch):
     """S36a-k: on a started zero-game lobby (start_granted_at set) each
     closer either leaves it active or closes it completed; none cancels it."""
     async def body(env):
-        # (a) the janitor dead lock: not a candidate (no queue rows, so the
-        # quiet close has nobody to look at either).
+        # (a) the janitor dead lock: not a candidate. With no queue rows the
+        # quiet close asks the members themselves, finds none of them online
+        # and closes it as completed (GROUP-ENDS 2; it was passed over before).
         a_lob = await env.lobby(5, t=30.0)
         await _full_grant(env, a_lob, 30.0)
         await env.at(a_lob, 1900.0)
@@ -2896,7 +2803,8 @@ def test_s36_every_closer_on_a_started_lobby(monkeypatch):
             await env.wager(lob, bid, lob.pids[0])
         await _janitor_tick(env)
         row = await env.lobby_row(a_lob)
-        assert row["status"] == "active", ("S36 a", row["status"], row["dissolve_path"])
+        assert row["status"] == "completed" and row["dissolve_path"] == "quiet_close", \
+            ("S36 a", row["status"], row["dissolve_path"])
         row = await env.lobby_row(b_lob)
         assert row["status"] == "completed" and row["dissolve_path"] == "dispersed_close", \
             ("S36 b", row["status"], row["dissolve_path"])
@@ -7715,15 +7623,16 @@ def _old_build_main():
     return mod
 
 
-def test_land_old_client_queue_join_create_leave_unchanged(monkeypatch):
-    """LAND item 5: an old client (X-Mod-Version 1.40.3, no caps) joins the
-    FFA queue, leaves it, opens a host lobby and leaves that; on this build
-    every answer is the old build's, byte for byte after normalising ids and
-    times, and so is every row those calls leave (the two queue rows, the
-    lobby row with the new columns at their defaults); no seat, epoch or G3
-    row is written, no [FFA-ASM] line is printed, and the lobby stays
-    ungated and bettable. The comparison's own negative control: the same
-    flow with a NEW client's caps on the lobby create is NOT the old shape."""
+def test_land_old_client_create_leave_unchanged(monkeypatch):
+    """LAND item 5: an old client (X-Mod-Version 1.40.3, no caps) opens a
+    host lobby and leaves it; on this build every answer is the old build's,
+    byte for byte after normalising ids and times, and so is every row those
+    calls leave (the host's queue row, the lobby row with the new columns at
+    their defaults); no seat, epoch or G3 row is written, no [FFA-ASM] line is
+    printed, and the lobby stays ungated and bettable. The comparison's own
+    negative control: the same flow with a NEW client's caps on the lobby
+    create is NOT the old shape. The old build's queue join is not compared:
+    this build has no FFA queue to join (test_ffa_gather_out_pg)."""
     import httpx
     import database
     old = _old_build_main()
@@ -7772,12 +7681,6 @@ def test_land_old_client_queue_join_create_leave_unchanged(monkeypatch):
                     r = await env.conn.fetchrow(
                         "SELECT * FROM ffa_queue WHERE player_id = $1", pids[i])
                     return dict(r) if r is not None else None
-                join = {"steam_id": sids[0], "display_name": "cf old %s 0" % tag, "region": "eu"}
-                st, _ = await http("POST", "/api/v1/ffa/queue/join", join)
-                assert st == 200, ("OLD join", tag, answers)
-                q_join = await queue(0)
-                await http("POST", "/api/v1/ffa/queue/leave", params={"steam_id": sids[0]})
-                q_left = await queue(0)
                 create = {"steam_id": sids[1], "display_name": "cf old %s 1" % tag, "region": "eu"}
                 if caps is not None:
                     create["caps"] = caps
@@ -7802,7 +7705,7 @@ def test_land_old_client_queue_join_create_leave_unchanged(monkeypatch):
                 for i, sid in enumerate(sids):
                     names[sid] = "SID%d" % i
                     names["cf old %s %d" % (tag, i)] = "NAME%d" % i
-                rows = {"answers": answers, "queue_join": q_join, "queue_left": q_left,
+                rows = {"answers": answers,
                         "queue_host": q_host, "lobby_open": l_open, "lobby_closed": l_closed,
                         "queue_gone": q_gone, "side": side}
                 seed = [(pids[0], "P0"), (pids[1], "P1"), (lid, "LOBBY")]
@@ -7813,15 +7716,12 @@ def test_land_old_client_queue_join_create_leave_unchanged(monkeypatch):
             old_rows, old_shape = await flow(old.app, "old")
             assert new_shape == old_shape, ("OLD same shape", new_shape, old_shape)
             assert [a[1] for a in new_rows["answers"]] == [
-                {"status": "ok", "queue_count": 1}, {"status": "ok", "lock_dissolved": False},
-                {"status": "ok", "lobby_id": new_rows["answers"][2][1]["lobby_id"]},
+                {"status": "ok", "lobby_id": new_rows["answers"][0][1]["lobby_id"]},
                 {"status": "ok"}], ("OLD answers", new_rows["answers"])
-            assert new_rows["queue_join"]["caps"] == "" and \
-                new_rows["queue_join"]["mod_version"] == OLD_CLIENT_VERSION, \
-                ("OLD join row", new_rows["queue_join"])
-            assert new_rows["queue_host"]["caps"] == "", ("OLD host row", new_rows["queue_host"])
-            assert new_rows["queue_left"] is None and new_rows["queue_gone"] is None, \
-                ("OLD rows gone", new_rows["queue_left"], new_rows["queue_gone"])
+            assert new_rows["queue_host"]["caps"] == "" and \
+                new_rows["queue_host"]["mod_version"] == OLD_CLIENT_VERSION, \
+                ("OLD host row", new_rows["queue_host"])
+            assert new_rows["queue_gone"] is None, ("OLD row gone", new_rows["queue_gone"])
             for key in ("lobby_open", "lobby_closed"):
                 lob = new_rows[key]
                 assert (lob["assembly_v1"], lob["admission_v1"], lob["bets_disabled"]) == \

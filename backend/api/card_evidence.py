@@ -1153,13 +1153,13 @@ def card_record_fault(rec):
                            rules=_card_rules)
 
 
-async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:
+async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None, off_loop=False) -> dict:
     """Both card records of a game, the measures computed now, the stored
     hand and phase rows, contributions and findings (rule id, revision,
     details, the posted flag), and per UTC day how many records named a
     census digest that is not registered. A match read holds the pairs attached
     to it and no other of the same key. Where a key has more records than are
-    read at once, the games shown say so (`records_cut`). Steam ids only."""
+    read at once, the games shown say so (`records_cut`). Steam ids only. `off_loop`: the measures are computed in a thread."""
     lim = CARD_LIMITS
     if match_id is not None:
         games = (await db.execute(text(
@@ -1220,8 +1220,9 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             own = [at[r["id"]] for r in compared]
             registry = await _registry(db, {r["pool_digest"] for r in prs if r["pool_digest"]})
             report = await _report(db, match["id"]) if match is not None else None
-            view = cm.card_view(records, registry, g["series_sc"] if g else None,
-                                rs.params.get(cm.WEIGHTS) if rs is not None else None, report)
+            args = (records, registry, g["series_sc"] if g else None, rs.params.get(cm.WEIGHTS) if rs is not None else None, report)
+            # off_loop: a route's call. The staff page's lane runs this function off the loop itself and lets it await its session alone.
+            view = await asyncio.to_thread(cm.card_view, *args) if off_loop else cm.card_view(*args)
             b = {"k": key, "lo": lo, "hi": hi}
             hand = (await db.execute(text(
                 "SELECT recorder_player_id, dealer_player_id, phase, deal, rules_rev, measures "

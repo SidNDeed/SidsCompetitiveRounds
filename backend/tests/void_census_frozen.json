@@ -258,6 +258,13 @@
   "n": 1,
   "tests": 0
  },
+ "backend/api/admin_evidence.py | const:SEAT_BASELINE_IDS_SQL | matches": {
+  "classes": "ALREADY-FILTERED 1",
+  "completed": 0,
+  "filtered": 1,
+  "n": 1,
+  "tests": 4
+ },
  "backend/api/admin_evidence.py | const:SEAT_BASELINE_SQL | matches": {
   "classes": "ALREADY-FILTERED 1",
   "completed": 0,
@@ -278,6 +285,13 @@
   "filtered": 1,
   "n": 1,
   "tests": 2
+ },
+ "backend/api/admin_overview.py | const:SQL_FILE_PLAYER | matches": {
+  "classes": "ADMIN 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
  },
  "backend/api/admin_overview.py | const:SQL_USUAL | matches,ranked_series": {
   "classes": "ADMIN 1",
@@ -495,6 +509,13 @@
   "filtered": 1,
   "n": 1,
   "tests": 1
+ },
+ "backend/api/main.py | _h2h_profile_block | matches": {
+  "classes": "LIVE-STATE 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
  },
  "backend/api/main.py | _lf_away_ping | team_series": {
   "classes": "LIVE-STATE 1",
@@ -1540,6 +1561,13 @@
   "tests": 0
  },
  "backend/api/mode_evidence.py | const:GAME_PLAYERS | team_matches": {
+  "classes": "INTERNAL 1",
+  "completed": 0,
+  "filtered": 0,
+  "n": 1,
+  "tests": 0
+ },
+ "backend/api/models.py | const:RANKED_DCS_BACK_JOIN | ranked_series": {
   "classes": "INTERNAL 1",
   "completed": 0,
   "filtered": 0,

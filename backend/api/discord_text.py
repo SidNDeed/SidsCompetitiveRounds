@@ -20,10 +20,13 @@ Rules, shared with the bot:
     and no mention form (<@id> <@!id> <@&id> <#id> </name:id> <t:..> @everyone
     @here) takes effect, and Discord shows the characters typed. In
     particular typed text can never add a user mention to a channel post:
-    every < and every @ in it is escaped;
+    every < in it is escaped, and a user mention needs one. An @ is escaped
+    too, but for one inside an address, which is copied whole (next rule);
   - escape_text keeps line breaks (each kind becomes one \\n) and escapes a
     line-opening # - + and the . or ) after leading digits on every line; a
-    bare http(s) address is left whole;
+    bare http(s) address is left whole, an @ in it included, and ends before
+    the first <: a sender that lets @everyone or @here through cannot rely
+    on this function for them;
   - escape_name turns every line break into a space and escapes the
     line-opening marks once, at the start; a name is never a link: every
     address scheme (a letter, then letters, digits, + . or -, any case)

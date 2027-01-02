@@ -781,6 +781,9 @@ COMPOSED = {
     # _ALT_LIMITS_SQL. Sent to the database only, never in an answer: no player sees either text.
     ('main.py', 'lt', 'dms'):
         'a number with its unit symbol',
+    # main.py admin_cosmetic_submissions, pictures=links: the address of a picture in the artwork queue, read by the admin's client
+    ('main.py', 'png_path', 'api admin cosmetic frames submission id frame no'):
+        'an admin, portal or evidence surface, not a player label',
     ('main.py', 'st', 'dms'):
         'a number with its unit symbol',
     ('main.py', 'lv', 'dms'):

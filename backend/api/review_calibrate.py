@@ -95,11 +95,11 @@ T and how many failed under that revision, each apart. A FAILURE is counted
 only where the games row ties it to the revision: card, a derive fault
 recorded under it (card_games.fault_rev = rev; an operational retry carries
 no revision and waits). The identity row records no failure (a failed visit
-is rolled back, identity_clock_evidence.py:676) and the combat row records
-a derivation fault without its revision (record_faults.derive,
-combat_evidence.py:377): for those two domains the failed count reads `not
-available`, their unevaluated members count as waiting, and the combat line
-counts its derive marks apart. The per-seat fault lists of record_faults are
+is rolled back, identity_clock_evidence.py::ice_games_pass `db.rollback()`) and
+the combat row records a derivation fault without its revision (record_faults.derive,
+combat_evidence.py::_read_records `faults["derive"]`): for those two domains the failed
+count reads `not available`, their unevaluated members count as waiting, and the combat
+line counts its derive marks apart. The per-seat fault lists of record_faults are
 diagnostics, never a failure. `complete yes` means every member is
 evaluated, purged, or failed by that evidence.
 
@@ -111,17 +111,17 @@ it FIRST, in its selection statement; the days cutoff applies to that match
 alone (a game admitted through a recent attachment whose canonical match is
 older is counted under `outside` and not evaluated), and that same match is
 the one the walk reads for the game. Retention is checked on the records
-attached to that match, as the passes check it (card_evidence.py:668,
-identity_clock_evidence.py:630, combat_evidence.py:361): a purged record
-that names another match does not remove the game. A game is READ (it is a
-candidate of the selection) only when one of the ranked matches of its pair
-that its records name ended after the cutoff; a game none of whose named
-matches ended after the cutoff is not read and stands in no count, the games
-read included. When two or more matches tie for the canonical one (they end
-at the same instant), the choice is AMBIGUOUS: the tool does not choose. A
-read game whose canonical match ended at or before the cutoff is counted as
-`outside`, tied or not. A tied game whose canonical match ended after the
-cutoff is counted on the ambiguous line
+attached to that match, as the passes check it (card_evidence.py::evaluate_card_game
+`purged = any(`, identity_clock_evidence.py::ice_evaluate_one `purged = match`,
+combat_evidence.py::evaluate_game `purged = any(`): a purged record that names another
+match does not remove the game. A game is READ (it is a candidate of the selection) only
+when one of the ranked matches of its pair that its records name ended after the cutoff;
+a game none of whose named matches ended after the cutoff is not read and stands in no
+count, the games read included. When two or more matches tie for the canonical one (they
+end at the same instant), the choice is AMBIGUOUS: the tool does not choose. A read game
+whose canonical match ended at or before the cutoff is counted as `outside`, tied or not.
+A tied game whose canonical match ended after the cutoff is counted on the ambiguous line
+(cohort: apart, not a member).
 (cohort: apart, not a member).
 
 HOW A COUNT DIFFERS FROM THE PASSES'. A count here is not a pass's count:
@@ -138,16 +138,16 @@ HOW A COUNT DIFFERS FROM THE PASSES'. A count here is not a pass's count:
     `failed (<word>)`; a pass records it for that game and goes on;
   * rules alone: an exception that ends a pass's whole evaluation of a game
     (combat: stored as the game's derive fault, nothing evaluated,
-    combat_evidence.py:376) is that one rule's error here, and the other
-    rules are still counted;
-  * fired counts notes too; a pass's summary counts findings, which are flag
-    rules only (review_rules.py:857, combat_evidence.py:392);
+    combat_evidence.py::_read_records `except Exception`) is that one rule's error here,
+    and the other rules are still counted;
+  * fired counts notes too; a pass's summary counts findings, which are flag rules only
+    (review_rules.py::evaluate_game `== "flag"`, combat_evidence.py::evaluate_game `fired = len(findings)`);
   * card windows are rebuilt once from the selected games' final
     contributions (the window section); a pass's stored windows change as
     contributions arrive and retire, may still hold contributions of purged
     games, and retiring another revision's contributions starts window
-    evaluations (card_evidence.py:674-679); earlier history and partial
-    boundary days are not read here;
+    evaluations (card_evidence.py::evaluate_card_game `_drop_other_revisions(`); earlier
+    history and partial boundary days are not read here;
   * ties: an ambiguous game is left out here; a pass takes one of the tied
     matches, by its own query's plan.
 
@@ -232,8 +232,8 @@ component of it can be the `current` pointer; that one component is then
 examined with lstat (a link or a junction is refused, never followed) and
 loaded whole by review_rules.load_dir (seal, closure fingerprint, every
 self-test), which refuses (`digest`) unless the directory's name is the id
-of the content it read (review_rules.py:1317-1324). Only a process that can
-write the rules directory can replace the named directory during a run; the
+of the content it read (review_rules.py::load_dir `Refused("digest")`). Only a process that
+can write the rules directory can replace the named directory during a run; the
 tool then lists the other directory and the load refuses, so no count of
 another revision is printed.
 
@@ -342,7 +342,7 @@ try:
 
     from sqlalchemy import text
 
-    import review_boot  # noqa: F401 -- FIRST of the closure modules: they execute from source only (review_boot.py:13)
+    import review_boot  # noqa: F401 -- FIRST of the closure modules: they execute from source only (review_boot.py::__doc__ `imported before`)
     import card_measures as cm
     import combat_measures as cbm
     import review_rules as rr
@@ -784,10 +784,10 @@ def utc_cutoff(instant, days: int):
 
 
 # The passes' per-game reads without their row locks. Card: the evidence rows
-# of card_evidence.evaluate_card_game (card_evidence.py:634) with the same
-# columns, filter and order. Identity: identity_clock_evidence.ice_evaluate_one's
-# rows (identity_clock_evidence.py:579). Combat: combat_evidence.evaluate_game's
-# rows (combat_evidence.py:302). The match is the canonical one, read by its id
+# of card_evidence.py::evaluate_card_game `rows = (await` with the same
+# columns, filter and order. Identity: the rows of
+# identity_clock_evidence.py::ice_evaluate_one `rows = (await`. Combat: those of
+# combat_evidence.py::evaluate_game `rows = (await`. The match is the canonical one, read by its id
 # with the columns each pass reads (card: card_evidence._MATCH's select list,
 # series classification included). Every evidence row read is pinned to the
 # anchor: received by :t0.
@@ -821,7 +821,7 @@ _COMBAT_ROWS = text(
 _COMBAT_MATCH = text("SELECT id, photon_room_id, player1_id, player2_id, ended_at FROM matches "
                      "WHERE id = :mid")
 
-# Seat: seat_evidence.evaluate_one's record and match reads (seat_evidence.py:561-577)
+# Seat: the record and match reads of seat_evidence.py::evaluate_one `rows = (await`
 # with NO row lock, NO insert and NO update; the match is the canonical one, by id.
 _SEAT_ROWS = text(
     "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload, header_mod_version, conflict_at "
@@ -1105,7 +1105,7 @@ class DbFetch:
     async def _identity(self, db, key, lo, hi, mid, regs):
         # identity_clock_evidence.ice_evaluate_one with a revision: evaluated
         # only with a match, at least one attached record and no attached
-        # record whose lists are purged (identity_clock_evidence.py:634).
+        # record whose lists are purged (identity_clock_evidence.py::ice_evaluate_one `named and not purged`).
         rows = _calib_rows((await db.execute(_ICE_ROWS, {"k": key, "lo": lo, "hi": hi,
                                                          "t0": self.t0})).mappings().all())
         if not rows:
@@ -1135,7 +1135,7 @@ class DbFetch:
 
     async def _combat(self, db, key, lo, hi, mid, _regs):
         # combat_evidence.evaluate_game with a revision: only the records
-        # whose attach key IS the match's room (combat_evidence.py:356), none
+        # whose attach key IS the match's room (combat_evidence.py::evaluate_game `records = [{`), none
         # with a purged list (PURGED_LISTS). A game with a match and no such
         # record is skipped as unnamed here (the pass would hand the empty
         # list to the evaluator).
@@ -1162,7 +1162,7 @@ class DbFetch:
     async def _seat(self, db, key, lo, hi, mid, registry):
         # seat_evidence.evaluate_one with a revision, minus its row lock and
         # every write: the records, the canonical match, the records its
-        # room names, the purge check (seat_evidence.py:561-604).
+        # room names, the purge check (seat_evidence.py::evaluate_one `purged = any(`).
         rows = _calib_rows((await db.execute(_SEAT_ROWS, {"k": key, "lo": lo, "hi": hi,
                                                           "t0": self.t0})).mappings().all())
         if not rows:
@@ -1192,7 +1192,7 @@ class DbFetch:
     def _build_combat(_rs, records):
         # The pass rebuilds each record's fault rows before it evaluates, in
         # the same try: when a rebuild raises it stores the fault and
-        # evaluates nothing (combat_evidence.py:369-376). Neither does the
+        # evaluates nothing (combat_evidence.py::_read_records `"own_gun":`). Neither does the
         # tool: the game is counted under its own word.
         try:
             for r in records:
@@ -1210,14 +1210,14 @@ class DbFetch:
 # rebuilt here from each walked game's contributions, keyed and summed as the
 # pass keys and sums them:
 #   * contributions: card_measures.contributions(view), one row per
-#     (recorder, dealer, source, profile) (card_measures.py:1062), on the UTC
-#     date of the canonical match's end (card_evidence._write_contrib,
-#     card_evidence.py:407-422);
-#   * daily rows: card_evidence._recompute_daily (card_evidence.py:382-401),
+#     (recorder, dealer, source, profile) (card_measures.py::contributions `key = (meta[`), on the UTC
+#     date of the canonical match's end
+#     (card_evidence.py::_write_contrib `in cm.contributions(view)`);
+#   * daily rows: card_evidence.py::_recompute_daily `count(DISTINCT`,
 #     keyed (subject, day, source, coverage, profile, revision) -- one
 #     revision here, so the revision drops out of the key -- summing every
 #     _DAILY_COLS column and counting the distinct games;
-#   * windows: card_evidence._windows (card_evidence.py:457-504): with the
+#   * windows: card_evidence.py::_windows `out.append(`: with the
 #     revision's window width w, a window ends on every day a class (subject,
 #     source, coverage, profile) has a daily row and sums the class's daily
 #     rows of the w days ending there; without the window parameter there is
@@ -1291,7 +1291,7 @@ def rebuild_windows(daily: dict, rs, deadline_at=None, clock=time.monotonic) -> 
 
 def one_rule(rs, rule):
     """A shallow copy of the ruleset holding only `rule` (the scope lists are
-    computed from .rules, review_rules.py:353-371)."""
+    computed from .rules, review_rules.py::Ruleset `def game_rules(`)."""
     single = copy.copy(rs)
     single.rules = [rule]
     return single
@@ -1436,7 +1436,7 @@ class Tally:
             self._count(rule, lambda s: s.evaluate_game(records, match, registry))
 
         def subjects():
-            # the units review_rules.evaluate_game ranges over (review_rules.py:836-843)
+            # the units ranged over (review_rules.py::evaluate_game `game = [rm.Ctx(`)
             cache = {}
             return {"seat": [rm.Ctx(records, i, match, registry, self.rs.params, cache)
                              for i in range(len(records))],

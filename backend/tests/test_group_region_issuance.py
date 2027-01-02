@@ -496,8 +496,7 @@ def _main_code():
 # the assembly notice), and Start's lock body is _ffa_lock_roster, shared with
 # REFORM (the connect-failure build): the sites are where the calls now live.
 WRITERS = ("team_queue_poll", "ovt_queue_poll", "_ffa_queue_poll_inner", "_lobby_state_impl")
-ISSUERS = ("team_queue_poll", "ovt_queue_poll", "ovt_lobby_start", "_ffa_lock_roster",
-           "_ffa_queue_poll_inner")
+ISSUERS = ("team_queue_poll", "ovt_queue_poll", "ovt_lobby_start", "_ffa_lock_roster")
 
 
 def test_every_writer_stores_after_auth_and_before_any_queue_row_lock():
@@ -530,7 +529,7 @@ def test_every_issuance_site_asks_the_rule_once_and_the_old_shapes_are_gone():
         src = inspect.getsource(getattr(main, name))
         assert src.count("await _group_region(") == 1, name
         assert "_region_mode_of(" in src, name
-    for name in ("team_queue_poll", "ovt_queue_poll", "_ffa_queue_poll_inner"):
+    for name in ("team_queue_poll", "ovt_queue_poll"):
         assert "current=_region_current(" in inspect.getsource(getattr(main, name)), (
             name, "the calling seat's own header rides into the pick it may decide")
     code = _main_code()

@@ -10,7 +10,7 @@ Step 3, the mint, POST /api/v1/auth/steam/banned:
       ban's seconds left; with STEAM_AUTH_ENFORCE on and off.
   400 bad_ticket, 503 ban_session_unavailable (no Steam key, also when the helper says no_key), 409 not_banned
       (before Steam, and again under the identity key), 429 within 60 s of the last mint (before Steam, and again
-      under the key), 401 ticket_verification_failed, 410 account_deleted.
+      under the key), 401 ticket_verification_failed, 502 steam_unavailable (no answer from Steam), 410 account_deleted.
   _ban_ticket_seen: one call site, in the route, after _ban_mint; called with no transaction open, after the
       verification only, on 200 and 410 (and the outcomes after the key); a stand-in that raises leaves 200 and
       410 as they were.
@@ -94,7 +94,7 @@ def test_the_mint_answers_the_contracts_keys_in_order_and_stores_the_hash_alone(
     assert out["seen"][0][2]["result"] == "OK"
 
 
-_TOKEN_READ = re.compile(r"FROM ban_sessions WHERE token_hash = (\$\d+|%\(th\)s|:th) AND expires_at > NOW\(\)")
+_TOKEN_READ = re.compile(r"FROM ban_sessions WHERE token_hash = (\$\d+|%\(th\)s|:th) AND expires_at > clock_timestamp\(\)")
 
 
 @pytest.mark.parametrize("mutant", [None, "the token's hash compared always true"])
@@ -128,7 +128,7 @@ def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_o
                 hits = []
                 if mutant:
                     hits = stack.enter_context(env.rewriting(
-                        _TOKEN_READ, r"FROM ban_sessions WHERE (token_hash = \1 OR TRUE) AND expires_at > NOW()"))
+                        _TOKEN_READ, r"FROM ban_sessions WHERE (token_hash = \1 OR TRUE) AND expires_at > clock_timestamp()"))
                 r = await c.get(ME, headers=bh(first["ban_token"]))
                 out["old"] = (r.status_code, _detail(r))
                 out["new"] = (await c.get(ME, headers=bh(second["ban_token"]))).status_code
@@ -139,7 +139,7 @@ def test_a_long_ban_gives_a_day_and_a_later_mint_replaces_the_row_and_ends_the_o
         assert out["hits"] >= 1 and out["old"][0] == 200, out    # the mutant reached the statement: red
         return
     assert out["old"] == (401, "ban_session_required"), out["old"]
-    # B4 (BAN-LEFT-CLOCK-1): expires_in counts from the ban read's clock, so it may lose the seconds the call took.
+    # The session's end is written by the same clock after the ban's read: a day, or less by what the call took at most.
     for ans, took in zip((out["first"], out["second"]), out["took"]):
         assert 86400 - int(took) - 1 <= ans["expires_in"] <= 86400, (ans["expires_in"], took)
     r = out["early"]
@@ -184,7 +184,7 @@ def test_the_refusals_before_steam(monkeypatch, enforce):
 
 
 @pytest.mark.parametrize("enforce", [False, True])
-def test_steam_not_ok_is_401_and_records_nothing(monkeypatch, enforce):
+def test_steam_not_ok_is_401_no_answer_from_steam_is_502_and_both_record_nothing(monkeypatch, enforce):
     out = {}
 
     async def body(env):
@@ -195,14 +195,15 @@ def test_steam_not_ok_is_401_and_records_nothing(monkeypatch, enforce):
             await _ban(c, admin, p.sid)
             seen = _seen(env)
             out["words"] = {}
-            for word in ("not_ok", "bad_ticket", "busy", "TimeoutError"):
+            for word in ("not_ok", "bad_ticket", "busy", "TimeoutError", "HTTPError"):
                 _steam(env, verdict=word)
                 r = await _mint(c, p.sid)
                 out["words"][word] = (r.status_code, _detail(r), r.headers.get("cache-control"))
             out["seen"], out["rows"] = list(seen), await env.conn.fetchval("SELECT count(*) FROM ban_sessions")
     case(monkeypatch, body, prefix="bmail")
     for word, got in out["words"].items():
-        assert got == (401, "ticket_verification_failed", None), (word, got)
+        want = (401, "ticket_verification_failed", None) if word in ("not_ok", "bad_ticket") else (502, "steam_unavailable", None)
+        assert got == want, (word, got)
     assert out["seen"] == [] and out["rows"] == 0
 
 
@@ -278,10 +279,10 @@ async def _mint_moved(env, enforce, name, move):
 
 @pytest.mark.parametrize("enforce", [False, True])
 def test_a_mint_stored_after_the_readers_start_waits_at_most_the_spacing(monkeypatch, enforce):
-    """A mint's issued_at is the NOW() of the minting transaction, so a reading transaction that began before
-    that one and reads its committed row sees an issued_at later than its own NOW(). The case stores issued_at
-    one hour after its UPDATE, later than the next request's start, and pins the bound of _ban_mint_wait to the
-    second: 429 rate_limited with retry_after equal to BAN_MINT_SPACING_S and the header Retry-After its string."""
+    """A mint's issued_at is the clock at its write, and the wait is read from the clock; a clock that was set back
+    in between puts the stored one ahead. The case stores issued_at one hour after its UPDATE and pins the bound of
+    _ban_mint_wait to the second: 429 rate_limited with retry_after equal to BAN_MINT_SPACING_S and the header
+    Retry-After its string."""
     out = {}
 
     async def body(env):

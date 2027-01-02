@@ -42,7 +42,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 import modlog
-from models import player_ban_active_sql
+from models import RANKED_DCS_BACK_JOIN, RANKED_DCS_SQL, player_ban_active_sql
 
 BUILD = 1
 KEEP_S = 20.0            # how long one overview answer is kept and shared
@@ -93,9 +93,9 @@ def group_of(word: str):
 
 # ── The statements ───────────────────────────────────────────────────────────
 
-# The players searching in each queue by the freshness rule the player's own
-# page of that queue uses: 30 s for 1v1 (/queue/count), 90 s for 2v2
-# (/team/queue/count), 75 s for 1v2 and FFA (their list routes).
+# The players waiting in each queue, fresh by the rule of that queue's own page:
+# 30 s for 1v1 (/queue/count), 90 s for 2v2 (/team/queue/count), 75 s for 1v2
+# (its list). FFA has no queue: those who sit in an open lobby (/ffa/lobbies).
 _QUEUE_SQL = {
     "queue_1v1": "(SELECT COUNT(*) FROM ranked_queue WHERE status = 'searching'"
                  " AND last_polled > NOW() - INTERVAL '30 seconds')",
@@ -103,8 +103,8 @@ _QUEUE_SQL = {
                  " AND last_polled > NOW() - INTERVAL '90 seconds')",
     "queue_1v2": "(SELECT COUNT(*) FROM ovt_queue WHERE status = 'searching'"
                  " AND last_polled > NOW() - INTERVAL '75 seconds')",
-    "queue_ffa": "(SELECT COUNT(*) FROM ffa_queue WHERE status = 'searching'"
-                 " AND last_polled > NOW() - INTERVAL '75 seconds')",
+    "queue_ffa": "(SELECT COUNT(*) FROM ffa_queue q JOIN ffa_lobbies l ON l.id = q.series_id WHERE q.status = 'lobby'"
+                 " AND l.status = 'open' AND q.last_polled > NOW() - INTERVAL '75 seconds')",
 }
 
 # A game whose live state the server holds: a spectate_games row not ended
@@ -267,14 +267,19 @@ def sql_ended(search: bool) -> str:
         "  ORDER BY pg.ended_at DESC, pg.id DESC")
 
 
+# last_seen: the later of the player's own last contact and the end of their
+# newest 1v1 game. A player without the mod never calls this server, and a
+# report of another player does not move players.last_seen.
 SQL_FILE_PLAYER = (
-    "SELECT p.id, p.display_name, p.deleted_at, p.first_seen, p.last_seen, p.mod_version, p.total_xp,"
-    "       COALESCE(p.ranked_dc_count, 0) AS dcs, gr.rating,"
+    "SELECT p.id, p.display_name, p.deleted_at, p.first_seen, p.mod_version, p.total_xp,"
+    "       GREATEST(p.last_seen, (SELECT MAX(g.ended_at) FROM matches g WHERE g.player1_id = p.id),"
+    "                (SELECT MAX(g.ended_at) FROM matches g WHERE g.player2_id = p.id)) AS last_seen,"
+    "       " + RANKED_DCS_SQL + " AS dcs, gr.rating,"
     "       EXISTS (SELECT 1 FROM player_bans pb WHERE pb.steam_id = CAST(:sid AS text)) AS has_ban,"
     "       EXISTS (SELECT 1 FROM spectate_games WHERE " + _LIVE_GAME_SQL +
     "                 AND CAST(:sid AS text) = ANY(string_to_array(roster, ','))) AS in_game"
     "  FROM (SELECT 1) one"
-    "  LEFT JOIN players p ON p.steam_id = CAST(:sid AS text)"
+    "  LEFT JOIN players p ON p.steam_id = CAST(:sid AS text)" + RANKED_DCS_BACK_JOIN +
     "  LEFT JOIN glicko_ratings gr ON gr.player_id = p.id"
 )
 
@@ -321,8 +326,8 @@ SQL_FILE_NUMBERS = (
 # USUAL_KEEP_S.
 SQL_USUAL = (
     "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x.share) AS usual FROM ("
-    " SELECT CAST(COALESCE(p.ranked_dc_count, 0) AS double precision)"
-    "        / NULLIF(COALESCE(s.n, 0) + g.legacy + COALESCE(p.ranked_dc_count, 0), 0) AS share"
+    " SELECT CAST(" + RANKED_DCS_SQL + " AS double precision)"
+    "        / NULLIF(COALESCE(s.n, 0) + g.legacy + " + RANKED_DCS_SQL + ", 0) AS share"
     "   FROM (SELECT u.pid, COUNT(*) FILTER (WHERE u.series_id IS NULL AND u.winner_id IS NOT NULL) AS legacy"
     "           FROM (SELECT m.player1_id AS pid, m.series_id, m.winner_id FROM matches m"
     "                  WHERE m.is_ranked AND m.invalidated_at IS NULL"
@@ -330,7 +335,7 @@ SQL_USUAL = (
     "                 SELECT m.player2_id, m.series_id, m.winner_id FROM matches m"
     "                  WHERE m.is_ranked AND m.invalidated_at IS NULL) u"
     "          GROUP BY u.pid HAVING COUNT(*) >= CAST(:min_games AS integer)) g"
-    "   JOIN players p ON p.id = g.pid AND p.deleted_at IS NULL"
+    "   JOIN players p ON p.id = g.pid AND p.deleted_at IS NULL" + RANKED_DCS_BACK_JOIN +
     "   LEFT JOIN (SELECT v.pid, COUNT(*) AS n"
     "                FROM (SELECT rs.player1_id AS pid FROM ranked_series rs"
     "                       WHERE rs.status = 'completed' AND rs.winner_id IS NOT NULL AND rs.invalidated_at IS NULL"

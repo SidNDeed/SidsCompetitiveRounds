@@ -1143,14 +1143,14 @@ def _quantile(ordered, q):
 
 
 def pop_measures(values, value):
-    """`pop_rank` (the mid-rank, design 2.7), `pop_n` and the three
-    percentiles of one ascending population for one value."""
+    """`pop_rank` (mid_rank's number, design 2.7, by bisection), `pop_n` and
+    the three percentiles of one ascending population for one value."""
+    from bisect import bisect_left, bisect_right
     n = len(values) if values is not None else 0
     if not n:
-        return {"pop_rank": None, "pop_n": 0, "pop_p50": None, "pop_p90": None,
-                "pop_p99": None}
-    return {"pop_rank": mid_rank(value, values) if value is not None else None,
-            "pop_n": n, "pop_p50": _quantile(values, 0.5),
+        return {"pop_rank": None, "pop_n": 0, "pop_p50": None, "pop_p90": None, "pop_p99": None}
+    at = None if value is None else (bisect_left(values, value) + bisect_right(values, value)) / (2.0 * n)
+    return {"pop_rank": at, "pop_n": n, "pop_p50": _quantile(values, 0.5),
             "pop_p90": _quantile(values, 0.9), "pop_p99": _quantile(values, 0.99)}
 
 
@@ -1913,6 +1913,8 @@ async def _game_page(rep, games, cohort, subjects, game_set):
     steam_of = {str(pid): s["steam_id"] for pid, s in subjects.items()}
     index = {str(pid): s["i"] for pid, s in subjects.items()}
     steam_to_subject = {s["steam_id"]: s["i"] for s in subjects.values()}
+    # Every seat of the page has its baseline here; one that has none is a fault, not an empty one.
+    bases = await read_baselines(db, games, cohort)
     out = []
     for row in games:
         mid = str(row["id"])
@@ -1920,10 +1922,8 @@ async def _game_page(rep, games, cohort, subjects, game_set):
         seats = []
         for seat in AER_SEATS:
             account = row["player1_id" if seat == "p1" else "player2_id"]
-            base = await read_baseline(db, account, row["ended_at"], row["id"],
-                                       covered=[str(c) for c in cohort])
             cells = game_seat_cells(row, account, current.get(steam_of.get(str(account))),
-                                    base)
+                                    bases[(str(account), mid)])
             for c in cells:
                 e = REPORT_REGISTRY[c["ki"]]
                 if e.ranked:
@@ -2718,6 +2718,84 @@ async def _aer_serve(shape, request, db, actor):
     finally:
         rep.close()
         _INFLIGHT[0] -= 1
+
+
+# Which games the baselines of several seats read: SEAT_BASELINE_SQL's rows
+# for each seat (number n: an account and its anchor), by id. The rows
+# themselves come once each. ROW_NUMBER in a CTE, no LATERAL.
+#
+# What it reads. ROW_NUMBER alone does not stop early: over several seats the
+# server reads each one's rows to their end, the account's whole history. So
+# each seat has a floor first: the time of its scan-th newest game in either
+# column, found in the order of migration 377's idx_matches_p1_order and
+# idx_matches_p2_order, where the walk ends. Only the games from the floor up
+# to the anchor are numbered, by an index on the column too. No game under a
+# column's floor can be among the seat's newest `scan`; one at the floor's own
+# time can, so it is read too and the id decides. Walked so, that is 4 * scan
+# rows a seat. The plan is the server's choice: when its numbers give an average
+# account a game or two, it may read all earlier games of a seat by the index
+# and sort them for the floor. What holds under every plan is that bound: each
+# earlier game of the seat once, and 2 * scan of them again. OFFSET takes its
+# number from a subquery on purpose: told the number, the planner sorts sooner;
+# not told, it plans for the first part of them.
+SEAT_BASELINE_IDS_SQL = """
+WITH seat AS (
+  SELECT a.n, a.s, a.g_ended, a.g_id,
+   (SELECT m.ended_at FROM matches m
+    WHERE m.player1_id = a.s AND m.invalidated_at IS NULL
+      AND (m.ended_at, m.id) < (a.g_ended, a.g_id)
+      AND m.id <> ALL(CAST(:covered AS uuid[]))
+    ORDER BY m.ended_at DESC, m.id DESC OFFSET (SELECT CAST(:scan AS integer) - 1) LIMIT 1) AS floor1,
+   (SELECT m.ended_at FROM matches m
+    WHERE m.player2_id = a.s AND m.invalidated_at IS NULL
+      AND (m.ended_at, m.id) < (a.g_ended, a.g_id)
+      AND m.id <> ALL(CAST(:covered AS uuid[]))
+    ORDER BY m.ended_at DESC, m.id DESC OFFSET (SELECT CAST(:scan AS integer) - 1) LIMIT 1) AS floor2
+    FROM unnest(CAST(:s AS uuid[]), CAST(:g_ended AS timestamptz[]), CAST(:g_id AS uuid[]))
+         WITH ORDINALITY AS a(s, g_ended, g_id, n)
+), earlier AS (
+  SELECT a.n, a.s, m.id, m.ended_at FROM seat a JOIN matches m
+       ON m.player1_id = a.s AND m.invalidated_at IS NULL
+      AND (m.ended_at, m.id) < (a.g_ended, a.g_id)
+      AND m.ended_at >= COALESCE(a.floor1, CAST('-infinity' AS timestamptz))
+      AND m.id <> ALL(CAST(:covered AS uuid[]))
+  UNION ALL
+  SELECT a.n, a.s, m.id, m.ended_at FROM seat a JOIN matches m
+       ON m.player2_id = a.s AND m.invalidated_at IS NULL
+      AND (m.ended_at, m.id) < (a.g_ended, a.g_id)
+      AND m.ended_at >= COALESCE(a.floor2, CAST('-infinity' AS timestamptz))
+      AND m.id <> ALL(CAST(:covered AS uuid[]))
+), numbered AS (
+  SELECT e.s, e.id, ROW_NUMBER() OVER (PARTITION BY e.n ORDER BY e.ended_at DESC, e.id DESC) AS place
+    FROM earlier e
+)
+SELECT DISTINCT CAST(b.s AS text) AS s, CAST(b.id AS text) AS id
+  FROM numbered b WHERE b.place <= CAST(:scan AS integer)"""
+
+
+async def read_baselines(db, games, covered):
+    """`read_baseline` of both seats of each game, in two reads whatever their
+    number: {(account, match id), as text: its Baseline}. The games of one
+    account are read for all its anchors together; an anchor's baseline is the
+    newest `scan` of them before it, which is what its own read returns."""
+    scan = AER_CONTRACT_BOUNDS["BASELINE_SCAN"] + 1
+    seats = [(g[k], g["ended_at"], g["id"]) for g in games for k in ("player1_id", "player2_id")]
+    named = await _aer_rows(db, SEAT_BASELINE_IDS_SQL, {
+        "s": [str(a) for a, _e, _i in seats], "g_ended": [e for _a, e, _i in seats],
+        "g_id": [str(i) for _a, _e, i in seats], "covered": [str(c) for c in covered], "scan": scan})
+    of = collections.defaultdict(set)
+    for r in named:
+        of[r["s"]].add(r["id"])
+    # newest first, as `ORDER BY ended_at DESC, id DESC`: a uuid's text sorts as the uuid does
+    ordered = sorted(await _game_rows(db, sorted({r["id"] for r in named})),
+                     key=lambda r: (r["ended_at"], str(r["id"])), reverse=True)
+    out = {}
+    for account, ended, ident in seats:
+        mine = of[str(account)]
+        rows = [r for r in ordered if str(r["id"]) in mine and (r["ended_at"], str(r["id"])) < (ended, str(ident))]
+        out[(str(account), str(ident))] = Baseline(account=account, rows=tuple(rows[:scan]),
+                                                   read=min(len(rows), scan))
+    return out
 
 
 @router.get("/game/{code}")

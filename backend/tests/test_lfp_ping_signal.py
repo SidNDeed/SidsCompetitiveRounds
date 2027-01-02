@@ -45,11 +45,17 @@ import asyncio
 import copy
 import os
 import re
+import sys
 import types
 
 import pytest
 
 SRC = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "discord_bot.py"))
+if os.path.dirname(SRC) not in sys.path:
+    sys.path.append(os.path.dirname(SRC))
+
+import bot_memory  # noqa: E402
+
 TEXT = open(SRC, encoding="utf-8").read()
 BASE_TREE = ast.parse(TEXT)
 
@@ -405,7 +411,12 @@ class World:
     def __init__(self, tree=BASE_TREE, roles=(), me=True, mention_everyone=False, answer=discord_rule, flip=False,
                  admin_fails=0, queue_id=QUEUE, lfp_name=LFP_NAME, gambler_name=GAMBLER_NAME, admin_blocks=False,
                  admin_delay=0.0, slow=(), startup_printed=True, print_fails=None, casual_name=CASUAL_NAME):
-        self.log, self.stamps, self.events, self.acks, self.seen, self.clock = [], [], [], [], set(), [1000.0]
+        self.log, self.stamps, self.events, self.acks, self.clock = [], [], [], [], [1000.0]
+        # The posted ids, over a store of this process alone. No ack lands here
+        # unless a test says so, so an id stays; test_bot_restart_queues.py has
+        # the acks that land and the restarts.
+        self.memory = bot_memory.BotMemory("no folder", log=lambda line: None, ismount=lambda p: False)
+        self.seen = bot_memory.KeptIds(self.memory, "lfp-pings")
         self.pings, self.series, self.paths = [], [], []
         self.guild = Guild(roles, Member(not mention_everyone) if me else None)
         self.queue = Channel(QUEUE, self.guild, mention_everyone, answer, flip, self.events)
@@ -430,6 +441,7 @@ class World:
         async def ack(ids, undeliverable=False):
             self.acks.append((list(ids), bool(undeliverable)))
             self.events.append("ack")
+            return False
 
         async def noop(*a, **k):
             return None
@@ -452,7 +464,8 @@ class World:
             "QUEUE_BEACON_CHANNEL_ID": queue_id, "LIVE_BETS_CHANNEL_ID": BETS, "ADMIN_CHANNEL_ID": ADMIN,
             "LFP_ROLE_NAME": lfp_name, "GAMBLER_ROLE_NAME": gambler_name, "LFP_CASUAL_ROLE_NAME": casual_name,
             "_gambler_signup_checked": True, "_gambler_seeded": True, "_gambler_pinged": set(),
-            "_ensure_gambler_signup_message": noop,
+            "_ensure_gambler_signup_message": noop, "_gambler_msg_id": None, "_GAMBLER_PINGS": "gambler-pings",
+            "_memory": self.memory,
         })
         if startup_printed:
             self.ns["_ping_startup_settled"].update(SITES + ("casual",))
@@ -985,7 +998,7 @@ def check_r6(tree):
     w.lfp()
     content, kw = one(w.queue.sent, "lfp posts")
     assert content == EXPECTED_LFP, content
-    assert set(kw) == {"suppress_embeds", "allowed_mentions"} and kw["suppress_embeds"] is True
+    assert set(kw) == {"suppress_embeds", "allowed_mentions", "nonce"} and kw["suppress_embeds"] is True
     am = kw["allowed_mentions"]
     assert (am.everyone, am.users, am.roles) == (False, False, [w.guild.roles[0]])
     assert w.acks == [([41], False), ([], True)] and 41 in w.seen
@@ -994,7 +1007,8 @@ def check_r6(tree):
     body, kw = one(w.bets.sent, "gambler posts")
     assert body == EXPECTED_BET, body
     am = kw["allowed_mentions"]
-    assert set(kw) == {"allowed_mentions"} and (am.everyone, am.users, am.roles) == (False, False, [w.guild.roles[1]])
+    assert set(kw) == {"allowed_mentions", "nonce"}
+    assert (am.everyone, am.users, am.roles) == (False, False, [w.guild.roles[1]])
     # a ping that cannot notify still goes out, is acked as posted, and is not retried
     w = World(tree, roles=[Role(1, LFP_NAME)])
     w.lfp()

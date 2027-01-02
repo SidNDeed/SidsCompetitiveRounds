@@ -32,6 +32,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import bot_restart_rig as B
 import discord_collection_harness as H
 
 FUNCS = H.REVEAL_FUNCS | {"_pc_send_face", "_pc_receipt", "poll_pc_events", "_pc_event_lines"}
@@ -103,10 +104,17 @@ def _fake_wait_for(clock):
     return wait_for
 
 
-def rig_for(handler, stored=None):
+def kept(folder=None):
+    """The store the drain keeps its send memory in; without a folder it lives
+    in this process only."""
+    return {"_memory": B.Memory(folder or "none", mounted=folder is not None), "KeptIds": B.bot_memory.KeptIds}
+
+
+def rig_for(handler, stored=None, folder=None):
     """The lifted drain over `handler`; the channel's send returns
     `stored(kwargs)` - a Message-like object, as discord.py's send returns
-    the created message - or None."""
+    the created message - or None. One rig is one process of the bot; two over
+    the same `folder` are a restart."""
     holder = {}
 
     async def send(content=None, **kw):
@@ -119,7 +127,7 @@ def rig_for(handler, stored=None):
         NotFound=type("NotFound", (Exception,), {}), Embed=Embed,
         AllowedMentions=SimpleNamespace(none=lambda: "none"),
         utils=SimpleNamespace(escape_markdown=lambda s, **k: str(s)))
-    extra = {"discord": fake_discord, "PC_EVENTS_CHANNEL_ID": CHANNEL,
+    extra = {**kept(folder), "discord": fake_discord, "PC_EVENTS_CHANNEL_ID": CHANNEL,
              "bot": SimpleNamespace(get_channel=lambda cid: channel if cid == CHANNEL else None)}
     rig = H.BotRig(handler, funcs=FUNCS, assigns=ASSIGNS, extra=extra)
     rig.ns["asyncio"].wait_for = _fake_wait_for(rig.clock)
@@ -260,7 +268,7 @@ def test_d3_the_byte_reader_names_every_200_it_refuses(make, tail):
 
     async def handler(call):
         return reply
-    rig = H.BotRig(handler, funcs=FUNCS, assigns=ASSIGNS)
+    rig = H.BotRig(handler, funcs=FUNCS, assigns=ASSIGNS, extra=kept())
     st, data, _meta = H.run(rig.ns["_pc_api_bytes"](FACE_PATH + "x/en"))
     assert (st, data) == (200, None)
     want = "API GET " + FACE_PATH + "x/en " + tail.format(n=len(face))
@@ -338,3 +346,83 @@ def test_l1_a_face_404_skips_only_its_own_group_and_the_groups_behind_it_still_p
     leased = [i for i, c in enumerate(rig.calls) if c.method == "POST" and c.path == "/internal/pc/lease"]
     assert len(leased) == 2 and gave_back < leased[1]
     assert any(line.startswith("[PC-EVENTS] face for [7] answered HTTP 404") for line in rig.logs), rig.logs
+
+
+@pytest.mark.parametrize("status,tried,acked", [
+    (400, ["**First puller**", "**Second puller**"], ["7,8"]), (503, ["**First puller**"], [])])
+def test_a_line_discord_refuses_is_final_and_the_ones_behind_it_go_on(tmp_path, status, tried, acked):
+    """Red on the old code for the 400: the first line was sent again at every
+    tick, and the second waited behind it for good. A 503 is no refusal: the
+    order is kept, and nothing is acked."""
+    face, answers = png(), [H._HTTPException(status)]
+    drain = TwoPrints(good_face(face), good_face(face))
+
+    def answer(kw):
+        if answers:
+            raise answers.pop()
+    rig = rig_for(drain, answer, folder=tmp_path)
+    tick(rig)
+    assert [s.content.split(" pulled")[0] for s in rig.sent] == tried
+    assert len({s.kw["nonce"] for s in rig.sent}) == len(tried)
+    assert [a["ids"] for a in drain.acked] == acked
+    assert B.Memory(tmp_path).items("pc-events") == []
+
+
+# -- the send memory over a restart -----------------------------------------------------------------
+
+class AckTrouble(Drain):
+    """The ack route has trouble `times` times: the process is stopped before
+    the api hears it ("stop"), or the api answers 503."""
+
+    def __init__(self, trouble, times=1):
+        super().__init__([good_face(png())])
+        self.trouble, self.times = trouble, times
+
+    async def __call__(self, call):
+        if call.path == "/internal/pc/events/ack" and self.times:
+            self.times -= 1
+            if self.trouble == "stop":
+                raise B.Killed("before the ack")
+            return H.Reply(503, json={"detail": "down"})
+        return await super().__call__(call)
+
+
+@pytest.mark.parametrize("trouble", ["stop", "503"])
+def test_a_line_that_was_posted_is_only_acked_by_the_next_process(tmp_path, trouble):
+    """Red before the marks were kept: the next process posted the line again."""
+    drain = AckTrouble(trouble)
+    first = rig_for(drain, folder=tmp_path)
+    assert B.tick(first, "poll_pc_events") is (trouble == "stop")
+    assert len(first.sent) == 1 and drain.acked == []
+    second = rig_for(drain, folder=tmp_path)
+    tick(second)
+    assert second.sent == [] and [a["ids"] for a in drain.acked] == ["7"]
+    assert B.Memory(tmp_path).items("pc-events") == [], "the mark goes out with the ack"
+
+
+def test_a_long_ack_outage_empties_no_mark(tmp_path):
+    """Red before: with more than 500 marks a failed ack emptied the memory,
+    and the next tick posted the line again."""
+    B.Memory(tmp_path).start("pc-events", range(1000, 1501))
+    drain = AckTrouble("503")
+    rig = rig_for(drain, folder=tmp_path)
+    tick(rig)
+    tick(rig)
+    assert len(rig.sent) == 1 and [a["ids"] for a in drain.acked] == ["7"]
+    assert len(B.Memory(tmp_path).items("pc-events")) == 501
+
+
+def test_a_stop_between_the_send_and_its_mark_posts_the_line_a_second_time(tmp_path):
+    """The one double that stays: once more, never not at all. It carries the
+    nonce of the first one, so within minutes Discord does not make it."""
+    drain = Drain([good_face(png())])
+
+    def stop(kw):
+        raise B.Killed("Discord has the line, the bot not its answer")
+    first = rig_for(drain, stop, folder=tmp_path)
+    assert B.tick(first, "poll_pc_events")
+    assert B.Memory(tmp_path).items("pc-events") == []
+    second = rig_for(drain, folder=tmp_path)
+    tick(second)
+    assert len(second.sent) == 1 and len(drain.acked) == 1
+    assert first.sent[0].kw["nonce"] == second.sent[0].kw["nonce"] is not None

@@ -16,7 +16,7 @@ sweep of every production statement that sets a setting, and, on the
 cluster CF_TEST_PG_DSN names (never skipped), the pg_settings answer itself,
 the GREEN control (a transaction-local set_config inside an ended
 transaction leaves nothing) and its session-scope counterpart. The driver
-controls (the report's case at main.py:19907 and one control per route) are
+controls (the report's case at main.py:19906 and one control per route) are
 in test_r8_ro_covered_pg.py.
 """
 
@@ -268,7 +268,7 @@ def test_r11_res_sweep_production_settings_statements():
     # so the transaction, and the setting with it, ends at the session's
     # close. statement_timeout and lock_timeout are literal names with
     # pg_settings rows, already measured, so `names` does not move.
-    # admin_overview.py:701 and :706 (take_reading and prune) stand in the
+    # admin_overview.py:706 and :706 (take_reading and prune) stand in the
     # seat's failing list because the list is printed whole: they are two of
     # the 34 (ADMIN-OVERVIEW-1 part B above), at the lines they held on main
     # 98926126, and admin_overview.py is unchanged. The count moves from 34

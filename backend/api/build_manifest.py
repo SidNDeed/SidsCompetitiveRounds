@@ -64,6 +64,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import apt_lock   # beside this file, standard library only: apt.lock's one parser
+
 FORMAT = "scr-build-manifest/2"
 PARTS = ("format", "context_digest", "python", "python_sha256", "apt", "apt_sha256")
 HERE = Path(__file__).resolve().parent
@@ -158,18 +160,12 @@ def requirements_locked(text):
 
 
 def apt_locked(text):
-    """{package: (version, arch, sha256)} from apt.lock's text (apt_lock.py's
-    reading, repeated here so this module stays standalone)."""
-    locked = {}
-    for raw in text.replace("\r\n", "\n").split("\n"):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        fields = line.split()
-        if len(fields) != 4 or not _HEX.match(fields[3]) or fields[0] in locked:
-            raise Refused("apt.lock line is not '<package> <version> <architecture> <sha256>': %r" % line)
-        locked[fields[0]] = (fields[1], fields[2], fields[3])
-    return locked
+    """{package: (version, arch, sha256)} from apt.lock's text, by the one
+    parser there is: apt_lock.read_lock, which the image build ran on it."""
+    try:
+        return {package: tuple(rest) for package, *rest in apt_lock.read_lock(text)}
+    except apt_lock.Refused as refusal:
+        raise Refused(str(refusal)) from None
 
 
 # -- what the image installed -------------------------------------------------

@@ -211,7 +211,7 @@ PHASE_B_HEAD = "ORM player.steam_id ="
 
 OWN_ROW_FNS = frozenset({"delete_player_data", "_pc_clear_portrait_unit"})
 GUARDED_FNS = frozenset({"_deletion_lock_party_row", "_credit_bet_fighter_tax", "_return_stake_exactly",
-                         "_reconcile_team_series_bets", "_settle_ffa_bets_for_game"})
+                         "_lock_payees", "_reconcile_team_series_bets", "_settle_ffa_bets_for_game"})
 OWN_KEY_FNS = frozenset({"delete_player_data"})
 
 SPAWNERS = frozenset({"create_task", "ensure_future", "add_task", "_spawn_confirm", "_spawn_confirm_hmac"})

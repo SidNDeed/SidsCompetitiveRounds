@@ -326,7 +326,7 @@ def test_the_steam_shape_is_accepted_at_both_edges_and_nothing_else_is():
 def test_the_plate_replaces_the_disc_and_the_picture_replaces_the_plate():
     src = open(pc_face.__file__, encoding="utf-8").read()
     assert not hasattr(pc_face, "_initial") and "draw.ellipse((inset" not in src, "the letter disc is gone as a class"
-    assert src.count("_emblem_plate(colour, portrait_edge)") == 1
+    assert src.count("else _emblem_plate(") == 1
     for size in ("card", "tile"):
         rect = _rect(size)
         plate = _face(size)

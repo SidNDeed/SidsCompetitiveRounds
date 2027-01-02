@@ -152,6 +152,7 @@ def _base_sql():
         "CREATE TABLE matches (player1_id UUID, player2_id UUID);",
         "CREATE TABLE team_matches (t1a_id UUID, t1b_id UUID, t2a_id UUID, t2b_id UUID);",
         "CREATE TABLE ffa_match_players (match_id UUID, player_id UUID);",
+        _from_file("167_ffa_damage_kill_telemetry.sql", r"ALTER TABLE ffa_match_players\s[^;]*\babsent\b[^;]*;"),   # the fan-out leaves out who was absent
         "CREATE TABLE ovt_matches (solo_id UUID, duo_a_id UUID, duo_b_id UUID);",
         "CREATE TABLE pending_dms (id BIGSERIAL PRIMARY KEY, mail_id UUID, steam_id VARCHAR(32),"
         " relay_code TEXT, undeliverable BOOLEAN NOT NULL DEFAULT false);",

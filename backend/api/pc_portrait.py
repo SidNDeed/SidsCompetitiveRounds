@@ -449,6 +449,50 @@ async def in_pool(fn, *args, budget=None):
     return await asyncio.wait_for(fut, budget)
 
 
+# What a face is looked up with runs here and not on the event loop: the date
+# stamps its key is made of (a walk of the asset and font folders), the cached
+# file and the first walk of the cache folder, whether the art was drawn. Two
+# threads of their own, so a look-up made inside a transaction waits neither
+# for a drawing nor for a slow fetch on asyncio's shared threads. A walk keeps
+# the interpreter for short stretches: the loop's pauses get short, not zero.
+LOOKUP_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="pc-face-lookup")
+
+
+async def in_lookup(fn, *args):
+    """Await fn(*args) on the look-up threads."""
+    return await asyncio.get_running_loop().run_in_executor(LOOKUP_POOL, fn, *args)
+
+
+class FacePlace:
+    """A place at `gate`, held for as long as a portrait's bytes are. `async
+    with` takes it. A flight that is started with it carries it on: it goes on
+    when its caller gives up, bytes in hand, so the place is given back when the
+    FLIGHT ends. In every other case (another's flight was joined, the bytes
+    could not be read) nothing is held any more and the block's end gives it back."""
+
+    def __init__(self, gate):
+        self._gate, self._carried = gate, False
+
+    async def __aenter__(self):
+        await self._gate.acquire()
+        return self
+
+    async def __aexit__(self, *_exc):
+        if not self._carried:
+            self._gate.release()
+
+    def carry(self, task):
+        self._carried = True
+        task.add_done_callback(lambda _task: self._gate.release())
+
+
+class _Flight:
+    """One drawing under way: its task, and how many wait for it now."""
+
+    def __init__(self, task):
+        self.task, self.waiting = task, 0
+
+
 # ── the disk cache (§2.2: LRU by bytes, single-flight, atomic publish) ─────
 class FaceCache:
     """Rendered faces on local disk under root/<validated key>. A cached file
@@ -463,7 +507,7 @@ class FaceCache:
         self._clock = 0
         self._atime = {}          # key -> tick
         self._seen = {}           # key -> wall clock of the last publish or read (expire)
-        self._inflight = {}       # key -> asyncio.Future
+        self._inflight = {}       # key -> its _Flight
         self._scanned = False
         # Called with the key when a render STARTS (a miss that is not joining
         # an in-flight render): the measurement behind the "one render per key
@@ -496,7 +540,8 @@ class FaceCache:
         return os.path.join(self.root, *key.split("/"))
 
     def read(self, key):
-        """Cached bytes or None (touches recency)."""
+        """Cached bytes or None (touches recency). It reads a file and the first
+        call walks the whole folder: a coroutine asks through in_lookup."""
         with self._lock:
             self._scan()
         p = self.path(key)
@@ -612,28 +657,52 @@ class FaceCache:
     async def get_or_render(self, key, render_sync):
         """Bytes for key: the cached file, else ONE render shared by every
         concurrent waiter (single-flight), published atomically."""
-        data = self.read(key)
-        if data is not None:
-            return data
-        loop = asyncio.get_running_loop()
-        fut = self._inflight.get(key)
-        if fut is not None:
-            return await fut
-        fut = loop.create_future()
-        self._inflight[key] = fut
+        return await self.fly(key, None, render_sync)
+
+    def fly(self, key, place, render_sync):
+        """Joins the flight of key or starts it, at once, and returns what to
+        await for its bytes. A flight is a task of its own that every caller,
+        the first one too, only waits for: one who gives up (a composite at its
+        ceiling, a client that left) takes the face from nobody, and what is
+        being drawn is in the cache for the next one. It uses nothing of a
+        request: no session. `place` is the caller's FacePlace or None: a flight
+        that is started here carries it, one that is joined leaves it alone."""
+        flight = self._inflight.get(key)
+        if flight is None:
+            flight = self._inflight[key] = _Flight(asyncio.ensure_future(self._fly(key, render_sync)))
+            flight.task.add_done_callback(functools.partial(self._ended, key, flight))
+            if place is not None:
+                place.carry(flight.task)
+        return self._wait(flight)
+
+    async def _wait(self, flight):
+        flight.waiting += 1
         try:
+            await asyncio.wait((flight.task,))     # not the task itself: a wait that is given up leaves it alone
+            return flight.task.result()
+        finally:
+            flight.waiting -= 1
+
+    def _ended(self, key, flight, task):
+        """The task's own end. A failure goes to those who wait; with nobody
+        left it is one plain line here. It is asked for in either case, or
+        asyncio reports it with a traceback as never retrieved."""
+        self._inflight.pop(key, None)
+        error = None if task.cancelled() else task.exception()
+        if error is not None and not flight.waiting:
+            print(f"[PC-FACE] {key}: the drawing failed and nobody waits for it: {type(error).__name__}: {error}")
+
+    async def _fly(self, key, render_sync):
+        """One flight of fly. It is registered before the file is asked
+        for: the look-up is awaited, and of two callers who both missed the
+        second would draw a second time."""
+        data = await in_lookup(self.read, key)
+        if data is None:
             if self.on_render_start is not None:
                 try:
                     self.on_render_start(key)
                 except Exception:
                     pass
             data = await in_pool(render_sync)
-            await loop.run_in_executor(POOL, self._publish, key, data)
-            fut.set_result(data)
-            return data
-        except BaseException as ex:
-            if not fut.done():
-                fut.set_exception(ex)
-            raise
-        finally:
-            self._inflight.pop(key, None)
+            await asyncio.get_running_loop().run_in_executor(POOL, self._publish, key, data)
+        return data

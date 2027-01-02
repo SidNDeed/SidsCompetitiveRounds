@@ -261,6 +261,22 @@ def test_the_admin_strings_stay_within_the_clients_lengths_for_long_names():
         assert main._qdig_admin_reason(r, v, f).endswith("[" + reason[:64] + "]")
 
 
+def test_a_word_this_server_does_not_know_says_so_and_each_known_word_has_its_sentence():
+    unknown = "Its reason is not known to this server."
+
+    def said(word):
+        v, r, f = classify("C2", reason=word)
+        return main._qdig_reason_sentence(r, v, f), main._qdig_admin_reason(r, v, f)
+
+    assert said("ffa_word_of_a_later_server") == (unknown, unknown + " [ffa_word_of_a_later_server]")
+    for word in sorted(set(main._QDIG_REASON_WORDS) | main._QAPPLY_KNOWN_TOO | main._QAPPLY_SERVABLE_REASONS):
+        assert said(word)[0] != unknown, word
+        assert len(said(word)[1]) <= 140, word
+    assert said("late_reporter") == (
+        "The seat that sent it could not report this game: it joined late, had left, or sat out a point.",
+        "The seat that sent it could not report this game: it joined late, had left, or sat out a point. [late_reporter]")
+
+
 def test_a_needs_decision_contradiction_says_what_differs_with_names_and_numbers():
     v, r, f = classify("A", _with(fx.GAMES["A"]["held"], 3, 0, 2))
     assert v["class"] == NEEDS

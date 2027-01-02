@@ -199,10 +199,6 @@ H3_SITES = [
      '    if (await _lease_acquire_many(\n'
      '            db, _pids, "ffa", lobby_id, LEASE_TTL_ASSEMBLY,\n'
      '            allowed_group_ids=(reform_of,))) is False:\n'),
-    ("ffa_queue_poll",
-     '    if (await _lease_acquire_many(\n'
-     '            db, [r["player_id"] for r in ordered], "ffa",\n'
-     '            lobby_id, LEASE_TTL_ASSEMBLY)) is False:\n'),
     # The re-land's Codex round (F2): the sites the hand-listed census missed
     # (the polls' room issuance, queue_ready's two, both continuations). The
     # node of queue_ready's in-game site is its injected-refusal order.
@@ -241,7 +237,7 @@ H3_SITES = [
 H3_CODE = {"ranked_queue_poll": "rq", "team_queue_poll": "tq", "team_relock": "tr",
            "ovt_queue_poll": "oq", "lobby_enroll": "le", "team_lobby_start": "ts",
            "ovt_lobby_start": "os", "ffa_lobby_enroll": "fe", "ffa_lock_roster": "fl",
-           "ffa_queue_poll": "fq", "ranked_queue_poll_issue": "ri",
+           "ranked_queue_poll_issue": "ri",
            "queue_ready_formation": "rf", "queue_ready_ingame": "rg",
            "team_queue_poll_issue": "ti", "team_series_continuation": "tc",
            "ovt_series_continuation": "oc"}

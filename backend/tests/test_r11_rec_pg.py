@@ -287,7 +287,8 @@ def test_r11_a1_reaches_no_opener():
     skipped = set()
     seeds, reached, sites = _a1_reach(skipped=skipped)
     assert skipped == {("ro_census", "OpenRecorder")}, skipped
-    assert ("main", "_identity_lock_many") in reached and ("main", "_ffa_gather_decide") in reached
+    assert ("main", "_identity_lock_many") in reached and \
+        ("main", "_ffa_roster_clears_proximity_floor") in reached
     assert seeds_of(_read(A1_REL)) <= reached
     main_reached = sorted(n for m, n in reached if m == "main")
     print("R11-REC a1 reach: seeds %d reached %d main %d sites %d: %s" % (

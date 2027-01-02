@@ -1324,7 +1324,7 @@ RESULT_SQL = ("SELECT status, t1_series_wins, t2_series_wins, winner_team,"
               " FROM team_series WHERE id = $1")
 
 
-def next_game(g, rep, *, t1=1, t2=3, winner=2, token="123456"):
+def next_game(g, rep, *, t1=1, t2=5, winner=2, token="123456"):
     """The signed report of the series' next game, its seats in the stored
     order (t1a, t1b, t2a, t2b), sent by the seat `rep`."""
     room = "%s_%s_r4" % (g.room, token)
@@ -1647,9 +1647,10 @@ LEASE_READERS = frozenset({
     "main.py:_lease_live_claim_strict",
     "main.py:=_RANKED_CANDIDATE_SQL",
     "main.py:=_OVT_CANDIDATE_SQL",
-    "main.py:=_FFA_CANDIDATE_SQL",
     "main.py:=_TEAM_CANDIDATE_SQL_TMPL",
     "main.py:_lf_sweep_release",
+    # inside its own DELETE: which leases of the pruned seats still belong to that lobby
+    "main.py:_lease_release_pruned",
     "main.py:_lf_away_ping",
     "main.py:_rdm_claim",
     "main.py:=_HELD_SEAT_LEASE_SQL",

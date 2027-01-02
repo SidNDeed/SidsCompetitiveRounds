@@ -178,10 +178,10 @@ _SPAN_FROZEN = [
 # ends the poll.
 _RAISE_ONLY = {
     "_identity_lock_many": (
-        "rolls back (main.py 19252) only in its `except` arm, whose statement "
+        "rolls back (main.py 19251) only in its `except` arm, whose statement "
         "list ends in raise HTTPException(503, 'queue_contended') (19258)"),
     "_lease_admission_gate": (
-        "rolls back (main.py 18748) only in its `except DBAPIError` arm, whose "
+        "rolls back (main.py 18747) only in its `except DBAPIError` arm, whose "
         "statement list ends in a raise (18750, 18751)"),
 }
 
@@ -209,7 +209,7 @@ _LISTED = {
 _END_HOLDERS = {
     "_identity_lock_many": (
         [("rollback", (("try", "handler"),))],
-        "its one rollback (main.py 19252) stands in the handler of the "
+        "its one rollback (main.py 19251) stands in the handler of the "
         "top-level try at 19235: what a handler raises is not caught by its "
         "own try's handlers, and that try has no finally"),
     "_lease_admission_gate": (
@@ -855,7 +855,7 @@ _SESSION_METHODS = frozenset({"add", "begin_nested", "execute", "expire", "flush
 # not follow, measured at 6bd762c3: one.
 _REACH_EXCEPTIONS = (
     ("_team_lock_family_pick", "argument of _mrw_mod().series_holds",
-     "main.py 57294 passes its session to match_report_window.series_holds "
+     "main.py 57282 passes its session to match_report_window.series_holds "
      "(loaded by _mrw_mod, 59729), a module outside main.py: that function "
      "is one awaited SELECT of match_seat_holds (match_report_window.py "
      "85-89), with no commit, rollback or transaction text"),

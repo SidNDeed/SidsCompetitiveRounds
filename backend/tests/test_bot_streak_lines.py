@@ -89,6 +89,9 @@ def _lift(api):
     async def api_get(path, *a, **k):
         return api(path)
 
+    async def api_read(path, *a, **k):
+        return "found", api(path)
+
     async def _noop(*a, **k):
         return None
 
@@ -99,7 +102,7 @@ def _lift(api):
         Embed=_Embed, Member=object,
         Color=types.SimpleNamespace(gold=lambda: 0),
         utils=types.SimpleNamespace(escape_markdown=lambda t: t))
-    ns = {"discord": discord, "api_get": api_get, "_maybe_defer": _noop,
+    ns = {"discord": discord, "api_get": api_get, "_api_read": api_read, "_maybe_defer": _noop,
           "get_lb_position": lb, "get_rank_name": lambda r: "Gold",
           "rank_emoji": lambda n: "", "_escape_md": lambda t: t,
           "_hit_block_str": lambda s: "", "_top_cards_lines": lambda s, limit=5: []}

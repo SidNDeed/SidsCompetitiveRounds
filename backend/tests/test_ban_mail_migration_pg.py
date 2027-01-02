@@ -692,6 +692,15 @@ def _files_tables_read_by(sql, have):
     return out
 
 
+def _files_column(table, column):
+    """The one ALTER TABLE statement of the numbered files that adds `column` to `table`."""
+    texts = [f.read_text(encoding="utf-8") for f in sorted(SQL_DIR.glob("[0-9]*.sql"))]
+    got = [b for x in texts for b in re.findall(r"^ALTER TABLE %s\b[^;]*;" % re.escape(table), x, re.M)
+           if re.search(r"\bADD COLUMN (?:IF NOT EXISTS )?%s\b" % re.escape(column), b)]
+    assert len(got) == 1, (table, column, len(got))
+    return got[0]
+
+
 def _left_out():
     """The tables a numbered file above 353 creates, which a build from the models leaves to the files: the
     reading test_pc_trades' build uses (_create_or_refuse_tables), not a list typed here."""
@@ -752,6 +761,7 @@ def test_a_database_built_from_the_models_reaches_430_and_the_apis_own_writes_su
             made = _files_tables_read_by(" ".join((main._MAIL_FANOUT_SQL, main._BAN_APPEAL_FANOUT_SQL,
                                                    main._MAIL_REV_BUMP_SQL)), have)
             assert len(made) == 5, [m.splitlines()[0] for m in made]     # 154's three, 120's two
+            made.append(_files_column("ffa_match_players", "absent"))     # 167's; the fan-out leaves out who was absent
             for stmt in made:
                 await conn.execute(stmt)
             built = await conn.fetchval(

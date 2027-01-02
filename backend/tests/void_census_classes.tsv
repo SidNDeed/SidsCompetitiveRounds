@@ -23,8 +23,10 @@ backend/api/admin_evidence.py	const:R2_SERIES_SQL	matches	ADMIN 1
 backend/api/admin_evidence.py	const:R3_PAIR_SQL	matches	ADMIN 1
 backend/api/admin_evidence.py	const:R4_PLAYER_SQL	matches	ADMIN 1
 backend/api/admin_evidence.py	const:GAME_ROWS_SQL	matches	ADMIN 1
+backend/api/admin_evidence.py	const:SEAT_BASELINE_IDS_SQL	matches	ALREADY-FILTERED 1
 backend/api/admin_overview.py	const:SQL_FILE_NUMBERS	matches,ranked_series	ADMIN 1
 backend/api/admin_overview.py	const:SQL_USUAL	matches,ranked_series	ADMIN 1
+backend/api/admin_overview.py	const:SQL_FILE_PLAYER	matches	ADMIN 1
 backend/api/card_evidence.py	const:_MATCH	matches,ranked_series	INTERNAL 1
 backend/api/card_evidence.py	admin_view	matches	ADMIN 1
 backend/api/combat_evidence.py	evaluate_game	matches	INTERNAL 1
@@ -207,6 +209,7 @@ backend/api/main.py	_card_rarity	matches	ALREADY-FILTERED 1
 backend/api/main.py	_card_stats_rows	matches	ALREADY-FILTERED 1
 backend/api/main.py	_deletion_end_team_series	team_series	LIVE-STATE 1
 backend/api/main.py	_end_series_left_by_deletion	ranked_series	ALREADY-FILTERED 1
+backend/api/main.py	_h2h_profile_block	matches	LIVE-STATE 1
 backend/api/main.py	_open_bracket_match_id	ranked_series	ALREADY-FILTERED 1
 backend/api/main.py	_records_rows	matches	ALREADY-FILTERED 5
 backend/api/main.py	_room_issued_to_pair	ranked_series	LIVE-STATE 1
@@ -255,6 +258,7 @@ backend/api/game_identity.py	const:_CANDIDATES	matches	LIVE-STATE 1
 backend/api/game_identity.py	const:_CANDIDATES	team_matches,team_series	LIVE-STATE 1
 backend/api/mode_evidence.py	const:CLOSED_DAYS	team_matches	INTERNAL 1
 backend/api/mode_evidence.py	const:GAME_PLAYERS	team_matches	INTERNAL 1
+backend/api/models.py	const:RANKED_DCS_BACK_JOIN	ranked_series	INTERNAL 1
 backend/api/movement_evidence.py	const:_MVE_ATTACH_SQL	matches	INTERNAL 1
 backend/api/own_builds.py	const:OB_BETA_SQL	matches	INTERNAL 1
 backend/api/own_builds.py	const:_OB_FINDING_COLUMNS	matches	INTERNAL 1

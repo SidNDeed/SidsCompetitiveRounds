@@ -2,9 +2,9 @@
 
 Why this file exists. The rest of the A1 suite is fake-session and source-
 walking: it proves the phase order, the lease policies and the bind shapes, and
-it cannot prove that any of the SQL parses. A1 moved five predicates to module
+it cannot prove that any of the SQL parses. A1 moved the predicates to module
 constants and gave each a typed `:only` bind -- `CAST(:only AS uuid[])` for the
-four group predicates, `CAST(:only AS uuid)` for the 1v1 one -- and a bind that
+group predicates, `CAST(:only AS uuid)` for the 1v1 one -- and a bind that
 Postgres cannot type is not a subtle bug: it is every gather poll answering
 500, on the hottest paths in the game, in a batch whose whole tests-pass story
 would otherwise be green (#438/#443 -- acceptance is a POSITIVE signal the
@@ -194,14 +194,6 @@ async def _ovt(sm, only):
             {"service_ids": _service_ids(), "only": only})).mappings().all()
 
 
-async def _ffa(sm, only):
-    async with sm() as db:
-        return (await db.execute(
-            text(main._FFA_CANDIDATE_SQL),
-            {"maxp": main.FFA_MAX_PLAYERS, "service_ids": _service_ids(),
-             "only": only})).mappings().all()
-
-
 async def _team(sm, caller, only, qtype="auto", bilateral=True):
     # `bilateral` is the TEMPLATE shape (dropped for manual queues); `qtype` is
     # the row filter. They move together in the handler and are independent
@@ -242,20 +234,6 @@ def test_ovt_predicate_runs_both_ways():
                 "in the same join order")
             # and it can come back SHORT -- which is the drift signal
             assert len(await _ovt(sm, ids[:2])) == 2
-        finally:
-            await engine.dispose()
-    run(go())
-
-
-def test_ffa_predicate_runs_both_ways():
-    async def go():
-        engine, sm, pids = await _setup()
-        try:
-            found = await _ffa(sm, None)
-            assert len(found) == len(SIDS) or len(found) == main.FFA_MAX_PLAYERS
-            ids = [r["player_id"] for r in found]
-            again = await _ffa(sm, ids)
-            assert [r["player_id"] for r in again] == ids
         finally:
             await engine.dispose()
     run(go())

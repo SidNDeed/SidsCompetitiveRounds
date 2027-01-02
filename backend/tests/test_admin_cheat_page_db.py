@@ -1329,7 +1329,19 @@ def test_every_statement_of_the_module_was_executed(live, data):
     # one more pass of every read, so that the test stands on its own
     _get(live, "overview"), _get(live, "cheats"), _get(live, "findings", player=data.sa)
     _get(live, "players"), _get(live, "player", id=data.sa)
-    _get(live, "game", match_id=data.g1.replace("-", "")[:12])
+    _get(live, "game", match_id=data.g1.replace("-", "")[:12]), _get(live, "game", match_id=data.g1)     # by its code and by its id
+    # ... and one 2v2 and one FFA finding, stored, read and taken away: the two statements that name such a game's players
+    # ran before only when the file's other cases had run in front of this one
+    saved, w = live.state["rules"], live.run(_seed_modes(live))
+    live.state["rules"] = ("loaded", _ModeRS(), None)
+    try:
+        live.run(_store_modes(live, w))
+        st, body = _get(live, "findings")
+        assert st == 200 and body["mode_findings"]["total"] == 2, body
+    finally:
+        live.state["rules"] = saved
+        for sql in ("DELETE FROM seat_evidence_findings WHERE domain = 'mode'", "DELETE FROM flagged_matches WHERE match_id IS NULL"):
+            live.run(_sql(live, sql))
     ran = {_norm_run(s) for s in live.stmts}
     mine = module_statements()
     never = sorted(n for n, s in mine.items() if _norm_src(s) not in ran)

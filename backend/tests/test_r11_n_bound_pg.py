@@ -9,12 +9,12 @@ The members, by name and nothing else (the a1 test's _N_TABLE):
      _group_region, the third element the picker returns, row; and N4 seats,
      its seat rows s at the four `s.get` calls of the generator over them;
   N5 current: the argument current of the call of _group_region in
-     main.ovt_queue_poll and in main._ffa_queue_poll_inner, deep.
+     main.ovt_queue_poll, deep.
 The walk (closed_walk._member_arg, _member_method, _n_discharge) takes from
 source only a census, compared row by row with the frozen rows of the a1 test
 (_N_CENSUS_ROWS), and assigns no provenance: each discharge is a mark
 ("N", F, site line, callee, name, group, label) in closed_walk.BOUND_MARKS.
-This test walks the two gather rows (no refusal), checks the marks are the
+This test walks the gather row (no refusal), checks the marks are the
 named table, then runs the flows through main's own routes with rows read
 from PostgreSQL under a sys.monitoring recorder that asserts, by identity, at
 every marked site, the named classes of the value handed on (NOTES r11 n,
@@ -79,8 +79,6 @@ _N_NAMED = {
     "N4 seats": ("row", (dict,)),
     "N5 current ovt": ("deep", (tuple, _NONE, dict, str, int,
                                 datetime.datetime, "UUID")),
-    "N5 current ffa": ("deep", (tuple, _NONE, dict, str, int,
-                                datetime.datetime, "UUID")),
 }
 # The census rows each observation is attributed to (the a1 test's
 # _N_CENSUS_ROWS, by the line in its owner): every _N_MUST row is observed at
@@ -93,7 +91,6 @@ _N_MUST = {
     "N4 detail": ("return _pick:48", "return _pick:92", "bind _group_region:71"),
     "N4 seats": ("return _pick:48", "return _pick:92"),
     "N5 current ovt": ("return _region_current:5", "return _region_current:6"),
-    "N5 current ffa": ("return _region_current:5", "return _region_current:6"),
 }
 _N_MAY = {
     "N1 volumes": ("store S1 main:<module>",),
@@ -137,29 +134,26 @@ def _named_marks():
            ("N3 members", g, pick[0], A1._N_PICK, "members", "deep")}
     out |= {("N4 detail", g, ln, ".get", "detail", "row") for ln in gets("detail")}
     out |= {("N4 seats", g, ln, ".get", "s", "row") for ln in gets("s")}
-    for label, F in (("N5 current ovt", main.ovt_queue_poll),
-                     ("N5 current ffa", main._ffa_queue_poll_inner)):
-        site = _calls(F, lambda n: isinstance(n.func, ast.Name)
-                      and n.func.id == "_group_region")
-        assert len(site) == 1, (label, site)
-        out.add((label, F, site[0], main._group_region, "current", "deep"))
+    site = _calls(main.ovt_queue_poll, lambda n: isinstance(n.func, ast.Name)
+                  and n.func.id == "_group_region")
+    assert len(site) == 1, ("N5 current ovt", site)
+    out.add(("N5 current ovt", main.ovt_queue_poll, site[0], main._group_region,
+             "current", "deep"))
     return out
 
 
 def _n_walk(monkeypatch):
-    """The two a1 gather rows walked from a fresh start under the frozen
-    grammar: their problems, and the rule N marks as (label, function,
+    """The a1 gather row walked from a fresh start under the frozen
+    grammar: its problems, and the rule N marks as (label, function,
     line, callee, name, group)."""
     monkeypatch.setattr(A1, "_A1_GRAMMAR", A1._a1_grammar())
-    problems, marks = [], set()
-    for name in ("ovt_queue_poll", "_ffa_queue_poll_inner"):
-        monkeypatch.setattr(A1, "_POLICIES", {})
-        _cw.reset_bound()
-        got = A1.formation_exit_violations(
-            inspect.getsource(getattr(main, name)), "gather")
-        problems += [(name, str(p)) for p in got]
-        marks |= {(m[6], m[1], m[2], m[3], m[4], m[5])
-                  for m in _cw.BOUND_MARKS if m[0] == "N"}
+    monkeypatch.setattr(A1, "_POLICIES", {})
+    _cw.reset_bound()
+    got = A1.formation_exit_violations(
+        inspect.getsource(main.ovt_queue_poll), "gather")
+    problems = [("ovt_queue_poll", str(p)) for p in got]
+    marks = {(m[6], m[1], m[2], m[3], m[4], m[5])
+             for m in _cw.BOUND_MARKS if m[0] == "N"}
     return problems, marks
 
 
@@ -239,43 +233,15 @@ def _ovt_error_flow(header, mp):
     return body
 
 
-def _ffa_flow(header, mp):
-    async def body(w, sm):
-        ps = await R.hold_test.seed_players(w.conn, 3)
-        # the join stamps this module clock; registered so the test leaves
-        # it as found (test_match_hold_admission_routes_pg._ffa_queue_poll)
-        mp.setattr(main, "_ffa_gather_last_join_mono", main._ffa_gather_last_join_mono)
-        for _, s in ps:
-            await w.ok("POST", "/api/v1/ffa/queue/join", s, {"steam_id": s},
-                       tag="ffa queue join")
-        me = min((s for _, s in ps), key=main._ffa_sort_key)
-        extra = _PINGS if header else {}
-        if header:
-            for _, s in ps:
-                if s != me:
-                    r = await _call("/api/v1/ffa/queue/poll/%s" % s, s, extra)
-                    assert r.status_code == 200, ("ffa poll", r.status_code,
-                                                  r.text[:300])
-            await _drain()
-        # the gather window: capped (waited past 120 s) and the pool seen now
-        mp.setattr(main, "_ffa_gather_started_mono", main.time.monotonic() - 130)
-        mp.setattr(main, "_ffa_gather_pool_seen_mono", main.time.monotonic())
-        r = await _call("/api/v1/ffa/queue/poll/%s" % me, me, extra)
-        assert r.status_code == 200, ("ffa leader", r.status_code, r.text[:300])
-        await _drain()
-    return body
-
-
 # The measured flows (NOTES r11 n, P-A6): each through main.app's routes
 # over ASGI with rows read from PostgreSQL, with and without the header.
 _N_FLOWS = (("ovt header", _ovt_flow, True), ("ovt bare", _ovt_flow, False),
-            ("ffa header", _ffa_flow, True), ("ffa bare", _ffa_flow, False),
             ("ovt error", _ovt_error_flow, True))
 
 
 def test_r11_n_bound_sites_are_observed(monkeypatch):
     """Rule N's walk and its bound. (1) The interpreter has sys.monitoring.
-    (2) The a1 gather rows walk with no problem, and their rule N marks are
+    (2) The a1 gather row walks with no problem, and its rule N marks are
     the named table. (3) The flows run with a recorder on the member sites'
     code: at each marked site the value handed on has the named classes
     (by identity, at every depth where the member is deep), each
@@ -286,7 +252,7 @@ def test_r11_n_bound_sites_are_observed(monkeypatch):
         "rule N's recorder needs sys.monitoring; this interpreter has none",
         sys.version)
     problems, marks = _n_walk(monkeypatch)
-    assert not problems, ("rule N: the a1 gather rows refuse", problems[:5])
+    assert not problems, ("rule N: the a1 gather row refuses", problems[:5])
     named = _named_marks()
     assert marks == named, ("rule N: marks outside the named table",
                             sorted(map(repr, marks ^ named))[:10])
@@ -308,8 +274,7 @@ def test_r11_n_bound_sites_are_observed(monkeypatch):
             gets[line].append((label, name))
         elif callee is A1._N_PICK:
             pick_line = line
-    site_of = {main.ovt_queue_poll.__code__: "N5 current ovt",
-               main._ffa_queue_poll_inner.__code__: "N5 current ffa"}
+    site_of = {main.ovt_queue_poll.__code__: "N5 current ovt"}
     seen, bad = collections.Counter(), []
     counts, origin = collections.Counter(), collections.Counter()
     tags, seat_src, last_rc = {}, {}, []

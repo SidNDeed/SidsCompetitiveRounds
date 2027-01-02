@@ -162,18 +162,21 @@ def _aim(rec, own):
     key = OWN_VOLLEY_SET if own else OTHER_VOLLEY_SET
     s = sets.get(key)
     volley = None
-    if s is not None:
+    # As the day's figures (rec.a1sum): a set the collector marked incomplete is no chart.
+    if s is not None and not {"a1sum", key} & set(cm.a1_marks(rec)):
         named = {f: s[cm.IX["a1sum"][f]] for f in cm.IX["a1sum"]}
         volley = {"n": named["n"], "mean": named["mean"], "sd": named["sd"],
                   "no_sight": named["no_sight"], "hist": list(rec[key])[:HIST_BINS]}
     lst = "rx_s" if own else "rx_o"
-    collected = cm.has_rx(rec)
+    # The reactions likewise: a list marked incomplete is not collected, and a mark on its first shots alone leaves those out.
+    marks = cm.a1_marks(rec)
+    collected = cm.has_rx(rec) and lst not in marks
     rows = []
     if collected:
         for e in rec[lst][:REACTION_MAX]:
             x = _row(rec, lst, e)
             rows.append({"aim_on": None if x["aim_on"] < 0 else x["aim_on"],
-                         "first": None if x["first"] < 0 else x["first"], "err": x["err"]})
+                         "first": None if x["first"] < 0 or lst + ".first" in marks else x["first"], "err": x["err"]})
     return {"volley": volley,
             "reaction": {"collected": collected, "omitted": rec["omit"][lst], "rows": rows}}
 

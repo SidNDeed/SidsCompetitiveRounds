@@ -246,6 +246,9 @@ AER_PARAM_CLASS.update({
     ("AerItem", "#3"): DISPLAY, ("AerItem", "text"): DISPLAY,
     ("BotPage", "*"): VALUE, ("AerSchemaError", "*"): VALUE,
     ("urllib.parse.quote", "*"): VALUE,
+    # pop_measures: the place of a game's figure (cell["val"], the marked value) in its ascending population (marked too). A number
+    # of numbers comes out and carries both arguments' labels on, so a rank is refused at every drawn property as before.
+    ("bisect.bisect_left", "*"): VALUE, ("bisect.bisect_right", "*"): VALUE,
     # the api's one parse rule for a stored stream: text in, its parts or nothing out
     ("schemas.sample_rows", "*"): VALUE, ("schemas.sample_tokens", "*"): VALUE,
     ("schemas.sample_field_arity", "*"): VALUE, ("schemas.sample_stream_out", "*"): VALUE,
@@ -2169,6 +2172,29 @@ def _fixture(api="", bot="", worker=""):
     return run_pass([Module("api", api, "fixture_api.py", lambda q: True),
                      Module("bot", bot, "fixture_bot.py", _bot_seed),
                      Module("worker", worker, "fixture_worker.py", lambda q: True)])
+
+
+_API_BISECTED = _API_PERMITTED + '''
+
+
+def _place(values, value):
+    from bisect import bisect_left, bisect_right
+    return (bisect_left(values, value) + bisect_right(values, value)) / (2.0 * len(values))
+
+
+def ranked(r):
+    return {"name": _text(_place(r["values"], r["value"]))}
+'''
+
+
+def test_a_rank_by_bisection_is_shown_as_text_and_refused_as_a_mark():
+    assert _fixture(_API_BISECTED, _BOT_PERMITTED, _WORKER_FIXTURE) == []
+    for slot in ("cls", "mark"):
+        drawn = _API_BISECTED.replace('{"name": _text(_place(r["values"], r["value"]))}',
+                                      'dict(%s=_place(r["values"], r["value"]))' % slot)
+        assert drawn != _API_BISECTED
+        findings = _fixture(drawn, _BOT_PERMITTED, _WORKER_FIXTURE)
+        assert findings and all("keyword %s=" % slot in str(f) for f in findings), (slot, _fmt(findings))
 
 
 def test_the_permitted_fixture_is_green():

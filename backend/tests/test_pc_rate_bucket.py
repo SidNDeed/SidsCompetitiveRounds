@@ -622,6 +622,10 @@ def test_a_cached_face_is_answered_without_reading_its_picture(monkeypatch, tmp_
     The cache is looked in first now: the blob is read only when a render has
     to run, and a blob released between the row read and that read still
     refuses without caching anything."""
+    class _Db:      # _pc_render_face ends the caller's reads before it waits (test_pc_pictures_connection.py)
+        async def rollback(self):
+            pass
+    db = _Db()
     renders, reads = [], []
     live = {"ab" * 32}
 
@@ -642,16 +646,16 @@ def test_a_cached_face_is_answered_without_reading_its_picture(monkeypatch, tmp_
     ctx = {"locale": "en", "labels": {}}
     row = {"print_id": uuid.UUID("00000000-0000-4000-8000-0000000000b1"), "phash": "ab" * 32, "rev": "0" * 16}
 
-    assert _run(main._pc_render_face(None, row, ctx, "card")) == ("0" * 16, b"\x89PNGcard")
+    assert _run(main._pc_render_face(db, row, ctx, "card")) == ("0" * 16, b"\x89PNGcard")
     assert reads == ["ab" * 32] and renders == [(b"picture", "card")]
     for _ in range(90):
-        assert _run(main._pc_render_face(None, row, ctx, "card")) == ("0" * 16, b"\x89PNGcard")
+        assert _run(main._pc_render_face(db, row, ctx, "card")) == ("0" * 16, b"\x89PNGcard")
     assert reads == ["ab" * 32] and len(renders) == 1, "a cached face read its picture"
-    assert _run(main._pc_render_face(None, row, ctx, "tile"))[1] == b"\x89PNGtile"
+    assert _run(main._pc_render_face(db, row, ctx, "tile"))[1] == b"\x89PNGtile"
     assert len(reads) == 2 and len(renders) == 2   # a size not yet rendered is a miss: one read, one render
 
     gone = dict(row, print_id=uuid.UUID("00000000-0000-4000-8000-0000000000b2"), phash="cd" * 32, rev="1" * 16)
     for _ in range(2):
         with pytest.raises(main._PcPortraitMissing):
-            _run(main._pc_render_face(None, gone, ctx, "card"))
+            _run(main._pc_render_face(db, gone, ctx, "card"))
     assert len(renders) == 2 and reads[-2:] == ["cd" * 32] * 2, "a released picture is refused, never cached"

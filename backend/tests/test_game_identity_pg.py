@@ -63,7 +63,9 @@ def _token(token, at):
 def _team(s, rep, *, token=None, at=None, score=(3, 1), order=(0, 1, 2, 3), sid=None, g=None):
     """A signed 2v2 report: `order` lists the seats as t1a, t1b, t2a, t2b and
     `score` is (first listed team, second listed team). `at` is its start,
-    and its token when none is given."""
+    and its token when none is given. A 2v2 game ends at five rounds, so the
+    winner's three stand for five here (the 1v2 cases share the scores)."""
+    score = tuple(5 if r == max(score) else r for r in score)
     room = "%s_%s_r%d" % (s.room, _token(token, at), sum(score))
     win = 1 if score[0] > score[1] else 2
     sid = str(sid or s.sid)
@@ -2056,7 +2058,8 @@ def test_gi2_gi3_two_round_totals_of_one_game_are_one_game(monkeypatch, capsys, 
     account's other score is named in one log line."""
     _run(monkeypatch, two_reports, mode, False, (0, "120000", (3, 0)))
     lines = [x for x in capsys.readouterr().out.splitlines() if x.startswith("[GAME-ID]")]
-    assert len(lines) == 1 and "stored=3-1 reported=3-0" in lines[0], lines
+    won = 5 if mode == "team" else 3
+    assert len(lines) == 1 and "stored=%d-1 reported=%d-0" % (won, won) in lines[0], lines
 
 
 @pytest.mark.parametrize("mode", MODES)

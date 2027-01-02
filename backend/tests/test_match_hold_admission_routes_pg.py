@@ -48,7 +48,6 @@ import hmac
 import importlib
 import os
 import sys
-import time
 import uuid
 
 import pytest
@@ -315,25 +314,6 @@ async def _ffa_lock_roster(w, mp):
                 lambda body: True)
 
 
-async def _ffa_queue_poll(w, mp):
-    ps = await hold_test.seed_players(w.conn, 3)
-    # The join stamps this module clock; registered so the test leaves it as found.
-    mp.setattr(main, "_ffa_gather_last_join_mono", main._ffa_gather_last_join_mono)
-    for _, s in ps:
-        await w.ok("POST", "/api/v1/ffa/queue/join", s, {"steam_id": s}, tag="ffa queue join")
-    me = min((s for _, s in ps), key=main._ffa_sort_key)
-    # The gather window: capped (waited past 120 s) and the pool seen now.
-    mp.setattr(main, "_ffa_gather_started_mono", time.monotonic() - 130)
-    mp.setattr(main, "_ffa_gather_pool_seen_mono", time.monotonic())
-
-    async def call():
-        main._ffa_gather_pool_seen_mono = time.monotonic()
-        return await w.call("GET", "/api/v1/ffa/queue/poll/%s" % me, me)
-    return Case("_ffa_queue_poll_inner", "ffa", [p for p, _ in ps],
-                next(p for p, s in ps if s != me), _polled(w, "ffa_queue", ps, call), 503,
-                lambda body: True)
-
-
 async def _ranked_pair(w):
     """A 1v1 pair the poll matched: both rows matched, the discovery leases held."""
     ps = await hold_test.seed_players(w.conn, 2)
@@ -456,7 +436,6 @@ SETUPS = {
     "ovt_lobby_start": _ovt_lobby_start,
     "ffa_lobby_enroll": _ffa_lobby_enroll,
     "ffa_lock_roster": _ffa_lock_roster,
-    "ffa_queue_poll": _ffa_queue_poll,
 }
 
 
@@ -479,7 +458,6 @@ COVERAGE = {
     "ovt_lobby_start": ("ovt_lobby_start", 1),
     "ffa_lobby_enroll": ("_ffa_lobby_enroll_caller", 1),
     "ffa_lock_roster": ("_ffa_lock_roster", 1),
-    "ffa_queue_poll": ("_ffa_queue_poll_inner", 1),
 }
 SAME_REQUEST = {"queue_ready_ingame"}
 # The direct gate site: _rdm_claim gates itself and acquires under that gate.

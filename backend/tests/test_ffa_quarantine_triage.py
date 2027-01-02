@@ -304,8 +304,13 @@ _M428_DDL = re.findall(r"^(?:ALTER TABLE|CREATE INDEX) .*?;",
                        open(os.path.join(_SQL_DIR, "428_held_report_scrub_record.sql"), encoding="utf-8").read(),
                        re.S | re.M)
 assert len(_M428_DDL) == 3, _M428_DDL
+# The walk's place and its hash (the migration of the held walk's marks), from its file as well.
+_MARKS_FILE, = [f for f in os.listdir(_SQL_DIR) if re.fullmatch(r"\d+_mail_log_and_held_marks\.sql", f)]
+_MARKS_DDL = re.findall(r"^ALTER TABLE (?:deleted_steam_ids|match_report_quarantine)\s.*?;",
+                        open(os.path.join(_SQL_DIR, _MARKS_FILE), encoding="utf-8").read(), re.S | re.M)
+assert len(_MARKS_DDL) == 2, _MARKS_DDL
 SCHEMA += (";\nDROP TABLE IF EXISTS deleted_steam_ids CASCADE;\n" + _M018_TABLE + "\n"
-           + "\n".join(_M428_DDL)[:-1])
+           + "\n".join(_M428_DDL + _MARKS_DDL)[:-1])
 
 WATCHED = ("match_report_quarantine", "ffa_matches", "ffa_match_players", "ffa_lobbies", "team_series")
 TEN = WATCHED[:4] + ("players", "glicko_ratings_ffa", "rating_history", "gold_transactions",
@@ -2403,7 +2408,7 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
         and "AND payload = CAST(:old AS JSONB)" in f for f in fills), fills
     consts = _module_writer_constants(upd)
     assert sorted(consts) == ["_QAPPLY_SQL_ACCEPTED", "_QAPPLY_SQL_CREDITED", "_QDIG_SQL_JANITOR_FILE",
-                              "_QDIG_SQL_POSTED_NEW", "_QDIG_SQL_POSTED_REMINDER", "_QSCRUB_SQL_WRITE"]
+                              "_QDIG_SQL_POSTED_NEW", "_QDIG_SQL_POSTED_REMINDER", "_QSCRUB_SQL_SEEN", "_QSCRUB_SQL_WRITE"]
     assert _writes_to(upd).count(None) == len(consts)
     sets = {k: " ".join(v.split()).split(" SET ", 1)[1].rsplit(" WHERE ", 1)[0] for k, v in consts.items()}
     review = ("reviewed_at = NOW(), review_note = CAST(:note AS text), reviewed_by = (SELECT id FROM players "
@@ -2415,12 +2420,14 @@ def test_k12_the_quarantine_table_is_written_only_by_the_capture_and_the_two_adm
                                   "review_note = CAST(:note AS text)",
         "_QDIG_SQL_POSTED_NEW": "digest_posted_at = NOW()",
         "_QDIG_SQL_POSTED_REMINDER": "digest_reminded_at = NOW()",
-        # Item 43: the walk's rewrite of a deleted participant's text; it writes review_note and leaves
-        # status and the review columns reviewed_at and reviewed_by.
+        # Item 43: the walk's mark of the rows it left as they were (a hash, no other column), and its rewrite of a
+        # deleted participant's text, which writes review_note and leaves status, reviewed_at and reviewed_by.
+        "_QSCRUB_SQL_SEEN": "scrub_seen = v.mark FROM unnest(CAST(:ids AS uuid[]), CAST(:marks AS text[])) AS v(id, mark)",
         "_QSCRUB_SQL_WRITE": "payload = CAST(:pl AS jsonb), review_note = CAST(:note AS text), "
                              "scrub_record = CAST(:rec AS jsonb)"}
     assert " ".join(consts["_QSCRUB_SQL_WRITE"].split()).rsplit(" WHERE ", 1)[1] == "id = CAST(:id AS uuid)"
     assert _users_of("_QSCRUB_SQL_WRITE") == ["_qscrub_rewrite_row"]
+    assert _users_of("_QSCRUB_SQL_SEEN") == ["_quarantine_scrub_pass"]
     assert all("status = 'pending'" in " ".join(v.split()) for k, v in consts.items() if k.startswith("_QDIG_"))
     assert all(" ".join(v.split()).rsplit(" WHERE ", 1)[1] == "id = CAST(:qid AS uuid) RETURNING id"
                for k, v in consts.items() if k.startswith("_QAPPLY_"))
